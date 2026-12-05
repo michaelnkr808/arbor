@@ -1,0 +1,33 @@
+#!/bin/sh
+# A fake `codex` for the codexp tests. It never contacts anything.
+#
+# `codex login status` prints FAKE_LOGIN_TEXT to stderr (as the real one does)
+# and exits FAKE_LOGIN_EXIT (default 0); each call appends a line to
+# $FAKE_DIR/login.count.
+#
+# Any other call records how it was called, then replays canned lines:
+#   FAKE_DIR     folder to write "args" (NUL-separated), "env", "stdin" into
+#   FAKE_STREAM  file whose lines are printed to stdout
+#   FAKE_STDERR  text printed to stderr (optional)
+#   FAKE_EXIT    exit status (default 0)
+#   FAKE_MODE    "hang": after replaying, start a child `sleep` that ignores
+#                SIGINT, record its pid in $FAKE_DIR/child.pid, and wait forever
+if [ "$1" = "login" ]; then
+  echo x >> "$FAKE_DIR/login.count"
+  env > "$FAKE_DIR/login.env"
+  echo "${FAKE_LOGIN_TEXT-Logged in using ChatGPT}" >&2
+  exit "${FAKE_LOGIN_EXIT:-0}"
+fi
+printf '%s\0' "$@" > "$FAKE_DIR/args"
+env > "$FAKE_DIR/env"
+echo $$ > "$FAKE_DIR/self.pid"
+cat > "$FAKE_DIR/stdin"   # the prompt arrives on standard input
+[ -n "$FAKE_STREAM" ] && cat "$FAKE_STREAM"
+[ -n "$FAKE_STDERR" ] && echo "$FAKE_STDERR" >&2
+if [ "$FAKE_MODE" = "hang" ]; then
+  trap '' INT
+  sleep 60 &
+  echo $! > "$FAKE_DIR/child.pid"
+  wait
+fi
+exit "${FAKE_EXIT:-0}"

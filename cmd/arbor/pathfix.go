@@ -1,0 +1,183 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// PATH repair for `arbor report`, `arbor attach` and the desk start.
+//
+// The idea in plain words: when another computer runs `ssh mac arbor report`,
+// the command gets a bare PATH (/usr/bin:/bin:/usr/sbin:/sbin), because no
+// login shell ran. On a Mac that leaves out where tmux, claude, codex and git
+// usually live (/opt/homebrew/bin, ~/.local/bin). So when a program Arbor needs
+// is missing, Arbor asks the owner's login shell once what its PATH is and
+// uses that for itself and everything it starts. It asks the login shell
+// first (-lc), which reads the files meant for a login; only when something is
+// still missing does it ask an interactive login shell (-ilc), which also runs
+// the files meant for a terminal (plugin managers and the like). The shell may print anything
+// while it starts (a banner, a fortune, terminal codes); only the one line
+// that begins with a marker made up for this run is read.
+
+// loginShellTimeout limits the login shell's answer.
+const loginShellTimeout = 5 * time.Second
+
+// pathRepair is what repairPath needs; tests replace the parts.
+type pathRepair struct {
+	LookPath func(string) (string, error)
+	Getenv   func(string) string
+	Setenv   func(key, value string) error
+	// AskShell runs the shell with flags ("-lc" or "-ilc") and script (stdin
+	// from /dev/null) and returns what it printed on stdout.
+	AskShell func(ctx context.Context, shell, flags, script string) ([]byte, error)
+}
+
+// realPathRepair works on this process.
+func realPathRepair() pathRepair {
+	return pathRepair{LookPath: exec.LookPath, Getenv: os.Getenv, Setenv: os.Setenv, AskShell: askLoginShell}
+}
+
+// repairPath makes sure every program in need is on PATH, asking the login
+// shell for its PATH when one is not. The error names what is still missing.
+func repairPath(need []string) error { return realPathRepair().repair(need) }
+
+func (p pathRepair) missing(need []string) []string {
+	var out []string
+	for _, name := range need {
+		if _, err := p.LookPath(name); err != nil {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+func (p pathRepair) repair(need []string) error {
+	gone := p.missing(need)
+	if len(gone) == 0 {
+		return nil
+	}
+	shell := p.Getenv("SHELL")
+	if shell == "" || !filepath.IsAbs(shell) {
+		shell = "/bin/sh"
+	}
+	marker, err := newMarker()
+	if err != nil {
+		return err
+	}
+	// The marker is printed from two halves, so the script's own text never
+	// holds it (a shell that echoes its command line can't fake the answer).
+	half := len(marker) / 2
+	value := `"$PATH"`
+	if filepath.Base(shell) == "fish" { // fish keeps PATH as a list; quoted it is joined with spaces
+		value = "(string join : $PATH)"
+	}
+	script := fmt.Sprintf("printf '\\n%%s%%s%%s\\n' '%s' '%s' %s", marker[:half], marker[half:], value)
+	// The login shell first; an interactive one only if that was not enough.
+	for _, flags := range []string{"-lc", "-ilc"} {
+		ctx, cancel := context.WithTimeout(context.Background(), loginShellTimeout)
+		out, _ := p.AskShell(ctx, shell, flags, script) // a shell that fails may still have answered
+		cancel()
+		if found, ok := parseShellPath(out, marker); ok {
+			p.Setenv("PATH", mergePath(found, p.Getenv("PATH")))
+			gone = p.missing(need)
+		}
+		if len(gone) == 0 {
+			return nil
+		}
+	}
+	return fmt.Errorf("%s not found on PATH, nor on the PATH of your login shell (%s); install %s or add %s to your PATH",
+		strings.Join(gone, " and "), shell, plainList(gone, "it", "them"), plainList(gone, "its folder", "their folders"))
+}
+
+// startNeeds is what the start of a desk wants on PATH. tmux always. claude
+// too when Arbor was started over ssh (the short ssh PATH is where it is
+// missing: a Mac has it under ~/.local/bin, a Linux box often under
+// ~/.npm-global/bin or a version manager), the same two programs `arbor
+// report` asks for. Not asked at a plain terminal: someone without claude
+// (codex only) would pay for a login shell on every start.
+func startNeeds(getenv func(string) string) []string {
+	need := []string{"tmux"}
+	for _, v := range []string{"SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"} {
+		if getenv(v) != "" {
+			return append(need, "claude")
+		}
+	}
+	return need
+}
+
+// plainList picks the singular or plural word for a list.
+func plainList(list []string, one, many string) string {
+	if len(list) == 1 {
+		return one
+	}
+	return many
+}
+
+// newMarker is a line marker no shell startup file can print by chance.
+func newMarker() (string, error) {
+	b := make([]byte, 12)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return "ARBOR_PATH_" + hex.EncodeToString(b) + "=", nil
+}
+
+// askLoginShell runs the login shell with flags (-lc, or -ilc for an
+// interactive one), with nothing on stdin and stderr thrown away.
+func askLoginShell(ctx context.Context, shell, flags, script string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, shell, flags, script)
+	cmd.Stdin = nil // /dev/null
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	cmd.WaitDelay = time.Second // a startup file that left something running holds the pipe
+	err := cmd.Run()
+	return out.Bytes(), err
+}
+
+// parseShellPath finds the line that starts with the marker (after any
+// terminal codes on the same line) and returns the PATH after it, keeping only
+// absolute folders. The last such line wins. false when there is none.
+func parseShellPath(out []byte, marker string) (string, bool) {
+	var found string
+	ok := false
+	for _, line := range strings.Split(string(out), "\n") {
+		i := strings.Index(line, marker)
+		if i < 0 {
+			continue
+		}
+		rest := strings.TrimRight(line[i+len(marker):], "\r\t ")
+		var keep []string
+		for _, dir := range strings.Split(rest, ":") {
+			if filepath.IsAbs(dir) && !strings.ContainsFunc(dir, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
+				keep = append(keep, dir)
+			}
+		}
+		if len(keep) > 0 {
+			found, ok = strings.Join(keep, ":"), true
+		}
+	}
+	return found, ok
+}
+
+// mergePath puts the shell's folders first and keeps any folder of the old
+// PATH the shell did not have.
+func mergePath(shellPath, old string) string {
+	seen := map[string]bool{}
+	var all []string
+	for _, dir := range append(strings.Split(shellPath, ":"), strings.Split(old, ":")...) {
+		if dir == "" || seen[dir] {
+			continue
+		}
+		seen[dir] = true
+		all = append(all, dir)
+	}
+	return strings.Join(all, ":")
+}

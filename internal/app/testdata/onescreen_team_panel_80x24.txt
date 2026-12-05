@@ -1,0 +1,24 @@
+ arbor › Team  team · proj-NNN                                                  
+╭──────────────────────────────────────────────────────────────────────────────╮
+│                                                                              │
+│ Arbor keeps this file · now                                                  │
+│ Every agent Arbor starts in this project is told where this file is, and to  │
+│ ask the agent whose area a piece of work is in instead of doing it itself.   │
+│ Each line comes from the summary model, once per agent. e changes a line     │
+│ (yours then stays); :team refresh asks the model again.                      │
+│                                                                              │
+│ • arbor-live-one (message it as one): no description yet                     │
+│ • bg-one (message it as bg-one): Finds and summarizes papers for the         │
+│   project's questions.                                                       │
+│ • needy (message it as needy): Plans the project and splits the work between │
+│   the agents.                                                                │
+│ • term (message it as term): no description yet                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+ Claude Code is not ready (claude not found on PATH)                            

@@ -1,0 +1,45 @@
+╭ arbor · 2 projects · 3 agents · inbox 1 ─────────────╮╭ brief · proj-NNN ────────────────────────────────────────────────────────────────────────────────────╮
+│ needs you · 1                                        ││                                                                                                      │
+│ J ◐ needy ◆                                 proj-NNN ││ lead · needy · now                                                                                   │
+│                                                      ││                                                                                                      │
+│▎proj-NNN                                             ││ needy is the lead but hasn't written the brief yet. It will fill in the goal, what is decided, what  │
+│ J ◐ needy ◆                                     asks ││ is in flight and the open questions. Press e to write it yourself.                                   │
+│     recap: Waiting on your OK for the migratio… · 9m ││                                                                                                      │
+│ F ● bg-one                                      work ││                                                                                                      │
+│     → to lab-b-experiment: Run the three seed … · 2m ││                                                                                                      │
+│   ▸ 2 workers · none need you                        ││                                                                                                      │
+│ K ● arbor-live-one                              work ││                                                                                                      │
+│     ← from lab-a-planning: Plan for the encode… · 5m ││                                                                                                      │
+│   ○ term                                        term ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│ proj-NNN                                             ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│ ▸ other · 1 agent                                    ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│ ▸ recent · today · 1                                 ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+╰──────────────────────────────────────────────────────╯╰──────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ 1 needs you   W next   ↵ jump to its agent   e edit brief   c start here   space fold   ? keys   ~ home   : more                                               

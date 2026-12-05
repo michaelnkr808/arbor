@@ -1,0 +1,138 @@
+#!/bin/sh
+# A fake "tmux" for tests. It never talks to a real tmux server.
+# Every call appends one line to $FAKE_TMUX_LOG: the arguments joined by the
+# character 0x1f (unit separator), so the tests can compare them exactly.
+# Behaviour comes from environment variables:
+#   FAKE_TMUX_SLEEP     sleep that many seconds first (to test timeouts)
+#   FAKE_TMUX_ENVDUMP   write the NAMES of this call's environment to this file
+#   FAKE_TMUX_SESSIONS  space separated session names that "exist" (has-session)
+#   FAKE_TMUX_LIST      file printed by list-sessions
+#   FAKE_TMUX_PANES     file printed by list-panes
+#   FAKE_TMUX_SHOWN     file printed instead by list-panes when its format asks
+#                       about the stand-in tag (@arbor-holder): the shown-pane
+#                       read (ShownOrigins); without it that read prints nothing
+#   FAKE_TMUX_KEYS      file printed by list-keys
+#   FAKE_TMUX_PREFIX    printed by "show -gv prefix" (the tmux prefix key)
+#   FAKE_TMUX_OWN       printed by display-message
+#   FAKE_TMUX_PANEINFO  printed by display-message when its format asks about
+#                       pane_current_command (session, command, pane pid and
+#                       start command, tab separated)
+#   FAKE_TMUX_CAPTURE   file printed by capture-pane
+#   FAKE_TMUX_CAPDIR    folder of per-target captures. For -t TARGET the file
+#                       is named TARGET with every character that is not a
+#                       letter or digit turned into "_". Call number N prints
+#                       <name>.N, or the highest <name>.M with M below N, or
+#                       <name> when there is no numbered file. This is how a
+#                       test makes the screen change between two captures.
+#   FAKE_TMUX_GONE      if set, display-message answers a "#{pane_id}" format
+#                       with another pane's id (%999), like a gone target
+#   FAKE_TMUX_NOSERVER  if set, has-session says "no server running" (exit 1)
+#   FAKE_TMUX_FAIL      if set, new-session and switch-client print it to
+#                       stderr and exit 1
+
+# Arbor puts -u (UTF-8 output) in front of every call; it is not part of the
+# command the tests look at.
+if [ "$1" = "-u" ]; then shift; fi
+
+if [ -n "$FAKE_TMUX_LOG" ]; then
+  line=""
+  sep=$(printf '\037')
+  for arg in "$@"; do
+    if [ -z "$line" ]; then line="$arg"; else line="$line$sep$arg"; fi
+  done
+  printf '%s\n' "$line" >> "$FAKE_TMUX_LOG"
+fi
+
+if [ -n "$FAKE_TMUX_ENVDUMP" ]; then
+  env | cut -d= -f1 > "$FAKE_TMUX_ENVDUMP"
+fi
+
+if [ -n "$FAKE_TMUX_SLEEP" ]; then
+  # exec replaces this script with sleep, so killing the call kills the sleep
+  # itself and leaves nothing holding the output pipes open.
+  exec sleep "$FAKE_TMUX_SLEEP"
+fi
+
+case "$1" in
+  has-session)
+    if [ -n "$FAKE_TMUX_NOSERVER" ]; then
+      echo "no server running on /tmp/tmux-1/default" >&2
+      exit 1
+    fi
+    # The target is the argument after -t, written "=name".
+    target=""
+    while [ $# -gt 0 ]; do
+      if [ "$1" = "-t" ]; then target="$2"; fi
+      shift
+    done
+    name="${target#=}"
+    for s in $FAKE_TMUX_SESSIONS; do
+      if [ "$s" = "$name" ]; then exit 0; fi
+    done
+    echo "can't find session: $name" >&2
+    exit 1
+    ;;
+  list-sessions) cat "$FAKE_TMUX_LIST" ;;
+  list-panes)
+    case "$*" in
+      *@arbor-holder*) if [ -n "$FAKE_TMUX_SHOWN" ]; then cat "$FAKE_TMUX_SHOWN"; fi ;;
+      *) cat "$FAKE_TMUX_PANES" ;;
+    esac
+    ;;
+  list-keys) [ -n "$FAKE_TMUX_KEYS" ] && cat "$FAKE_TMUX_KEYS" ;;
+  show) [ -n "$FAKE_TMUX_PREFIX" ] && echo "$FAKE_TMUX_PREFIX" ;;
+  capture-pane)
+    if [ -n "$FAKE_TMUX_CAPDIR" ]; then
+      target=""; prev=""
+      for a in "$@"; do
+        if [ "$prev" = "-t" ]; then target="$a"; fi
+        prev="$a"
+      done
+      name="$FAKE_TMUX_CAPDIR/$(printf '%s' "$target" | tr -c 'A-Za-z0-9' '_')"
+      n=0
+      if [ -f "$name.count" ]; then n=$(cat "$name.count"); fi
+      n=$((n + 1))
+      echo "$n" > "$name.count"
+      m=$n
+      while [ "$m" -gt 0 ] && [ ! -f "$name.$m" ]; do m=$((m - 1)); done
+      if [ "$m" -gt 0 ]; then cat "$name.$m"; elif [ -f "$name" ]; then cat "$name"; fi
+    elif [ -n "$FAKE_TMUX_CAPTURE" ]; then
+      cat "$FAKE_TMUX_CAPTURE"
+    fi
+    ;;
+  set-buffer)
+    if [ -n "$FAKE_TMUX_FAIL_PASTE" ]; then
+      echo "no such pane" >&2
+      exit 1
+    fi
+    ;;
+  display-message)
+    # A format that starts with the pane's own id ("#{pane_id}" and a tab) gets
+    # the requested target back as that id, as a real tmux answers for a pane
+    # that exists. With FAKE_TMUX_GONE set it answers with another pane's id
+    # (%999), as a real tmux does for a pane that is gone.
+    target=""; prev=""; fmt=""
+    for a in "$@"; do
+      if [ "$prev" = "-t" ]; then target="$a"; fi
+      prev="$a"; fmt="$a"
+    done
+    prefix=""
+    case "$fmt" in
+      '#{pane_id}'*)
+        if [ -n "$FAKE_TMUX_GONE" ]; then target="%999"; fi
+        prefix=$(printf '%s\t' "$target")
+        ;;
+    esac
+    case "$*" in
+      *pane_current_command*) printf '%s%s\n' "$prefix" "$FAKE_TMUX_PANEINFO" ;;
+      *) printf '%s%s\n' "$prefix" "$FAKE_TMUX_OWN" ;;
+    esac
+    ;;
+  new-session|switch-client)
+    if [ -n "$FAKE_TMUX_FAIL" ]; then
+      echo "$FAKE_TMUX_FAIL" >&2
+      exit 1
+    fi
+    ;;
+esac
+exit 0

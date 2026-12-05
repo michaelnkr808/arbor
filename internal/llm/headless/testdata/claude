@@ -1,0 +1,22 @@
+#!/bin/sh
+# A fake `claude` for the headless tests. It never contacts anything.
+#
+# It records how it was called, then replays canned stream-json lines:
+#   FAKE_DIR     folder to write "args" (NUL-separated) and "env" into
+#   FAKE_STREAM  file whose lines are printed to stdout
+#   FAKE_STDERR  text printed to stderr (optional)
+#   FAKE_EXIT    exit status (default 0)
+#   FAKE_MODE    "hang": after replaying, start a child `sleep` that ignores
+#                SIGINT, record its pid in $FAKE_DIR/child.pid, and wait forever
+printf '%s\0' "$@" > "$FAKE_DIR/args"
+env > "$FAKE_DIR/env"
+echo $$ > "$FAKE_DIR/self.pid"
+cat > "$FAKE_DIR/stdin"   # the prompt arrives on standard input
+[ -n "$FAKE_STREAM" ] && cat "$FAKE_STREAM"
+[ -n "$FAKE_STDERR" ] && echo "$FAKE_STDERR" >&2
+if [ "$FAKE_MODE" = "hang" ]; then
+  sleep 60 &
+  echo $! > "$FAKE_DIR/child.pid"
+  wait
+fi
+exit "${FAKE_EXIT:-0}"

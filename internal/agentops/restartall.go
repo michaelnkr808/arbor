@@ -1,0 +1,894 @@
+package agentops
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/michaelnkr808/arbor/internal/common"
+	"github.com/michaelnkr808/arbor/internal/crew"
+	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
+	"github.com/michaelnkr808/arbor/internal/tracking"
+	"github.com/michaelnkr808/arbor/internal/tree"
+)
+
+// This file is :restart, in the palette (restart every idle agent so it
+// picks up new Claude Code settings and keeps its conversation).
+//
+// The idea in plain words: Claude Code reads its settings when it starts. To
+// make a running agent notice a change you have to stop it and start it again,
+// and w already does that safely for one agent (pause, then resume with
+// claude --resume in the same folder). :restart does the same for every agent
+// that is idle, one after another, after one question that lists exactly who it
+// will touch and who it leaves alone and why. Nothing is committed (a pause
+// commits, a restart has no reason to: the folders and branches are not
+// touched at all).
+//
+// It never restarts an agent that is working, one that needs you, one on a
+// startup question, a paused one, a crew worker (it belongs to its lead), a
+// Codex agent, a lead whose crew workers are still running (they live inside
+// its process; a worker that ended on a BLOCKED report is not running), one
+// with a command still running in the background (a dev server, a long
+// build: it would die with the agent), or the agent in the tmux session Arbor
+// itself runs in. It also leaves alone an agent whose
+// conversation has no transcript in its folder (a fresh agent has an id
+// before Claude Code writes anything): claude --resume could not bring it
+// back, so stopping it would only end it.
+
+// restartItem is one agent :restart will restart, with what the stop needs.
+type restartItem struct {
+	Row RestartRow
+	// ProjectID is the project whose tree holds NodeID: the agent is restarted
+	// there (restartFrom), whichever project is open.
+	ProjectID string
+	NodeID    string // its node in that project's tree, "" when it has none
+	Own       bool   // Arbor started it (stopped like a pause); false: found running in tmux
+	Session   string // own: the recorded tmux session, pane and pane process
+	Pane      string
+	PanePID   int
+	Dir       string        // the folder it is started again in
+	Name      string        // the tmux name the new agent gets
+	Launch    RestartLaunch // outside: how it was launched, kept
+	// LaunchRefused says its launch can't be carried over (restartItemFor's
+	// refusal is LaunchOf's): an idle agent :restart counts as not restarted.
+	LaunchRefused bool
+	// Skip is whether Arbor started this very agent with the permission
+	// prompts skipped, from its own node (own agents only).
+	Skip bool
+}
+
+// restartSkip is an agent :restart leaves alone, with the reason.
+type restartSkip struct{ Name, Project, Why string }
+
+// restartFail is an agent that was not restarted.
+type restartFail struct{ Name, Why string }
+
+// restartRun is the plan, and later the progress.
+type restartRun struct {
+	Items   []restartItem
+	Skipped []restartSkip
+	Workers int // crew workers left alone (one line in the pane, not one each)
+	Next    int // the item being restarted
+	Done    []string
+	Failed  []restartFail
+	// Elsewhere are the agents that came back under another name, with why
+	// ("z4 as z4-2 (the shell left in its pane is busy)").
+	Elsewhere []string
+	// LeftRunning are the idle agents not restarted because another copy of
+	// their conversation runs (otherCopyWhy): the last line counts them as not
+	// restarted and names them.
+	LeftRunning []string
+	// Refused are the idle agents not restarted because what they were
+	// started with can't be carried over (a flag Arbor controls, their own
+	// --settings): counted as not restarted and named, with the reason.
+	Refused []restartFail
+}
+
+// restartStepMsg is the answer of restarting one agent.
+type restartStepMsg struct {
+	Index   int
+	Project string // the project of the agent (MsgProject): the answer is recorded there
+	Stopped bool   // the old process is gone
+	// Pane is where the new process runs: session, pane and process, with
+	// the process's identity (Host.Identifier).
+	Pane tracking.Pane
+	Err  error
+}
+
+// How long a restart waits for the old process to let go of its conversation
+// before it starts the new one (a var so tests can shorten it).
+var (
+	restartRetryFor   = 20 * time.Second
+	restartRetryEvery = 400 * time.Millisecond
+)
+
+// ---- the plan ----
+
+// planRestart sorts the listed agents into those it will restart and those it
+// skips (with a reason).
+func (m *State) planRestart(rows []RestartRow) *restartRun {
+	run := &restartRun{}
+	skip := func(r RestartRow, why string) {
+		run.Skipped = append(run.Skipped, restartSkip{Name: r.Name, Project: r.Project, Why: why})
+	}
+	for _, r := range rows {
+		if !r.Worker && !r.NodeRow {
+			r = m.CurrentProcess(r) // a row still showing the process a start replaced is the agent as it runs now
+		}
+		switch {
+		case r.Worker:
+			run.Workers++
+		case r.Runtime == tree.RuntimeCodex:
+			skip(r, "a Codex agent")
+		case r.NodeRow && r.State == "paused":
+			skip(r, "paused already (w resumes it)")
+		case r.NodeRow:
+			skip(r, r.State)
+		case r.OwnHost:
+			skip(r, "it runs in the tmux session Arbor is in, and a restart would start it under that session's name (start it in a session of its own, or with c)")
+		case r.Startup:
+			skip(r, "waiting on a startup question")
+		case r.State == justRestarted:
+			skip(r, "just restarted, try again in a moment")
+		case r.State == "working":
+			skip(r, "working right now")
+		case r.State == "needs-you":
+			skip(r, "waiting for you")
+		case r.State != "idle":
+			skip(r, "not idle ("+common.CleanLine(r.State, 30)+")")
+		case restartCrewWhy(r) != "":
+			skip(r, restartCrewWhy(r))
+		case r.SessionID == "" || r.TmuxName == "":
+			skip(r, "Arbor can't find its session id yet")
+		default:
+			it, why := m.restartItemFor(r)
+			if why == "" && it.NodeID != "" && m.book().stopping[it.NodeID] {
+				why = "being paused right now"
+			}
+			if why == "" {
+				if why = m.otherCopyWhy(r); why != "" {
+					run.LeftRunning = append(run.LeftRunning, r.Name)
+				}
+			}
+			if why == "" && !conversationSaved(r.SessionID, it.Dir) {
+				why = "no saved transcript yet, so it can't be resumed" // short: :close and p say it on one bottom line
+			}
+			if why == "" {
+				why = m.restartBackgroundWhy(r)
+			}
+			if why != "" {
+				if it.LaunchRefused {
+					run.Refused = append(run.Refused, restartFail{Name: r.Name, Why: why})
+				}
+				skip(r, why)
+				continue
+			}
+			run.Items = append(run.Items, it)
+		}
+	}
+	return run
+}
+
+// otherCopyWhy is the reason an agent is left alone because another process
+// runs its conversation too (a claude --resume of it in another terminal), or
+// "". Stopping it would be for nothing: the conversation can't be started
+// again while that copy runs, so the agent would only stay stopped.
+func (m *State) otherCopyWhy(r RestartRow) string {
+	if r.SessionID == "" {
+		return ""
+	}
+	for _, s := range m.host.AgentSessions() {
+		if s.SessionID == r.SessionID && s.PID > 1 && s.PID != r.PID && s.ID != r.ListID && !listedProcessGone(s.PID) {
+			return "another copy of its conversation runs in process " + strconv.Itoa(s.PID) + ", so it could not be started again"
+		}
+	}
+	return ""
+}
+
+// conversationSaved reports whether Claude Code has saved the conversation id
+// for an agent working in dir: its transcript is in the folder's own session
+// folder (~/.claude/projects/<folder slug>/<id>.jsonl). Without it claude
+// --resume can't continue the conversation. Tests replace it.
+var conversationSaved = realConversationSaved
+
+// realConversationSaved is conversationSaved itself.
+func realConversationSaved(id, dir string) bool {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" || id == "" || dir == "" || strings.ContainsAny(id, "/\\") {
+		return false
+	}
+	_, err = os.Stat(filepath.Join(home, ".claude", "projects", crew.Slug(realOrClean(dir)), id+".jsonl"))
+	return err == nil
+}
+
+// restartCrewWhy is the reason a lead is left alone because of its workers, or
+// "". LiveWorkers counts running workers only (agentsview.workerRunning). A
+// crew Arbor could not read counts too: the workers may be running.
+func restartCrewWhy(r RestartRow) string {
+	switch {
+	case r.LiveWorkers > 0:
+		return common.Plural(r.LiveWorkers, "worker") + " still running"
+	case r.CrewUnreadable:
+		return "Arbor can't read its workers"
+	}
+	return ""
+}
+
+// restartBackgroundWhy is the reason an agent is left alone because a command
+// it started is still running in the background (it would die with the
+// agent), or "". When Arbor can't tell, the agent is left alone too.
+func (m *State) restartBackgroundWhy(r RestartRow) string {
+	r = m.CurrentProcess(r)
+	if r.PID <= 1 {
+		return "Arbor can't check its background commands"
+	}
+	names, why := m.host.BackgroundCommands(r.PID)
+	switch {
+	case why != "":
+		return "Arbor can't check its background commands"
+	case len(names) == 0:
+		return ""
+	}
+	shown := names
+	if len(shown) > 3 {
+		shown = shown[:3]
+	}
+	list := strings.Join(shown, ", ")
+	if len(names) > 3 {
+		list += ", ..."
+	}
+	if len(names) == 1 {
+		return "a background command is still running (" + list + ")"
+	}
+	return common.Plural(len(names), "background command") + " are still running (" + list + ")"
+}
+
+// restartItemFor applies the checks w makes before it stops one agent, and
+// returns what the stop needs or the reason it is refused.
+func (m *State) restartItemFor(r RestartRow) (restartItem, string) {
+	r = m.CurrentProcess(r)
+	it := restartItem{Row: r, Name: r.Name}
+	if r.Outside {
+		// An agent Arbor did not start: the process must still be the one Arbor
+		// adopted, alone in its conversation, and idle (w's own checks).
+		probe := tracking.Probe(r.PID, r.ProcStart)
+		if why := m.host.OutsideForkRefusal(probe); why != "" {
+			return it, common.CleanLine(why, 100)
+		}
+		if why := m.host.OutsideStopRefusal(probe); why != "" {
+			return it, common.CleanLine(why, 100)
+		}
+		if r.Cwd == "" || r.PID <= 1 || r.ProcStart == "" {
+			return it, "Arbor can't confirm which process this is"
+		}
+		launch, why := m.host.LaunchOf(r.PID, r.ProcStart)
+		if why != "" {
+			it.LaunchRefused = true
+			return it, why
+		}
+		it.Launch, it.Dir, it.Name = launch, r.Cwd, firstNonEmpty(r.TmuxName, r.Name)
+		if n := m.ClaudeNodeFor(r.ListID); n != nil && n.Outside {
+			it.NodeID = n.ID
+		}
+		return it, ""
+	}
+	// An agent Arbor started: its node (in its project's tree, which the
+	// engine works on now) holds the record of its tmux session, pane and
+	// process.
+	n := m.ClaudeNodeFor(r.ListID)
+	if n != nil && (n.Paused || n.StoppedByRestart) {
+		// The listing of the process a pause or p of its record stopped
+		// (tracking Index.Stopped): the record holds it as paused.
+		it.NodeID = n.ID
+		if m.book().stopping[n.ID] {
+			return it, "being paused right now"
+		}
+		return it, "it was just stopped; w brings it back"
+	}
+	if n != nil && tracking.IdentityUnknown(n) || n == nil && m.host.TrackIndex().Undecided(r.ListID) {
+		// Its record was written while ps could not read its process, or the
+		// rule can't tell this listing's process yet: a poll reads it first.
+		return it, tracking.UnknownIdentityWords
+	}
+	if n == nil {
+		if id := m.stoppingNodeOf(r); id != "" {
+			// Held as paused while a stop of it is on its way (a paused record
+			// binds no process): the row is that agent, still listed.
+			it.NodeID = id
+			return it, "being paused right now"
+		}
+	}
+	if n == nil || n.Outside {
+		return it, "Arbor started it, but has no record of it in " + common.CleanLine(m.host.Project().Name, 30)
+	}
+	if info, ok := n.BranchInfo(); n.Type == tree.NodeAgent && (!ok || info.Worktree == "") {
+		return m.restartInFolder(it, r, n)
+	}
+	plan, why := m.planOwn(n, true)
+	if why != "" {
+		return it, common.CleanLine(why, 100)
+	}
+	if plan.Session == "" || plan.Pane == "" || plan.PID <= 0 {
+		return it, "Arbor didn't start this agent in tmux, so it can't stop it"
+	}
+	if r.Pane != plan.Pane || !sameFolder(realOrClean(r.Cwd), realOrClean(plan.Worktree)) {
+		return it, "Arbor can't confirm which running agent this is (its tmux pane or folder doesn't match what Arbor recorded)"
+	}
+	it.Own, it.NodeID, it.Session, it.Pane, it.PanePID, it.Dir = true, n.ID, plan.Session, plan.Pane, plan.PID, plan.Worktree
+	it.Skip = n.SkipPermissions
+	it.Name = firstNonEmpty(plan.Session, strings.TrimPrefix(plan.Branch, "arbor/"))
+	return it, ""
+}
+
+// CurrentProcess is the row as the agent runs now: a row that is still the
+// process a :restart, :close or w of its record just replaced (the next poll
+// lists the new one) stands for the record's new process (case "close right after restart" in agent-tracking.md).
+func (m *State) CurrentProcess(r RestartRow) RestartRow {
+	if n := m.ClaudeNodeFor(r.ListID); n != nil && !n.Outside && !n.Paused && !n.StoppedByRestart && n.Process.ReplacedPID > 1 && n.Process.ReplacedPID == r.PID {
+		r.Outside, r.Pane, r.PID, r.ProcStart = false, n.Process.TmuxPane, n.Process.TmuxPID, n.Process.ClaudeStart
+		r.TmuxName = firstNonEmpty(n.Process.TmuxSession, r.TmuxName)
+		r.SessionID = n.ResumeID // a :close's new conversation: "" until the poll reads it
+		// Its state is the replaced process's, read before the start: the
+		// new one may be working already. Not idle until a poll reads it.
+		r.State = justRestarted
+	}
+	return r
+}
+
+// justRestarted is the state of a row CurrentProcess moved onto the process
+// a start just put in its place, until a poll lists that process.
+const justRestarted = "just restarted"
+
+// stoppingNodeOf is the node a stop is on its way for whose recorded
+// process is the row's (its pane and pid), "" for none.
+func (m *State) stoppingNodeOf(r RestartRow) string {
+	if r.PID <= 1 || r.Pane == "" {
+		return ""
+	}
+	for id := range m.book().stopping {
+		if n := m.host.Tree().Get(id); n != nil && n.Process.TmuxPane == r.Pane && n.Process.TmuxPID == r.PID {
+			return id
+		}
+	}
+	return ""
+}
+
+// restartInFolder is restartItemFor for an agent Arbor started in the project
+// folder itself, with no worktree of its own. A pause needs a worktree (it
+// commits its work first); a restart commits nothing and touches no folder, so
+// it only needs to be sure which running agent this is: the tmux session, pane
+// and process Arbor recorded, and the folder it works in, must all match.
+func (m *State) restartInFolder(it restartItem, r RestartRow, n *tree.Node) (restartItem, string) {
+	proj := m.host.Project()
+	dir := firstNonEmpty(n.ClaudeCwd, "")
+	switch {
+	case proj.IsPersonal() || !filepath.IsAbs(proj.Path):
+		return it, "This needs a project folder"
+	case n.Status == tree.StatusFolded:
+		return it, "This agent is already folded"
+	case n.Process.TmuxSession == "" || n.Process.TmuxPane == "" || n.Process.TmuxPID <= 0:
+		return it, "Arbor didn't start this agent in tmux, so it can't stop it"
+	case dir == "" || !filepath.IsAbs(dir):
+		return it, "Arbor doesn't know which folder it works in"
+	case r.Pane != n.Process.TmuxPane || !sameFolder(realOrClean(r.Cwd), realOrClean(dir)):
+		return it, "Arbor can't confirm which running agent this is (its tmux pane or folder doesn't match what Arbor recorded)"
+	}
+	it.Own, it.NodeID, it.Session, it.Pane, it.PanePID, it.Dir = true, n.ID, n.Process.TmuxSession, n.Process.TmuxPane, n.Process.TmuxPID, dir
+	it.Name, it.Skip = n.Process.TmuxSession, n.SkipPermissions
+	return it, ""
+}
+
+// BeginRestartAll is :restart: it works out who can be restarted and asks.
+func (m *State) BeginRestartAll() tea.Cmd {
+	if m.fold != nil {
+		m.host.SetNotice("A pane is already open")
+		return nil
+	}
+	if !m.host.AgentsPolled() {
+		m.host.SetNotice("Arbor hasn't read the agent list yet; try again in a moment")
+		return nil
+	}
+	run := m.planRestartAll(m.host.RestartRows())
+	if len(run.Items) == 0 {
+		why := "No agent can be restarted right now"
+		if run.Workers > 0 && len(run.Skipped) == 0 {
+			why += " (" + common.Plural(run.Workers, "crew worker") + " belong to their leads)"
+		} else if len(run.Skipped) > 0 {
+			why += " (" + common.Plural(len(run.Skipped), "agent") + " skipped, for example " + run.Skipped[0].Name + ": " + run.Skipped[0].Why + ")"
+		}
+		m.host.SetNotice(why)
+		return nil
+	}
+	m.fold = &agentFold{Phase: foldReady, Mode: modeRestartAll, Restart: run}
+	m.host.SetNotice(m.restartHint())
+	return nil
+}
+
+// ---- the pane ----
+
+func (m *State) restartHint() string {
+	f := m.fold
+	run := f.Restart
+	if f.Phase == foldWorking {
+		return fmt.Sprintf("Restarting %d of %d...", min(run.Next+1, len(run.Items)), len(run.Items))
+	}
+	left := ""
+	if len(run.LeftRunning) > 0 {
+		left = "; " + run.leftRunningWords("stays", "stay")
+	}
+	if len(run.Refused) > 0 {
+		left += "; " + run.refusedWords("is left alone", "are left alone")
+	}
+	return "Restart " + common.Plural(len(run.Items), "idle agent") + "? y/n (each keeps its conversation" + left + ")"
+}
+
+// refusedWords names the agents whose launch can't be carried over, each
+// with its reason, with the verb for one or for several.
+func (r *restartRun) refusedWords(one, several string) string {
+	parts := make([]string, len(r.Refused))
+	for i, f := range r.Refused {
+		parts[i] = common.CleanLine(f.Name, 30) + " (" + common.CleanLine(f.Why, 120) + ")"
+	}
+	s := strings.Join(parts, ", ")
+	switch {
+	case len(parts) == 1 && one != "":
+		s += " " + one
+	case len(parts) > 1 && several != "":
+		s += " " + several
+	}
+	return s
+}
+
+// leftRunningWords names the agents left running because another copy of
+// their conversation is open, with the verb for one or for several:
+// "fa stays running: another copy of its conversation is open".
+func (r *restartRun) leftRunningWords(one, several string) string {
+	names := make([]string, len(r.LeftRunning))
+	for i, n := range r.LeftRunning {
+		names[i] = common.CleanLine(n, 30)
+	}
+	if len(names) == 1 {
+		return names[0] + " " + one + " running: another copy of its conversation is open"
+	}
+	return strings.Join(names, ", ") + " " + several + " running: other copies of their conversations are open"
+}
+
+// restartView draws the pane.
+func (m *State) restartView() string {
+	run := m.fold.Restart
+	working := m.fold.Phase == foldWorking
+	var b strings.Builder
+	if working {
+		b.WriteString("Restarting " + common.Plural(len(run.Items), "agent") + "\n\n")
+	} else {
+		b.WriteString("Restart " + common.Plural(len(run.Items), "idle agent") + "?\n\n")
+		b.WriteString("Each one is stopped and started again with claude --resume in its own folder, under its own name, " +
+			"continuing its own conversation, one after another. Nothing is committed and no folder or branch is touched. " +
+			"Use it to make agents pick up new Claude Code settings.\n\n")
+	}
+	b.WriteString("Will restart:\n")
+	for i, it := range run.Items {
+		mark := ""
+		if !it.Own {
+			mark = " [not started by Arbor]"
+		}
+		status := ""
+		if working {
+			status = "  " + run.status(i)
+		}
+		b.WriteString("  " + common.CleanLine(it.Row.Name, 40) + " (" + common.CleanLine(it.Row.Project, 30) + ")" + mark + status + "\n")
+	}
+	if len(run.Skipped) > 0 || run.Workers > 0 {
+		b.WriteString("\nSkipped:\n")
+		if run.Workers > 0 {
+			b.WriteString("  " + common.Plural(run.Workers, "crew worker") + ": they belong to their leads\n")
+		}
+		for _, s := range run.Skipped {
+			b.WriteString("  " + common.CleanLine(s.Name, 40) + " (" + common.CleanLine(s.Project, 30) + "): " + s.Why + "\n")
+		}
+	}
+	if working {
+		b.WriteString("\nWorking, one at a time...")
+	} else {
+		b.WriteString("\ny restarts   n cancels")
+	}
+	return b.String()
+}
+
+// status is how one item stands during the run.
+func (r *restartRun) status(i int) string {
+	for _, f := range r.Failed {
+		if f.Name == r.Items[i].Row.Name && i < r.Next {
+			return "failed: " + common.CleanLine(f.Why, 80)
+		}
+	}
+	switch {
+	case i < r.Next:
+		return "restarted"
+	case i == r.Next:
+		return "restarting..."
+	}
+	return "waiting"
+}
+
+// restartKey takes a key while the :restart pane is open.
+func (m *State) restartKey(msg tea.KeyMsg) tea.Cmd {
+	f := m.fold
+	key := msg.String()
+	if f.Phase == foldWorking {
+		m.host.SetNotice("Still restarting; the agents already done are fine, the rest follow one at a time")
+		return nil
+	}
+	switch key {
+	case "n", "esc":
+		m.closeFold()
+		m.host.SetNotice("Nothing was restarted")
+	case "y":
+		f.Phase = foldWorking
+		f.Restart.Next = 0
+		return m.restartFrom(0)
+	}
+	return nil
+}
+
+// ---- one agent at a time ----
+
+// restartStep starts restarting item i. The agent's node is held as paused
+// for the few seconds between its stop and its start, so a poll that does not
+// list it can't take it for an ended agent (a pause does the same).
+func (m *State) restartStep(i int) tea.Cmd {
+	run := m.fold.Restart
+	it := run.Items[i]
+	run.Next = i
+	m.host.SetNotice(fmt.Sprintf("Restarting %s (%d of %d)...", it.Row.Name, i+1, len(run.Items)))
+	if n := m.host.Tree().Get(it.NodeID); n != nil {
+		n.Paused, n.ResumeID = true, it.Row.SessionID
+		if !it.Own && n.ClaudeCwd == "" {
+			n.ClaudeCwd = it.Row.Cwd
+		}
+		_ = m.host.Tree().SetClaudeState(n.ID, "paused", tree.StatusIdle)
+		m.host.Persist()
+	}
+	host, project, identify := m.host, m.host.Project().ID, m.host.Identifier()
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 4*foldTimeout)
+		defer cancel()
+		out := restartStepMsg{Index: i, Project: project}
+		if out.Err = restartStop(ctx, host, it); out.Err != nil {
+			return out
+		}
+		out.Stopped = true
+		start := time.Now()
+		for {
+			if it.Own {
+				out.Pane.Session, out.Pane.ID, out.Pane.First.PID, out.Err = host.ResumeAgent(ctx, tree.RuntimeClaude, it.Row.SessionID, it.Dir, it.Name, it.Skip)
+			} else {
+				out.Pane.Session, out.Pane.ID, out.Pane.First.PID, out.Err = host.ResumeKeeping(ctx, it.Row.SessionID, it.Dir, it.Name, it.Launch)
+			}
+			// The old process may still be letting go of its conversation.
+			if out.Err == nil && out.Pane.First.PID > 1 {
+				out.Pane.First.Start, out.Pane.Server = identify(ctx, out.Pane.First.PID)
+			}
+			if out.Err == nil || !strings.Contains(out.Err.Error(), "running right now") ||
+				time.Since(start) > restartRetryFor || ctx.Err() != nil {
+				return out
+			}
+			time.Sleep(restartRetryEvery)
+		}
+	}
+}
+
+// restartStop is the stop step of a restart: the agent's process ends and
+// nothing is started. An agent Arbor started is put back from beside Arbor
+// first and stopped only when its tmux session, pane and process are the ones
+// recorded; one Arbor did not start is stopped only when its process is the
+// one recorded.
+func restartStop(ctx context.Context, host Host, it restartItem) error {
+	if !it.Own {
+		return host.OutsideStop(ctx, it.Row.PID, it.Row.ProcStart)
+	}
+	// A pane shown beside Arbor sits in Arbor's session: put it back first.
+	if err := host.PutBackShown(ctx, it.Pane); err != nil {
+		var w interface{ IsWarning() bool }
+		if !asWarning(err, &w) {
+			return fmt.Errorf("could not put the agent back from beside Arbor (%s)", common.CleanLine(err.Error(), 80))
+		}
+	}
+	stop, err := host.StopStartedAgent(ctx, it.Session, it.Pane, it.PanePID)
+	if err != nil {
+		return err
+	}
+	if !strings.HasPrefix(stop, "was stopped") {
+		return fmt.Errorf("the agent Arbor started %s", common.CleanLine(stop, 100))
+	}
+	return nil
+}
+
+// ---- one agent, stopped and not started again ----
+//
+// The inbox's p on an idle specialist (internal/app/inbox_requests.go) stops
+// that one agent the way :restart stops it, with the same plan and the same
+// refusals, and does not start it again: its node is left as an agent stopped
+// by a restart, so w (or R) brings it back with its conversation.
+
+// stopOneMsg is the answer of StopLikeRestart's stop.
+type stopOneMsg struct {
+	NodeID, Name string
+	Project      string // the project whose tree holds the node (MsgProject)
+	Err          error
+}
+
+// StopLikeRestart stops the listed agent with this row key the way :restart
+// stops one, after the same checks (an agent that is not idle, a lead with
+// running workers, one with a background command, one that can't be resumed
+// later ... is refused, with :restart's reason as the notice). The engine
+// works on the agent's own project (the shell sees to it). Its node then shows
+// as stopped by a restart.
+func (m *State) StopLikeRestart(key string) tea.Cmd {
+	switch {
+	case !m.host.AgentsPolled():
+		m.host.SetNotice("Arbor hasn't read the agent list yet; try again in a moment")
+		return nil
+	}
+	var row *RestartRow
+	for _, r := range m.host.RestartRows() {
+		if r.Key == key {
+			row = &r
+			break
+		}
+	}
+	if row == nil {
+		m.host.SetNotice("That agent is not on the list any more")
+		return nil
+	}
+	run := m.planRestart([]RestartRow{*row})
+	switch {
+	case run.Workers > 0:
+		m.host.SetNotice("Not paused: " + common.CleanLine(row.Name, common.MaxTitleRunes) + " is a crew worker, which belongs to its lead")
+		return nil
+	case len(run.Skipped) > 0:
+		m.host.SetNotice("Not paused: " + common.CleanLine(row.Name, common.MaxTitleRunes) + ": " + run.Skipped[0].Why)
+		return nil
+	case len(run.Items) != 1:
+		m.host.SetNotice("Not paused: Arbor can't stop " + common.CleanLine(row.Name, common.MaxTitleRunes) + " right now")
+		return nil
+	}
+	it := run.Items[0]
+	n := m.host.Tree().Get(it.NodeID)
+	if n == nil {
+		m.host.SetNotice("Not paused: Arbor has no record of " + common.CleanLine(row.Name, common.MaxTitleRunes) + " in " + common.CleanLine(m.host.Project().Name, 30))
+		return nil
+	}
+	if why := m.paneOn(n.ID); why != "" {
+		m.host.SetNotice("Not paused: " + common.CleanLine(row.Name, common.MaxTitleRunes) + ": " + why)
+		return nil
+	}
+	if m.book().stopping == nil {
+		m.book().stopping = map[string]bool{}
+	}
+	m.book().stopping[n.ID] = true // until its answer: p again and :restart leave it alone
+	// Held as paused while it stops, so a poll that no longer lists it can't
+	// take it for an ended agent (the restart does the same).
+	n.Paused, n.ResumeID = true, it.Row.SessionID
+	tracking.Stopped(n) // its listing is the paused row's while the stop is on its way (tracking Index.Stopped)
+	if n.ClaudeCwd == "" {
+		n.ClaudeCwd = it.Dir
+	}
+	_ = m.host.Tree().SetClaudeState(n.ID, "paused", tree.StatusIdle)
+	m.host.Persist()
+	m.host.SetNotice("Pausing " + common.CleanLine(row.Name, common.MaxTitleRunes) + "...")
+	host, id, name, project := m.host, n.ID, row.Name, m.host.Project().ID
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 4*foldTimeout)
+		defer cancel()
+		return stopOneMsg{NodeID: id, Name: name, Project: project, Err: restartStop(ctx, host, it)}
+	}
+}
+
+// paneOn says why a stop of the agent node id, in the project the engine
+// works on now, must wait for the open pane: a :restart run (it may restart
+// that agent) or a pane about that very agent. "" when nothing open is about
+// it: a pane about another agent, in this project or another, is no reason.
+func (m *State) paneOn(id string) string {
+	switch f := m.fold; {
+	case f == nil:
+		return ""
+	case f.Restart != nil:
+		return ":restart is under way"
+	case f.Plan.Project == m.host.Project().ID && (f.Plan.ChildID == id || f.Plan.ParentID == id):
+		return "a pane about it is open"
+	}
+	return ""
+}
+
+// handleStopOne takes the answer: a stopped agent's node is marked stopped by
+// a restart (w restores it); one that was not stopped goes back as it was.
+func (m *State) handleStopOne(msg stopOneMsg) {
+	if !m.book().stopping[msg.NodeID] {
+		return // not a stop this Arbor is waiting for: never over another's result
+	}
+	delete(m.book().stopping, msg.NodeID)
+	t := m.host.Tree()
+	n := t.Get(msg.NodeID)
+	if msg.Err != nil {
+		if n != nil {
+			n.Paused = false
+			tracking.ForgetReplaced(n) // not stopped: its process is its own again
+			_ = t.SetClaudeState(n.ID, "", tree.StatusIdle)
+			m.host.Persist()
+		}
+		m.host.SetNotice("Not paused: " + common.CleanLine(msg.Name, common.MaxTitleRunes) + ": " + common.CleanLine(msg.Err.Error(), 100))
+		m.host.LogEvent("Agent " + common.Quoted(msg.Name) + ": pause refused (" + common.CleanLine(msg.Err.Error(), 100) + ")")
+		return
+	}
+	switch {
+	case n != nil && n.Outside:
+		// An agent Arbor did not start: the change a restart makes when it
+		// stopped one and could not start it again. It stays paused, and w
+		// resumes it.
+		tracking.Unadopt(n)
+		tracking.ClearProcess(n)
+		n.Kept = true
+		n.ClaudeID, n.LiveKey = "", ""
+		n.Paused = true
+		_ = t.SetClaudeState(n.ID, "paused", tree.StatusIdle)
+		m.host.Persist()
+	case n != nil:
+		n.Paused, n.StoppedByRestart = false, true
+		_ = t.SetClaudeState(n.ID, "", tree.StatusIdle)
+		m.host.ForgetMiss(n.ID)
+		m.host.Persist()
+	}
+	m.host.SetNotice("Paused " + common.CleanLine(msg.Name, common.MaxTitleRunes) + "; its conversation is kept, w brings it back")
+	m.host.LogEvent("Agent " + common.Quoted(msg.Name) + " paused (stopped as a restart would; w restores it)")
+}
+
+// asWarning reports whether err (or one it wraps) is only a warning.
+func asWarning(err error, target *interface{ IsWarning() bool }) bool {
+	for e := err; e != nil; {
+		if w, ok := e.(interface{ IsWarning() bool }); ok && w.IsWarning() {
+			*target = w
+			return true
+		}
+		u, ok := e.(interface{ Unwrap() error })
+		if !ok {
+			return false
+		}
+		e = u.Unwrap()
+	}
+	return false
+}
+
+func (m *State) handleRestartStep(msg restartStepMsg) tea.Cmd {
+	f := m.fold
+	if f == nil || f.Mode != modeRestartAll || f.Restart == nil || msg.Index != f.Restart.Next {
+		return nil
+	}
+	run := f.Restart
+	it := run.Items[msg.Index]
+	if it.ProjectID != m.host.Project().ID {
+		return nil // never recorded in another project's tree (node ids repeat across projects)
+	}
+	t := m.host.Tree()
+	n := t.Get(it.NodeID)
+	switch {
+	case msg.Err == nil:
+		run.Done = append(run.Done, it.Row.Name)
+		if why := m.host.StartNote(msg.Pane.Session); why != "" && it.Own {
+			run.Elsewhere = append(run.Elsewhere, common.CleanLine(it.Row.Name, 30)+" as "+common.CleanLine(msg.Pane.Session, 30)+" ("+why+")")
+		}
+		if n != nil {
+			spec := m.restartedSpec(it, n) // what it was started with, before the node changes
+			n.Paused, n.StoppedByRestart = false, false
+			if n.Outside { // now an agent Arbor started
+				tracking.Unadopt(n)
+				n.Kept = true
+				n.AgentFlags = spec.Flags    // the words it was started with by hand, kept for :close, w and R
+				n.AgentName = spec.OwnerName // its own --name, given again at every later start
+			}
+			tracking.WriteProcess(n, tracking.Written{Pane: msg.Pane, At: time.Now()})     // a new process
+			tracking.Replacing(n, tracking.Proc{PID: it.Row.PID, Start: it.Row.ProcStart}) // the row's process, listed until the next poll
+			if msg.Pane.Session != "" {
+				startedAs(n, msg.Pane.Session) // restore.go
+			}
+			_ = t.SetClaudeState(n.ID, "", tree.StatusIdle)
+			// Arbor started it in this run: its "starting" row, its skip and
+			// identity under the name it runs as now, and never "outside".
+			m.host.NoteRestarted(spec, RestoreResult{Pane: msg.Pane})
+			m.host.Persist()
+		}
+		m.host.LogEvent("Agent " + common.Quoted(it.Row.Name) + " restarted in " + it.Dir)
+	case !msg.Stopped:
+		// Nothing was stopped: it keeps running as it was.
+		run.Failed = append(run.Failed, restartFail{it.Row.Name, "not stopped: " + common.CleanLine(msg.Err.Error(), 100)})
+		if n != nil {
+			n.Paused = false
+			_ = t.SetClaudeState(n.ID, "", tree.StatusIdle)
+			m.host.Persist()
+		}
+		m.host.LogEvent("Agent " + common.Quoted(it.Row.Name) + ": restart refused (" + common.CleanLine(msg.Err.Error(), 100) + ")")
+	default:
+		// Stopped, but not started again: it stays paused, and w resumes it.
+		run.Failed = append(run.Failed, restartFail{it.Row.Name, "stopped but did not start again (" + common.CleanLine(msg.Err.Error(), 100) + "); w resumes it"})
+		if n != nil {
+			if n.Outside { // the same change w makes when it stops an adopted agent
+				tracking.Unadopt(n)
+				tracking.ClearProcess(n)
+				n.Kept = true
+				n.ClaudeID, n.LiveKey = "", ""
+				n.AgentFlags = tmuxdesk.JoinFlags(it.Launch.Flags) // w gives them again
+				n.AgentName = tracking.OwnerName(it.Launch.Args)   // and its own --name
+			}
+			n.Paused = true
+			_ = t.SetClaudeState(n.ID, "paused", tree.StatusIdle)
+			m.host.Persist()
+		}
+		m.host.LogEvent("Agent " + common.Quoted(it.Row.Name) + " stopped by :restart but not started again (" + common.CleanLine(msg.Err.Error(), 100) + ")")
+	}
+	run.Next++
+	return m.restartFrom(run.Next)
+}
+
+// restartedSpec is what a restarted agent was started with, for the Agents
+// view's record of the agents Arbor started this run (Host.NoteRestarted): an
+// agent Arbor started keeps what its node recorded; an adopted one the flags it
+// was launched with.
+func (m *State) restartedSpec(it restartItem, n *tree.Node) RestoreSpec {
+	spec := RestoreSpec{Runtime: tree.RuntimeClaude, ID: it.Row.SessionID, Dir: it.Dir, Name: it.Name,
+		ProjectID: firstNonEmpty(it.Row.ProjectID, m.host.Project().ID), OldPane: it.Pane}
+	if it.Own {
+		// Skip is the node's (noteResumed says why).
+		spec.Model, spec.Skip = n.AgentModel, n.SkipPermissions
+		spec.Role, spec.Effort, spec.Permission, spec.Flags = n.AgentRole, n.AgentEffort, n.AgentPermission, n.AgentFlags
+		spec.OwnerName = n.AgentName
+		return spec
+	}
+	spec.OwnerName = tracking.OwnerName(it.Launch.Args) // the --name the owner gave it by hand
+	spec.Model, spec.Skip, spec.Permission = it.Launch.Model, it.Launch.Skip, it.Launch.Permission
+	spec.Flags = tmuxdesk.JoinFlags(it.Launch.Flags) // carried over as its extra flags, kept for the next start
+	for i := 0; i+1 < len(it.Launch.Args); i++ {
+		if it.Launch.Args[i] == "--effort" {
+			spec.Effort = it.Launch.Args[i+1]
+		}
+	}
+	return spec
+}
+
+// finalNotice says how it went.
+func (r *restartRun) finalNotice() string {
+	// The same agents the question counted (Items); the ones left running for
+	// another copy of their conversation are named after them.
+	s := fmt.Sprintf("Restarted %d of %d agents", len(r.Done), len(r.Items)+len(r.Refused))
+	if len(r.Refused) == 0 && len(r.Done) == len(r.Items) {
+		s = "Restarted " + common.Plural(len(r.Done), "agent") // all of them: "Restarted 1 agent", "Restarted 3 agents"
+	}
+	if len(r.Elsewhere) > 0 {
+		s += ", " + strings.Join(r.Elsewhere, ", ")
+	}
+	switch {
+	case len(r.Failed) == 0 && len(r.Done) == 1:
+		s += ", continuing its own conversation"
+	case len(r.Failed) == 0 && len(r.Done) > 1:
+		s += ", each continuing its own conversation"
+	}
+	if len(r.LeftRunning) > 0 {
+		s += "; " + r.leftRunningWords("left", "left")
+	}
+	if len(r.Refused) > 0 {
+		s += "; not restarted: " + r.refusedWords("", "")
+	}
+	if len(r.Failed) == 0 {
+		return s
+	}
+	var parts []string
+	for _, f := range r.Failed {
+		parts = append(parts, f.Name+" ("+f.Why+")")
+	}
+	return s + ". Failed: " + strings.Join(parts, "; ")
+}

@@ -1,0 +1,6 @@
+
+ Welcome to Claude Code
+
+ > Try "fix lint errors"
+
+ ? for shortcuts

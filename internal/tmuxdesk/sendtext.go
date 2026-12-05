@@ -1,0 +1,206 @@
+package tmuxdesk
+
+import (
+	"context"
+	"errors"
+	"regexp"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+)
+
+// This file types a message into a pane.
+//
+// The idea in plain words: the Codex CLI has no flag for a system prompt, so
+// Arbor starts it and then types the role's prompt into its input box, as the
+// first message. Typing into a pane is risky when the pane is showing
+// something else (an update notice, a "do you trust this folder?" question):
+// the text would answer that question. So the text is only typed when the
+// input box (Codex's composer line, which starts with "›") is on screen.
+
+const (
+	// MaxSendBytes caps how much text SendText types, in bytes, so the tmux
+	// command (about 16 KB at most) can never be too long.
+	MaxSendBytes = 8000
+	// composerLines is how many lines up from the bottom the composer is
+	// looked for.
+	composerLines = 6
+	// composerMark starts Codex's input line.
+	composerMark = "›"
+)
+
+// ErrComposerNotShown means the pane never showed Codex's input line in time,
+// so nothing was typed: something else (an update or trust screen) is
+// probably waiting for an answer.
+var ErrComposerNotShown = errors.New("codex is not showing its input line")
+
+// blockers are words of the screens that can appear before the input line
+// and that also use "›" to mark a menu choice. While one is on the screen the
+// input line is not ready, even if a "›" is visible. They are words of a
+// question or a menu, not of a notice: a skipped update banner stays on the
+// screen above the input line and must not block it (seen on a real Codex).
+var blockers = []string{"Press enter to continue", "enter continue", "Do you trust", "Update now", "Press enter to confirm"}
+
+// menuChoice matches a "›" line that is a numbered menu choice ("› 1. Yes"),
+// which is a question's selection, not the input line.
+var menuChoice = regexp.MustCompile(`^›\s+\d+\.`)
+
+// CleanSendText prepares text for SendText: control, hidden and invisible
+// characters (the same filter as CleanReply) are dropped
+// (an escape or a stray tab must not reach the terminal as a key), a line
+// break becomes a space so it cannot press Enter early, runs of spaces are
+// squeezed, and the result is cut to MaxSendBytes bytes (never in the middle
+// of a character).
+func CleanSendText(text string) string {
+	cleaned, _ := CleanSendTextCut(text)
+	return cleaned
+}
+
+// CleanSendTextCut is CleanSendText that also says whether text was dropped
+// because of the cap.
+func CleanSendTextCut(text string) (cleaned string, cut bool) {
+	var b strings.Builder
+	lastSpace := true // so the text does not start with a space
+	for _, r := range text {
+		if unicode.IsSpace(r) { // same as CleanReply: line breaks, tabs, U+2028/2029, nbsp
+			r = ' '
+		}
+		if hiddenRune(r) {
+			continue
+		}
+		if r == ' ' {
+			if lastSpace {
+				continue
+			}
+			lastSpace = true
+		} else {
+			lastSpace = false
+		}
+		if b.Len()+utf8.RuneLen(r) > MaxSendBytes {
+			cut = true
+			break
+		}
+		b.WriteRune(r)
+	}
+	return strings.TrimRight(b.String(), " "), cut
+}
+
+// SendText types text into one pane (named by its id, such as "%12") and
+// presses Enter. The text goes in literally (send-keys -l), so a word like
+// "Enter" in it is not taken for a key. It is cleaned first (CleanSendText);
+// text that is empty after cleaning sends nothing.
+func (d *Desk) SendText(ctx context.Context, paneID, text string) error {
+	if !paneIDPattern.MatchString(paneID) {
+		return errors.New("not a pane id Arbor can type into: " + paneID)
+	}
+	text = CleanSendText(text)
+	if text == "" {
+		return errors.New("nothing to send")
+	}
+	// tmux reads a trailing ";" as the end of a command, so it is sent as "\;".
+	if strings.HasSuffix(text, ";") {
+		text = strings.TrimSuffix(text, ";") + `\;`
+	}
+	// "--" ends the options, so text that starts with "-" is not a flag.
+	if _, err := d.tmux(ctx, d.Timeout, "send-keys", "-t", paneID, "-l", "--", text); err != nil {
+		return err
+	}
+	if !sleepCtx(ctx, d.EnterDelay) { // let the burst of typing end first
+		return ctx.Err()
+	}
+	_, err := d.tmux(ctx, d.Timeout, "send-keys", "-t", paneID, "Enter")
+	return err
+}
+
+// ComposerVisible reports whether a screen shows Codex's input line near the
+// bottom, with none of the screens that come before it.
+func ComposerVisible(screen string) bool {
+	var lines []string
+	for _, line := range strings.Split(screen, "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			lines = append(lines, line)
+		}
+	}
+	for _, line := range lines[max(0, len(lines)-2*composerLines):] {
+		for _, word := range blockers {
+			if strings.Contains(line, word) {
+				return false
+			}
+		}
+	}
+	for _, line := range lines[max(0, len(lines)-composerLines):] {
+		if strings.HasPrefix(line, composerMark) && !menuChoice.MatchString(line) {
+			return true
+		}
+	}
+	return false
+}
+
+// SendFirstMessage waits for Codex's input line in the Codex pane of the
+// session, then types text there. It first waits d.SettleDelay (Codex needs a
+// moment to draw), then looks at the pane every d.PollEvery until the input
+// line shows or wait has passed. When it never shows, nothing is typed and
+// the error is ErrComposerNotShown.
+func (d *Desk) SendFirstMessage(ctx context.Context, session, text string, wait time.Duration) error {
+	if !sleepCtx(ctx, d.SettleDelay) {
+		return ctx.Err()
+	}
+	pane, err := d.codexPaneOf(ctx, session)
+	if err != nil {
+		return err
+	}
+	target := Target{PaneID: pane, Session: session}
+	// The same refusal as for replies: never Arbor's own pane.
+	if err := d.checkTarget(ctx, target, ProgramCodex); err != nil {
+		return err
+	}
+	deadline := time.Now().Add(wait)
+	for {
+		screen, err := d.CapturePaneByID(ctx, pane, 20)
+		if err != nil {
+			return err
+		}
+		if ComposerVisible(screen) {
+			if err := d.checkTarget(ctx, target, ProgramCodex); err != nil {
+				return err
+			}
+			return d.SendText(ctx, pane, text)
+		}
+		if !time.Now().Before(deadline) {
+			return ErrComposerNotShown
+		}
+		if !sleepCtx(ctx, d.PollEvery) {
+			return ctx.Err()
+		}
+	}
+}
+
+// codexPaneOf finds the id of the codex pane of a session.
+func (d *Desk) codexPaneOf(ctx context.Context, session string) (string, error) {
+	panes, err := d.CodexPanes(ctx)
+	if err != nil {
+		return "", err
+	}
+	for _, p := range panes {
+		if p.Session == session {
+			return p.PaneID, nil
+		}
+	}
+	return "", errors.New("no codex pane in session " + session)
+}
+
+// sleepCtx waits for d, or until ctx ends. It returns false when ctx ended.
+func sleepCtx(ctx context.Context, d time.Duration) bool {
+	if d <= 0 {
+		return ctx.Err() == nil
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}

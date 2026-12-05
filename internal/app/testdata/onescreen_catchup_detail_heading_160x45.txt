@@ -1,0 +1,45 @@
+╭ arbor · 2 projects · 3 agents · inbox 1 ─────────────╮╭ brief · proj-NNN ────────────────────────────────────────────────────────────────────────────────────╮
+│ needs you · 1                                        ││                                                                                                      │
+│ J ◐ needy                                   proj-NNN ││ Nothing open yet.                                                                                    │
+│                                                      ││                                                                                                      │
+│▎proj-NNN                                             ││ ↵   open the agent under the cursor                                                                  │
+│ F ● bg-one                                      work ││ W   jump to the next agent that needs you                                                            │
+│     → to lab-b-experiment: Run the three seed … · 2m ││ c   start a new agent                                                                                │
+│   ▸ 2 workers · none need you                        ││                                                                                                      │
+│ J ◐ needy                                       asks ││ The agent opens here, in its own terminal.                                                           │
+│     recap: Waiting on your OK for the migratio… · 9m ││ New here? ~ opens Home, with a guide.                                                                │
+│ K ● arbor-live-one                              work ││                                                                                                      │
+│     ← from lab-a-planning: Plan for the encode… · 5m ││ No lead yet. Once agents run here, :lead on one makes it this project's lead. It keeps this brief,   │
+│   ○ term                                        term ││ and every agent started in the project reads it. :brief opens the brief, and e writes it yourself.   │
+│                                                      ││                                                                                                      │
+│ proj-NNN                                             ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│ ▸ other · 1 agent                                    ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│ ▸ recent · today · 1                                 ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+╰──────────────────────────────────────────────────────╯╰──────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ 1 needs you   W next   ↵ jump to its agent   e edit brief   c start here   space fold   ? keys   ~ home   : more                                               

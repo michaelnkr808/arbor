@@ -1,0 +1,29 @@
+✻ Worked for 4s · done 1:29 AM
+
+❯ Run this exact bash command and nothing else: mkdir -p
+  /tmp/arbor-proj/dc58d51d-f97c-459a-a
+  7ca-38cd550ff70d/scratchpad/arbor-sandbox-for-the-prompt-test/projects/a-rath
+  er-long-project-folder-name/worktrees/agent-pn/sub/dir
+
+⏺ Creating nested directory with mkdir -p · 17s
+  ⎿  $ mkdir -p /tmp/arbor-proj/dc58d51
+     d-f97c-459a-a7ca-38cd550ff70d/scratchpad/arbor-sandbox-for-the-prompt-test/
+     projects/a-rather-long-project-folder-name/worktrees/agent-pn/sub/dir
+
+────────────────────────────────────────────────────────────────────────────────
+ Bash command
+ Tip: auto mode handles these prompts for you — choose "switch to auto mode"
+ below
+ Run shell command
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ │ mkdir -p /tmp/arbor-proj/dc58d51d-f
+ │ 97c-459a-a7ca-38cd550ff70d/scratchpad/arbor-sandbox-for-the-prompt-test/proj
+ │ ects/a-rather-long-project-folder-name/worktrees/agent-pn/sub/dir
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don’t ask again for: mkdir *
+   3. Yes, and switch to auto mode · auto mode handles these prompts for you
+   4. No
+
+ Esc to cancel · Tab to amend

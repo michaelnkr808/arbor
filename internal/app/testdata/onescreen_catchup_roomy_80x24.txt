@@ -1,0 +1,24 @@
+╭ arbor · inbox 1 ───────────╮╭ catch-up ──────────────────────────────────────╮
+│ needs you · 1              ││                                                │
+│ J ◐ needy         proj-NNN ││ needy                                          │
+│                            ││                                                │
+│ proj-NNN                   ││ Latest recap · 9m                              │
+│ F ● bg-one            work ││ Waiting on your OK for the migration before    │
+│     → to lab-b-exper… · 2m ││ touching the schema.                           │
+│   ▸ 2 workers              ││                                                │
+│▎J ◐ needy             asks ││                                                │
+│     recap: Waiting o… · 9m ││                                                │
+│ K ● arbor-live-one    work ││                                                │
+│     ← from lab-a-pla… · 5m ││                                                │
+│   ○ term              term ││                                                │
+│                            ││                                                │
+│ proj-NNN                   ││                                                │
+│                            ││                                                │
+│ ▸ other · 1 agent          ││                                                │
+│                            ││                                                │
+│ ▸ recent · today · 1       ││                                                │
+│                            ││                                                │
+│                            ││                                                │
+│                            ││ ↵ open it                                      │
+╰────────────────────────────╯╰────────────────────────────────────────────────╯
+ 1 needs you   W next   ↵ open   r reply   b branch   ? keys   ~ home   : more  

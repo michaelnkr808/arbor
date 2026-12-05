@@ -1,0 +1,797 @@
+// Command fakeagent is a stand-in for the interactive claude program, for the
+// scenario suite (internal/scenario). Built under the name "claude" and put
+// first on PATH, it lets Arbor start, list, show, answer, reply to, close,
+// pause and restore agents in a real tmux without the real Claude Code.
+//
+// The idea in plain words: it draws the few screens Arbor reads (the input
+// box, a permission question, the folder-trust question, "esc to interrupt"
+// while it works) in the shapes the captures in internal/tmuxdesk/testdata
+// show, and it keeps the files Arbor reads beside the real ones: the
+// "claude agents --json" list, the session card under ~/.claude/sessions and
+// the transcript under ~/.claude/projects. Everything lives under $HOME,
+// which the suite points at a temporary folder.
+//
+// What it does with typed messages:
+//   - a message with the word "permission" in it asks a permission question
+//     (1 and 2 allow, 3 says no, Esc cancels);
+//   - "/close" works for a moment and writes a closing summary;
+//   - "/exit" ends the program;
+//   - anything else works for a moment and answers "ok: <message>".
+//
+// The folder-trust question is asked when $HOME/.fakeclaude/ask-trust exists
+// and the folder is not yet in $HOME/.fakeclaude/trusted. When that file says
+// 2.1.335 it draws the question as that version does (no numbers, "No, exit"
+// first and under the cursor).
+//
+// Every call is appended to $HOME/.fakeclaude/calls.log, one line each. An
+// interactive start also appends its CLAUDE_CODE_* variables to
+// $HOME/.fakeclaude/env.log ("<pid> NAME=value", one line each), as Claude Code
+// would see them: the process environment, then the env block of
+// $HOME/.claude/settings.json over it, then the env block of --settings over
+// that.
+package main
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+)
+
+func main() {
+	home, _ := os.UserHomeDir()
+	state := filepath.Join(home, ".fakeclaude")
+	_ = os.MkdirAll(filepath.Join(state, "live"), 0o755)
+	logCall(state, os.Args[1:])
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "agents":
+			listAgents(state)
+			return
+		case "--version", "-v":
+			fmt.Println("2.1.999 (Claude Code)")
+			return
+		case "--warm-up":
+			return
+		case "stop", "rm", "logs", "--bg", "mcp", "plugin", "config", "update", "doctor":
+			fmt.Fprintln(os.Stderr, "fake claude: "+os.Args[1]+" is not supported")
+			os.Exit(2)
+		}
+	}
+	logEnv(home, state, os.Args[1:])
+	a := newAgent(home, state, os.Args[1:])
+	os.Exit(a.run())
+}
+
+func logCall(state string, args []string) {
+	f, err := os.OpenFile(filepath.Join(state, "calls.log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	wd, _ := os.Getwd()
+	fmt.Fprintf(f, "%d %s :: %s\n", os.Getpid(), wd, strings.Join(args, " "))
+}
+
+// logEnv writes the CLAUDE_CODE_* variables the way Claude Code applies
+// them (see the package comment) to env.log.
+func logEnv(home, state string, args []string) {
+	env := map[string]string{}
+	for _, kv := range os.Environ() {
+		if k, v, _ := strings.Cut(kv, "="); strings.HasPrefix(k, "CLAUDE_CODE_") {
+			env[k] = v
+		}
+	}
+	overlay := func(data []byte) {
+		var s struct {
+			Env map[string]any `json:"env"`
+		}
+		if json.Unmarshal(data, &s) != nil {
+			return
+		}
+		for k, v := range s.Env {
+			if strings.HasPrefix(k, "CLAUDE_CODE_") {
+				env[k] = fmt.Sprint(v)
+			}
+		}
+	}
+	if data, err := os.ReadFile(filepath.Join(home, ".claude", "settings.json")); err == nil {
+		overlay(data)
+	}
+	for i := 0; i+1 < len(args); i++ {
+		if args[i] == "--settings" {
+			overlay([]byte(args[i+1]))
+		}
+	}
+	names := make([]string, 0, len(env))
+	for k := range env {
+		names = append(names, k)
+	}
+	slices.Sort(names)
+	f, err := os.OpenFile(filepath.Join(state, "env.log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	for _, k := range names {
+		fmt.Fprintf(f, "%d %s=%s\n", os.Getpid(), k, env[k])
+	}
+}
+
+// entry is one line of the "claude agents --json" list.
+type entry struct {
+	PID        int    `json:"pid"`
+	ID         string `json:"id"`
+	SessionID  string `json:"sessionId"`
+	Name       string `json:"name,omitempty"`
+	Cwd        string `json:"cwd"`
+	Kind       string `json:"kind"`
+	StartedAt  int64  `json:"startedAt"`
+	Status     string `json:"status"`
+	State      string `json:"state"`
+	WaitingFor any    `json:"waitingFor"`
+}
+
+func alive(pid int) bool {
+	return pid > 1 && syscall.Kill(pid, 0) == nil
+}
+
+func listAgents(state string) {
+	files, _ := filepath.Glob(filepath.Join(state, "live", "*.json"))
+	out := []entry{}
+	for _, f := range files {
+		data, err := os.ReadFile(f)
+		if err != nil {
+			continue
+		}
+		var e entry
+		if json.Unmarshal(data, &e) != nil {
+			continue
+		}
+		if _, slow := os.Stat(filepath.Join(state, "slow-list")); slow == nil && time.Since(time.UnixMilli(e.StartedAt)) < 3*time.Second {
+			// A list slow to show a new process (slow-list) lists it a few
+			// seconds after it started, as Claude Code's does.
+			continue
+		}
+		if !alive(e.PID) {
+			// A lagging list (lagging-list) still shows an ended process for a
+			// few seconds after it exited.
+			info, err := os.Stat(f)
+			if _, lag := os.Stat(filepath.Join(state, "lagging-list")); lag != nil || err != nil || time.Since(info.ModTime()) > 4*time.Second {
+				continue
+			}
+		}
+		out = append(out, e)
+	}
+	b, _ := json.Marshal(out)
+	fmt.Println(string(b))
+}
+
+type mode int
+
+const (
+	modeTrust mode = iota
+	modeIdle
+	modeBusy
+	modePermission
+)
+
+type agent struct {
+	home, state string
+	cwd         string
+	name        string
+	sessionID   string
+	shortID     string
+	started     time.Time
+	mode        mode
+	trustCursor int    // 0 yes, 1 no (for the --add-dir question and trustNew: 0 the first line, "No, exit", 1 the "Yes" line)
+	trustNew    bool   // the folder question as Claude Code 2.1.335 draws it: no numbers, "No, exit" first and under the cursor
+	addDir      string // the folder --add-dir asks about while modeTrust is the add-dir question
+	input       string
+	history     []string // drawn lines
+	pending     string   // the message the busy turn answers
+	pasting     bool
+}
+
+func newID(n int) string {
+	b := make([]byte, n)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+func uuid() string {
+	h := newID(16)
+	return h[0:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:32]
+}
+
+func newAgent(home, state string, args []string) *agent {
+	cwd, _ := os.Getwd()
+	if real, err := filepath.EvalSymlinks(cwd); err == nil {
+		cwd = real
+	}
+	a := &agent{home: home, state: state, cwd: cwd, started: time.Now(), shortID: newID(4)}
+	var first string
+	resume, fork, addDir := "", false, ""
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		switch arg {
+		case "--name", "-n":
+			if i+1 < len(args) {
+				a.name = args[i+1]
+				i++
+			}
+		case "--resume", "-r":
+			if i+1 < len(args) {
+				resume = args[i+1]
+				i++
+			}
+		case "--fork-session":
+			fork = true
+		case "--add-dir":
+			if i+1 < len(args) {
+				addDir = args[i+1]
+				i++
+			}
+		case "--session-id", "--permission-mode", "--model", "--append-system-prompt-file", "--settings", "--effort", "--worktree", "-w":
+			i++
+		default:
+			if !strings.HasPrefix(arg, "-") {
+				first = arg
+			}
+		}
+	}
+	a.sessionID = uuid()
+	if resume != "" {
+		a.loadHistory(resume)
+		if !fork {
+			a.sessionID = resume
+		}
+		a.history = append(a.history, "", "  (resumed "+resume+")")
+	}
+	a.mode = modeIdle
+	if _, err := os.Stat(filepath.Join(state, "ask-trust")); err == nil && !a.trusted() {
+		a.mode = modeTrust
+		if b, _ := os.ReadFile(filepath.Join(state, "ask-trust")); strings.TrimSpace(string(b)) == "2.1.335" {
+			a.trustNew, a.trustCursor = true, 0
+		}
+	}
+	// The question for a folder added with --add-dir, asked when
+	// $HOME/.fakeclaude/ask-adddir exists and the folder was not answered yes before.
+	if _, err := os.Stat(filepath.Join(state, "ask-adddir")); err == nil && addDir != "" && a.mode == modeIdle && !a.addTrusted(addDir) {
+		a.mode, a.addDir, a.trustCursor = modeTrust, addDir, 0
+	}
+	if first != "" {
+		a.pending = first
+	}
+	return a
+}
+
+func (a *agent) addTrusted(dir string) bool {
+	data, _ := os.ReadFile(filepath.Join(a.state, "addtrusted"))
+	return slices.Contains(strings.Split(string(data), "\n"), dir)
+}
+
+func (a *agent) trusted() bool {
+	data, _ := os.ReadFile(filepath.Join(a.state, "trusted"))
+	for _, l := range strings.Split(string(data), "\n") {
+		if l == a.cwd {
+			return true
+		}
+	}
+	return false
+}
+
+func slug(path string) string {
+	var b strings.Builder
+	for _, c := range path {
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
+			b.WriteRune(c)
+		default:
+			b.WriteByte('-')
+		}
+	}
+	return b.String()
+}
+
+func (a *agent) transcript(id string) string {
+	return filepath.Join(a.home, ".claude", "projects", slug(a.cwd), id+".jsonl")
+}
+
+func (a *agent) loadHistory(id string) {
+	data, err := os.ReadFile(a.transcript(id))
+	if err != nil {
+		return
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		var e struct {
+			Type    string `json:"type"`
+			Message struct {
+				Content json.RawMessage `json:"content"`
+			} `json:"message"`
+		}
+		if json.Unmarshal([]byte(line), &e) != nil {
+			continue
+		}
+		var s string
+		if json.Unmarshal(e.Message.Content, &s) != nil {
+			var parts []struct {
+				Text string `json:"text"`
+			}
+			_ = json.Unmarshal(e.Message.Content, &parts)
+			for _, p := range parts {
+				s += p.Text
+			}
+		}
+		switch e.Type {
+		case "user":
+			a.history = append(a.history, "", "❯ "+s)
+		case "assistant":
+			a.history = append(a.history, "", "⏺ "+strings.ReplaceAll(s, "\n", " · "))
+		}
+	}
+}
+
+func (a *agent) write(kind, text string) {
+	path := a.transcript(a.sessionID)
+	_ = os.MkdirAll(filepath.Dir(path), 0o755)
+	var line map[string]any
+	if kind == "user" {
+		line = map[string]any{"type": "user", "sessionId": a.sessionID, "cwd": a.cwd, "message": map[string]any{"role": "user", "content": text}}
+	} else {
+		line = map[string]any{"type": "assistant", "sessionId": a.sessionID, "cwd": a.cwd, "message": map[string]any{"role": "assistant", "content": []map[string]string{{"type": "text", "text": text}}}}
+	}
+	b, _ := json.Marshal(line)
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	_, _ = f.Write(append(b, '\n'))
+}
+
+func (a *agent) livePath() string {
+	return filepath.Join(a.state, "live", strconv.Itoa(os.Getpid())+".json")
+}
+
+func (a *agent) cardPath() string {
+	return filepath.Join(a.home, ".claude", "sessions", strconv.Itoa(os.Getpid())+".json")
+}
+
+// publish writes the list entry and the session card for the current mode.
+func (a *agent) publish() {
+	if a.mode == modeTrust {
+		return // the real program lists itself only once the folder is trusted
+	}
+	e := entry{PID: os.Getpid(), ID: a.shortID, SessionID: a.sessionID, Name: a.name, Cwd: a.cwd, Kind: "interactive", StartedAt: a.started.UnixMilli()}
+	if _, err := os.Stat(filepath.Join(a.state, "no-ids")); err == nil {
+		e.ID = "" // as Claude Code 2.1.336 lists sessions: no short id (Arbor lists them as term-<conversation>)
+	}
+	switch a.mode {
+	case modeBusy:
+		e.State, e.Status = "working", "busy"
+	case modePermission:
+		e.State, e.Status, e.WaitingFor = "blocked", "waiting", "permission prompt"
+	default:
+		e.State, e.Status = "idle", "idle"
+	}
+	b, _ := json.Marshal(e)
+	writeAtomic(a.livePath(), b)
+	card := map[string]any{"pid": os.Getpid(), "sessionId": a.sessionID, "cwd": a.cwd, "procStart": procStart(), "tmux": tmuxPlace(),
+		"status": e.Status, "kind": "interactive", "startedAt": a.started.UnixMilli()}
+	if a.name != "" {
+		card["name"], card["nameSource"] = a.name, "user"
+	}
+	cb, _ := json.Marshal(card)
+	_ = os.MkdirAll(filepath.Dir(a.cardPath()), 0o755)
+	writeAtomic(a.cardPath(), cb)
+}
+
+func writeAtomic(path string, data []byte) {
+	tmp := path + ".tmp"
+	if os.WriteFile(tmp, data, 0o644) == nil {
+		_ = os.Rename(tmp, path)
+	}
+}
+
+// tmuxPlace is where the program runs, as Claude Code writes it in its card:
+// "session:@window.%pane", read once at the start.
+func tmuxPlace() string {
+	if placeCache != "" || os.Getenv("TMUX_PANE") == "" {
+		return placeCache
+	}
+	out, err := exec.Command("tmux", "display-message", "-p", "-t", os.Getenv("TMUX_PANE"), "#{session_name}:#{window_id}.#{pane_id}").Output()
+	if err == nil {
+		placeCache = strings.TrimSpace(string(out))
+	}
+	return placeCache
+}
+
+var placeCache, startCache string
+
+func procStart() string {
+	if startCache != "" {
+		return startCache
+	}
+	cmd := exec.Command("ps", "-o", "lstart=", "-p", strconv.Itoa(os.Getpid()))
+	cmd.Env = []string{"TZ=UTC", "LC_ALL=C", "PATH=/bin:/usr/bin"}
+	out, _ := cmd.Output()
+	startCache = strings.Join(strings.Fields(string(out)), " ")
+	return startCache
+}
+
+func stty(args ...string) {
+	cmd := exec.Command("stty", args...)
+	cmd.Stdin = os.Stdin
+	_ = cmd.Run()
+}
+
+func size() (rows, cols int) {
+	cmd := exec.Command("stty", "size")
+	cmd.Stdin = os.Stdin
+	out, err := cmd.Output()
+	if err == nil {
+		f := strings.Fields(string(out))
+		if len(f) == 2 {
+			rows, _ = strconv.Atoi(f[0])
+			cols, _ = strconv.Atoi(f[1])
+		}
+	}
+	if rows < 10 {
+		rows = 24
+	}
+	if cols < 20 {
+		cols = 80
+	}
+	return rows, cols
+}
+
+func (a *agent) cleanup() {
+	if _, err := os.Stat(filepath.Join(a.state, "lagging-list")); err == nil {
+		// The list lags an exit by a poll or so, as Claude Code's does: the
+		// entry stays a few seconds (listAgents), from now.
+		now := time.Now()
+		_ = os.Chtimes(a.livePath(), now, now)
+	} else {
+		_ = os.Remove(a.livePath())
+	}
+	_ = os.Remove(a.cardPath())
+	stty("sane")
+	fmt.Print("\x1b[2J\x1b[H")
+}
+
+func (a *agent) run() int {
+	stty("raw", "-echo")
+	sig := make(chan os.Signal, 4)
+	signal.Notify(sig, syscall.SIGWINCH, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGINT)
+	keys := make(chan []byte, 16)
+	go func() {
+		buf := make([]byte, 4096)
+		for {
+			n, err := os.Stdin.Read(buf)
+			if n > 0 {
+				keys <- append([]byte(nil), buf[:n]...)
+			}
+			if err != nil {
+				close(keys)
+				return
+			}
+		}
+	}()
+	if a.pending != "" && a.mode == modeIdle {
+		a.submit(a.pending)
+	}
+	a.publish()
+	a.draw()
+	var done <-chan time.Time
+	if a.mode == modeBusy {
+		done = time.After(a.busyFor())
+	}
+	for {
+		select {
+		case s := <-sig:
+			if s == syscall.SIGWINCH {
+				a.draw()
+				continue
+			}
+			a.cleanup()
+			return 0
+		case b, ok := <-keys:
+			if !ok {
+				a.cleanup()
+				return 0
+			}
+			if quit := a.handle(b); quit {
+				a.cleanup()
+				return 0
+			}
+			if a.mode == modeBusy && done == nil {
+				done = time.After(a.busyFor())
+			}
+			a.publish()
+			a.draw()
+		case <-done:
+			done = nil
+			a.finish()
+			a.publish()
+			a.draw()
+		}
+	}
+}
+
+func (a *agent) busyFor() time.Duration {
+	if a.pending == "/close" {
+		return 4 * time.Second
+	}
+	return 1500 * time.Millisecond
+}
+
+// handle reads one chunk of keys. It reports whether the program should end.
+func (a *agent) handle(b []byte) bool {
+	s := string(b)
+	for len(s) > 0 {
+		switch {
+		case strings.HasPrefix(s, "\x1b[200~"):
+			a.pasting, s = true, s[6:]
+		case strings.HasPrefix(s, "\x1b[201~"):
+			a.pasting, s = false, s[6:]
+		case strings.HasPrefix(s, "\x1b[A"), strings.HasPrefix(s, "\x1bOA"):
+			a.key("up")
+			s = s[3:]
+		case strings.HasPrefix(s, "\x1b[B"), strings.HasPrefix(s, "\x1bOB"):
+			a.key("down")
+			s = s[3:]
+		case strings.HasPrefix(s, "\x1b[") && len(s) >= 3:
+			// some other sequence: skip to its final byte
+			i := 2
+			for i < len(s) && (s[i] < 0x40 || s[i] > 0x7e) {
+				i++
+			}
+			s = s[min(i+1, len(s)):]
+		case s[0] == 0x1b:
+			a.key("esc")
+			s = s[1:]
+		case s[0] == '\r' || s[0] == '\n':
+			if a.pasting {
+				a.input += " "
+			} else if a.key("enter") {
+				return true
+			}
+			s = s[1:]
+		case s[0] == 0x03 || s[0] == 0x04:
+			return true
+		case s[0] == 0x7f || s[0] == 0x08:
+			if r := []rune(a.input); len(r) > 0 {
+				a.input = string(r[:len(r)-1])
+			}
+			s = s[1:]
+		case s[0] == 0x15: // Ctrl-U
+			a.input = ""
+			s = s[1:]
+		case s[0] < 0x20:
+			s = s[1:]
+		default:
+			r := []rune(s)
+			a.typed(r[0])
+			s = string(r[1:])
+		}
+	}
+	return false
+}
+
+func (a *agent) typed(r rune) {
+	switch a.mode {
+	case modePermission:
+		switch r {
+		case '1', '2':
+			a.history = append(a.history, "", "⏺ Allowed. Done: wrote the file.")
+			a.write("assistant", "Allowed. Done: wrote the file.")
+			a.mode = modeIdle
+		case '3':
+			a.history = append(a.history, "", "⏺ Not allowed, so I did nothing.")
+			a.write("assistant", "Not allowed, so I did nothing.")
+			a.mode = modeIdle
+		}
+	case modeIdle:
+		a.input += string(r)
+	case modeTrust, modeBusy:
+	}
+}
+
+// key handles a named key and reports whether the program should end.
+func (a *agent) key(k string) bool {
+	switch a.mode {
+	case modeTrust:
+		switch k {
+		case "up":
+			a.trustCursor = 0
+		case "down":
+			a.trustCursor = 1
+		case "esc":
+			return false
+		case "enter":
+			if a.addDir != "" {
+				if a.trustCursor == 0 {
+					return true // "No, exit"
+				}
+				if f, err := os.OpenFile(filepath.Join(a.state, "addtrusted"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err == nil {
+					fmt.Fprintln(f, a.addDir)
+					f.Close()
+				}
+				a.addDir, a.mode = "", modeIdle
+				if a.pending != "" {
+					a.submit(a.pending)
+				}
+				return false
+			}
+			if (a.trustCursor == 1) != a.trustNew {
+				return true
+			}
+			f, err := os.OpenFile(filepath.Join(a.state, "trusted"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+			if err == nil {
+				fmt.Fprintln(f, a.cwd)
+				f.Close()
+			}
+			a.mode = modeIdle
+			if a.pending != "" {
+				a.submit(a.pending)
+			}
+		}
+	case modePermission:
+		if k == "esc" {
+			a.history = append(a.history, "", "⏺ Cancelled.")
+			a.mode = modeIdle
+		}
+	case modeIdle:
+		if k == "enter" {
+			text := strings.TrimSpace(a.input)
+			a.input = ""
+			if text == "/exit" || text == "/quit" {
+				return true
+			}
+			if text != "" {
+				a.submit(text)
+			}
+		}
+	case modeBusy:
+	}
+	return false
+}
+
+func (a *agent) submit(text string) {
+	a.history = append(a.history, "", "❯ "+text)
+	a.write("user", text)
+	a.pending = text
+	a.mode = modeBusy
+}
+
+// finish ends the busy turn.
+func (a *agent) finish() {
+	text := a.pending
+	a.pending = ""
+	switch {
+	case text == "/close":
+		summary := "Memory: saved.\nGit: nothing to commit.\nTimeline: written."
+		a.history = append(a.history, "", "⏺ "+strings.ReplaceAll(summary, "\n", " · "))
+		a.write("assistant", summary)
+		a.mode = modeIdle
+	case strings.Contains(strings.ToLower(text), "permission"):
+		a.mode = modePermission
+	default:
+		a.history = append(a.history, "", "⏺ ok: "+text)
+		a.write("assistant", "ok: "+text)
+		a.mode = modeIdle
+	}
+}
+
+func rule(cols int, label string) string {
+	if label == "" {
+		return strings.Repeat("─", cols)
+	}
+	n := cols - len([]rune(label)) - 3
+	if n < 8 {
+		n = 8
+	}
+	return strings.Repeat("─", n) + " " + label + " ─"
+}
+
+func (a *agent) draw() {
+	rows, cols := size()
+	var bottom []string
+	switch a.mode {
+	case modeTrust:
+		if a.addDir != "" {
+			no, yes := " ❯ No, exit", "   Yes, add it"
+			if a.trustCursor == 1 {
+				no, yes = "   No, exit", " ❯ Yes, add it"
+			}
+			bottom = []string{rule(cols, ""), " Adding a new directory:", " " + a.addDir, "",
+				" This session hasn't worked here before. Is this a directory you created or one you trust?",
+				" Claude Code'll be able to read, edit, and execute files here.", "", " Security guide", "", no, yes, "", " Enter to confirm · Esc to cancel"}
+			break
+		}
+		bottom = []string{
+			rule(cols, ""),
+			" Accessing workspace:",
+			"",
+			" " + a.cwd,
+			"",
+			" Quick safety check: Is this a project you created or one you trust? (Like your own code, a",
+			" well-known open source project, or work from your team).",
+			"",
+		}
+		if a.trustNew {
+			no, yes := " ❯ No, exit", "   Yes, I trust this folder and its repository"
+			if a.trustCursor == 1 {
+				no, yes = "   No, exit", " ❯ Yes, I trust this folder and its repository"
+			}
+			bottom = append(bottom, "", " Claude Code'll be able to read, edit, and execute files here.", "", " Security guide", "", " This folder is part of the repository at:", " │ "+a.cwd, " Saying yes trusts that whole repository, including anything added there later, and its settings can", " run commands.", "", no, yes, "", " Enter to confirm · Esc to cancel")
+			break
+		}
+		yes, no := "   1. Yes, I trust this folder", "   2. No, exit"
+		if a.trustCursor == 0 {
+			yes = " ❯ 1. Yes, I trust this folder"
+		} else {
+			no = " ❯ 2. No, exit"
+		}
+		bottom = append(bottom, yes, no, "", " Enter to confirm · Esc to cancel")
+	case modePermission:
+		bottom = []string{
+			rule(cols, ""),
+			" Create file",
+			" hello.txt",
+			" Do you want to make this edit to hello.txt?",
+			" ❯ 1. Yes",
+			"   2. Yes, allow all edits during this session (shift+tab)",
+			"   3. No",
+			"",
+			" Esc to cancel · Tab to amend",
+		}
+	case modeBusy, modeIdle:
+		if a.mode == modeBusy {
+			bottom = append(bottom, "✻ Working… (esc to interrupt)", "")
+		}
+		bottom = append(bottom, rule(cols, a.name), "❯ "+a.input, rule(cols, ""), "  ⏸ manual mode on · ? for shortcuts")
+	}
+	top := []string{
+		" ▐▛███▛█   Claude Code v2.1.999 (fake)",
+		"▝▜██████▀  Fake model · Claude Test",
+		" ▝▝   ▝▝   " + a.cwd,
+	}
+	room := rows - len(top) - len(bottom)
+	hist := a.history
+	if room < 0 {
+		room = 0
+	}
+	if len(hist) > room {
+		hist = hist[len(hist)-room:]
+	}
+	var b strings.Builder
+	// Drawn in place (erase to the end of each line, then below), never with
+	// a full clear: tmux keeps a cleared screen in its history, so a second
+	// frame would show the dialog of the first above it.
+	b.WriteString("\x1b[H")
+	lines := append(append(append([]string{}, top...), hist...), make([]string, room-len(hist))...)
+	lines = append(lines, bottom...)
+	for i, l := range lines {
+		if r := []rune(l); len(r) > cols {
+			l = string(r[:cols])
+		}
+		b.WriteString(l)
+		b.WriteString("\x1b[K")
+		if i < len(lines)-1 {
+			b.WriteString("\r\n")
+		}
+	}
+	b.WriteString("\x1b[J")
+	os.Stdout.WriteString(b.String())
+}

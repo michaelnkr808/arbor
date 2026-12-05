@@ -1,0 +1,24 @@
+ arbor › Brief  brief · proj-NNN                                                
+╭──────────────────────────────────────────────────────────────────────────────╮
+│                                                                              │
+│ no lead · 3h                                                                 │
+│ There is no lead. :lead on an agent's row sets one. Agents are told to read  │
+│ the brief only when the project has a lead.                                  │
+│                                                                              │
+│ Brief                                                                        │
+│                                                                              │
+│ Goal                                                                         │
+│ Ship the encoder ablation.                                                   │
+│                                                                              │
+│ Decided                                                                      │
+│ Use three seeds.                                                             │
+│                                                                              │
+│ Open questions                                                               │
+│ None yet.                                                                    │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+ 1 needs you   W next   Esc closes   e edit   : more                            

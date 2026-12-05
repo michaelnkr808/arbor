@@ -1,0 +1,12 @@
+╭ arbor · inbox 1 ───────────╮╭ catch-up ──────────────────────────────────────╮
+│ needs you · 1              ││                                                │
+│ J ◐ needy         proj-NNN ││ needy                                          │
+│                            ││                                                │
+│ proj-NNN                   ││ Latest recap · 9m                              │
+│ F ● bg-one            work ││ Waiting on your OK for the migration before    │
+│   ▸ 2 workers              ││ touching the schema.                           │
+│▎J ◐ needy             asks ││                                                │
+│     recap: Waiting o… · 9m ││                                                │
+│ K ● arbor-live-one    work ││ ↵ open it                                      │
+╰────────────────────────────╯╰────────────────────────────────────────────────╯
+ 1 needs you   W next   ↵ open   r reply   b branch   ? keys   ~ home   : more  

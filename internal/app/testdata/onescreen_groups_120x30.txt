@@ -1,0 +1,30 @@
+╭ arbor · 5 agents · inbox 1 ────────────╮╭ welcome ───────────────────────────────────────────────────────────────────╮
+│ needs you · 1                          ││                                                                            │
+│ M ◐ fix-login                      app ││ Nothing open yet.                                                          │
+│                                        ││                                                                            │
+│ other-project                          ││ ↵   open the agent under the cursor                                        │
+│ F ● cleanup                       work ││ W   jump to the next agent that needs you                                  │
+│                                        ││ c   start a new agent                                                      │
+│ parent                                 ││                                                                            │
+│ J ● manager                       work ││ The agent opens here, in its own terminal.                                 │
+│   ▸ api                    2 · working ││ New here? ~ opens Home, with a guide.                                      │
+│   app                                  ││                                                                            │
+│▎  M ◐ fix-login                   asks ││                                                                            │
+│   S ● new-settings                work ││                                                                            │
+│     core                               ││                                                                            │
+│     T ● core-agent                work ││                                                                            │
+│                                        ││                                                                            │
+│                                        ││                                                                            │
+│                                        ││                                                                            │
+│                                        ││                                                                            │
+│                                        ││                                                                            │
+│                                        ││                                                                            │
+│                                        ││                                                                            │
+│                                        ││                                                                            │
+│                                        ││                                                                            │
+│                                        ││                                                                            │
+│                                        ││                                                                            │
+│                                        ││                                                                            │
+│                                        ││                                                                            │
+╰────────────────────────────────────────╯╰────────────────────────────────────────────────────────────────────────────╯
+ 1 needs you   W next   ↵ open   r reply   b branch   u fold   ? keys   ~ home   : more                                 

@@ -1,0 +1,83 @@
+{
+  "root_id": "1",
+  "active_node_id": "1",
+  "nodes": {
+    "1": {
+      "id": "1",
+      "parent_id": "",
+      "title": "Goal",
+      "type": "root",
+      "status": "idle",
+      "children_ids": [
+        "1.1",
+        "1.2",
+        "1.3"
+      ]
+    },
+    "1.1": {
+      "id": "1.1",
+      "parent_id": "1",
+      "title": "keen",
+      "type": "agent_link",
+      "status": "idle",
+      "claude_id": "a1",
+      "claude_name": "keen",
+      "agent_runtime": "claude",
+      "kept": true,
+      "worktree_path": "/w/keen",
+      "worktree_branch": "arbor/keen",
+      "base_branch": "main",
+      "fork_point": "abc123",
+      "resume_id": "conv-a",
+      "tmux_session": "keen",
+      "tmux_pane": "%3",
+      "tmux_pid": 300,
+      "proc_server": "srv-1",
+      "pane_start": "Mon Dec  1 10:00:00 2026",
+      "agent_pid": 300,
+      "agent_start": "Mon Dec  1 10:00:00 2026",
+      "proc_at": 1764583200000,
+      "claude_start": "Mon Dec  1 10:00:00 2026",
+      "agent_model": "haiku",
+      "agent_flags": "--verbose",
+      "children_ids": []
+    },
+    "1.2": {
+      "id": "1.2",
+      "parent_id": "1",
+      "title": "hd",
+      "type": "agent_link",
+      "status": "idle",
+      "claude_id": "b2",
+      "agent_runtime": "claude",
+      "kept": true,
+      "tmux_session": "work",
+      "tmux_pane": "%7",
+      "tmux_pid": 4000,
+      "outside": true,
+      "claude_pid": 4100,
+      "claude_start": "Tue Dec  2 09:00:00 2026",
+      "claude_cwd": "/home/proj",
+      "agent_name": "hd",
+      "children_ids": []
+    },
+    "1.3": {
+      "id": "1.3",
+      "parent_id": "1",
+      "title": "old",
+      "type": "agent_link",
+      "status": "idle",
+      "claude_id": "c3",
+      "agent_runtime": "claude",
+      "kept": true,
+      "tmux_session": "old",
+      "tmux_pane": "%9",
+      "tmux_pid": 900,
+      "agent_pid": 900,
+      "proc_unknown": true,
+      "skip_permissions": true,
+      "stopped_by_restart": true,
+      "children_ids": []
+    }
+  }
+}

@@ -1,0 +1,30 @@
+╭ arbor · 3 agents · inbox 0 ────────────╮╭ welcome ───────────────────────────────────────────────────────────────────╮
+│ proj-NNN                               ││                                                                            │
+│ J ● lit                           work ││ Nothing open yet.                                                          │
+│   ▸ 1 worker · none need you           ││                                                                            │
+│▎K ● rev                           work ││ ↵   open the agent under the cursor                                        │
+│ L ● solo                          work ││ W   jump to the next agent that needs you                                  │
+│                                        ││ c   start a new agent                                                      │
+│ proj-NNN                               ││                                                                            │
+│                                        ││ The agent opens here, in its own terminal.                                 │
+│                                        ││ New here? ~ opens Home, with a guide.                                      │
+│                                        ││                                                                            │
+│                                        ││                                                                            │
+│                                        ││                                                                            │
+│                                        ││                                                                            │
+│                                        ││                                                                            │
+│                                        ││                                                                            │
+│                                        ││                                                                            │
+│                                        ││                                                                            │
+│                                        ││                                                                            │
+│                                        ││                                                                            │
+│                                        ││                                                                            │
+│                                        ││                                                                            │
+│                                        ││                                                                            │
+│                                        ││                                                                            │
+│                                        ││                                                                            │
+│                                        ││                                                                            │
+│                                        ││                                                                            │
+│                                        ││                                                                            │
+╰────────────────────────────────────────╯╰────────────────────────────────────────────────────────────────────────────╯
+ rev is now a specialist of proj-NNN under boss. It gets its position's lines on its next start or :restart.            

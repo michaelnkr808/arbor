@@ -1,0 +1,45 @@
+╭ arbor · 2 projects · 3 agents · inbox 1 ─────────────╮╭ welcome ─────────────────────────────────────────────────────────────────────────────────────────────╮
+│ needs you · 1                                        ││                                                                                                      │
+│ J ◐ needy                                   proj-NNN ││ Nothing open yet.                                                                                    │
+│                                                      ││                                                                                                      │
+│ proj-NNN                                             ││ ↵   open the agent under the cursor                                                                  │
+│ F ● bg-one                                      work ││ W   jump to the next agent that needs you                                                            │
+│   ▸ 2 workers · none need you                        ││ c   start a new agent                                                                                │
+│▎J ◐ needy                                       asks ││                                                                                                      │
+│ K ● arbor-live-one                              work ││ The agent opens here, in its own terminal.                                                           │
+│   ○ term                                        term ││ New here? ~ opens Home, with a guide.                                                                │
+│                                                      ││                                                                                                      │
+│ proj-NNN                                             ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│ ▸ other · 1 agent                                    ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│ ▸ recent · today · 1                                 ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+╰──────────────────────────────────────────────────────╯╰──────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ 1 needs you   W next   ↵ open   r reply   b branch   u fold   ? keys   ~ home   : more                                                                         

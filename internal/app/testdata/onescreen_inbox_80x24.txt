@@ -1,0 +1,24 @@
+╭ arbor · inbox 5 ─────────────────────────────╮╭ welcome ─────────────────────╮
+│ needs you · 1                                ││                              │
+│▎J ◐ needy · waiting for your permission      ││ Nothing open yet.            │
+│     proj-NNN · now                           ││                              │
+│                                              ││ ↵   open the agent under the…│
+│ pull requests · 2                            ││ W   jump to the next agent t…│
+│   ● proj-NNN #9 · newer pull request         ││                              │
+│     ## Arbor review: 2 findings · 1h         ││ The agent opens here, in its…│
+│   ● proj-NNN #4 · older pull request         ││ New here? ~ opens Home, with…│
+│     3h                                       ││                              │
+│                                              ││                              │
+│ flags · 2                                    ││                              │
+│   ◐ autopilot · stopped: 8am                 ││                              │
+│     lead · proj-NNN · 30m                    ││                              │
+│   ◐ check 1 · failed: the check failed       ││                              │
+│     old failure · proj-NNN · 5h              ││                              │
+│                                              ││                              │
+│                                              ││                              │
+│                                              ││                              │
+│                                              ││                              │
+│                                              ││                              │
+│                                              ││                              │
+╰──────────────────────────────────────────────╯╰──────────────────────────────╯
+ 1 needs you   W next   Tab list   ↵ show   r reply   ? keys   ~ home   : more  

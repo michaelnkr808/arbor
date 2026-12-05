@@ -1,0 +1,5 @@
+.arbor/
+/arbor
+.claude/worktrees/
+.env
+.env.*

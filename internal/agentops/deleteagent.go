@@ -1,0 +1,327 @@
+package agentops
+
+import (
+	"context"
+	"errors"
+	"strings"
+
+	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/michaelnkr808/arbor/internal/common"
+	"github.com/michaelnkr808/arbor/internal/tracking"
+	"github.com/michaelnkr808/arbor/internal/tree"
+)
+
+// This file is d on an agent: delete it.
+//
+// The idea in plain words: "delete" means "this agent is over, take it off my
+// list, and never offer it back". It ends the agent's own process (one agent,
+// nothing else), forgets the agent, and leaves its worktree and branch alone,
+// because the owner may still want that work. Three kinds of agent need three
+// different ways to end:
+//
+//   - an agent Arbor started in tmux: the same checked stop a pause uses
+//     (StopStartedAgent: only the pane, process and session Arbor recorded);
+//   - a Claude session the owner started in tmux: the same polite SIGTERM to
+//     its recorded process that w uses (OutsideStop), never its pane;
+//   - an agent that is not running (paused, or stopped by a restart): there is
+//     nothing to end, so it is only forgotten.
+//
+// Forgetting marks the node "ended by you", which is what keeps a restart from
+// offering it back (restore.go), and ends it as a record in the tree.
+
+// deleteKind says what y will do.
+type deleteKind int
+
+const (
+	deleteForget  deleteKind = iota // nothing runs: only forget the agent
+	deleteStarted                   // an agent Arbor started in tmux: the checked stop
+	deleteOutside                   // a session the owner started: SIGTERM to its process
+)
+
+// agentDelete is the question d asked, kept until y or any other key answers.
+// It records which process the question is about, and y acts on exactly that.
+type agentDelete struct {
+	NodeID string
+	Name   string
+	Kind   deleteKind
+	// The tmux session, pane and pane process Arbor recorded (deleteStarted).
+	Session string
+	Pane    string
+	PID     int
+	// The Claude process and its start time (deleteOutside).
+	ClaudePID   int
+	ClaudeStart string
+	// Unrecorded: Arbor has no record of starting this agent, and its node does
+	// not follow the process either (an agent in an Arbor worktree whose record
+	// was lost). The process is found from the listing and proved the same way
+	// an adopted one is; the question is the stronger one.
+	Unrecorded bool
+}
+
+// deleteDoneMsg is the answer of ending the agent, before it is forgotten.
+type deleteDoneMsg struct {
+	NodeID  string
+	Project string // the project whose tree holds the node (MsgProject)
+	Kind    deleteKind
+	Stop    string // what happened to a tmux agent ("was stopped", "had already ended")
+	Err     error  // the stop was refused or failed: nothing was forgotten
+	Warn    string // the agent was put back from beside Arbor, with this warning
+}
+
+// BeginDeleteAgent is d on an agent node: say why not, or ask "Delete ...?
+// y/n". The app has pointed the cursor at the agent's node first.
+func (m *State) BeginDeleteAgent() tea.Cmd {
+	n := m.host.CursorNode()
+	if m.fold != nil {
+		m.host.SetNotice("A pane is already open")
+		return nil
+	}
+	d, why := m.planDelete(n)
+	if why != "" {
+		m.host.SetNotice(why)
+		return nil
+	}
+	m.stopNode, m.stopName, m.agentDel, m.stopProject = n.ID, d.Name, &d, m.host.Project().ID
+	return nil
+}
+
+// planDelete works out what d would do to a node, or says why it can't.
+func (m *State) planDelete(n *tree.Node) (agentDelete, string) {
+	if n == nil || n.Type != tree.NodeAgent {
+		return agentDelete{}, "Only an agent can be deleted this way"
+	}
+	d := agentDelete{NodeID: n.ID, Name: agentName(n)}
+	switch {
+	case n.Status == tree.StatusKilled || n.Status == tree.StatusFolded || n.EndedByYou:
+		return d, "That agent has ended already; :delete removes its line"
+	case m.book().restoring[n.ID]:
+		return d, "It is being restored right now; try again in a moment"
+	case n.Paused || n.StoppedByRestart:
+		d.Kind = deleteForget
+		return d, ""
+	case n.Outside:
+		return m.planDeleteOutside(n, d)
+	case tracking.IdentityUnknown(n): // written while ps could not read its process: a poll reads it first
+		return d, tracking.UnknownIdentityWords
+	case n.Process.TmuxSession != "" && n.Process.TmuxPane != "" && n.Process.TmuxPID > 0:
+		return m.planDeleteStarted(n, d)
+	}
+	if d, ok, why := m.planDeleteUnrecorded(n, d); ok || why != "" {
+		return d, why
+	}
+	return d, "Arbor didn't start this agent and can't tell which process it is, so it can't end it. Show it with Enter and quit it there"
+}
+
+// planDeleteUnrecorded handles an agent with no record of its process: the
+// Agents view may still list it as a session Arbor did not start, running in a
+// pane on tmux. It is only ended when that listing proves the process (the live
+// card, its pane and its pid), the folder is the one the node works in, and the
+// session is not the one Arbor runs in. ok is false, with no reason, when there
+// is nothing to go on (the caller gives the general refusal).
+func (m *State) planDeleteUnrecorded(n *tree.Node, d agentDelete) (agentDelete, bool, string) {
+	var e *AgentEntry
+	for _, x := range m.host.ProjectAgents() {
+		if x.Key == agentKey(n) {
+			x := x
+			e = &x
+		}
+	}
+	if e == nil || !e.Outside || e.Worker || e.Runtime == tree.RuntimeCodex {
+		return d, false, ""
+	}
+	own := m.host.OwnTmuxSession()
+	switch {
+	case e.PID <= 1 || e.ProcStart == "" || e.Pane == "" || e.PanePID <= 1 || e.TmuxSession == "":
+		return d, false, ""
+	case own != "" && e.TmuxSession == own:
+		return d, false, "That agent runs in the tmux session Arbor is in, so Arbor leaves it alone; quit it there, or start agents in a session of their own (or with c) for Arbor to stop them"
+	case n.WorktreePath != "" && !sameFolder(realOrClean(e.Cwd), realOrClean(n.WorktreePath)):
+		return d, false, "Arbor can't confirm which running agent this is (its folder doesn't match what Arbor recorded), so nothing was ended"
+	}
+	if why := m.host.OutsideStopRefusal(tracking.Probe(e.PID, e.ProcStart)); why != "" {
+		return d, false, why
+	}
+	d.Kind, d.ClaudePID, d.ClaudeStart, d.Unrecorded = deleteOutside, e.PID, e.ProcStart, true
+	return d, true, ""
+}
+
+// planDeleteOutside checks a session the owner started: it must be the live
+// process Arbor recorded, alone in its conversation.
+func (m *State) planDeleteOutside(n *tree.Node, d agentDelete) (agentDelete, string) {
+	if why := m.host.OutsideStopRefusal(n); why != "" {
+		return d, why
+	}
+	if n.Process.ClaudePID <= 1 || n.Process.ClaudeStart == "" {
+		return d, "Arbor has not recorded which process this agent is yet; try again in a moment"
+	}
+	d.Kind, d.ClaudePID, d.ClaudeStart = deleteOutside, n.Process.ClaudePID, n.Process.ClaudeStart
+	return d, ""
+}
+
+// planDeleteStarted checks an agent Arbor started: the agent listed now must
+// be in the tmux pane Arbor recorded. (The stop itself checks the session, pane
+// and process id again inside tmux.)
+func (m *State) planDeleteStarted(n *tree.Node, d agentDelete) (agentDelete, string) {
+	if src := m.host.SideSource(agentKey(n), maxSideTail); src.ListedPane == "" || src.ListedPane != n.Process.TmuxPane {
+		return d, "Arbor can't confirm which running agent this is (its tmux pane doesn't match what Arbor recorded), so nothing was ended"
+	}
+	d.Kind, d.Session, d.Pane, d.PID = deleteStarted, n.Process.TmuxSession, n.Process.TmuxPane, n.Process.TmuxPID
+	return d, ""
+}
+
+// agentDeletePrompt is the question for the status bar. It says what y ends, and
+// that the worktree and branch stay.
+func (m *State) agentDeletePrompt() string {
+	d := m.agentDel
+	q := "Delete " + d.Name + "? y/n"
+	if d.Unrecorded {
+		q = "Arbor didn't start " + d.Name + ". End it and take it off the list? Its conversation stays saved. y/n"
+		if n := m.host.Tree().Get(d.NodeID); n != nil && n.WorktreePath != "" {
+			q += " (only its Claude process ends; its worktree and branch are kept)"
+		}
+		return q
+	}
+	switch d.Kind {
+	case deleteForget:
+		q += " (it is not running; this only forgets it"
+	case deleteOutside:
+		q += " (started outside Arbor: only its Claude process ends, your terminal stays"
+	case deleteStarted:
+		q += " (ends the agent"
+	}
+	if n := m.host.Tree().Get(d.NodeID); n != nil && n.WorktreePath != "" {
+		q += "; its worktree and branch are kept"
+	}
+	q += ")"
+	if n := m.host.Tree().Get(d.NodeID); n != nil && n.ClaudeState == "working" && d.Kind != deleteForget {
+		q += " It is in the middle of a turn."
+	}
+	return q
+}
+
+// agentDeleteKey answers the question: only y deletes.
+func (m *State) agentDeleteKey(msg tea.KeyMsg) tea.Cmd {
+	d := *m.agentDel
+	m.agentDel, m.stopNode, m.stopName, m.stopProject = nil, "", "", ""
+	if msg.String() != "y" || m.host.CursorNode().ID != d.NodeID {
+		m.host.SetNotice("Not deleted")
+		return nil
+	}
+	n := m.host.Tree().Get(d.NodeID)
+	if n == nil {
+		return nil
+	}
+	// Plan again: a poll may have changed what the node is since the question.
+	// The new plan must be the very same kind of delete about the very same
+	// process, or nothing is touched.
+	now, why := m.planDelete(n)
+	if why != "" || now != d {
+		if why == "" {
+			why = "that agent is a different process now than the one asked about"
+		}
+		m.host.SetNotice("Not deleted: " + common.CleanLine(why, 160))
+		return nil
+	}
+	switch d.Kind {
+	case deleteForget:
+		m.finishDelete(n, "")
+		return nil
+	case deleteOutside:
+		return m.deleteOutsideRun(d)
+	case deleteStarted:
+		return m.deleteStartedRun(d)
+	}
+	return nil
+}
+
+// deleteStartedRun ends the tmux agent Arbor started, the way a pause does: a
+// pane shown beside Arbor is put back first, then the checked stop.
+func (m *State) deleteStartedRun(d agentDelete) tea.Cmd {
+	host, project := m.host, m.host.Project().ID
+	host.SetNotice("Deleting " + d.Name + "...")
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), foldTimeout)
+		defer cancel()
+		out := deleteDoneMsg{NodeID: d.NodeID, Project: project, Kind: d.Kind}
+		if err := host.PutBackShown(ctx, d.Pane); err != nil {
+			// A warning (only the window's layout was not restored) means the
+			// agent is back, so the delete goes on; the notice tells the owner.
+			var w interface{ IsWarning() bool }
+			if !errors.As(err, &w) || !w.IsWarning() {
+				out.Err = errors.New("could not put the agent back from beside Arbor (" + common.CleanLine(err.Error(), 100) + ")")
+				return out
+			}
+			out.Warn = common.CleanLine(err.Error(), 100)
+		}
+		out.Stop, out.Err = host.StopStartedAgent(ctx, d.Session, d.Pane, d.PID)
+		return out
+	}
+}
+
+// deleteOutsideRun sends SIGTERM to the owner's own Claude process, after the
+// Agents view checks again that it is the process Arbor recorded.
+func (m *State) deleteOutsideRun(d agentDelete) tea.Cmd {
+	host, project := m.host, m.host.Project().ID
+	host.SetNotice("Deleting " + d.Name + "...")
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), stopTimeout)
+		defer cancel()
+		return deleteDoneMsg{NodeID: d.NodeID, Project: project, Kind: d.Kind, Err: host.OutsideStop(ctx, d.ClaudePID, d.ClaudeStart)}
+	}
+}
+
+// handleDeleteDone forgets the agent once its process is over. A refused stop
+// forgets nothing: the agent is still running and still listed.
+func (m *State) handleDeleteDone(msg deleteDoneMsg) {
+	n := m.host.Tree().Get(msg.NodeID)
+	if n == nil {
+		return
+	}
+	name := agentName(n)
+	if msg.Err != nil {
+		m.host.SetNotice("Not deleted: " + name + ": " + common.CleanLine(msg.Err.Error(), 160) + "; nothing else was touched")
+		m.host.LogEvent("Agent " + common.Quoted(name) + ": delete refused (" + common.CleanLine(msg.Err.Error(), 100) + ")")
+		return
+	}
+	extra := ""
+	if msg.Warn != "" {
+		extra = " It was put back from beside Arbor, but " + msg.Warn + "."
+	}
+	if msg.Kind == deleteOutside {
+		extra += " Only its Claude process ended, your terminal is as it was."
+	}
+	m.finishDelete(n, extra)
+}
+
+// finishDelete forgets an agent whose process is over (or never ran): it is
+// marked ended by you, so a restart never offers it back, it ends as a record
+// in the tree, and its row leaves the list. The worktree and the branch are
+// not touched.
+func (m *State) finishDelete(n *tree.Node, extra string) {
+	t := m.host.Tree()
+	name, worktree, branch := agentName(n), n.WorktreePath, n.WorktreeBranch
+	key := agentKey(n)
+	// The list first: it works out where the cursor goes while the row is still
+	// there, and drops the session at once so a stale answer can't bring it back.
+	m.host.AgentDeleted(m.host.Project().ID, n.ID, key, n.ClaudeID)
+
+	n.EndedByYou = true
+	n.Paused, n.StoppedByRestart, n.Outside, n.Kept = false, false, false, true
+	tracking.Unadopt(n) // Outside was cleared above already
+	tracking.ClearProcess(n)
+	n.ResumeID = "" // nothing may resume a deleted agent
+	_ = t.MarkClaudeRemoved(n.ID)
+	delete(m.book().seenAlive, n.ID)
+	delete(m.book().seenServer, n.ID)
+
+	m.host.Persist()
+	note := "Deleted " + name + "."
+	log := "Agent " + common.Quoted(name) + " deleted"
+	if worktree != "" {
+		note += " Its worktree and branch " + branch + " are kept."
+		log += ": " + branch + " kept, folder " + worktree + " kept"
+	}
+	m.host.LogEvent(log)
+	m.host.SetNotice(strings.TrimSpace(note + extra))
+}

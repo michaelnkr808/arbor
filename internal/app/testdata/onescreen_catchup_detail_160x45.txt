@@ -1,0 +1,45 @@
+╭ arbor · 2 projects · 3 agents · inbox 1 ─────────────╮╭ catch-up ────────────────────────────────────────────────────────────────────────────────────────────╮
+│ needs you · 1                                        ││                                                                                                      │
+│ J ◐ needy                                   proj-NNN ││ needy                                                                                                │
+│                                                      ││                                                                                                      │
+│ proj-NNN                                             ││ Latest recap · 9m                                                                                    │
+│ F ● bg-one                                      work ││ Waiting on your OK for the migration before touching the schema. Once you approve, the plan is to    │
+│     → to lab-b-experiment: Run the three seed … · 2m ││ run it on the staging copy first, check the row counts, and only then repeat it on the real          │
+│   ▸ 2 workers · none need you                        ││ database.                                                                                            │
+│▎J ◐ needy                                       asks ││                                                                                                      │
+│     → to lab-b-experiment: Run the three seed … · 2m ││ Handed to it                                                                                         │
+│ K ● arbor-live-one                              work ││ ← from lab-a-planning: Plan for the encoder ablation is ready · 5m                                   │
+│     ← from lab-a-planning: Plan for the encode… · 5m ││                                                                                                      │
+│   ○ term                                        term ││ Handed on                                                                                            │
+│                                                      ││ → to lab-b-experiment: Run the three seed sweep · 2m                                                 │
+│ proj-NNN                                             ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│ ▸ other · 1 agent                                    ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│ ▸ recent · today · 1                                 ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││                                                                                                      │
+│                                                      ││ ↵ open it                                                                                            │
+╰──────────────────────────────────────────────────────╯╰──────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ 1 needs you   W next   ↵ open   r reply   b branch   u fold   ? keys   ~ home   : more                                                                         

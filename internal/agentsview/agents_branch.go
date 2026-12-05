@@ -1,0 +1,932 @@
+package agentsview
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/michaelnkr808/arbor/internal/claudecode"
+	"github.com/michaelnkr808/arbor/internal/common"
+	"github.com/michaelnkr808/arbor/internal/gitwork"
+	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
+	"github.com/michaelnkr808/arbor/internal/tokens"
+	"github.com/michaelnkr808/arbor/internal/tracking"
+	"github.com/michaelnkr808/arbor/internal/tree"
+	"github.com/michaelnkr808/arbor/internal/ui"
+	"github.com/michaelnkr808/arbor/internal/workspace"
+)
+
+// This file is "Agent branch (own worktree)" in the b menu,
+// the "where" question of the c picker, and the worktree start
+// the picker uses (startInWorktree).
+//
+// The idea in plain words: an agent branch is a second copy of an agent that
+// works on a copy of the code. Arbor takes a snapshot of the parent's code
+// (uncommitted edits included, the parent untouched), makes a separate folder
+// and branch from that snapshot, and starts a new agent in it that remembers
+// the parent's whole conversation. You say what the copy should do first. The
+// order never changes: snapshot, then folder, then start; if a step fails the
+// later ones do not run.
+//
+// Nothing here types into a trust dialog or an update screen: if one appears
+// in the new pane, the start notice says so and Enter shows it.
+
+// ---- what the git and tmux steps are, so tests can stand in for them ----
+
+// gitOps is the part of gitwork a branch uses.
+type gitOps interface {
+	Snapshot(ctx context.Context, worktree, parentName string) (*gitwork.SnapshotResult, error)
+	SnapshotRepo(ctx context.Context, repoDir, parentName string) (*gitwork.SnapshotResult, error)
+	// RepoRoot is the top of the work tree a folder is in (a linked worktree's
+	// own top), which an agent Arbor did not start may work below.
+	RepoRoot(ctx context.Context, dir string) (string, error)
+	UniqueSlug(ctx context.Context, repoDir, projectID, want string) (string, error)
+	CreateWorktree(ctx context.Context, repoDir, projectID, slug, commit string) (worktree, branch string, err error)
+	RemoveWorktree(ctx context.Context, repoDir, worktree string, why gitwork.RemoveReason) error
+	DeleteUnstartedBranch(ctx context.Context, repoDir, branch, tip string) error
+	// UntrackedSize is how many bytes of new files a snapshot would carry,
+	// measured read-only with gitwork's hardening (before anything is written).
+	UntrackedSize(ctx context.Context, dir string) (int64, error)
+}
+
+// rollback takes back a worktree and branch that were made for a start that
+// failed. When something can't be taken back, the error says which branch is
+// left, in plain words.
+func rollback(ctx context.Context, g gitOps, repoDir, worktree, branch, tip string, cause error) error {
+	var left []string
+	if err := g.RemoveWorktree(ctx, repoDir, worktree, gitwork.RemoveDiscard); err != nil {
+		left = append(left, "the folder "+worktree+" ("+err.Error()+")")
+	}
+	if err := g.DeleteUnstartedBranch(ctx, repoDir, branch, tip); err != nil {
+		left = append(left, "the branch "+branch+" ("+err.Error()+")")
+	}
+	if len(left) == 0 {
+		return cause
+	}
+	return fmt.Errorf("%w; left behind: %s", cause, strings.Join(left, " and "))
+}
+
+// starter starts the tmux session and says which pane it made
+// (tmuxdesk.Desk.StartRecorded), so the agent can later be told apart from
+// another one that reuses its name.
+type starter func(ctx context.Context, o tmuxdesk.StartOptions) (tmuxdesk.Started, error)
+
+// SetBranchOps replaces the git and start steps (tests). Nil keeps a default.
+func (m *State) SetBranchOps(g gitOps, s starter) {
+	m.agents.gitOps, m.agents.startFn = g, s
+}
+
+func (m *State) branchGit() (gitOps, error) {
+	if m.agents.gitOps != nil {
+		return m.agents.gitOps, nil
+	}
+	g, err := gitwork.New(m.host.Workspace().Home())
+	if err != nil {
+		return nil, err
+	}
+	return g, nil
+}
+
+func (m *State) branchStart() starter {
+	if m.agents.startFn != nil {
+		return m.agents.startFn
+	}
+	return m.desk.StartRecorded
+}
+
+// StopStarted stops the tmux agent Arbor started and recorded (session name,
+// pane id, pane pid), and nothing else (tmuxdesk.Desk.StopStarted). The fold of
+// an agent branch calls it, only after its merge worked.
+func (m *State) StopStarted(ctx context.Context, name, pane string, pid int) (tmuxdesk.StopOutcome, error) {
+	if m.desk == nil {
+		return 0, tmuxdesk.ErrNotInstalled
+	}
+	return m.desk.StopStarted(ctx, name, pane, pid)
+}
+
+// PanesIn lists the tmux panes whose current folder is dir or inside it,
+// except one (tmuxdesk.Desk.PanesIn). A fold keeps a worktree something is
+// still working in.
+func (m *State) PanesIn(ctx context.Context, dir, except string) ([]string, error) {
+	if m.desk == nil {
+		return nil, tmuxdesk.ErrNotInstalled
+	}
+	return m.desk.PanesIn(ctx, dir, except)
+}
+
+// ---- the plan of a branch ----
+
+// branchPlan is what a branch in progress knows, kept between the questions.
+type branchPlan struct {
+	ParentID   string // the parent's tree node id
+	ParentKey  string // its row key
+	ParentName string
+	Runtime    string // tree.RuntimeClaude or tree.RuntimeCodex
+	ForkID     string // the parent's session or thread id
+	Dir        string // the folder the parent works in
+	Model      string // Claude only: the model the parent used, "" when unknown
+	BaseHint   string // the parent's own base branch when it is a worktree agent
+	Project    workspace.Project
+	RepoDir    string // the project folder
+	// Outside is set when the parent is an agent Arbor did not start: it is
+	// checked again (live, same process, idle) at Enter and before the start,
+	// and the code to snapshot is the root of the work tree it works in.
+	Outside bool
+	Instr   string
+	// BigOK is true once the user has seen the large-untracked-files warning
+	// and pressed Enter again.
+	BigOK bool
+	Snap  *gitwork.SnapshotResult
+	Base  string
+}
+
+// BranchSource is what an agent branch can fork from.
+type BranchSource struct {
+	Runtime string
+	Fork    string // session or thread id, "" when none was found
+	Dir     string // the folder the agent works in
+	Model   string
+	// Transcript is the path of a Claude agent's session file, "" when unknown.
+	Transcript string
+}
+
+var modelRe = regexp.MustCompile(`"model"\s*:\s*"([A-Za-z0-9][A-Za-z0-9._-]*)"`)
+
+// transcriptModel is the last model named near the end of a Claude transcript.
+func transcriptModel(path string) string {
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return ""
+	}
+	start := max(0, info.Size()-128<<10)
+	buf := make([]byte, info.Size()-start)
+	if _, err := f.ReadAt(buf, start); err != nil && len(buf) == 0 {
+		return ""
+	}
+	all := modelRe.FindAllSubmatch(buf, -1)
+	for i := len(all) - 1; i >= 0; i-- {
+		if name := string(all[i][1]); !strings.HasPrefix(name, "<") && name != "synthetic" {
+			return name
+		}
+	}
+	return ""
+}
+
+// BranchSource finds what to fork for the agent with the row key.
+func (m *State) BranchSource(key string) BranchSource {
+	home := m.host.UserHome()
+	switch {
+	case strings.HasPrefix(key, "claude:"):
+		s := m.sessionByID(strings.TrimPrefix(key, "claude:"))
+		if s == nil || s.SessionID == "" {
+			return BranchSource{Runtime: tree.RuntimeClaude}
+		}
+		out := BranchSource{Runtime: tree.RuntimeClaude, Fork: s.SessionID, Dir: s.Cwd}
+		if dir := claudeSessionDir(home, s.Cwd); dir != "" {
+			path := filepath.Join(dir, s.SessionID+".jsonl")
+			out.Model = transcriptModel(path)
+			out.Transcript = path
+		}
+		return out
+	case strings.HasPrefix(key, "codex:"):
+		name := strings.TrimPrefix(key, "codex:")
+		for _, p := range m.agents.CodexPanes {
+			if p.Name == name {
+				id, _ := CodexThread(codexHome(home), p.Path)
+				out := BranchSource{Runtime: tree.RuntimeCodex, Fork: id, Dir: p.Path}
+				return out
+			}
+		}
+	}
+	return BranchSource{}
+}
+
+// BranchHint is the cost note of the branch question: forking replays the
+// parent's whole conversation, so a big one is slow and costs tokens. The size
+// is the real one, read from the parent's own session file (internal/tokens).
+// When it is not known there is no note at all, never a guess.
+func (m *State) BranchHint(key string) string {
+	fig, ok := m.agents.Tokens[key]
+	if !ok || fig.Tokens <= 0 {
+		return ""
+	}
+	if pct, ok := fig.Percent(); ok {
+		return fmt.Sprintf("Its context is about %d%% full, and the branch replays all of it.", pct)
+	}
+	return "Its context is about " + tokens.Count(fig.Tokens) + " tokens, and the branch replays all of it."
+}
+
+// nodeKey is the row key of an agent node (see agentops.agentKey).
+func nodeKey(n *tree.Node) string {
+	switch {
+	case n.LiveKey != "":
+		return n.LiveKey
+	case n.Type != tree.NodeAgent || n.ClaudeID == "":
+		return ""
+	case n.AgentRuntime == tree.RuntimeCodex:
+		return "codex:" + n.ClaudeID
+	case strings.HasPrefix(n.ClaudeID, "tmux:"): // started, not listed yet (addWorktreeNode)
+		return n.ClaudeID
+	}
+	return "claude:" + n.ClaudeID
+}
+
+// ---- the questions of an agent branch ----
+
+// BeginAgentBranch is "Agent branch (own worktree)" on an agent node of
+// project (the agent's own, open or not): check it can be done, then ask what
+// the new agent should do first. The new agent is made in that project's
+// folder and filed there.
+func (m *State) BeginAgentBranch(project workspace.Project, parent *tree.Node) tea.Cmd {
+	key := nodeKey(parent)
+	switch {
+	case parent.Type != tree.NodeAgent || key == "":
+		m.host.SetNotice("Only an agent can be branched, and Arbor can't tell which agent that is yet")
+		return nil
+	case project.IsPersonal():
+		m.host.SetNotice("Personal has no folder, so a branch can't be made there")
+		return nil
+	}
+	src := m.BranchSource(key)
+	if why := m.tmuxRefusalFor(programOf(src.Runtime)); why != "" {
+		m.host.SetNotice(why)
+		return nil
+	}
+	if parent.Outside { // an agent Arbor did not start: only while live and idle, and the card names what to fork
+		card, why := m.outsideFresh(parent)
+		if why != "" {
+			m.host.SetNotice(why)
+			return nil
+		}
+		src.Fork, src.Dir = card.SessionID, card.Cwd
+	}
+	if src.Fork == "" || src.Dir == "" {
+		m.host.SetNotice("Arbor can't find that agent's conversation yet, so it can't be branched")
+		return nil
+	}
+	plan := &branchPlan{
+		ParentID: parent.ID, ParentKey: key, ParentName: common.CleanLine(firstText(parent.ClaudeName, parent.Title), 60),
+		Runtime: src.Runtime, ForkID: src.Fork, Dir: src.Dir, Model: src.Model, BaseHint: parent.BaseBranch,
+		Project: project, RepoDir: project.Path, Outside: parent.Outside,
+	}
+	cmd := m.host.OpenClaudePrompt(StageBranchInstruction, "")
+	m.agents.Prompt.branch = plan
+	m.agents.Prompt.Header = m.branchHeader(plan, parent, src)
+	return cmd
+}
+
+// branchHeader says in full what Enter will do, so there is no second question:
+// the snapshot is taken at Enter and the new agent starts at
+// once. The parent's real context size follows when it is known.
+func (m *State) branchHeader(plan *branchPlan, parent *tree.Node, src BranchSource) string {
+	from := "its folder " + common.DisplayPath(src.Dir, m.host.UserHome())
+	if parent.WorktreeBranch != "" {
+		from = common.CleanLine(parent.WorktreeBranch, 40)
+	}
+	h := fmt.Sprintf("Branch %s into a new worktree from %s; uncommitted work is included. Enter starts, Esc cancels.",
+		common.CleanLine(plan.ParentName, 24), from)
+	if hint := m.BranchHint(plan.ParentKey); hint != "" {
+		h += "\n\n" + hint
+	}
+	return h
+}
+
+func programOf(runtime string) string {
+	if runtime == tree.RuntimeCodex {
+		return tmuxdesk.ProgramCodex
+	}
+	return tmuxdesk.ProgramClaude
+}
+
+// branchSnapshotMsg is the snapshot step finished.
+type branchSnapshotMsg struct {
+	Plan *branchPlan
+	Err  error
+}
+
+// bigUntrackedBytes is the size of new, unignored files above which a branch
+// asks a second Enter (the same 50 MB as gitwork's warning).
+const bigUntrackedBytes = gitwork.LargeUntracked
+
+// branchSizeMsg is the size check of a branch finished.
+type branchSizeMsg struct {
+	Plan  *branchPlan
+	Bytes int64
+	Err   error
+}
+
+// AcceptBranchInstruction takes the instruction. Nothing is written yet: it
+// first measures the new, unignored files the snapshot would carry. Normally
+// that is small and the snapshot follows at once; when it is over 50 MB the
+// question stays open with the warning in its header and a second Enter (or
+// Esc) decides. The snapshot, the folder and the start come after.
+func (m *State) AcceptBranchInstruction(text string) tea.Cmd {
+	plan := m.agents.Prompt.branch
+	if plan == nil {
+		m.host.CloseClaudePrompt()
+		return nil
+	}
+	// Everything that can be refused is checked before the snapshot, so a
+	// branch that can't start never leaves anything behind. A bad instruction
+	// keeps the question open so it can be fixed.
+	instr, err := plan.instruction(text)
+	if err != nil {
+		m.host.SetNotice("Branch not started: " + err.Error())
+		return nil
+	}
+	if why := m.tmuxRefusalFor(programOf(plan.Runtime)); why != "" {
+		m.host.CloseClaudePrompt()
+		m.host.SetNotice("Branch not started: " + why)
+		return nil
+	}
+	if why := m.recheckOutside(plan); why != "" {
+		m.host.CloseClaudePrompt()
+		m.host.SetNotice("Branch not started: " + why)
+		return nil
+	}
+	plan.Instr = instr
+	if plan.BigOK { // the warning was shown and Enter was pressed again
+		return m.beginSnapshot(plan)
+	}
+	g, err := m.branchGit()
+	if err != nil {
+		m.host.CloseClaudePrompt()
+		m.host.SetNotice("Branch not started: " + err.Error())
+		return nil
+	}
+	ctx, dir := m.agents.Ctx, plan.Dir
+	m.host.SetNotice("Checking " + plan.ParentName + "'s new files...")
+	return func() tea.Msg {
+		cctx, cancel := context.WithTimeout(ctx, time.Minute)
+		defer cancel()
+		n, err := g.UntrackedSize(cctx, dir) // gitwork's hardened, read-only git
+		return branchSizeMsg{Plan: plan, Bytes: n, Err: err}
+	}
+}
+
+// recheckOutside is the check of an agent Arbor did not start, made again at
+// each step a branch takes: it must still be the live process Arbor adopted and
+// idle, and the conversation to fork is the one its card names now (it changes
+// on /clear). It returns a one-line refusal, "" when the branch may go on.
+func (m *State) recheckOutside(plan *branchPlan) string {
+	if !plan.Outside {
+		return ""
+	}
+	t := m.treeOf(plan.Project.ID)
+	if t == nil {
+		return "Arbor can't read the records of " + common.CleanLine(plan.Project.Name, 30) + " now"
+	}
+	card, why := m.outsideFresh(t.Get(plan.ParentID))
+	if why != "" {
+		return why
+	}
+	plan.ForkID = card.SessionID
+	return ""
+}
+
+// instruction is what the new agent is told first: the typed instruction.
+func (p *branchPlan) instruction(text string) (string, error) {
+	return tmuxdesk.CheckInstruction(text)
+}
+
+// BranchProject is the id of the project the open branch question is about
+// (its parent agent's), "" when no branch question is open.
+func (m *State) BranchProject() string {
+	if p := m.agents.Prompt.branch; p != nil {
+		return p.Project.ID
+	}
+	return ""
+}
+
+// handleBranchSize goes on to the snapshot, or shows the large-files warning
+// and waits for a second Enter. A size that can't be read goes on: the
+// snapshot itself refuses what must be refused.
+func (m *State) handleBranchSize(msg branchSizeMsg) tea.Cmd {
+	p := &m.agents.Prompt
+	if p.branch != msg.Plan { // the question was closed (ClosePrompt forgets the plan)
+		return nil // cancelled meanwhile
+	}
+	if msg.Err == nil && msg.Bytes > bigUntrackedBytes {
+		msg.Plan.BigOK = true
+		warn := fmt.Sprintf("Warning: the new, untracked files add up to about %d MB, and the branch would carry them. Enter again starts anyway, Esc cancels.", msg.Bytes>>20)
+		p.Header += "\n\n" + warn
+		m.host.SetNotice(warn)
+		return nil
+	}
+	return m.beginSnapshot(msg.Plan)
+}
+
+// beginSnapshot closes the question and takes the snapshot (a command: it
+// reads the whole checkout).
+func (m *State) beginSnapshot(plan *branchPlan) tea.Cmd {
+	m.host.CloseClaudePrompt()
+	g, err := m.branchGit()
+	if err != nil {
+		m.host.SetNotice("Branch not started: " + err.Error())
+		return nil
+	}
+	ctx, home := m.agents.Ctx, m.worktreesRoot()
+	m.host.SetNotice("Taking a snapshot of " + plan.ParentName + "...")
+	return func() tea.Msg {
+		cctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+		defer cancel()
+		var err error
+		root := plan.Dir
+		switch {
+		case inside(home, plan.Dir):
+			plan.Snap, err = g.Snapshot(cctx, plan.Dir, plan.ParentName)
+		case plan.Outside:
+			// It may work in a subfolder or in a linked worktree of the repo: the
+			// snapshot is of that work tree's root, and the branch it starts from
+			// is that worktree's own.
+			if root, err = g.RepoRoot(cctx, plan.Dir); err == nil {
+				plan.Snap, err = g.SnapshotRepo(cctx, root, plan.ParentName)
+			}
+		default:
+			plan.Snap, err = g.SnapshotRepo(cctx, plan.Dir, plan.ParentName)
+		}
+		if err == nil {
+			plan.Base = plan.BaseHint
+			if plan.Outside && !inside(home, plan.Dir) {
+				plan.Base, err = claudecode.CurrentBranch(cctx, root)
+			} else if plan.Base == "" {
+				plan.Base, err = claudecode.CurrentBranch(cctx, plan.RepoDir)
+			}
+		}
+		return branchSnapshotMsg{Plan: plan, Err: err}
+	}
+}
+
+func (m *State) worktreesRoot() string {
+	return filepath.Join(m.host.Workspace().Home(), "worktrees")
+}
+
+// inside reports whether dir is under root (symlinks resolved where possible).
+func inside(root, dir string) bool {
+	if root == "" || dir == "" {
+		return false
+	}
+	norm := func(p string) string {
+		if r, err := filepath.EvalSymlinks(p); err == nil {
+			return r
+		}
+		return filepath.Clean(p)
+	}
+	rel, err := filepath.Rel(norm(root), norm(dir))
+	return err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// handleBranchSnapshot starts the branch from the snapshot, or says why
+// nothing was started. There is no second question: the header of the
+// instruction question already said what Enter does.
+func (m *State) handleBranchSnapshot(msg branchSnapshotMsg) tea.Cmd {
+	if msg.Err != nil {
+		m.host.SetNotice("Branch not started: " + common.CleanLine(msg.Err.Error(), 160))
+		return nil
+	}
+	if why := m.recheckOutside(msg.Plan); why != "" { // right before the start: still the same live, idle process
+		m.host.SetNotice("Branch not started: " + why + " (the snapshot is only objects, nothing was left behind)")
+		return nil
+	}
+	return m.startBranch(msg.Plan)
+}
+
+// openQuestion shows a y/n style question in the prompt line.
+func (m *State) openQuestion(stage PromptStage, question string) {
+	p := &m.agents.Prompt
+	p.Stage, p.Question = stage, question
+	p.Input.Blur()
+}
+
+// AnswerQuestion takes the key that answers any question that has no text box
+// (the where choice).
+func (m *State) AnswerQuestion(key string) tea.Cmd {
+	switch m.agents.Prompt.Stage {
+	case StageWhere:
+		return m.answerWhere(key)
+	case StageLeadSwap:
+		return m.answerLeadSwap(key)
+	case StageNone, StageAgentName, StageNewAgentName, StageBranchInstruction:
+		return nil // these have a text box
+	}
+	return nil
+}
+
+// startBranch is the folder and start steps, in a command: slug, worktree,
+// then the tmux session. A failing step stops the rest; a worktree made for a
+// start that failed is removed again.
+func (m *State) startBranch(plan *branchPlan) tea.Cmd {
+	if why := m.tmuxRefusalFor(programOf(plan.Runtime)); why != "" {
+		m.host.SetNotice(why)
+		return nil
+	}
+	g, err := m.branchGit()
+	if err != nil {
+		m.host.SetNotice("Branch not started: " + err.Error())
+		return nil
+	}
+	start, ctx, timeout := m.branchStart(), m.agents.Ctx, m.host.StartTimeout()
+	identify, free := m.Identifier(), m.nameFreer()
+	m.agents.StartingAgent = true
+	m.host.SetNotice("Starting the branch...")
+	return func() tea.Msg {
+		cctx, cancel := context.WithTimeout(ctx, timeout+time.Minute)
+		defer cancel()
+		msg := AgentStartedMsg{ProjectID: plan.Project.ID}
+		slug, err := g.UniqueSlug(cctx, plan.RepoDir, plan.Project.ID, wordSlug(plan.slugText(), 30))
+		if err != nil {
+			msg.Err = err
+			return msg
+		}
+		wt, branch, err := g.CreateWorktree(cctx, plan.RepoDir, plan.Project.ID, slug, plan.Snap.Commit)
+		if err != nil {
+			msg.Err = err
+			return msg
+		}
+		opts := tmuxdesk.StartOptions{
+			Program: programOf(plan.Runtime), Name: free(tmuxdesk.SanitizeName(slug), false), Dir: wt, Model: plan.Model,
+			ProjectID: plan.Project.ID, // its session's tag, as startInWorktree gives it
+			Fork:      &tmuxdesk.ForkOptions{From: plan.ForkID, Instruction: plan.Instr},
+			// The forked conversation would carry its parent's name ("q2" twice
+			// in the list, in :restart and in the log): it is named after its
+			// own tmux session, as every start again is (nameAsAgent).
+			NameAsSession: true,
+		}
+		if plan.Runtime == tree.RuntimeCodex {
+			opts.Model = ""
+		}
+		st, err := start(cctx, m.briefed(opts, plan.Project.ID))
+		if err != nil {
+			// never started: take the folder and the new branch back
+			msg.Err, msg.Requested = rollback(cctx, g, plan.RepoDir, wt, branch, plan.Snap.Commit, err), opts.Name
+			return msg
+		}
+		msg.Name, msg.Requested, msg.Runtime, msg.Model = st.Name, opts.Name, plan.Runtime, opts.Model
+		msg.Snapshot, msg.SnapWarn = plan.Snap.At.Format("15:04:05"), strings.Join(plan.Snap.Warnings, "; ")
+		msg.Wt = &WorktreeMade{
+			Path: wt, Branch: branch, Base: plan.Base, ForkPoint: plan.Snap.Commit,
+			ParentNodeID: plan.ParentID, Kind: tree.BranchAgent,
+			Title: plan.title(),
+			Pane:  st.Pane, PID: st.PID,
+		}
+		msg.Wt.Start, msg.Wt.Server = identify(cctx, st.PID)
+		return msg
+	}
+}
+
+// wordSlug makes a folder and branch name from text, at most limit characters,
+// cut after a whole word: "add a file child.txt containing hello" is
+// "add-a-file-child-txt" at 25, never "add-a-file-child-txt-containin".
+func wordSlug(text string, limit int) string {
+	full := common.Slugify(common.CleanLine(text, 400), 400)
+	if len(full) > limit {
+		cut := full[:limit]
+		if full[limit] != '-' {
+			if i := strings.LastIndex(cut, "-"); i > 0 {
+				cut = cut[:i]
+			}
+		}
+		full = strings.TrimRight(cut, "-")
+	}
+	if full == "" {
+		return gitwork.Slugify(text)
+	}
+	return full
+}
+
+// slugText is what the new agent's folder and branch are named from.
+func (p *branchPlan) slugText() string { return p.Instr }
+
+// title is the name of the new agent's node.
+func (p *branchPlan) title() string {
+	return "branch: " + common.CleanLine(p.Instr, 40)
+}
+
+// WorktreeMade is the worktree an agent was started in, carried by the
+// start's result so the tree node can be made when it succeeds.
+type WorktreeMade struct {
+	Path, Branch, Base, ForkPoint string
+	ParentNodeID                  string // "" for a top-level worktree agent
+	Kind                          string // tree.BranchAgent, or "" for a worktree agent
+	Title                         string
+	// Pane and PID are the tmux pane Arbor started the agent in and its
+	// process id ("" and 0 when tmux did not say); Start and Server that
+	// process's start time and its tmux server (Identifier).
+	Pane          string
+	PID           int
+	Start, Server string
+}
+
+// recordWorktreeStart writes the node of an agent just started in a worktree
+// into the tree of the project it was started for, whether that project is
+// open or not (a start from c on another project's heading or row), under
+// that project's lock (Host.InProject). Nothing of it goes into the open
+// project's tree. When that project can't be locked now (held elsewhere), the
+// start waits in pendingNodes and is written on a later poll, before that
+// project's sync could make a record of its own for the agent.
+func (m *State) recordWorktreeStart(msg AgentStartedMsg) {
+	if msg.ProjectID == "" || msg.ProjectID == m.host.Project().ID {
+		m.addWorktreeNode(msg)
+		return
+	}
+	if why := m.host.InProject(msg.ProjectID, func(t *tree.Manager, persist func()) { addWorktreeNodeOnce(t, persist, msg) }); why != "" {
+		m.agents.pendingNodes = append(m.agents.pendingNodes, msg)
+		m.host.SetNotice("Started " + common.CleanLine(msg.Name, noticeNameRunes) + ", but its record waits: " + common.CleanLine(why, 120))
+	}
+}
+
+// recordPendingWorktrees writes the worktree starts that waited for their
+// project's lock (recordWorktreeStart). The poll runs it before its sync.
+func (m *State) recordPendingWorktrees() {
+	pending := m.agents.pendingNodes
+	m.agents.pendingNodes = nil
+	for _, msg := range pending {
+		if why := m.host.InProject(msg.ProjectID, func(t *tree.Manager, persist func()) { addWorktreeNodeOnce(t, persist, msg) }); why != "" {
+			m.agents.pendingNodes = append(m.agents.pendingNodes, msg)
+		}
+	}
+}
+
+// WaitsToBeRecorded reports whether a worktree start of this tmux name waits
+// for its project's lock to be recorded: the poll's sync makes no record of
+// its own for it meanwhile.
+func (m *State) WaitsToBeRecorded(name string) bool {
+	for _, msg := range m.agents.pendingNodes {
+		if name != "" && msg.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+// addWorktreeNodeOnce is addWorktreeNodeIn unless t already has a node for
+// the agent's tmux session.
+func addWorktreeNodeOnce(t *tree.Manager, persist func(), msg AgentStartedMsg) {
+	if tmuxNodeIn(t, msg.Name) == nil {
+		addWorktreeNodeIn(t, persist, msg)
+	}
+}
+
+// addWorktreeNode makes the tree node of an agent that was just started in a
+// worktree: a kept link nested under its parent (or under the root), which the
+// next polls adopt by its tmux name and give the agent's id.
+func (m *State) addWorktreeNode(msg AgentStartedMsg) {
+	addWorktreeNodeIn(m.host.Tree(), m.host.Persist, msg)
+}
+
+// addWorktreeNodeIn is addWorktreeNode in tree t, saved with persist.
+func addWorktreeNodeIn(t *tree.Manager, persist func(), msg AgentStartedMsg) {
+	w := msg.Wt
+	parent := w.ParentNodeID
+	if parent == "" || t.Get(parent) == nil {
+		parent = tree.RootID
+	}
+	node, err := t.AddAgentNode(parent, w.Title, tree.NodeAgent, "tmux:"+msg.Name)
+	if err != nil {
+		return
+	}
+	node.Kept, node.AgentRuntime, node.ClaudeName = true, msg.Runtime, w.Title
+	if node.AgentRuntime == "" {
+		node.AgentRuntime = tree.RuntimeClaude
+	}
+	node.BranchKind, node.WorktreePath, node.WorktreeBranch = w.Kind, w.Path, w.Branch
+	node.BaseBranch, node.ForkPoint = w.Base, w.ForkPoint
+	tracking.WriteProcess(node, tracking.Written{Pane: tracking.Pane{Server: w.Server, Session: msg.Name, ID: w.Pane, First: tracking.Proc{PID: w.PID, Start: w.Start}}, At: time.Now()})
+	// Its list id is not known until the poll lists it, but a node with no id
+	// is not written to the session file, so a project switched before then
+	// would lose it. Until then its id is its tmux key (agentops.agentKey reads
+	// it back as that key after a reload); a Codex agent's id is its tmux name.
+	node.ClaudeID = "tmux:" + msg.Name
+	if node.AgentRuntime == tree.RuntimeCodex {
+		node.ClaudeID = msg.Name
+	}
+	if w.ParentNodeID != "" {
+		node.ParentAgentID = w.ParentNodeID
+	}
+	persist()
+}
+
+// ---- the where question of the c picker ----
+
+// wherePlan is a start waiting for the answer to "where?".
+type wherePlan struct {
+	Choice AgentChoice
+	Name   string
+	Base   string
+	NoWt   string // why a worktree is not possible, "" when it is
+}
+
+// isGitRepo reports whether dir is inside a git work tree (a .git above it).
+func isGitRepo(dir string) bool {
+	for d := filepath.Clean(dir); ; d = filepath.Dir(d) {
+		if _, err := os.Stat(filepath.Join(d, ".git")); err == nil {
+			return true
+		}
+		if d == filepath.Dir(d) {
+			return false
+		}
+	}
+}
+
+// whereReadyMsg carries the base branch found for the where question.
+type whereReadyMsg struct {
+	Plan *wherePlan
+	Err  error
+	// keySeq is the key that asked (SetKeySeq): the host takes the question
+	// as one the user brought up only when no key came since.
+	keySeq int
+}
+
+// AskedKeySeq is the key count a check was started at, when msg is the
+// answer of a check a key starts to bring up a question or box: the where
+// question of a start, or the look at the screen before the reply box.
+func AskedKeySeq(msg tea.Msg) (int, bool) {
+	switch msg := msg.(type) {
+	case whereReadyMsg:
+		return msg.keySeq, true
+	case ReplyProbeMsg:
+		return msg.keySeq, true
+	}
+	return 0, false
+}
+
+// SetKeySeq tells the view how many keys have arrived, so a check a key starts
+// can carry it back (AskedKeySeq).
+func (m *State) SetKeySeq(n int) { m.keySeq = n }
+
+// askWhere is what follows the session name of an agent start: in a git repo,
+// ask where it should work; elsewhere there is only the project folder.
+func (m *State) askWhere(c AgentChoice, name string) tea.Cmd {
+	dir := m.orOpen(c.Target).Dir
+	if !isGitRepo(dir) {
+		return m.startAgent(c, name)
+	}
+	ctx := m.agents.Ctx
+	plan := &wherePlan{Choice: c, Name: name}
+	seq := m.keySeq
+	return func() tea.Msg {
+		cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		base, err := claudecode.CurrentBranch(cctx, dir)
+		plan.Base = base
+		return whereReadyMsg{Plan: plan, Err: err, keySeq: seq}
+	}
+}
+
+func (m *State) handleWhereReady(msg whereReadyMsg) tea.Cmd {
+	plan := msg.Plan
+	m.agents.Prompt.where = plan
+	if msg.Err == nil {
+		// The name question already said Enter starts a worktree, so no
+		// second question. Only a repo that cannot have one asks again.
+		m.agents.Prompt.Question, m.agents.Prompt.where = "", nil
+		return m.startAgentInWorktree(plan)
+	}
+	if msg.Err != nil {
+		plan.NoWt = msg.Err.Error()
+		m.openQuestion(StageWhere, "Start in the project folder? f yes, Esc cancels (a worktree needs the folder on a branch)")
+		return nil
+	}
+	m.openQuestion(StageWhere, "Start in a new worktree? Enter yes (branches from "+common.CleanLine(plan.Base, 30)+"), f: in the project folder instead, Esc cancels")
+	return nil
+}
+
+func (m *State) answerWhere(key string) tea.Cmd {
+	plan := m.agents.Prompt.where
+	m.host.CloseClaudePrompt()
+	m.agents.Prompt.Question, m.agents.Prompt.where = "", nil
+	if plan == nil {
+		return nil
+	}
+	switch {
+	case key == "f":
+		return m.startAgent(plan.Choice, plan.Name)
+	case (key == "enter" || key == "w") && plan.NoWt == "":
+		return m.startAgentInWorktree(plan)
+	}
+	m.host.SetNotice("Not started. c starts it any time")
+	return nil
+}
+
+// startAgentInWorktree is startAgent with a new worktree from the base
+// branch: slug, worktree, then the start. A failed start removes the worktree.
+func (m *State) startAgentInWorktree(plan *wherePlan) tea.Cmd {
+	c, name := plan.Choice, plan.Name
+	opts, problem := m.AgentOptions(c, name)
+	if problem != "" {
+		m.host.SetNotice(problem)
+		return nil
+	}
+	requested := opts.Name            // the name the pick was saved under
+	opts.Name = m.freeName(opts.Name) // never the tmux name a record holds or keeps (case "name kept by a restart row" in agent-tracking.md)
+	first, cut, problem := takeCodexPrompt(&opts)
+	if problem != "" {
+		m.host.SetNotice(problem)
+		return nil
+	}
+	g, err := m.branchGit()
+	if err != nil {
+		m.host.SetNotice(err.Error())
+		return nil
+	}
+	target := m.orOpen(c.Target)
+	repoDir, start, ctx, timeout := target.Dir, m.branchStart(), m.agents.Ctx, m.host.StartTimeout()
+	identify := m.Identifier()
+	m.agents.StartingAgent = true
+	m.notePick(opts.Name)
+	m.host.SetNotice("Starting " + common.CleanLine(name, common.MaxTitleRunes) + " in a new worktree...")
+	return func() tea.Msg {
+		cctx, cancel := context.WithTimeout(ctx, timeout+time.Minute)
+		defer cancel()
+		msg := AgentStartedMsg{Skip: opts.SkipPermissions, Model: opts.Model, ProjectID: target.Id, FirstMessage: first, PromptCut: cut, Requested: requested}.withRole(roleOf(c), opts)
+		slug, err := g.UniqueSlug(cctx, repoDir, target.Id, wordSlug(name, 40))
+		if err != nil {
+			msg.Err = err
+			return msg
+		}
+		wt, branch, st, err := startInWorktree(cctx, g, start, repoDir, target.Id, slug, plan.Base, m.briefed(opts, target.Id))
+		if err != nil {
+			msg.Err = err
+			return msg
+		}
+		msg.Name, msg.Runtime = st.Name, opts.Program
+		msg.Wt = &WorktreeMade{Path: wt, Branch: branch, Base: plan.Base, Title: name, Pane: st.Pane, PID: st.PID}
+		msg.Wt.Start, msg.Wt.Server = identify(cctx, st.PID)
+		if opts.Program == "" {
+			msg.Runtime = tree.RuntimeClaude
+		}
+		return msg
+	}
+}
+
+// startInWorktree makes the worktree <home>/worktrees/<projectID>/<slug> and
+// its new branch arbor/<slug> from base in the repository at repoDir, then
+// starts the agent in it (opts.Dir becomes the worktree). A start that fails
+// takes the worktree and the branch back.
+func startInWorktree(ctx context.Context, g gitOps, start starter, repoDir, projectID, slug, base string, opts tmuxdesk.StartOptions) (wt, branch string, st tmuxdesk.Started, err error) {
+	wt, branch, err = g.CreateWorktree(ctx, repoDir, projectID, slug, base)
+	if err != nil {
+		return "", "", tmuxdesk.Started{}, err
+	}
+	opts.Dir = wt
+	// Its session is tagged with its project, as a start in the project
+	// folder is (startAgentAs): a record follows a relaunch of the agent (a
+	// wrapper script running claude --resume in the worktree) only in a
+	// session with its project's tag (agents_repair.go launchedForAgent).
+	opts.ProjectID = projectID
+	st, err = start(ctx, opts)
+	if err != nil {
+		// never started: take the folder and the new branch back
+		return "", "", tmuxdesk.Started{}, rollback(ctx, g, repoDir, wt, branch, base, err)
+	}
+	return wt, branch, st, nil
+}
+
+// ---- which project a folder belongs to ----
+
+// projectForDir is ws.ProjectFor, plus: a folder under
+// <home>/worktrees/<project id>/ belongs to that project (an agent working in
+// one of Arbor's worktrees is the project's agent).
+func projectForDir(ws *workspace.Workspace, dir string) (workspace.Project, bool, error) {
+	root := filepath.Join(ws.Home(), "worktrees")
+	for _, r := range []string{root, realOr(root)} {
+		for _, d := range []string{dir, realOr(dir)} {
+			if rel, err := filepath.Rel(r, d); err == nil && rel != "." && !strings.HasPrefix(rel, "..") {
+				id, _, _ := strings.Cut(rel, string(filepath.Separator))
+				if p, ok := projectsByID(ws)[id]; ok {
+					return p, true, nil
+				}
+				return workspace.Project{}, false, nil
+			}
+		}
+	}
+	return ws.ProjectFor(dir)
+}
+
+func realOr(p string) string {
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return r
+	}
+	return p
+}
+
+// tmuxNodeIn is the agent node for the tmux session in tree t, or nil.
+func tmuxNodeIn(t *tree.Manager, session string) *tree.Node {
+	for _, n := range ui.AllNodes(t) {
+		if n.Process.TmuxSession == session {
+			return n
+		}
+	}
+	return nil
+}

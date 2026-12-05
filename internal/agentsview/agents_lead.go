@@ -1,0 +1,692 @@
+package agentsview
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/michaelnkr808/arbor/internal/common"
+	"github.com/michaelnkr808/arbor/internal/keys"
+	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
+	"github.com/michaelnkr808/arbor/internal/tree"
+	"github.com/michaelnkr808/arbor/internal/workspace"
+)
+
+// The project lead and the shared brief (see workspace/brief.go for the idea).
+// This file is the view's part: marking the lead's row, setting and clearing
+// the lead from the row under the cursor, and adding the brief lines to the
+// prompt of every Claude agent Arbor starts, resumes or restores.
+
+// leadAgentName is the name a row is the lead under: the tmux session it was
+// started in when there is one (that name survives a restart), else its name.
+func leadAgentName(r Row) string {
+	if r.TmuxName != "" {
+		return r.TmuxName
+	}
+	return r.Name
+}
+
+// LeadOf is the name of a project's lead, "" when it has none.
+func (m *State) LeadOf(projectID string) string {
+	return m.agents.Projects[projectID].Lead
+}
+
+// IsLead reports whether the row is the lead of the project it is listed in.
+func (m *State) IsLead(r Row) bool {
+	lead := m.LeadOf(r.ProjectID)
+	if lead == "" || r.Head || r.Header || r.WorkersGroup || r.FinishedGroup || r.Key == "" {
+		return false
+	}
+	return workspace.SameAgentName(lead, leadAgentName(r)) || workspace.SameAgentName(lead, r.Name)
+}
+
+// IsSpecialist reports whether the row is one of the specialists of the
+// project it is listed in (only while the project has a lead). A worker is
+// never one.
+func (m *State) IsSpecialist(r Row) bool {
+	if r.Head || r.Header || r.WorkersGroup || r.FinishedGroup || r.Worker || r.Key == "" || r.Remote != nil {
+		return false
+	}
+	p := m.agents.Projects[r.ProjectID]
+	if p.Lead == "" || m.IsLead(r) {
+		return false
+	}
+	return p.IsSpecialist(leadAgentName(r)) || p.IsSpecialist(r.Name)
+}
+
+// leadRow is the agent row a lead can be set from, or the reason it can't be.
+func (m *State) leadRow() (Row, string) {
+	r, ok := m.CursorRow()
+	switch {
+	case !ok || r.Head || r.Header || r.WorkersGroup || r.FinishedGroup || r.Key == "":
+		return Row{}, "Put the cursor on an agent first"
+	case r.ProjectID == "" || r.ProjectID == RecentKey || r.ProjectID == workspace.PersonalID:
+		return Row{}, "Only an agent in a project can be its lead"
+	}
+	return r, ""
+}
+
+// SetProjectLead makes the agent under the cursor the lead of its project and
+// creates the project's brief if it has none; on the agent that already leads
+// it takes the lead off instead. The result is the notice. A
+// project has one lead: when it has another already, nothing changes yet and
+// the question "make this one the lead and the old one a specialist?" opens
+// (answerLeadSwap); the result is then "".
+func (m *State) SetProjectLead() string {
+	r, why := m.leadRow()
+	if why != "" {
+		return why
+	}
+	name := leadAgentName(r)
+	project := common.CleanLine(m.projectNameOf(r.ProjectID), 30)
+	if old := m.LeadOf(r.ProjectID); old != "" {
+		if m.IsLead(r) { // :lead on the lead asks to take the lead off
+			m.agents.Prompt.swap = &leadSwap{ProjectID: r.ProjectID, Name: name, Old: name, Clear: true}
+			m.openQuestion(StageLeadSwap, "Take the lead off "+common.CleanLine(name, 30)+"? Its specialists stop counting until a lead is set. y yes, n or Esc cancels")
+			return ""
+		}
+		m.agents.Prompt.swap = &leadSwap{ProjectID: r.ProjectID, Name: name, Old: old}
+		m.openQuestion(StageLeadSwap, common.CleanLine(old, 30)+" leads "+project+" now. Make "+common.CleanLine(name, 30)+
+			" the lead and "+common.CleanLine(old, 30)+" a specialist? y yes, n or Esc cancels")
+		return ""
+	}
+	if err := m.host.Workspace().SetProjectLead(r.ProjectID, name); err != nil {
+		return "Could not set the lead: " + err.Error()
+	}
+	m.reloadProjectInMemory(r.ProjectID)
+	return common.CleanLine(name, 30) + " is now the lead of " + project + ". It keeps the brief; agents started from now on read it."
+}
+
+// leadSwap is a lead change waiting for the owner's y.
+type leadSwap struct {
+	ProjectID, Name, Old string
+	Clear                bool // the question is "take the lead off Name?", not a swap
+}
+
+// answerLeadSwap takes the answer to SetProjectLead's question: y makes the
+// new agent the lead and the old lead a specialist, any other key (n, Esc)
+// leaves both as they were.
+func (m *State) answerLeadSwap(key string) tea.Cmd {
+	swap := m.agents.Prompt.swap
+	m.host.CloseClaudePrompt()
+	m.ClosePrompt() // the question is answered whatever the host's close does
+	m.agents.Prompt.Question, m.agents.Prompt.swap = "", nil
+	if swap == nil {
+		return nil
+	}
+	project := common.CleanLine(m.projectNameOf(swap.ProjectID), 30)
+	if swap.Clear {
+		return m.answerLeadClear(swap, key)
+	}
+	if key != "y" && key != "Y" {
+		m.host.SetNotice("Nothing changed: " + common.CleanLine(swap.Old, 30) + " still leads " + project)
+		return nil
+	}
+	ws := m.host.Workspace()
+	if err := ws.SwapProjectLead(swap.ProjectID, swap.Name, swap.Old); errors.Is(err, workspace.ErrLeadChanged) {
+		m.reloadProjectInMemory(swap.ProjectID)
+		now := "it has no lead now"
+		if lead := m.LeadOf(swap.ProjectID); lead != "" {
+			now = common.CleanLine(lead, 30) + " leads it now"
+		}
+		m.host.SetNotice("Nothing changed: the lead of " + project + " changed since you were asked (" + now + "). Run :lead again")
+		return nil
+	} else if err != nil {
+		m.host.SetNotice("Could not change the lead: " + common.CleanLine(err.Error(), 80))
+		return nil
+	}
+	m.reloadProjectInMemory(swap.ProjectID)
+	m.host.SetNotice(common.CleanLine(swap.Name, 30) + " is now the lead of " + project + " and " + common.CleanLine(swap.Old, 30) +
+		" a specialist under it. Each gets its new position's lines on its next start or :restart.")
+	return nil
+}
+
+// answerLeadClear takes the answer to "take the lead off NAME?": y removes
+// the lead (the brief file stays), anything else leaves it.
+func (m *State) answerLeadClear(swap *leadSwap, key string) tea.Cmd {
+	project := common.CleanLine(m.projectNameOf(swap.ProjectID), 30)
+	if key != "y" && key != "Y" {
+		m.host.SetNotice("Nothing changed: " + common.CleanLine(swap.Name, 30) + " still leads " + project)
+		return nil
+	}
+	if m.LeadOf(swap.ProjectID) != swap.Name {
+		m.host.SetNotice("Nothing changed: the lead of " + project + " changed since you were asked")
+		return nil
+	}
+	if err := m.host.Workspace().ClearProjectLead(swap.ProjectID); err != nil {
+		m.host.SetNotice("Could not clear the lead: " + err.Error())
+		return nil
+	}
+	m.reloadProjectInMemory(swap.ProjectID)
+	m.host.SetNotice(project + " has no lead now")
+	return nil
+}
+
+// SetProjectSpecialist marks the agent under the cursor a specialist of its
+// project; on a specialist already it takes it back. It is refused, with the reason as the notice, when the project has
+// no lead, the agent is the lead, or the row is a worker.
+func (m *State) SetProjectSpecialist() string {
+	r, why := m.leadRow()
+	if why != "" {
+		return strings.Replace(why, "be its lead", "be its specialist", 1)
+	}
+	name := leadAgentName(r)
+	project := common.CleanLine(m.projectNameOf(r.ProjectID), 30)
+	lead := m.LeadOf(r.ProjectID)
+	switch {
+	case r.Worker:
+		return "A worker belongs to the agent that started it; put the cursor on a top-level agent"
+	case lead == "":
+		return project + " has no lead yet. Make one agent its lead first (:lead), then mark specialists under it"
+	case m.IsLead(r):
+		return common.CleanLine(name, 30) + " is the lead of " + project + "; a lead can't also be a specialist"
+	case m.IsSpecialist(r): // :specialist on a specialist takes it back
+		return m.clearProjectSpecialist()
+	}
+	if err := m.host.Workspace().AddSpecialist(r.ProjectID, name); err != nil {
+		return "Could not mark the specialist: " + common.CleanLine(err.Error(), 80)
+	}
+	m.reloadProjectInMemory(r.ProjectID)
+	return common.CleanLine(name, 30) + " is now a specialist of " + project + " under " + common.CleanLine(lead, 30) +
+		". It gets its position's lines on its next start or :restart."
+}
+
+// clearProjectSpecialist takes the agent under the cursor off its project's
+// specialists (SetProjectSpecialist on a specialist). The result is the notice.
+func (m *State) clearProjectSpecialist() string {
+	r, why := m.leadRow()
+	if why != "" {
+		return strings.Replace(why, "be its lead", "be its specialist", 1)
+	}
+	name := leadAgentName(r)
+	project := common.CleanLine(m.projectNameOf(r.ProjectID), 30)
+	p := m.agents.Projects[r.ProjectID]
+	stored := name // the name it was marked under, which may be its row name
+	if !p.IsSpecialist(name) {
+		stored = r.Name
+	}
+	if err := m.host.Workspace().RemoveSpecialist(r.ProjectID, stored); err != nil {
+		return "Could not take the specialist back: " + common.CleanLine(err.Error(), 80)
+	}
+	m.reloadProjectInMemory(r.ProjectID)
+	return common.CleanLine(name, 30) + " is no longer a specialist of " + project
+}
+
+// reloadProjectInMemory reads one project from projects.json again, so the
+// list sees a change of lead or specialists at once.
+func (m *State) reloadProjectInMemory(projectID string) {
+	p, ok, err := m.host.Workspace().ProjectByID(projectID)
+	if err != nil || !ok {
+		return
+	}
+	if m.agents.Projects == nil {
+		m.agents.Projects = map[string]workspace.Project{}
+	}
+	m.agents.Projects[projectID] = p
+}
+
+func (m *State) setLeadInMemory(projectID, lead string) {
+	if m.agents.Projects == nil {
+		m.agents.Projects = map[string]workspace.Project{}
+	}
+	p, ok := m.agents.Projects[projectID]
+	if !ok {
+		p, _, _ = m.host.Workspace().ProjectByID(projectID)
+	}
+	p.Lead = lead
+	m.agents.Projects[projectID] = p
+}
+
+// BriefInfo is what the right pane shows for a project: the project's name, its
+// lead, and its brief. Lead is "" when the project has none; the brief file
+// may exist all the same (an owner can write it), and Mod is zero when it does
+// not.
+type BriefInfo struct {
+	Project, Lead string
+	Age           string // how long ago the brief last changed ("3h"); "" when it does not exist
+	// Group says where the project sits among the others (agents_groups.go):
+	// the project it is inside, and how many projects are inside it. "" for
+	// a project with neither.
+	Group string
+	workspace.Brief
+}
+
+// groupLine is the brief's one line about the project's group: "inside api,
+// whose brief agents here are also told to read", "2 projects inside it".
+func (m *State) groupLine(projectID string) string {
+	var parts []string
+	if up := m.parentOf(projectID); up != "" {
+		name := m.projectNameOf(up)
+		led := "" // the nearest project around this one with a lead, whose brief its agents read
+		for _, a := range m.ancestorsOf(projectID) {
+			if m.LeadOf(a) != "" {
+				led = a
+				break
+			}
+		}
+		switch led {
+		case up:
+			parts = append(parts, "inside "+name+", whose brief agents here are also told to read")
+		case "":
+			parts = append(parts, "inside "+name+", which has no lead, so no brief is passed on from it")
+		default:
+			parts = append(parts, "inside "+name+"; agents here are also told to read "+m.projectNameOf(led)+"'s brief")
+		}
+	}
+	if kids := m.childrenOf(projectID); len(kids) > 0 {
+		parts = append(parts, common.Plural(len(kids), "project")+" inside it")
+	}
+	return strings.Join(parts, " · ")
+}
+
+// BriefOf reads the brief of a project for its heading's pane and the :brief
+// panel. The bool is false for a row that is not a real project (Other,
+// Recent, Personal).
+func (m *State) BriefOf(projectID string) (BriefInfo, bool) {
+	ws := m.host.Workspace()
+	if projectID == "" || projectID == RecentKey || projectID == workspace.PersonalID {
+		return BriefInfo{}, false
+	}
+	info := BriefInfo{Project: m.projectNameOf(projectID), Lead: m.LeadOf(projectID), Group: m.groupLine(projectID)}
+	info.Brief, _ = ws.ReadBrief(projectID)
+	if !info.Mod.IsZero() {
+		info.Age = catchAge(max(0, m.QuietNow(time.Time{}).Sub(info.Mod)))
+	}
+	return info, true
+}
+
+// briefed adds the brief lines to the prompt of a Claude agent about to start
+// (fresh, resumed or restored) in a project that has a lead, and the team
+// lines (agents_team.go) to every one in a project while the Team file setting
+// is on: the role's prompt file, if any, plus the lines, in one file in
+// Arbor's home. projectID may be "" when the caller only knows the folder. A
+// project without a lead (and the team off), a Codex agent, a fork and any
+// failure leave the options as they were: an agent must never fail to start
+// because of its brief.
+func (m *State) briefed(opts tmuxdesk.StartOptions, projectID string) tmuxdesk.StartOptions {
+	return m.composed(opts, projectID, m.TeamOn(), keepFor{}, false)
+}
+
+// briefedAsSpecialist is briefed for the first start of an approved
+// specialist: the project does not list it as one yet (that is written once
+// the start worked), so it is told here that it is.
+func (m *State) briefedAsSpecialist(opts tmuxdesk.StartOptions, projectID string) tmuxdesk.StartOptions {
+	return m.composed(opts, projectID, m.TeamOn(), keepFor{}, true)
+}
+
+// briefedKeeping is briefed for a resume, restore or :restart of an agent
+// Arbor started: handed no prompt file (no usable identity on record), it
+// takes the identity its conversation was last started with (keepFor).
+// before are the conversation ids it may have had before (the one a /clear
+// went on from).
+func (m *State) briefedKeeping(opts tmuxdesk.StartOptions, before ...string) tmuxdesk.StartOptions {
+	return m.composed(opts, "", m.TeamOn(), keepFor{none: true, ids: before}, false)
+}
+
+// keepFor is how a start uses the identity its conversation was last started
+// with (workspace.KeptIdentity), the rule being that an agent never starts
+// with less of its identity than it had. Any start of a conversation uses it
+// when the file it is handed traces back to that identity's file and the file
+// is gone; with none set, a start handed no prompt file uses it too.
+type keepFor struct {
+	none bool
+	ids  []string // more conversation ids the record may be under
+}
+
+// asSpecialist is true only for the first start of an approved specialist.
+func (m *State) composed(opts tmuxdesk.StartOptions, projectID string, team bool, keep keepFor, asSpecialist bool) tmuxdesk.StartOptions {
+	ws := m.host.Workspace()
+	if opts.Program == tmuxdesk.ProgramCodex || opts.Fork != nil {
+		return opts
+	}
+	kept, useKept := m.keptIdentity(ws, opts, keep)
+	handed := opts.PromptFile
+	if projectID == "" {
+		p, ok, err := projectForDir(ws, opts.Dir)
+		if err != nil || !ok {
+			// Nothing to compose: the identity file as it is.
+			if useKept {
+				if _, err := os.Stat(kept.Source); err == nil {
+					opts.PromptFile = kept.Source
+				} else if path, err := ws.KeptPromptFile(opts.Resume, kept); err == nil {
+					opts.PromptFile = path
+				}
+			}
+			m.keepRecord(ws, opts.Resume, handed, kept, useKept, identityPrompt{})
+			return opts
+		}
+		projectID = p.ID
+	}
+	identity := m.identityOf(ws, opts.Name, opts.PromptFile)
+	pos := workspace.Positions{
+		LeadPrompt:     m.leadPromptPath(ws),
+		IdentityPrompt: identity.prompt,
+		IdentityBody:   identity.body,
+		Specialist:     asSpecialist,
+	}
+	if opts.Resume != "" && opts.Again != "" && !workspace.SameAgentName(opts.Again, opts.Name) {
+		pos.FormerName = opts.Again // backToPlainName: it ran as Again until now
+	}
+	if useKept {
+		pos.Kept = kept
+	}
+	path, changed, err := ws.ComposeAgentPromptWith(projectID, opts.Name, opts.PromptFile, team, pos)
+	if err != nil && opts.Resume != "" && opts.PromptFile != "" {
+		m.setRoleNote(common.CleanLine(opts.Name, 20) + " started with the prompt file it was handed, as it is: Arbor couldn't add its position lines (" +
+			common.CleanLine(err.Error(), 80) + ")")
+	}
+	if err != nil {
+		return opts
+	}
+	m.keepRecord(ws, opts.Resume, handed, kept, useKept, identity)
+	if !changed {
+		return opts
+	}
+	opts.PromptFile = path
+	if _, marked := opts.ExtraEnv[LeadPromptVariable]; marked {
+		env := map[string]string{}
+		for k, v := range opts.ExtraEnv {
+			env[k] = v
+		}
+		if abs, err := filepath.Abs(path); err == nil {
+			env[LeadPromptVariable] = abs
+		}
+		opts.ExtraEnv = env
+	}
+	return opts
+}
+
+// keptIdentity is the identity the conversation of a resumed start was last
+// started with, and whether this start is to use it (keepFor); the owner is
+// told when it is.
+func (m *State) keptIdentity(ws *workspace.Workspace, opts tmuxdesk.StartOptions, keep keepFor) (workspace.KeptIdentity, bool) {
+	if opts.Resume == "" {
+		return workspace.KeptIdentity{}, false
+	}
+	var kept workspace.KeptIdentity
+	found := false
+	for _, id := range append([]string{opts.Resume}, keep.ids...) {
+		if kept, found = ws.KeptIdentityOf(id); found {
+			break
+		}
+	}
+	if !found {
+		return kept, false
+	}
+	name := common.CleanLine(opts.Name, 20)
+	if opts.PromptFile == "" {
+		if !keep.none {
+			return kept, false
+		}
+		file := common.CleanLine(filepath.Base(kept.Source), 40)
+		if _, err := os.Stat(kept.Source); err != nil {
+			file += ", which is gone: the text it ran with"
+		}
+		m.setRoleNote(name + " has no usable identity on record; Arbor kept the identity its conversation ran with (" + file + ")")
+		return kept, true
+	}
+	orig := ws.OriginalPrompt(opts.PromptFile)
+	if orig == "" || filepath.Clean(orig) != filepath.Clean(kept.Source) {
+		return kept, false
+	}
+	if _, err := os.Stat(orig); err == nil {
+		return kept, false // the file is there: read as it is now
+	}
+	m.setRoleNote(name + "'s identity file " + common.CleanLine(filepath.Base(orig), 40) + " is gone; Arbor kept the text it ran with")
+	return kept, true
+}
+
+// keepRecord saves what a resumed start's conversation runs with now: the
+// identity file it was handed, traced back from a composed prompt, with its
+// text; a start that used the record leaves it as it was unless its file is
+// back. A start handed no identity file changes nothing.
+func (m *State) keepRecord(ws *workspace.Workspace, sessionID, handed string, kept workspace.KeptIdentity, used bool, identity identityPrompt) {
+	if sessionID == "" {
+		return
+	}
+	src := ws.OriginalPrompt(handed)
+	k := workspace.KeptIdentity{Source: src, IdentityPrompt: identity.prompt, IdentityBody: identity.body}
+	if used || src == "" {
+		if !used {
+			return
+		}
+		k = kept // the file may be back: its text as it is now
+		src = kept.Source
+	}
+	data, err := os.ReadFile(src)
+	if err != nil {
+		return // gone: the record keeps the text it had
+	}
+	k.Text = string(data)
+	_ = ws.KeepIdentity(sessionID, k) // a record that can't be written costs only the fallback
+}
+
+// leadPromptPath is the "Lead prompt" setting, read from Arbor's settings
+// file (a start may run off the UI thread, and the file is what the Settings
+// page saves at once), with ~ expanded. A file that can't be read gives the
+// default.
+func (m *State) leadPromptPath(ws *workspace.Workspace) string {
+	s, err := keys.LoadSettings(filepath.Join(ws.Home(), "settings.json"))
+	if err != nil {
+		s = keys.DefaultSettings()
+	}
+	return common.ExpandHome(s.LeadPrompt(), m.host.UserHome())
+}
+
+// identityPrompt is what the position lines need of an agent's identity:
+// its prompt_file (~ expanded) and its own lines; both "" when it has no
+// prompt_file or the identity is not known.
+type identityPrompt struct{ prompt, body string }
+
+// identityOf finds the identity the agent was started as: its recorded
+// identity, else the role whose prompt copy (a variant's file in
+// roles/.prompts) the start is given, traced back first through a composed
+// prompt file (what :restart hands over), so a restart with no record finds
+// it too.
+func (m *State) identityOf(ws *workspace.Workspace, name, promptFile string) identityPrompt {
+	roles, _, err := ws.LoadRoles()
+	if err != nil {
+		return identityPrompt{}
+	}
+	of := func(r workspace.Role) identityPrompt {
+		if r.PromptFile == "" {
+			return identityPrompt{}
+		}
+		return identityPrompt{common.ExpandHome(r.PromptFile, m.host.UserHome()), r.Prompt}
+	}
+	if rec, ok := m.roles.get(name); ok && rec.Role != "" {
+		if r, ok := workspace.FindRole(roles, rec.Role); ok && r.PromptFile != "" {
+			return of(r)
+		}
+	}
+	original := ws.OriginalPrompt(promptFile)
+	if original == "" {
+		return identityPrompt{}
+	}
+	for _, r := range roles {
+		if r.PromptFile != "" && filepath.Clean(ws.RolePromptCopy(r.File)) == filepath.Clean(original) {
+			return of(r)
+		}
+	}
+	return identityPrompt{}
+}
+
+// carryPositions moves the lead or specialist position of an agent that a
+// restart, resume or restore started under another name (from is the name it
+// had, to the one it runs as now) in the project of dir. A failure only
+// costs the mark, and is told.
+func (m *State) carryPositions(dir, from, to string) {
+	if from == "" || to == "" || workspace.SameAgentName(from, to) {
+		return
+	}
+	ws := m.host.Workspace()
+	p, ok, err := projectForDir(ws, dir)
+	if err != nil || !ok {
+		return
+	}
+	if err := ws.CarryPositions(p.ID, from, to); err != nil {
+		m.setRoleNote(common.CleanLine(to, 20) + " runs under a new name, but its position (" + common.CleanLine(from, 20) +
+			") could not be moved to it: " + common.CleanLine(err.Error(), 80))
+	}
+}
+
+// setRoleNote adds one thing to tell the owner on the next update
+// (showRoleNote); safe from a command goroutine.
+func (m *State) setRoleNote(note string) {
+	m.roles.mu.Lock()
+	defer m.roles.mu.Unlock()
+	switch {
+	case m.roles.note == "":
+		m.roles.note = note
+	case !strings.Contains(m.roles.note, note):
+		m.roles.note += "; " + note // one does not hide another (why a recorded identity failed)
+	}
+}
+
+// ---- giving a resumed or restored agent its identity back ----
+//
+// A resumed conversation does not keep the appended system prompt, so without
+// this every pause and resume (or restart and restore) would turn an agent
+// started with an identity, a lead above all, back into plain Claude. The
+// identity's name, effort and permission mode are saved on the agent's node
+// when it starts; a resume or restore reads the identity again (so an edit to
+// it shows up), and passes its prompt together with the brief lines.
+
+// roleRecord is what an agent was started with, apart from the model and skip.
+type roleRecord struct {
+	Role, Effort, Permission, Model string
+	Flags                           string // the owner's extra flags for claude, tmuxdesk.JoinFlags form
+	Project                         string // the project whose record this is ("" when not known)
+	Name                            string // the --name the owner gave it (tree.Node.AgentName), "" for none
+}
+
+// roleBook is the records by tmux session name, safe to read from a command
+// goroutine. It is rebuilt from the tree after every update.
+type roleBook struct {
+	mu   sync.Mutex
+	by   map[string]roleRecord
+	note string // what to tell the owner on the next update
+}
+
+func (b *roleBook) get(name string) (roleRecord, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	r, ok := b.by[name]
+	return r, ok
+}
+
+// syncRoles rebuilds the book from the agent records of every listed project
+// (tmux session names are one namespace for all of them). Only a record that
+// still stands for an agent counts (not ended, folded or deleted). When two
+// projects keep a record under the same name, the one in the project the
+// agent of that name belongs to wins, then the open project's, then the first
+// project in the list.
+func (m *State) syncRoles() {
+	by := map[string]roleRecord{}
+	from := map[string]string{}               // name -> the project its record came from
+	for _, p := range m.host.ProjectTrees() { // the open project comes first
+		for _, n := range p.Tree.State().Nodes {
+			if n.Type != tree.NodeAgent || n.Process.TmuxSession == "" || n.EndedByYou || n.Status == tree.StatusKilled || n.Status == tree.StatusFolded {
+				continue
+			}
+			if n.AgentRole == "" && n.AgentModel == "" && n.AgentFlags == "" && n.AgentPermission == "" && n.AgentEffort == "" && n.AgentName == "" {
+				continue // nothing to give back (giveRoleBack gives the permission mode and effort with or without an identity)
+			}
+			name := n.Process.TmuxSession
+			if _, taken := from[name]; taken && m.projectOfName(name) != p.ID {
+				continue
+			}
+			by[name], from[name] = roleRecord{n.AgentRole, n.AgentEffort, n.AgentPermission, n.AgentModel, n.AgentFlags, p.ID, n.AgentName}, p.ID
+		}
+	}
+	m.roles.mu.Lock()
+	m.roles.by = by
+	m.roles.mu.Unlock()
+}
+
+// projectOfName is the project the agent of a tmux session name belongs to:
+// the one Arbor started it for this run, else the one its listed session is
+// filed under, "" when neither is known.
+func (m *State) projectOfName(name string) string {
+	if st, ok := m.agents.Started[name]; ok && st.ProjectID != "" {
+		return st.ProjectID
+	}
+	for id, n := range m.agents.TmuxNames {
+		if n == name {
+			if g := m.agents.Groups[id]; g.Found {
+				return g.ProjectID
+			}
+		}
+	}
+	return ""
+}
+
+// showRoleNote tells the owner, once, about an identity a resume or restore had
+// to leave out.
+func (m *State) showRoleNote() {
+	m.roles.mu.Lock()
+	note := m.roles.note
+	m.roles.note = ""
+	m.roles.mu.Unlock()
+	if note != "" {
+		m.host.SetNotice(note)
+	}
+}
+
+// giveRoleBack puts a recorded identity's effort, permission mode and current
+// prompt on the start options of a resume or restore. When the identity can't
+// be used any more (deleted, renamed, a prompt file gone) the agent starts
+// without it and the owner is told.
+func (m *State) giveRoleBack(opts *tmuxdesk.StartOptions, r roleRecord) {
+	if r.Model != "" { // the model it was started on wins (the owner may have picked it in the c picker)
+		opts.Model = r.Model
+	}
+	// The owner's extra flags come back on every start again, whether or not
+	// the agent has an identity. A saved text that can't be read now (an
+	// old record, a flag Arbor refuses since) is left out and the owner told.
+	if r.Flags != "" && opts.Program != tmuxdesk.ProgramCodex {
+		words, why := m.extraFlagWords(r.Flags)
+		if why == "" {
+			opts.ExtraFlags = words
+		} else {
+			m.roles.mu.Lock()
+			m.roles.note = common.CleanLine(opts.Name, 20) + " started without its extra flags: " + common.CleanLine(why, 100)
+			m.roles.mu.Unlock()
+		}
+	}
+	// The permission mode and effort it was started with come back too, with
+	// or without an identity (an agent started by hand that :close made
+	// Arbor's has them from its command line).
+	if r.Permission != "" {
+		opts.Permission = r.Permission
+	}
+	if r.Effort != "" && !slices.Contains(opts.Args, "--effort") {
+		opts.Args = append(opts.Args, "--effort", r.Effort)
+	}
+	if r.Role == "" {
+		return
+	}
+	role, problem := m.host.ResolveAgentStart(r.Role)
+	if problem == "" && role.Program == tmuxdesk.ProgramCodex {
+		problem = "it is a Codex identity now"
+	}
+	if problem != "" {
+		m.roles.mu.Lock()
+		m.roles.note = common.CleanLine(opts.Name, 20) + " started without its " + common.CleanLine(r.Role, 20) + " identity: " + common.CleanLine(problem, 80)
+		m.roles.mu.Unlock()
+		return
+	}
+	opts.PromptFile = role.PromptFile
+	if opts.Model == "" { // nothing recorded: the identity's current model
+		opts.Model = role.Model
+	}
+	if len(role.ExtraEnv) > 0 {
+		opts.ExtraEnv = role.ExtraEnv
+	}
+}
