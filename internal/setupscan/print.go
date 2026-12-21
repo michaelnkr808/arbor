@@ -174,9 +174,9 @@ func Write(w io.Writer, r Report, home string, now time.Time, opt WriteOptions) 
 
 func CodexReviewLine(on bool) string {
 	if on {
-		return "Codex auto review is on: Codex reviews the pull requests the autopilot opens and posts a comment. Turn it off in Settings (Codex auto review, Space)."
+		return "Codex auto review is on: Codex reviews the pull requests the autopilot opens and posts a comment. Turn it off in Settings (Autopilot, Review autopilot PRs, Space)."
 	}
-	return "Codex auto review is off: when you turn it on in Settings (Codex auto review, Space), Codex reviews the pull requests the autopilot opens and posts a comment."
+	return "Codex auto review is off: when you turn it on in Settings (Autopilot, Review autopilot PRs, Space), Codex reviews the pull requests the autopilot opens and posts a comment."
 }
 
 func writeLines(w io.Writer, r Report, home string, now time.Time, opt WriteOptions) {

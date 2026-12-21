@@ -8,12 +8,12 @@ import (
 	"github.com/michaelnkr808/arbor/internal/workspace"
 )
 
-// This file is the Notifications tab of the Settings page.
+// This file is the notify.json rows of the Settings page's Alerts tab.
 //
 // The idea in plain words: two things about the bell and the desktop
 // notifications are kept in notify.json: whether they are on at all, and the
-// agents you muted. This tab shows both. The first row is the on/off switch;
-// each row under it is a muted agent, and d on it lets that agent make noise
+// agents you muted. The Alerts tab shows both. The first row is the on/off
+// switch; each muted agent has a row, and d on it lets that agent make noise
 // again. (An agent is muted from the Agents view; the tab is where you undo it.)
 //
 // The file belongs to the project (Host.Workspace), and the live notifier
@@ -57,8 +57,8 @@ const (
 // The explanations of the fixed rows and of a muted agent, shared by the
 // right pane and the search.
 const (
-	notifyQuietHelp   = "When a working agent's screen has not changed for the time set under Settings, General, Quiet, Arbor sends one notification: the agent's name and how long it has been quiet. Turning this off keeps the quiet mark on the row and stops only the notification. It does nothing while Enabled is off."
-	notifyEnabledHelp = "When an agent starts needing you, or finishes, Arbor rings the terminal bell and posts a desktop notification, so you hear about it from another workspace. Only the agent's name is sent. Turning this off silences both."
+	notifyQuietHelp   = "Whether going quiet also sends one notification. Off keeps only the mark on the row."
+	notifyEnabledHelp = "When an agent needs you or finishes, Arbor rings the bell and posts a desktop notification with only its name. On by default."
 	notifyMutedHelp   = "This agent makes no bell and no notification. It still shows its state in the Agents view."
 )
 
@@ -142,7 +142,7 @@ func onOff(on bool) string {
 func (s *State) notifyRows() []ui.SettingsRow {
 	cfg := s.page.notif.cfg
 	rows := []ui.SettingsRow{
-		{Text: "Enabled: " + onOff(cfg.Enabled)},
+		{Text: "Notifications: " + onOff(cfg.Enabled)},
 		{Text: "Quiet notices: " + onOff(cfg.QuietNotices)},
 	}
 	for _, name := range cfg.Muted {
@@ -154,10 +154,10 @@ func (s *State) notifyRows() []ui.SettingsRow {
 	return rows
 }
 
-// notifyDetail is the right pane for the selected row.
-func (s *State) notifyDetail() ui.SettingsDetail {
+// notifyDetail is the right pane for notify.json row at.
+func (s *State) notifyDetail(at int) ui.SettingsDetail {
 	tab := s.page.notif
-	at := common.ClampTo(*s.page.cursor(), s.notifyCount())
+	at = common.ClampTo(at, s.notifyCount())
 	if at == notifyRowQuiet {
 		d := ui.SettingsDetail{
 			Title:   "Quiet notices",
@@ -198,11 +198,11 @@ func (s *State) notifyDetail() ui.SettingsDetail {
 	}
 }
 
-// handleNotifyKey handles a key on the Notifications tab. It returns false for
-// a key that is not one of the tab's.
-func (s *State) handleNotifyKey(h Host, msg tea.KeyMsg) bool {
+// handleNotifyKey handles a key on notify.json row at. It returns false for
+// a key that is not one of the row's.
+func (s *State) handleNotifyKey(h Host, msg tea.KeyMsg, at int) bool {
 	page := &s.page
-	at := common.ClampTo(*page.cursor(), s.notifyCount())
+	at = common.ClampTo(at, s.notifyCount())
 	if at >= notifyFixedRows+len(page.notif.cfg.Muted) { // a hooks row: shown, never changed here
 		switch msg.String() {
 		case "enter", " ", "d":
@@ -266,6 +266,6 @@ func (s *State) unmute(h Host, name string) {
 	}
 	s.reloadNotifyTab(h)
 	h.ReloadNotifyConfig()
-	*s.page.cursor() = common.ClampTo(*s.page.cursor(), s.notifyCount())
+	*s.page.cursor() = common.ClampTo(*s.page.cursor(), s.alertsCount())
 	h.Notice("Unmuted " + common.CleanLine(name, 30))
 }

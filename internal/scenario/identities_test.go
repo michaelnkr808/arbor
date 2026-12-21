@@ -46,7 +46,7 @@ func TestIdentitiesIsItsOwnPageAndFitsEightyColumns(t *testing.T) {
 	d.Keys(pane, "Escape")
 	d.WaitScreen(pane, "the list", onList)
 	d.Keys(pane, ",")
-	s = d.WaitScreen(pane, "Settings", func(s string) bool { return strings.Contains(s, "‹ General ›") })
+	s = d.WaitScreen(pane, "Settings", func(s string) bool { return strings.Contains(s, "‹ Agents ›") })
 	if strings.Contains(s, "Identities") {
 		t.Errorf("Settings still names Identities:\n%s", s)
 	}

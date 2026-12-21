@@ -99,9 +99,9 @@ func TestZaZoZcFoldVariantsOnTheIdentitiesTabWithVimOn(t *testing.T) {
 		t.Errorf("a second za did not close them:\n%s", pageText(e.m))
 	}
 	// on another tab they do nothing, and nothing breaks
-	goTab(t, e.m, settingsview.TabGeneral)
+	goTab(t, e.m, settingsview.TabAgents)
 	pressAll(e.m, "z", "a")
-	if e.m.keys.Tab() != settingsview.TabGeneral {
+	if e.m.keys.Tab() != settingsview.TabAgents {
 		t.Error("za moved the tab")
 	}
 }

@@ -22,15 +22,17 @@ import (
 
 // This file is the Settings page. The idea in plain words: a short list of
 // the choices that used to be hidden in settings.json, each changed with one
-// or two keys and saved the moment you change it. The page has five tabs:
-// General, Backends, Notifications, Theme and MCP. The left pane lists the current
-// tab's rows and the right pane explains the selected one. [ and ] (or Tab
-// and Shift-Tab, or h and l with vim on) move between the tabs.
+// or two keys and saved the moment you change it. The page has six tabs:
+// Agents, Theme, Alerts, Autopilot, MCP and Advanced, each split into a few
+// named sections. The left pane lists the current tab's rows under their
+// section headings and the right pane explains the selected one. [ and ] (or
+// Tab and Shift-Tab, or h and l with vim on) move between the tabs; { and }
+// move between the sections.
 //
-// This file holds the page itself, the tabs and the General and Backends rows.
-// The Identities page (the old Roles tab) is in roles.go, the Notifications tab in notify.go,
-// the MCP tab in mcp.go
-// and the backend status lines in backends.go.
+// This file holds the page itself and the settings.json rows. Which row sits
+// in which tab and section is in sections.go. The Identities page (the old
+// Roles tab) is in roles.go, the notify.json rows of the Alerts tab in
+// notify.go, the MCP tab in mcp.go and the program status lines in backends.go.
 //
 // Nothing here is saved by a "save" button. Every change goes through
 // SaveSetting, which writes settings.json atomically and either says "Saved"
@@ -45,11 +47,12 @@ type Tab int
 
 // The tabs, left to right.
 const (
-	TabGeneral Tab = iota
-	TabBackends
-	TabNotify
+	TabAgents Tab = iota
 	TabTheme
+	TabAlerts
+	TabAutopilot
 	TabMCP
+	TabAdvanced
 	TabCount // not a tab: how many the tab strip has
 	// TabRoles is not in the strip: it is the Identities page, which has its
 	// own overlay (onescreen_overlay.go) and shares this state for its keys.
@@ -59,12 +62,12 @@ const (
 )
 
 // tabNames are the names drawn in the tab strip.
-var tabNames = []string{"General", "Backends", "Notifications", "Theme", "MCP"}
+var tabNames = []string{"Agents", "Theme", "Alerts", "Autopilot", "MCP", "Advanced"}
 
-// SettingRow identifies one row of the General and Backends tabs.
+// SettingRow identifies one settings.json row of the page.
 type SettingRow int
 
-// The rows. The tabs below say which tab shows which.
+// The rows. sections.go says which tab and section shows which.
 const (
 	RowProvider SettingRow = iota
 	RowModel
@@ -99,16 +102,10 @@ const (
 	RowRules
 	RowProgramMarks
 	RowOpenCodeCap
-	// rowBackendBase is not a row: the status lines of the Backends tab, one
-	// per backend (see backendIDs), are numbered from here.
+	// rowBackendBase is not a row: the status lines of the Programs section,
+	// one per program (see programIDs), are numbered from here.
 	rowBackendBase SettingRow = 100
 )
-
-// generalRows are the rows of the General tab, top to bottom.
-var generalRows = []SettingRow{RowVim, RowSummaries, RowNextAfterAnswer, RowPoll, RowQuiet, RowContextWrap, RowContextClose, RowSummaryModel, RowAgentModel, RowAgentEffort, RowPermissions, RowEditor, RowLeadPrompt, RowRules, RowTeam, RowSweep, RowArborTools, RowRetire, RowLeadNudge, RowOpenCodeCap, RowCodexChecks, RowCodexAuto, RowCodexRead, RowHardStop}
-
-// themeRows are the rows of the Theme tab: the look of Arbor.
-var themeRows = []SettingRow{RowTheme, RowAccent, RowProgramMarks}
 
 // accentChoices is the cycle of the Accent row. "theme" is the palette's own
 // accent; the last stop, "custom…", is not a value: reaching it opens a text
@@ -197,21 +194,30 @@ type settingsPage struct {
 	accentSkipped bool
 
 	roles rolesTab  // the Identities page (roles.go)
-	notif notifyTab // the Notifications tab (notify.go)
+	notif notifyTab // the notify.json rows of the Alerts tab (notify.go)
 	mcp   mcpTab    // the MCP tab (mcp.go)
 
 	search settingsSearch // the search box (search.go)
+
+	flat bool
 }
 
 // cursor is the selected row of the current tab.
 func (p *settingsPage) cursor() *int { return &p.cursors[p.tab] }
 
-// rows lists the General, Backends or Theme tab's rows; the other tabs have none.
+// rows lists the settings.json rows of a tab made only of them (Agents, Theme,
+// Autopilot, Advanced); the other tabs have none.
 func (p *settingsPage) rows() []SettingRow { return tabSettingRows(p.tab) }
 
-// row is the selected row of the General or Backends tab. The bool is false on
-// the other tabs.
+// row is the selected settings.json row. The bool is false when the selected
+// row is not one (a notify.json, MCP or identity row).
 func (p *settingsPage) row() (SettingRow, bool) {
+	if p.tab == TabAlerts {
+		if *p.cursor() == alertsQuietRow {
+			return RowQuiet, true
+		}
+		return 0, false
+	}
 	rows := p.rows()
 	if len(rows) == 0 {
 		return 0, false
@@ -225,7 +231,7 @@ func (p *settingsPage) row() (SettingRow, bool) {
 func (r SettingRow) label() string {
 	switch r {
 	case RowProvider:
-		return "Provider"
+		return "Notes run on"
 	case RowModel:
 		return "Model"
 	case RowEffort:
@@ -237,15 +243,15 @@ func (r SettingRow) label() string {
 	case RowProgramMarks:
 		return "Program marks"
 	case RowVim:
-		return "Vim"
+		return "Vim keys"
 	case RowSummaries:
-		return "Agent summaries"
+		return "Summaries"
 	case RowNextAfterAnswer:
 		return "Next after answer"
 	case RowPoll:
 		return "Refresh every"
 	case RowQuiet:
-		return "Quiet"
+		return "Quiet after"
 	case RowContextWrap:
 		return "Context: wrap up"
 	case RowContextClose:
@@ -253,9 +259,9 @@ func (r SettingRow) label() string {
 	case RowSummaryModel:
 		return "Summary model"
 	case RowAgentModel:
-		return "Agent model"
+		return "Claude model"
 	case RowAgentEffort:
-		return "Agent effort"
+		return "Claude effort"
 	case RowPermissions:
 		return "Permissions"
 	case RowEditor:
@@ -265,7 +271,7 @@ func (r SettingRow) label() string {
 	case RowHardStop:
 		return "Weekly usage cap"
 	case RowOpenCodeCap:
-		return "OpenCode cap"
+		return "OpenCode spend"
 	case RowTeam:
 		return "Team file"
 	case RowSweep:
@@ -273,21 +279,21 @@ func (r SettingRow) label() string {
 	case RowArborTools:
 		return "Arbor's tools"
 	case RowRetire:
-		return "Idle specialists"
+		return "Retire idle after"
 	case RowLeadNudge:
-		return "Stale brief"
+		return "Nudge stale brief"
 	case RowCodexChecks:
-		return "Codex checks"
+		return "Checks per day"
 	case RowCodexAuto:
-		return "Codex auto review"
+		return "Review autopilot PRs"
 	case RowCodexRead:
-		return "Codex lead check"
+		return "Read decisions logs"
 	case RowChecker:
 		return "Outside checker"
 	case RowCheckerCommand:
-		return "Checker command"
+		return "Command"
 	case RowCheckerEnv:
-		return "Checker may read"
+		return "May read"
 	case RowRules:
 		return "Rules"
 	default:
@@ -300,11 +306,11 @@ func (r SettingRow) label() string {
 func (r SettingRow) Title() string {
 	switch r {
 	case RowProvider:
-		return "Provider"
+		return "Notes run on"
 	case RowModel:
-		return "Model"
+		return "Model for Arbor's own notes"
 	case RowEffort:
-		return "Effort"
+		return "Effort for Arbor's own notes"
 	case RowTheme:
 		return "Colours"
 	case RowAccent:
@@ -312,7 +318,7 @@ func (r SettingRow) Title() string {
 	case RowProgramMarks:
 		return "Program marks"
 	case RowVim:
-		return "Vim mode"
+		return "Vim keys"
 	case RowSummaries:
 		return "Agent summaries"
 	case RowNextAfterAnswer:
@@ -328,9 +334,9 @@ func (r SettingRow) Title() string {
 	case RowSummaryModel:
 		return "Summary model"
 	case RowAgentModel:
-		return "New agent model"
+		return "Claude model for new agents"
 	case RowAgentEffort:
-		return "New agent effort"
+		return "Claude effort for new agents"
 	case RowPermissions:
 		return "New agent permissions"
 	case RowEditor:
@@ -338,9 +344,9 @@ func (r SettingRow) Title() string {
 	case RowLeadPrompt:
 		return "Lead prompt"
 	case RowHardStop:
-		return "Autopilot: stop at this weekly usage"
+		return "Weekly usage cap"
 	case RowOpenCodeCap:
-		return "Autopilot: OpenCode spending cap per 24 hours"
+		return "OpenCode spend per 24 hours"
 	case RowTeam:
 		return "Team file: tell agents who else is in the project"
 	case RowSweep:
@@ -352,17 +358,17 @@ func (r SettingRow) Title() string {
 	case RowLeadNudge:
 		return "Nudge a lead whose brief is stale after"
 	case RowCodexChecks:
-		return "Codex checks per day"
+		return "Outside checks per day"
 	case RowCodexAuto:
-		return "Codex auto review"
+		return "Review autopilot pull requests"
 	case RowCodexRead:
-		return "Codex decisions-log read"
+		return "Read the leads' decisions logs"
 	case RowChecker:
 		return "Outside checker"
 	case RowCheckerCommand:
 		return "Custom checker command"
 	case RowCheckerEnv:
-		return "Checker may read"
+		return "Custom checker may read"
 	case RowRules:
 		return "Rules for every agent"
 	default:
@@ -373,9 +379,9 @@ func (r SettingRow) Title() string {
 
 func programMarksExplanation() string {
 	if !ui.LogosReady() && ui.LogoNote() == "" {
-		return "What each agent row shows after its name for the program it runs, before the short name of its model (\"✻ opus\"). symbols draws one small sign per program in its own colour; letters draws one coloured letter instead (C Claude Code, X Codex, A Antigravity, G Grok Build, O OpenCode, M Muse Code), for a font that draws the signs badly. The help page (?) lists them."
+		return "What each agent row shows for its program: symbols, one small sign in its own colour, or letters, one coloured letter, for a font that draws the signs badly. ? lists them."
 	}
-	s := "What each agent row shows after its name for the program it runs, before the short name of its model (\"✻ opus\"). logos, the default where the terminal can show them, draws each program's own logo two cells wide: in kitty, and inside tmux only when tmux passes pictures on (set -g allow-passthrough on in tmux.conf; Arbor changes no setting of tmux or kitty). Anywhere else the row keeps the symbols. symbols draws one small sign per program in its own colour; letters draws one coloured letter instead (C Claude Code, X Codex, A Antigravity, G Grok Build, O OpenCode, M Muse Code), for a font that draws the signs badly. The help page (?) lists them."
+	s := "What each agent row shows for its program: logos (kitty, or tmux with allow-passthrough on), symbols, or letters. ? lists them."
 	if note := ui.LogoNote(); note != "" {
 		s += " " + note
 	}
@@ -386,75 +392,73 @@ func programMarksExplanation() string {
 func (r SettingRow) explanation() string {
 	switch r {
 	case RowProvider:
-		return "Which subscription Arbor's own small jobs run on: the summaries it writes when you fold, finish or ship an agent (a Fold identity can name its own). Claude Code is the default; Codex is the other choice. Neither takes a key: each uses the login you already have, and Arbor never bills an API account. This row switches to the other one when it is ready."
+		return "Which subscription writes Arbor's own short notes (fold, finish and ship summaries, team lines): Claude Code or Codex. Neither takes a key; Arbor never bills an API account."
 	case RowModel:
-		return "The model the selected provider uses for those jobs. Leave it empty to go back to that provider's default."
+		return "The model for those notes on the chosen subscription. Empty uses its default."
 	case RowEffort:
-		return "How hard the selected provider thinks before it answers. none leaves it to the program's own default. More effort is slower and uses more of your subscription."
+		return "How hard it thinks for those notes; none uses the program's default."
 	case RowAccent:
-		return "The colour of Arbor's highlights: the selected row's bar, the keys, the letters on the list, the border of the focused panel and of a shown agent, and Home's tree and cursor. theme keeps the accent of the colours in use (amber in Arbor's own); green, blue, purple, pink, red and teal are ready-made; custom… asks for your own as #rrggbb. It wins over the accent of the terminal's colours too, and applies at once."
+		return "The highlight colour for the cursor bar, keys and focused borders. Pick a preset, or custom… for your own #rrggbb."
 	case RowProgramMarks:
 		return programMarksExplanation()
 	case RowTheme:
-		return "Arbor uses its own colours. terminal takes them from your terminal: from kitty's theme file when there is one (following it when you change the theme with kitten themes), otherwise by asking the terminal when Arbor starts."
+		return "Arbor's own colours, or terminal to take them from your terminal (and follow kitty's theme as you change it)."
 	case RowVim:
-		return "Whether the vim-style keys are on: gg and G, Ctrl-d and Ctrl-u, h and l to fold the tree, / to search, : for commands. The single keys you already use work either way."
+		return "Adds vim's movement keys (gg, G, Ctrl-d and counts such as 9j) plus : for commands. The single keys work either way. On by default."
 	case RowSummaries:
-		return "Whether the agents list shows the dim lines under an agent: its recap, its latest handoff, and under the selected one the last thing it said. Hidden gives every agent exactly one line. The catch-up on the right still shows the full recap. The s key on the list does the same."
+		return "Shown draws the dim recap lines under each agent; hidden keeps every agent to one line. s on the list does the same."
 	case RowNextAfterAnswer:
-		return "When this is on, right after a reply (r) or a numbered answer (A and a digit) has been sent, Arbor does what W does: the cursor goes to the next agent that needs you, so you can answer the next one at once. It never moves when the send failed, and never while you are typing something else or a panel is open. Off by default."
+		return "After a reply or numbered answer is sent, the cursor jumps to the next agent that needs you, as W does. Off by default."
 	case RowPoll:
-		return "How often Arbor asks Claude Code which agents are running. Shorter feels livelier but checks more often. A change applies from the next check."
+		return "How often Arbor checks which agents are running. Shorter feels livelier. 3 s by default."
 	case RowQuiet:
-		return "How long a working agent's screen may stay the same before Arbor calls it quiet: its row says \"quiet 23m\" in the warning colour, sits just under the agents that need you, and you get one notification. Spinners and clocks don't count as change. Off turns the check off. Only agents in tmux are checked."
+		return "How long a working agent's screen may stay unchanged before its row says quiet. 20 min by default."
 	case RowContextWrap:
-		return "The context size where an agent's figure on its row turns amber: time to wrap up. Below it the figure stays dim. A change applies at once."
+		return "The context size where an agent's figure turns amber, a hint to wrap up. 150k by default."
 	case RowContextClose:
-		return "The context size where an agent's figure turns orange: time to close this agent and start a fresh one. A change applies at once."
+		return "Where the figure turns orange, a hint to close the agent and start a fresh one. 250k by default."
 	case RowSummaryModel:
-		return "The smaller model that side chats and the fold, finish and ship summaries use, so a note of two or three sentences does not cost what your main model does. haiku is the default; off keeps your own model. Only Claude Code takes these names; Codex keeps its chosen model. Your leads and agents always use your own model."
+		return "A smaller Claude model for those notes, so they cost less: haiku by default, or off to use your own. Codex keeps its own model."
 	case RowAgentModel:
-		return "The model a new Claude Code agent starts on from the c picker (its Model line, under more..., starts from this): sonnet is the default, or opus, fable, haiku, default (which passes no --model so your own Claude Code setting applies), or other..., which asks for a full model name. An identity that names a model keeps it, unless you change the picker's Model line for that start. Codex agents are not given a Claude model."
+		return "The model a new Claude Code agent starts on from the c picker. default passes no --model, so Claude Code's own setting applies. An identity that names a model keeps it; other programs pick from their own models."
 	case RowAgentEffort:
-		return "How hard a new Claude Code agent thinks, from the c picker (its Effort line, under more..., starts from this): none passes no --effort flag, so Claude Code's own default applies; or low, medium, high, xhigh, max. An identity that names an effort keeps it, unless you change the picker's Effort line for that start. Codex agents are not given it."
+		return "How hard a new Claude Code agent thinks (--effort); none leaves it to Claude Code. An identity that names an effort keeps it."
 	case RowPermissions:
-		return "Whether the c picker starts new agents asking before they edit files or run commands (ask, the default), or with the prompts skipped (skip: --dangerously-skip-permissions). The picker's Permissions line (Tab) changes it for one run of Arbor; it goes back to this setting every time Arbor starts. Resuming, branching and briefing an agent never turn skip on by themselves. Only set skip in folders you trust."
+		return "Whether new agents from the c picker ask before editing files and running commands, or skip those prompts. Only choose skip in folders you trust; resuming or branching never turns it on."
 	case RowEditor:
-		return "The command that opens an identity file, for example code -w. Leave it empty to use, in this order, the VISUAL environment variable, the EDITOR environment variable, nvim if it is installed, and vi."
+		return "The command that opens identity files and rules.md, such as code -w. Empty tries $VISUAL, $EDITOR, nvim, then vi."
 	case RowHardStop:
-		return "When the weekly Claude usage figure (at most 15 minutes old) is at or above this, the autopilot wraps up and pauses its agent. The conversation stays resumable and the work is untouched; w on its row resumes it. An autopilot run does not start while weekly usage is already at or above this. A missing or old figure never pauses anything. The 5-hour window has no stop here: Claude Code itself halts an agent that runs out of it."
+		return "When weekly Claude usage reaches this, the autopilot wraps up and pauses its agent (w resumes it) and no new run starts. 90% by default."
 	case RowOpenCodeCap:
-		return "What OpenCode agents under the autopilot may spend over a rolling 24 hours, added up from OpenCode's own cost figures (every session in the agent's folder, across runs and restarts). At or above this the autopilot wraps up and pauses the agent, and its session stays resumable. A free or local model counts as $0. If the cost can't be read, the autopilot ends the run. $2 by default."
+		return "The most OpenCode agents under the autopilot may spend in a rolling 24 hours before they are paused. Free and local models count as $0. $2 by default."
 	case RowTeam:
-		return "When this is on, Arbor keeps a team file in each project: who else works there and what each agent is for, one line per agent from the summary model. Every agent Arbor starts is told where it is, so it hands work in a teammate's area to that teammate. :team shows it. Off: no file updates, no model calls, nothing added to prompts. On by default."
+		return "Keeps one line per agent in each project's team file and tells every agent where it is, so work goes to the right teammate. :team shows it. On by default."
 	case RowSweep:
-		return "When this is on, Arbor closes by itself, every few minutes, a tmux session it started for an agent once all its panes have ended and stayed quiet for at least 10 minutes. It never touches an idle shell, a session someone is attached to, one running any program, or one being restored, and never stops an agent. Each close is one line in the daily log. :sweep lists other empty-looking sessions and closes them when you press y. Off: :sweep still works. On by default."
+		return "Closes, by itself, the empty tmux sessions Arbor started for agents once they have been quiet for 10 minutes. It never touches a shell or a running program; :sweep does it by hand. On by default."
 	case RowArborTools:
-		return "When this is on, every agent Arbor starts is handed Arbor's own MCP server, called arbor: it lets an agent see who else is in its project, send them a message, wait, read the brief and ask for a specialist. It can never start, stop or delete an agent, answer a request, or change your settings. A running agent gets it at its next start. Off: no agent gets it. On by default."
+		return "Gives every agent Arbor starts the arbor MCP server, so it can see its teammates, message them and ask for a specialist. It can never start, stop or delete an agent. On by default."
 	case RowRetire:
-		return "A specialist that has not worked or needed you for this many days shows in the inbox's flags: p pauses it the way :restart stops an agent (its conversation is kept, w brings it back), x puts the flag away until it is active and goes idle again. It stays a specialist while paused. Off: no such flags. 3 days by default."
+		return "A specialist idle this long shows in the inbox's flags, where p pauses it and w brings it back. 3 days by default."
 	case RowLeadNudge:
-		return "A project's lead whose brief has not changed for this many days while it kept working gets one line typed into its input box, at most once a day: update the brief now. Arbor types it only when the lead is idle with an empty box, never while an autopilot run owns it, and never edits the brief itself. The inbox's flags then show the brief's age until it changes. Off: no nudge and no flag. 2 days by default."
+		return "If a lead keeps working while its brief stays unchanged this long, Arbor types one reminder into its idle input box, at most once a day. 2 days by default."
 	case RowCodexChecks:
-		return "Arbor asks Codex (your Codex plan) for a second opinion in two places: an automatic review of the pull requests the autopilot opens, and a once-a-day read of each lead's decisions log. This is the most Codex checks per day for both together, counted across every Arbor window and reset at local midnight. Arbor also skips Codex when its own limits say the plan is at 90% of a window. At the cap, reviews fall back to your Claude reviewer and say so in their first line. 0 turns Codex off here. 6 by default."
+		return "The most outside checks per day, across every Arbor window, reset at midnight. Past it, reviews fall back to your Claude reviewer. 6 by default."
 	case RowCodexAuto:
-		return "When an autopilot run opens a pull request, Arbor reviews that branch once per head commit in the background (on the outside checker chosen on the Backends tab, Codex by default, else your Claude reviewer) and posts the findings as one comment starting \"Arbor review (Codex)\", \"Arbor review (NAME)\" or \"Arbor review (Claude, ...)\". Never on a pull request Arbor did not open this way. Off: those pull requests get no review. On by default."
+		return "Reviews each pull request an autopilot run opens, once per new commit, and posts the findings as one comment. Off on a new install."
 	case RowChecker:
-		return "Who gives the outside check: a second opinion from an AI that is not Claude. It is used by arbor check N (a lead, or you, asks for a review of pull request N and gets it as one comment on the pull request) and by the automatic review of the pull requests the autopilot opens, and it reads the leads' decisions logs. Codex (the default) runs read-only on your Codex plan when it is installed. Custom command runs the program on the next row: any program that reads a prompt on its standard input and prints a review, such as a Gemini CLI that is logged in on its own. Off: arbor check does nothing and says so, and the automatic review runs on your Claude reviewer. A checker that is missing or fails never blocks anything; the comment's first line or the command's output says why. Every check counts against the checks per day row."
+		return "Which AI gives second opinions: Codex (read-only, on your plan), a custom command, or off. Used by arbor check N, the review of autopilot pull requests and the decisions-log read. A missing checker never blocks anything."
 	case RowCheckerCommand:
-		return "The custom checker's command line, used when Outside checker is custom command: the program (its name on PATH or its full path) and its arguments, split on spaces, with '...' or \"...\" around an argument that has spaces. Arbor runs it directly, never through a shell, in an empty scratch folder in the Arbor home, sends the review prompt and the pull request's diff on its standard input, and posts what it prints. It reads a diff an agent wrote and is not sandboxed, so it gets no secrets: every variable whose name looks like one (KEY, TOKEN, SECRET, PASSWORD, AUTH, PAT, CREDENTIALS, PRIVATE), the ssh and gpg agents and AWS_ variables are removed, except the names on the Checker may read row."
+		return "The program the custom checker runs, with its arguments. It gets the prompt and diff on standard input, runs without a shell, and sees no secret-looking variables."
 	case RowCheckerEnv:
-		return "The secret-looking variables the custom checker may still read, for example GEMINI_API_KEY when your checker needs its key. Every other variable whose name looks like a secret (KEY, TOKEN, SECRET, PASSWORD, AUTH, PAT, CREDENTIALS, PRIVATE as a part), SSH_AUTH_SOCK, GPG_AGENT_INFO, AWS_ variables and GOOGLE_APPLICATION_CREDENTIALS are removed before it runs. Names separated by spaces. None by default. Codex is not affected: it keeps its own login."
+		return "Secret-looking variables the custom checker may still see, such as GEMINI_API_KEY. None by default."
 	case RowCodexRead:
-		return "Once a day, for each project with a lead and an autopilot decisions log, the outside checker chosen on the Backends tab (Codex by default, read-only) reads the newest log (up to 64 KiB) and lists only the decisions it thinks are wrong or risky. If it names any, the inbox shows \"Codex questions N of LEAD's decisions\"; Enter shows the answer and x dismisses it. Uses one of the day's checks. With the checker off nothing is read. On by default."
+		return "Once a day the checker reads each lead's autopilot decisions log and flags the decisions it questions in the inbox. On by default."
+	case RowRules:
+		return "Your rules.md in Arbor's home, put first in the prompt of the agents Arbor starts in a project. Claude Code agents get it at every start, restart and resume, but not a branch; Codex, OpenCode, Antigravity, Grok Build and Muse Code agents get it only along with a prompt Arbor hands them at the start, such as an identity's, so one started with no prompt gets none. ↵ opens it in your editor; Arbor never writes it."
+	case RowLeadPrompt:
+		return "A file whose text Arbor adds to each project lead's prompt at every start; a specialist never gets it. Arbor only reads it, and a missing file is skipped."
 	default:
 		// other rows are explained below
-	}
-	if r == RowRules {
-		return "Rules every agent Arbor starts follows, whatever its identity: the text of rules.md in Arbor's home, written by you like an AGENTS.md. Every Claude Code agent Arbor starts in a project gets it first in its prompt, at every start, restart and resume. Arbor only reads the file. Agents started outside any project get no rules yet, and neither do Codex and OpenCode agents. A file that is over 64 KiB, not UTF-8 text or not a plain file is left out, and the start says so. The project's own CLAUDE.md is Claude Code's business: Arbor does not rank the two."
-	}
-	if r == RowLeadPrompt {
-		return "The lead prompt: Arbor adds this file's text to the prompt of each project's lead (set with :lead) at every start, resume and restart, unless the lead's identity already loads this same file as its prompt_file; a specialist never gets it. Arbor only reads the file. If it is not there, a lead whose identity does not load this file itself starts without it. A leading ~ means your home folder, and a file you set must exist."
 	}
 	return backendExplanation(backendOfRow(r))
 }
@@ -726,8 +730,8 @@ func (s *State) currentRows() []ui.SettingsRow {
 	switch s.page.tab {
 	case TabRoles:
 		return s.RoleRows()
-	case TabNotify:
-		return s.notifyRows()
+	case TabAlerts:
+		return s.alertsRows()
 	case TabMCP:
 		return s.mcpRows()
 	default:
@@ -735,11 +739,21 @@ func (s *State) currentRows() []ui.SettingsRow {
 	}
 }
 
-// settingRows are the rows of the General or Backends tab as drawn.
+// settingRows are the rows of a settings.json tab as drawn.
 func (s *State) settingRows() []ui.SettingsRow {
 	var rows []ui.SettingsRow
-	for _, r := range s.page.rows() {
-		rows = append(rows, ui.SettingsRow{Text: r.label() + ": " + s.settingShortValue(r)})
+	for _, sec := range tabSections(s.page.tab) {
+		for i, r := range sec.rows {
+			row := ui.SettingsRow{Text: r.label() + ": " + s.settingShortValue(r), Indent: s.rowIndent()}
+			if i == 0 {
+				row.Head = sec.name
+			}
+			if r.checkerChild() {
+				row.Indent = s.rowIndent() + sectionIndent
+				row.Dim = s.Settings.Checker() != keys.CheckerCustom
+			}
+			rows = append(rows, row)
+		}
 	}
 	return rows
 }
@@ -758,8 +772,12 @@ func (s *State) Detail(h Host, width, height int) string {
 	}
 	var d ui.SettingsDetail
 	switch page.tab {
-	case TabNotify:
-		d = s.notifyDetail()
+	case TabAlerts:
+		if at, ok := alertsNotifyIndex(*page.cursor()); ok {
+			d = s.notifyDetail(at)
+		} else {
+			d = s.settingRowDetail()
+		}
 	case TabMCP:
 		d = s.mcpDetail()
 	default:
@@ -769,7 +787,7 @@ func (s *State) Detail(h Host, width, height int) string {
 	return ui.RenderSettingsDetail(d, width, height)
 }
 
-// settingRowDetail is the detail of the selected General or Backends row.
+// settingRowDetail is the detail of the selected settings.json row.
 func (s *State) settingRowDetail() ui.SettingsDetail {
 	page := &s.page
 	r, _ := page.row()
@@ -781,7 +799,7 @@ func (s *State) settingRowDetail() ui.SettingsDetail {
 		// the other rows do not depend on the checker
 	}
 	if r == RowTheme && s.Settings.UsesKittyTheme() && ui.ThemeNote() != "" {
-		d.Explain += " " + ui.ThemeNote()
+		d.Explain += "\n" + ui.ThemeNote()
 	}
 	if page.editing {
 		d.Input = page.input.View()
@@ -824,6 +842,10 @@ func (s *State) HandleKey(h Host, msg tea.KeyMsg) (tea.Cmd, bool) {
 		s.moveRow(1)
 	case "k", "up":
 		s.moveRow(-1)
+	case "}":
+		s.moveSection(1)
+	case "{":
+		s.moveSection(-1)
 	case "s":
 		s.ToggleProvider(h)
 	case ",": // already here
@@ -843,12 +865,14 @@ func (s *State) handleTabKey(h Host, msg tea.KeyMsg) (tea.Cmd, bool) {
 	switch s.page.tab {
 	case TabRoles:
 		return s.handleRolesKey(h, msg)
-	case TabNotify:
-		return nil, s.handleNotifyKey(h, msg)
+	case TabAlerts:
+		if at, ok := alertsNotifyIndex(*s.page.cursor()); ok {
+			return nil, s.handleNotifyKey(h, msg, at)
+		}
 	case TabMCP:
 		return nil, s.handleMCPKey(h, msg)
 	default:
-		// the General and Backends tabs use the keys below
+		// the settings.json tabs use the keys below
 	}
 	switch msg.String() {
 	case "enter":
@@ -908,7 +932,7 @@ func (s *State) MoveTab(h Host, delta int) {
 	page.mcp.mode = mcpBrowse // a pick or a question does not survive leaving the tab
 	page.tab = Tab((int(page.tab) + delta + int(TabCount)) % int(TabCount))
 	h.ResetMotion()
-	if page.tab == TabGeneral {
+	if page.tab == TabAgents {
 		s.refreshRules()
 	}
 	if page.tab == TabMCP {
@@ -929,7 +953,7 @@ func (s *State) ShowIdentities(h Host) {
 func (s *State) ShowSettings(h Host) {
 	s.refreshRules()
 	if s.page.tab == TabRoles {
-		s.page.tab = TabGeneral
+		s.page.tab = TabAgents
 		h.ResetMotion()
 	}
 }
@@ -945,12 +969,12 @@ func (s *State) RowCount() int {
 	switch s.page.tab {
 	case TabRoles:
 		return s.roleCount()
-	case TabNotify:
-		return s.notifyCount()
+	case TabAlerts:
+		return s.alertsCount()
 	case TabMCP:
 		return s.mcpCount()
 	default:
-		// the General and Backends tabs count their rows below
+		// the settings.json tabs count their rows below
 	}
 	return len(s.page.rows())
 }
@@ -968,7 +992,7 @@ func (s *State) changeSetting(h Host, r SettingRow, viaEnter bool) {
 		if viaEnter {
 			s.ToggleProvider(h)
 		} else {
-			h.Notice("Press enter or s to switch provider")
+			h.Notice("Press enter or s to switch where the notes run")
 		}
 	case RowEffort:
 		s.cycleEffort(h)
@@ -996,10 +1020,10 @@ func (s *State) changeSetting(h Host, r SettingRow, viaEnter bool) {
 			}
 		})
 	case RowVim:
-		s.SaveSetting(h, "Vim mode", func(st *keys.Settings) { st.Vim = !st.Vim })
+		s.SaveSetting(h, "Vim keys", func(st *keys.Settings) { st.Vim = !st.Vim })
 		h.ResetMotion() // nothing half-typed survives a change of mode
 	case RowSummaries:
-		s.SaveSetting(h, "Agent summaries", func(st *keys.Settings) { st.HideSummaries = !st.HideSummaries })
+		s.SaveSetting(h, "Summaries", func(st *keys.Settings) { st.HideSummaries = !st.HideSummaries })
 	case RowNextAfterAnswer:
 		s.SaveSetting(h, "Next after answer", func(st *keys.Settings) { st.NextAfterAnswer = !st.NextAfterAnswer })
 	case RowPoll:
@@ -1019,7 +1043,7 @@ func (s *State) changeSetting(h Host, r SettingRow, viaEnter bool) {
 	case RowHardStop:
 		s.SaveSetting(h, "Weekly usage cap", func(st *keys.Settings) { st.HardCeiling = nextChoice(hardStopChoices, st.HardStop()) })
 	case RowOpenCodeCap:
-		s.SaveSetting(h, "OpenCode cap", func(st *keys.Settings) {
+		s.SaveSetting(h, "OpenCode spend", func(st *keys.Settings) {
 			st.OpenCodeCapDollars = nextChoice(openCodeCapChoices, int(st.OpenCodeCap()))
 		})
 	case RowTeam:
@@ -1029,17 +1053,17 @@ func (s *State) changeSetting(h Host, r SettingRow, viaEnter bool) {
 	case RowArborTools:
 		s.SaveSetting(h, "Arbor's tools", func(st *keys.Settings) { st.ArborToolsOff = !st.ArborToolsOff })
 	case RowRetire:
-		s.SaveSetting(h, "Idle specialists", func(st *keys.Settings) { st.RetireIdleDays = nextRetire(st.RetireIdleAfter()) })
+		s.SaveSetting(h, "Retire idle after", func(st *keys.Settings) { st.RetireIdleDays = nextRetire(st.RetireIdleAfter()) })
 	case RowCodexChecks:
-		s.SaveSetting(h, "Codex checks per day", func(st *keys.Settings) { st.CodexChecks = nextCodexChecks(st.CodexChecksPerDay()) })
+		s.SaveSetting(h, "Checks per day", func(st *keys.Settings) { st.CodexChecks = nextCodexChecks(st.CodexChecksPerDay()) })
 	case RowCodexAuto:
-		s.SaveSetting(h, "Codex auto review", func(st *keys.Settings) { st.CodexAutoReviewOff = !st.CodexAutoReviewOff })
+		s.SaveSetting(h, "Review autopilot PRs", func(st *keys.Settings) { st.CodexAutoReviewOff = !st.CodexAutoReviewOff })
 	case RowCodexRead:
-		s.SaveSetting(h, "Codex lead check", func(st *keys.Settings) { st.CodexReadOff = !st.CodexReadOff })
+		s.SaveSetting(h, "Read decisions logs", func(st *keys.Settings) { st.CodexReadOff = !st.CodexReadOff })
 	case RowChecker:
 		s.cycleChecker(h)
 	case RowLeadNudge:
-		s.SaveSetting(h, "Stale brief nudge", func(st *keys.Settings) { st.LeadBriefStaleDays = nextRetire(st.LeadBriefStaleAfter()) })
+		s.SaveSetting(h, "Nudge stale brief", func(st *keys.Settings) { st.LeadBriefStaleDays = nextRetire(st.LeadBriefStaleAfter()) })
 	case RowPermissions:
 		s.SaveSetting(h, "Permissions", func(st *keys.Settings) {
 			if st.SkipByDefault() {
@@ -1052,7 +1076,7 @@ func (s *State) changeSetting(h Host, r SettingRow, viaEnter bool) {
 		h.Notice("Press enter to open rules.md in your editor")
 	default: // the text rows
 		if r.isBackendRow() {
-			h.Notice("Backend status only")
+			h.Notice("Status only: a program's line has nothing to change")
 			return
 		}
 		if viaEnter {
@@ -1103,7 +1127,7 @@ func (s *State) cycleQuiet(h Host) {
 			break
 		}
 	}
-	s.SaveSetting(h, "Quiet", func(st *keys.Settings) { st.QuietMinutes = next })
+	s.SaveSetting(h, "Quiet after", func(st *keys.Settings) { st.QuietMinutes = next })
 }
 
 // nextChoice is the next larger choice than current, wrapping to the first
@@ -1161,7 +1185,7 @@ func (s *State) cycleAgentModel(h Host) {
 		next = agentModelChoices[0]
 	}
 	s.page.otherSkipped = false
-	s.SaveSetting(h, "Agent model", func(st *keys.Settings) { st.AgentModel = next })
+	s.SaveSetting(h, "Claude model", func(st *keys.Settings) { st.AgentModel = next })
 }
 
 // cycleAccent moves the accent to the next choice. The last stop, "custom…",
@@ -1213,7 +1237,7 @@ func (s *State) saveAccent(h Host, text string) bool {
 // cycleAgentEffort moves the new-agent effort to the next choice.
 func (s *State) cycleAgentEffort(h Host) {
 	next := agentEffortChoices[(slices.Index(agentEffortChoices, s.Settings.NewAgentEffort())+1)%len(agentEffortChoices)]
-	s.SaveSetting(h, "Agent effort", func(st *keys.Settings) { st.AgentEffort = next })
+	s.SaveSetting(h, "Claude effort", func(st *keys.Settings) { st.AgentEffort = next })
 }
 
 // saveAgentModel saves a full model name typed into the Agent model row. It
@@ -1228,7 +1252,7 @@ func (s *State) saveAgentModel(h Host, text string) bool {
 		h.Notice("A model name is letters, digits and . - _ : @ only, no spaces (Esc cancels)")
 		return false
 	}
-	return s.SaveSetting(h, "Agent model", func(st *keys.Settings) { st.AgentModel = text })
+	return s.SaveSetting(h, "Claude model", func(st *keys.Settings) { st.AgentModel = text })
 }
 
 // ---- typing a one-line setting ----
@@ -1328,7 +1352,7 @@ func (s *State) finishSettingEdit(h Host, r SettingRow, text string) bool {
 			h.Notice("Not saved: " + err.Error() + " (Esc cancels)")
 			return false
 		}
-		return s.SaveSetting(h, "Checker may read", func(st *keys.Settings) { st.OutsideCheckerEnv = names })
+		return s.SaveSetting(h, "May read", func(st *keys.Settings) { st.OutsideCheckerEnv = names })
 	default:
 		// only these rows are edited as text
 	}

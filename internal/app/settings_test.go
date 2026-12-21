@@ -4,7 +4,6 @@ import (
 	"github.com/michaelnkr808/arbor/internal/agentsview"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -44,7 +43,7 @@ func settingsEnv(t *testing.T) *homeEnv {
 	return e
 }
 
-// curRow is the General or Backends row under the cursor.
+// curRow is the settings.json row under the cursor.
 func curRow(m *Model) settingsview.SettingRow {
 	r, _ := m.keys.Row()
 	return r
@@ -53,23 +52,30 @@ func curRow(m *Model) settingsview.SettingRow {
 // onRow switches to the tab that has the row and moves the cursor to it with
 // j and k.
 func onRow(m *Model, r settingsview.SettingRow) {
-	tab := settingsview.TabGeneral
-	if slices.Contains(settingsview.BackendRows(), r) {
-		tab = settingsview.TabBackends
-	}
-	if r == settingsview.RowTheme || r == settingsview.RowAccent {
-		tab = settingsview.TabTheme
-	}
-	for m.keys.Tab() != tab {
+	want := rowHere(m, r)
+	for i := 0; want < 0 && i < int(settingsview.TabCount); i++ {
 		press(m, "]")
+		want = rowHere(m, r)
 	}
-	want := slices.Index(m.keys.Rows(), r)
 	for *m.keys.Cursor() < want {
 		press(m, "j")
 	}
 	for *m.keys.Cursor() > want {
 		press(m, "k")
 	}
+}
+
+func rowHere(m *Model, r settingsview.SettingRow) int {
+	cursor := m.keys.Cursor()
+	was := *cursor
+	defer func() { *cursor = was }()
+	for i := range m.keys.RowCount() {
+		*cursor = i
+		if got, ok := m.keys.Row(); ok && got == r {
+			return i
+		}
+	}
+	return -1
 }
 
 // savedSettings reads settings.json back from disk.
@@ -492,17 +498,17 @@ func TestSettingsEditBoxFitsAt80x24(t *testing.T) {
 func TestJAndKMoveAndStopAtTheEnds(t *testing.T) {
 	e := settingsEnv(t)
 	press(e.m, "k")
-	if curRow(e.m) != settingsview.RowVim {
+	if curRow(e.m) != settingsview.RowAgentModel {
 		t.Errorf("k at the top moved to %d", curRow(e.m))
 	}
 	for i := 0; i < 30; i++ {
 		press(e.m, "j")
 	}
-	if curRow(e.m) != settingsview.RowHardStop {
+	if curRow(e.m) != settingsview.RowRetire {
 		t.Errorf("j at the bottom: row = %d", curRow(e.m))
 	}
 	press(e.m, "up")
-	if curRow(e.m) != settingsview.RowCodexRead {
+	if curRow(e.m) != settingsview.RowLeadNudge {
 		t.Errorf("up: row = %d", curRow(e.m))
 	}
 }

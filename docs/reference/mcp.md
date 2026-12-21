@@ -125,7 +125,7 @@ Old files are removed when Arbor starts and after `arbor mcp add` or `remove`: a
 
 The idea in plain words: Arbor runs a small MCP server of its own, called `arbor`, so an agent can ask Arbor about its own project (who else is here, what is the brief) and pass things to the other agents of it. It can only ask. You decide in Arbor, and nothing it does changes an agent or answers a question for you.
 
-It is on by default. It is handed to Claude Code, Codex, OpenCode and Muse Code agents at their start, next to your servers, and never to Grok and Antigravity. The General tab of Settings has the row "Arbor's tools" to turn it off for every agent; a running agent keeps what it started with, and gets (or loses) it at its next start. When your list, or the program's own settings, already has a server called `arbor`, yours wins and Arbor's tools are not handed to that start; the status bar says so. With a `managed-mcp.json` deployed, Claude Code gets none. The server is `arbor mcp serve`, started by the agent's program from its own pane.
+It is on by default. It is handed to Claude Code, Codex, OpenCode and Muse Code agents at their start, next to your servers, and never to Grok and Antigravity. The Agents tab of Settings has the row "Arbor's tools" to turn it off for every agent; a running agent keeps what it started with, and gets (or loses) it at its next start. When your list, or the program's own settings, already has a server called `arbor`, yours wins and Arbor's tools are not handed to that start; the status bar says so. With a `managed-mcp.json` deployed, Claude Code gets none. The server is `arbor mcp serve`, started by the agent's program from its own pane.
 
 The nine tools:
 

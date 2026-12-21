@@ -13,23 +13,23 @@ import (
 // typeCommand opens the Checker command row's box, types line and presses
 // enter. It reports whether the box closed (the line was saved).
 func typeCommand(s *State, h *fakeHost, line string) bool {
-	s.page.tab = TabBackends
-	*s.page.cursor() = slices.Index(BackendRows(), RowCheckerCommand)
+	s.page.tab = TabAutopilot
+	*s.page.cursor() = slices.Index(tabSettingRows(TabAutopilot), RowCheckerCommand)
 	s.changeSetting(h, RowCheckerCommand, true)
 	s.page.input.SetValue(line)
 	s.handleSettingEdit(h, tea.KeyMsg{Type: tea.KeyEnter})
 	return !s.page.editing
 }
 
-// The Backends tab has the Outside checker (Codex, custom command, off,
+// The Autopilot tab has the Outside checker (Codex, custom command, off,
 // saved the moment it changes) and the custom command row (typed as one
 // line, kept as its words, read back the same from the file).
 func TestCheckerRowsRoundTrip(t *testing.T) {
 	h := &fakeHost{ws: &fakeWS{}}
 	s := newState(t, h, nil)
-	rows := BackendRows()
-	if !slices.Contains(rows, RowChecker) || !slices.Contains(rows, RowCheckerCommand) || slices.Contains(generalRows, RowChecker) {
-		t.Fatalf("the checker rows are not on the Backends tab: %v", rows)
+	rows := tabSettingRows(TabAutopilot)
+	if !slices.Contains(rows, RowChecker) || !slices.Contains(rows, RowCheckerCommand) || slices.Contains(tabSettingRows(TabAdvanced), RowChecker) {
+		t.Fatalf("the checker rows are not on the Autopilot tab: %v", rows)
 	}
 	for _, r := range []SettingRow{RowChecker, RowCheckerCommand} {
 		if r.label() == "" || r.Title() == "" || r.explanation() == "" || r.keysHint() == "" {
@@ -47,7 +47,7 @@ func TestCheckerRowsRoundTrip(t *testing.T) {
 		if err != nil || back.Checker() != s.Settings.Checker() {
 			t.Fatalf("file %q, live %q, %v", back.Checker(), s.Settings.Checker(), err)
 		}
-		if back.Checker() == keys.CheckerCustom && !strings.Contains(h.notice, "Checker command") {
+		if back.Checker() == keys.CheckerCustom && !strings.Contains(h.notice, "Command row") {
 			t.Errorf("custom with no command says %q", h.notice)
 		}
 	}
@@ -108,12 +108,12 @@ func TestCheckerRowsRoundTrip(t *testing.T) {
 func TestCheckerEnvRowRoundTrip(t *testing.T) {
 	h := &fakeHost{ws: &fakeWS{}}
 	s := newState(t, h, nil)
-	if !slices.Contains(BackendRows(), RowCheckerEnv) || s.SettingValue(RowCheckerEnv) != "none" {
-		t.Fatalf("row %v value %q", BackendRows(), s.SettingValue(RowCheckerEnv))
+	if !slices.Contains(tabSettingRows(TabAutopilot), RowCheckerEnv) || s.SettingValue(RowCheckerEnv) != "none" {
+		t.Fatalf("row %v value %q", tabSettingRows(TabAutopilot), s.SettingValue(RowCheckerEnv))
 	}
 	open := func(line string) bool {
-		s.page.tab = TabBackends
-		*s.page.cursor() = slices.Index(BackendRows(), RowCheckerEnv)
+		s.page.tab = TabAutopilot
+		*s.page.cursor() = slices.Index(tabSettingRows(TabAutopilot), RowCheckerEnv)
 		s.changeSetting(h, RowCheckerEnv, true)
 		s.page.input.SetValue(line)
 		s.handleSettingEdit(h, tea.KeyMsg{Type: tea.KeyEnter})

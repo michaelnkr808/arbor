@@ -91,7 +91,7 @@ If you get lost, `?` lists the keys that work where you are, and `~` opens Home,
 
 Agents start in ask mode: skipping permission prompts is something you turn on yourself. Arbor takes no API keys and strips them from everything it starts. It never merges, pushes or force-pushes on its own: `P` (push and open a pull request) and a fold (merge) happen only after you press `y`.
 
-The autopilot, an agent that works on its own while you are away, is opt-in: nothing starts it but you. When it opens a pull request, Arbor can have Codex (when it is installed) review it and post that review as a comment on the pull request; it is off for a new install, and you turn it on with "Codex auto review" in Settings. `arbor check N` posts the same kind of comment when you or a lead agent run it. [Safety](docs/reference/safety.md#outward-actions) lists every action that leaves your machine.
+The autopilot, an agent that works on its own while you are away, is opt-in: nothing starts it but you. When it opens a pull request, Arbor can have Codex (when it is installed) review it and post that review as a comment on the pull request; it is off for a new install, and you turn it on with "Review autopilot PRs" in Settings. `arbor check N` posts the same kind of comment when you or a lead agent run it. [Safety](docs/reference/safety.md#outward-actions) lists every action that leaves your machine.
 
 ## Development
 

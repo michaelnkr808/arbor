@@ -19,7 +19,7 @@ offers no action on them at all.
 
 **Project groups.** A project whose folder is inside another project's folder is that project's child, and the list draws it under its parent: the parent's heading, the parent's own agents, then each child's heading and agents one step in (two columns per level, so groups can nest; a narrow list gives up the indent before it cuts names). Children are in the usual order among themselves. Nothing is set up or saved for this: Arbor works it out from the folders in every poll (a path separator boundary, so `/a/bc` is not inside `/a/b`; capitals ignored on macOS; symlinks resolved), so adding or removing a project changes the groups on the next refresh. Personal and Other are never in a group. An agent is filed as before, under the deepest project whose folder it works in, so a manager started in the parent's own folder sits under the parent. A parent's heading counts its own agents and everything inside its children (and says when someone in there needs you), so a folded group still shows that someone waits; a child's heading counts only its own. `Space` or `za` on a parent's heading folds the whole group, children's headings included; on a child's heading only that child. `Enter` on a parent's heading looks in its children too and opens the way to the agent it finds. The pinned "needs you" section and other machines' rows are not grouped.
 
-**Summaries (`s`).** Under many agents the list draws a dim line: the recap, or the latest handoff ("→ to x: ..."), and under the selected row the last thing the agent said, in quotes. `s` on the list hides all of those at once, so each agent takes exactly one line (project headers, the "N workers" line and the folded groups stay). `s` again shows them. The choice is saved as `hide_summaries` in `settings.json` and is also the **Summaries** row on the Settings General page. The right pane's catch-up for the agent under the cursor is not affected and still shows the full recap.
+**Summaries (`s`).** Under many agents the list draws a dim line: the recap, or the latest handoff ("→ to x: ..."), and under the selected row the last thing the agent said, in quotes. `s` on the list hides all of those at once, so each agent takes exactly one line (project headers, the "N workers" line and the folded groups stay). `s` again shows them. The choice is saved as `hide_summaries` in `settings.json` and is also the **Summaries** row on the Settings Theme tab. The right pane's catch-up for the agent under the cursor is not affected and still shows the full recap.
 
 **Asked?** An idle Claude Code agent whose last message ends in a question
 shows `asked?` instead of `idle`. Arbor reads it from the small tail of the
@@ -35,7 +35,7 @@ working agent in tmux (Claude Code and Codex; rows of your own terminals are not
 left alone) and keeps a fingerprint
 of it: the text without the spinner glyphs, the digits (clocks, counters, token
 counts) and the "esc to interrupt" status line. If the fingerprint has not
-changed for `quiet_minutes` (Settings, General; default 20, off turns the check
+changed for `quiet_minutes` (Settings, Alerts, Quiet after; default 20, off turns the check
 off), the row's state becomes `quiet 23m` in the warning colour; the row keeps its place. You get one notification per quiet spell
 ("<agent> has been quiet for 20 min"), honouring mutes and the Quiet notices
 switch. The mark goes the moment the screen changes or the agent stops
@@ -66,7 +66,7 @@ On the one screen the figure sits just before the state word ("237k work"), and
 it is the first thing a narrow list cuts, so the name stays whole. It is dim
 until the size reaches the "wrap up" setting (default 150k), amber from there,
 and orange from the "close" setting (default 250k); both are on Settings,
-General (see [Settings](settings.md)). The size is counted in tokens for both
+Theme (see [Settings](settings.md)). The size is counted in tokens for both
 Claude Code and Codex agents.
 
 OpenCode and Antigravity agents show a figure too, read from each program's
@@ -346,7 +346,7 @@ The right side shows the selected agent in three short parts: a header line
 (its name, project, state and how long it has been in that state), the last
 thing it said (read from its conversation file), and one hint line with the key
 that shows it. Arbor no longer reads a session's log or its changed files for
-this pane. Arbor asks Claude Code for the list of sessions on every poll while it runs (Settings, General, Agents poll: 2, 3, 5 or 10 seconds, default 3), so Claude sessions need the `claude` program on your PATH.
+this pane. Arbor asks Claude Code for the list of sessions on every poll while it runs (Settings, Advanced, Refresh every: 2, 3, 5 or 10 seconds, default 3), so Claude sessions need the `claude` program on your PATH.
 If it isn't there but another agent program is (Codex, OpenCode, Grok Build, Antigravity or Muse Code), the bottom line and Home say "Claude Code wasn't found on PATH; c starts the other programs you have" in place of "Claude Code is not ready": the list still shows those programs' agents, the picker opens on the program you last started a plain agent with while it is still installed, else on the first you have of Codex, OpenCode, Grok Build, Antigravity and Muse Code (with only Codex installed it opens on Codex and never names Claude Code), its Program line offers only installed programs, choosing an identity sets the Program line to that identity's own program, Claude rows stay as last seen until claude is back (their state word doesn't change, one that really quits keeps its row until then, and Arbor judges none of its Claude records, also when it was opened without claude, while the other programs' agents are followed, ended and written to history as usual; these say "Claude Code wasn't found on PATH, so Arbor can't act on Claude agents until it is back" and do nothing: r, a, A, w, d, b, u and P on a Claude row or on a heading with any Claude agent under it (a heading that mixes programs is refused as a whole), :close, :restart and :adopt when the agent they act on is a Claude agent (the one named in :close NAME or :restart NAME, else the row or the heading under the cursor), R and :restart with no name while any Claude agent is listed, a new :autopilot, and r, A and p on a Claude agent in the inbox; letters typed into Settings or Identities and the second key of za are not touched, a held message to a Claude agent waits until claude is back, and work already under way when claude went missing, such as a waiting :close, a running autopilot or a project pause, goes on as it was), the picker's Identity line says "none" is a plain start of the program on the Program line, and identities of a missing program are dim with the reason. With no agent program at all, `c` says which programs it looked for and is off, and `arbor setup` marks claude optional only when another agent program was found. If one refresh fails, the last list stays on screen with a quiet note.
 
 | Key | Action |
@@ -734,7 +734,7 @@ and counts only.
 
 ## Rules for every agent
 
-`rules.md` in Arbor's home holds the rules you want every agent to follow whatever its identity, written in the style of an AGENTS.md (for example "Don't write code comments; fix the cause instead"). You write it; Arbor never creates it and never changes it. Settings, General, "Rules" shows where it is and whether it is used (none, its first line and how many lines, or why it is left out), and `Enter` there opens it in your editor. The row reads the file when Settings opens, when search opens or lands on it, and when the editor closes.
+`rules.md` in Arbor's home holds the rules you want every agent to follow whatever its identity, written in the style of an AGENTS.md (for example "Don't write code comments; fix the cause instead"). You write it; Arbor never creates it and never changes it. Settings, Agents, "Rules" shows where it is and whether it is used (none, its first line and how many lines, or why it is left out), and `Enter` there opens it in your editor. The row reads the file when Settings opens, when search opens or lands on it, and when the editor closes.
 
 Every Claude Code agent Arbor starts in a project, except a branch, gets the rules: from the `c` picker, as an identity, a lead or a specialist, and again at every `:restart`, resume, `R` and bring back. They go first in the prompt file Arbor already composes for the agent (`projects/<id>/prompts/`, named after its tmux session, mode 0600), under the line "Rules for every agent (from Arbor's rules.md):", then a blank line, then exactly what that start got before. A plain start that got no prompt file before now gets that file with the rules alone, so after a quit Arbor recognises it by its prompt file like any other agent it started. Arbor reads `rules.md` again at every start, so a change reaches the next start or restart.
 
@@ -742,7 +742,7 @@ With no `rules.md`, an empty one or one with only blank lines, every start is ex
 
 Next to identities and the project's CLAUDE.md: the rules come first in what Arbor appends, the identity's prompt after; the project's CLAUDE.md is the program's own business and Arbor does not rank them.
 
-Agents started outside any project get no rules yet, and neither do Codex and OpenCode agents, Grok Build, Antigravity and Muse Code agents started without an identity (one started from an identity gets them inside its one prompt argument), nor an agent branched from another's conversation (Arbor hands a fork no prompt file). Agents Arbor did not start are never touched while they run; when `w` resumes one, that start is Arbor's and gets the rules like any other.
+Agents started outside any project get no rules. A Codex, OpenCode, Grok Build, Antigravity or Muse Code agent gets them only along with a prompt Arbor hands it at the start, such as an identity's (Grok Build, Antigravity and Muse Code inside their one prompt argument), so one started with no prompt gets none, and neither does an agent branched from another's conversation (Arbor hands a fork no prompt file). Agents Arbor did not start are never touched while they run; when `w` resumes one, that start is Arbor's and gets the rules like any other.
 
 ## The project lead and its brief
 
@@ -860,8 +860,8 @@ It counts as one of the day's Codex checks, shared with the
 a read is skipped, and the daily log says why (once a day), when Codex is not
 installed, its own limits say the plan is at 90% of a window, or the cap is used
 up. Each project is read once a day at most, across every Arbor window (the
-read's claim and the check are taken together under a lock). Settings: "Codex
-decisions-log read" (on by default) and "Codex checks per day".
+read's claim and the check are taken together under a lock). Settings, Autopilot: "Read
+decisions logs" (on by default) and "Checks per day".
 
 ## The team file
 

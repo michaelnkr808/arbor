@@ -264,6 +264,7 @@ func (m *Model) settingsRightPane(width, height int) string {
 // settingsLeftBody draws the Settings page's list.
 func (m *Model) settingsLeftBody(width, height int) string {
 	m.keys.BeforeFrame(m.settingsHost()) // drawn first: the rows of this frame, for both sides (settingsview mcp_old.go)
+	m.keys.SetWindowWidth(m.width)
 	return m.keys.List(width, height)
 }
 
@@ -340,5 +341,7 @@ func (m *Model) settingsUpdate(msg tea.Msg) (tea.Cmd, bool) {
 
 // settingsMotions is the Settings page's rows: the current tab's.
 func (m *Model) settingsMotions() motionList {
-	return flatList(m.keys.RowCount(), m.keys.Cursor(), m.keys.RowLabel, m.halfPage())
+	l := flatList(m.keys.RowCount(), m.keys.Cursor(), m.keys.RowLabel, m.halfPage())
+	l.head = m.keys.RowStartsSection
+	return l
 }

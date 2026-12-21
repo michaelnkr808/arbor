@@ -11,8 +11,8 @@ import (
 func TestHardStopRowCyclesAndSaves(t *testing.T) {
 	h := &fakeHost{ws: &fakeWS{}}
 	s := newState(t, h, nil)
-	if indexOfRow(generalRows, RowHardStop) < 0 {
-		t.Fatalf("%s is not on the General tab", RowHardStop.Title())
+	if indexOfRow(tabSettingRows(TabAutopilot), RowHardStop) < 0 {
+		t.Fatalf("%s is not on the Autopilot tab", RowHardStop.Title())
 	}
 	if RowHardStop.explanation() == "" || RowHardStop.label() == "" || RowHardStop.keysHint() == "" {
 		t.Errorf("%s has no words", RowHardStop.Title())

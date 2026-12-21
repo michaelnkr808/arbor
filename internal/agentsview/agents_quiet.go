@@ -23,7 +23,7 @@ import (
 // what is on its screen, apart from the spinner and the clock that always
 // move. So every other poll Arbor looks at the screen of each working agent,
 // throws away the parts that always move, and keeps only a fingerprint of the
-// rest. If the fingerprint is the same for quiet_minutes (Settings, General),
+// rest. If the fingerprint is the same for quiet_minutes (Settings, Alerts),
 // the row says "quiet 23m" and you get one notification: the agent is probably
 // stuck, or waiting on something it didn't say.
 //

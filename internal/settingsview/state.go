@@ -28,6 +28,7 @@ type State struct {
 	CodexWhy    string       // the answer: "" means ready
 	page        settingsPage // the Settings page's cursor and text box (page.go)
 	rules       workspace.Rules
+	onPath      map[string]bool
 }
 
 // New makes the Settings state from the settings already loaded from

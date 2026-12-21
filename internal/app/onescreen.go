@@ -1037,6 +1037,10 @@ func (m *Model) oneBar(needs int) ui.OneBar {
 		if m.one.overlay == ovPipeline {
 			bar.MaxKeys = pipelineBarKeys
 		}
+		if m.one.overlay == ovSettings {
+			bar.MaxKeys = settingsBarKeys
+			bar.MoreFirst = true
+		}
 		return bar
 	}
 	if m.inboxShowing() { // the inbox's keys for the item under its cursor (inbox.go)

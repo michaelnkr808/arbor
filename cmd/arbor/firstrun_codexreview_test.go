@@ -15,7 +15,7 @@ func TestOfferSaysTheCodexReviewIsOff(t *testing.T) {
 	r := setupscan.Report{Folders: []setupscan.Folder{{Path: "/Users/someone/a"}}}
 	var b bytes.Buffer
 	writeOffer(&b, r, "/Users/someone")
-	if !strings.Contains(b.String(), "Codex auto review is off: when you turn it on in Settings (Codex auto review, Space)") {
+	if !strings.Contains(b.String(), "Codex auto review is off: when you turn it on in Settings (Autopilot, Review autopilot PRs, Space)") {
 		t.Errorf("the offer does not say the Codex review is off:\n%s", b.String())
 	}
 }

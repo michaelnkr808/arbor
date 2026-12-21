@@ -85,7 +85,7 @@ the row of each one carries the tmux session's name, and Enter shows it beside A
 Arbor finds the session by process: Claude Code says which process each agent
 is, tmux says which process each pane started, and walking up from one to the
 other tells Arbor where the agent lives. Arbor reads the last lines of an agent's pane
-with `tmux capture-pane` on every poll (every 3 seconds by default; see Agents poll in [Settings](settings.md)),
+with `tmux capture-pane` on every poll (every 3 seconds by default; see Refresh every in [Settings](settings.md)),
 as plain text with control characters removed, to spot prompts, quiet agents and
 Codex state. The text stays in memory: it is never written to the log, a session file
 or any other file, and never sent to a model. A claude started by another claude (the helper agents of a lead) is

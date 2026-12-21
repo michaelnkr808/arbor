@@ -161,7 +161,7 @@ func setClaude(t *testing.T, ok bool) {
 func TestTabsSwitchAndWrapAndKeepTheirCursors(t *testing.T) {
 	h := &fakeHost{ws: &fakeWS{}}
 	s := newState(t, h, nil)
-	if s.Tab() != TabGeneral {
+	if s.Tab() != TabAgents {
 		t.Fatalf("starts on %v", s.Tab())
 	}
 	s.HandleKey(h, press("j"))
@@ -170,20 +170,20 @@ func TestTabsSwitchAndWrapAndKeepTheirCursors(t *testing.T) {
 		t.Fatalf("cursor = %d after two j", *s.Cursor())
 	}
 	s.HandleKey(h, press("]"))
-	if s.Tab() != TabBackends {
+	if s.Tab() != TabTheme {
 		t.Errorf("] went to %v", s.Tab())
 	}
 	s.HandleKey(h, press("["))
-	if s.Tab() != TabGeneral || *s.Cursor() != 2 {
-		t.Errorf("back on General the cursor was %d, want 2", *s.Cursor())
+	if s.Tab() != TabAgents || *s.Cursor() != 2 {
+		t.Errorf("back on Agents the cursor was %d, want 2", *s.Cursor())
 	}
 	s.Enter(h)
 	s.HandleKey(h, press("["))
-	if s.Tab() != TabMCP {
+	if s.Tab() != TabAdvanced {
 		t.Errorf("[ on the first tab should wrap to the last, got %v", s.Tab())
 	}
 	s.HandleKey(h, press("tab"))
-	if s.Tab() != TabGeneral {
+	if s.Tab() != TabAgents {
 		t.Errorf("tab on the last tab should wrap to the first, got %v", s.Tab())
 	}
 }
@@ -281,7 +281,7 @@ func TestTypedSettingsAreCheckedBeforeSaving(t *testing.T) {
 	h := &fakeHost{ws: &fakeWS{}}
 	s := newState(t, h, nil)
 	// A model name with a space is refused and the box stays open.
-	s.MoveTab(h, 1) // the Backends tab has the Model row
+	s.MoveTab(h, -1) // the Advanced tab has the Model row
 	rows := s.page.rows()
 	for i, r := range rows {
 		if r == RowModel {
@@ -464,10 +464,9 @@ func TestNotificationsTabTogglesAndUnmutes(t *testing.T) {
 	h := &fakeHost{ws: ws}
 	s := newState(t, h, nil)
 	s.Enter(h)
-	s.HandleKey(h, press("["))
-	s.HandleKey(h, press("["))
-	s.HandleKey(h, press("["))
-	if s.Tab() != TabNotify {
+	s.HandleKey(h, press("]"))
+	s.HandleKey(h, press("]"))
+	if s.Tab() != TabAlerts {
 		t.Fatalf("tab = %v", s.Tab())
 	}
 	was := ws.notify.Enabled
@@ -481,7 +480,7 @@ func TestNotificationsTabTogglesAndUnmutes(t *testing.T) {
 		t.Errorf("notice = %q", h.notice)
 	}
 	// d on the muted agent unmutes it through the workspace.
-	*s.Cursor() = notifyFixedRows
+	*s.Cursor() = notifyFixedRows + 1
 	s.HandleKey(h, press("d"))
 	if len(ws.notify.Muted) != 0 || h.reloaded != 2 || !strings.HasPrefix(h.notice, "Unmuted") {
 		t.Errorf("muted = %v, reloaded = %d, notice = %q", ws.notify.Muted, h.reloaded, h.notice)
@@ -500,10 +499,9 @@ func TestNotificationsTabShowsTheHooksReadOnly(t *testing.T) {
 	h := &fakeHost{ws: ws, hookLast: map[string]string{"needs_you": "failed at 14:03: exit status 1"}}
 	s := newState(t, h, nil)
 	s.Enter(h)
-	s.HandleKey(h, press("["))
-	s.HandleKey(h, press("["))
-	s.HandleKey(h, press("["))
-	if s.Tab() != TabNotify {
+	s.HandleKey(h, press("]"))
+	s.HandleKey(h, press("]"))
+	if s.Tab() != TabAlerts {
 		t.Fatalf("tab = %v", s.Tab())
 	}
 	var texts []string
@@ -524,14 +522,14 @@ func TestNotificationsTabShowsTheHooksReadOnly(t *testing.T) {
 	}
 	// Every hooks row is read only: no key changes anything.
 	for i := notifyFixedRows + 1; i < s.notifyCount(); i++ {
-		*s.Cursor() = i
+		*s.Cursor() = i + 1
 		for _, k := range []string{"enter", " ", "d"} {
 			s.HandleKey(h, press(k))
 			if !strings.Contains(h.notice, "Arbor only reads it") || len(ws.notify.Muted) != 1 || h.reloaded != 0 {
 				t.Errorf("row %d key %q: notice %q, muted %v", i, k, h.notice, ws.notify.Muted)
 			}
 		}
-		if d := s.notifyDetail(); d.Keys != "read only: edit hooks.json by hand" {
+		if d := s.notifyDetail(i); d.Keys != "read only: edit hooks.json by hand" {
 			t.Errorf("row %d detail = %+v", i, d)
 		}
 	}

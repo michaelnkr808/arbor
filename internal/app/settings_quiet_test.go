@@ -11,7 +11,7 @@ import (
 func TestSpaceCyclesTheQuietThreshold(t *testing.T) {
 	e := settingsEnv(t)
 	onRow(e.m, settingsview.RowQuiet)
-	if text := pageText(e.m); !strings.Contains(text, "Quiet: 20 min") {
+	if text := pageText(e.m); !strings.Contains(text, "Quiet after: 20 min") {
 		t.Fatalf("default is not shown:\n%s", text)
 	}
 	for _, want := range []int{30, 60, 0, 10, 20} {
@@ -35,7 +35,7 @@ func TestQuietRowShowsOffForZero(t *testing.T) {
 	press(e.m, " ") // 30
 	press(e.m, " ") // 60
 	press(e.m, " ") // 0
-	if text := pageText(e.m); !strings.Contains(text, "Quiet: off") {
+	if text := pageText(e.m); !strings.Contains(text, "Quiet after: off") {
 		t.Errorf("0 should read off:\n%s", text)
 	}
 	data, err := os.ReadFile(e.settingsPath)
@@ -46,17 +46,18 @@ func TestQuietRowShowsOffForZero(t *testing.T) {
 
 func TestNotificationsTabHasAQuietNoticesSwitch(t *testing.T) {
 	e := settingsEnv(t)
-	goTab(t, e.m, settingsview.TabNotify)
+	goTab(t, e.m, settingsview.TabAlerts)
 	if text := pageText(e.m); !strings.Contains(text, "Quiet notices: on") {
 		t.Fatalf("default is not on:\n%s", text)
 	}
-	press(e.m, "j") // the row under Enabled
+	press(e.m, "j") // past Quiet after, under Notifications
+	press(e.m, "j")
 	press(e.m, "enter")
 	cfg, err := e.ws.LoadNotify()
 	if err != nil || cfg.QuietNotices || !cfg.Enabled {
 		t.Errorf("after enter: %+v, %v", cfg, err)
 	}
-	if text := pageText(e.m); !strings.Contains(text, "Quiet notices: off") || !strings.Contains(text, "Enabled: on") {
+	if text := pageText(e.m); !strings.Contains(text, "Quiet notices: off") || !strings.Contains(text, "Notifications: on") {
 		t.Errorf("tab did not follow:\n%s", text)
 	}
 	if e.m.agents.Notify().Cfg.QuietNotices {

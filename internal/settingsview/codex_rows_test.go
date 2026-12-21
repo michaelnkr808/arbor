@@ -6,21 +6,21 @@ import (
 	"github.com/michaelnkr808/arbor/internal/keys"
 )
 
-// The three Codex rows on the General tab: checks per day (6 by default,
+// The three Codex rows on the Autopilot tab: checks per day (6 by default,
 // cycles to off and back), auto review and decisions-log read (on by default,
 // on/off), each saved the moment it changes and read back from the file.
 func TestCodexRowsRoundTrip(t *testing.T) {
 	h := &fakeHost{ws: &fakeWS{}}
 	s := newState(t, h, nil)
 	for _, r := range []SettingRow{RowCodexChecks, RowCodexAuto, RowCodexRead} {
-		if indexOfRow(generalRows, r) < 0 {
-			t.Fatalf("%s is not on the General tab", r.Title())
+		if indexOfRow(tabSettingRows(TabAutopilot), r) < 0 {
+			t.Fatalf("%s is not on the Autopilot tab", r.Title())
 		}
 		if r.label() == "" || r.explanation() == "" || r.keysHint() == "" {
 			t.Errorf("the words of %v", r)
 		}
 	}
-	if RowCodexChecks.Title() != "Codex checks per day" || RowCodexAuto.Title() != "Codex auto review" || RowCodexRead.Title() != "Codex decisions-log read" {
+	if RowCodexChecks.Title() != "Outside checks per day" || RowCodexAuto.Title() != "Review autopilot pull requests" || RowCodexRead.Title() != "Read the leads' decisions logs" {
 		t.Error("the row titles")
 	}
 	if s.SettingValue(RowCodexChecks) != "6" || s.SettingValue(RowCodexAuto) != "off" || s.SettingValue(RowCodexRead) != "on" {

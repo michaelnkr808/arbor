@@ -349,7 +349,8 @@ func (m *Model) oneOverlayText(width, height int) string {
 	case ovSearch:
 		return m.searchText(width, height)
 	case ovSettings:
-		return m.oneClassicPanes(width, height, 0)
+		m.keys.SetWindowWidth(m.width)
+		return m.oneClassicPanes(width, height, m.keys.PageListWidth())
 	case ovIdentities:
 		return m.oneClassicPanes(width, height, m.keys.ListWidth())
 	case ovNone:
@@ -391,6 +392,8 @@ func (m *Model) oneOverlayWide() bool {
 	return m.oneOverlayView()
 }
 
+const settingsBarKeys = 6
+
 // oneOverlayParts is the keys of the bottom line while an overlay is open. Esc
 // comes first so a narrow screen never drops it.
 func (m *Model) oneOverlayParts() []ui.Hint {
@@ -421,6 +424,9 @@ func (m *Model) oneOverlayParts() []ui.Hint {
 		}
 		if m.keys != nil && m.keys.State != nil && m.keys.CanSearch() {
 			parts = append(parts, ui.Hints("/ search")...)
+		}
+		if m.keys != nil && m.keys.State != nil && !m.keys.OnMCPList() && m.keys.HasSections() {
+			parts = append(parts, ui.Hints("{ } sections")...)
 		}
 	case ovIdentities:
 		parts = append(parts, ui.Hints("↵ edit", "e prompt", "n new")...)

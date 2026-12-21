@@ -9,8 +9,8 @@ import (
 func TestOpenCodeCapRowCyclesAndSaves(t *testing.T) {
 	h := &fakeHost{ws: &fakeWS{}}
 	s := newState(t, h, nil)
-	if indexOfRow(generalRows, RowOpenCodeCap) < 0 {
-		t.Fatalf("%s is not on the General tab", RowOpenCodeCap.Title())
+	if indexOfRow(tabSettingRows(TabAutopilot), RowOpenCodeCap) < 0 {
+		t.Fatalf("%s is not on the Autopilot tab", RowOpenCodeCap.Title())
 	}
 	if RowOpenCodeCap.explanation() == "" || RowOpenCodeCap.label() == "" || RowOpenCodeCap.keysHint() == "" {
 		t.Errorf("%s has no words", RowOpenCodeCap.Title())

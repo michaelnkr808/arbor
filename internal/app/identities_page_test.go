@@ -16,12 +16,12 @@ import (
 // tab, the page opens from Home's row and from :identities, and it reads well
 // at 80 columns.
 
-// Settings' tab strip is General, Backends, Notifications, Theme. No key
+// Settings' tab strip is Agents, Theme, Alerts, Autopilot, MCP, Advanced. No key
 // reaches an Identities page, and the strip never names one.
 func TestSettingsHasNoIdentitiesTab(t *testing.T) {
 	e := settingsEnv(t)
 	m := e.m
-	want := []string{"General", "Backends", "Notifications", "Theme", "MCP"}
+	want := []string{"Agents", "Theme", "Alerts", "Autopilot", "MCP", "Advanced"}
 	for i := 0; i < 2*len(want); i++ {
 		strip := ansi.Strip(m.View())
 		if strings.Contains(strip, "Identities") {
@@ -64,7 +64,7 @@ func TestIdentitiesPageOpensFromColonAndSettingsAfterItIsOnGeneral(t *testing.T)
 	}
 	press(m, "esc")
 	colon(m, "settings")
-	if m.one.overlay != ovSettings || m.keys.Tab() != settingsview.TabGeneral {
+	if m.one.overlay != ovSettings || m.keys.Tab() != settingsview.TabAgents {
 		t.Errorf("Settings after Identities: overlay %q tab %d", m.one.overlay.name(), m.keys.Tab())
 	}
 }

@@ -7,7 +7,7 @@ import (
 
 func TestGeneralLabelsAreDistinctAndPlain(t *testing.T) {
 	seen := map[string]SettingRow{}
-	for _, r := range generalRows {
+	for _, r := range allSettingRows() {
 		l := r.label()
 		if other, dup := seen[l]; dup {
 			t.Errorf("rows %q and %q are both called %q", r.Title(), other.Title(), l)
@@ -28,7 +28,7 @@ func TestCodexChecksDoesNotClaimEveryAgentIsClaude(t *testing.T) {
 }
 
 func TestGeneralExplanationsFitTheRightPane(t *testing.T) {
-	for _, r := range generalRows {
+	for _, r := range allSettingRows() {
 		if n := len(r.explanation()); n > 600 {
 			t.Errorf("%s: the explanation is %d characters long", r.Title(), n)
 		}

@@ -3,6 +3,7 @@ package settingsview
 import (
 	"github.com/charmbracelet/x/ansi"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -65,7 +66,7 @@ func TestSearchListsEveryTabWhenEmpty(t *testing.T) {
 	for _, hit := range s.searchHits() {
 		seen[hit.tab] = true
 	}
-	for _, tab := range []Tab{TabGeneral, TabBackends, TabNotify, TabTheme} {
+	for _, tab := range []Tab{TabAgents, TabTheme, TabAlerts, TabAutopilot, TabAdvanced} {
 		if !seen[tab] {
 			t.Errorf("tab %v has no row in the empty search", tab)
 		}
@@ -73,18 +74,18 @@ func TestSearchListsEveryTabWhenEmpty(t *testing.T) {
 	if seen[TabMCP] {
 		t.Error("MCP rows are listed with no server in mcp.json")
 	}
-	if n := len(s.searchHits()); n != len(generalRows)+len(BackendRows())+len(themeRows)+len(s.notifyRows()) {
+	if n := len(s.searchHits()); n != len(allSettingRows())+len(s.alertsRows()) {
 		t.Errorf("empty box lists %d rows", n)
 	}
 	list := s.List(60, 30)
-	if !strings.Contains(list, "General › ") || !strings.Contains(list, "/ █") {
+	if !strings.Contains(list, "Agents › ") || !strings.Contains(list, "/ █") {
 		t.Errorf("list does not show the box and the rows:\n%s", list)
 	}
 }
 
 func TestSearchOpenAndEscLeaveTabAndCursor(t *testing.T) {
 	s, h := searchState(t)
-	s.HandleKey(h, press("]")) // Backends
+	s.HandleKey(h, press("]")) // Theme
 	s.HandleKey(h, press("j"))
 	s.HandleKey(h, press("j"))
 	tab, cur := s.Tab(), *s.Cursor()
@@ -158,7 +159,7 @@ func TestSearchKeysAreInertWhileOpen(t *testing.T) {
 			t.Errorf("key %q was not used by the box", k)
 		}
 	}
-	if s.Tab() != TabGeneral || *s.Cursor() != 0 || !reflect.DeepEqual(s.Settings, before) || s.page.editing {
+	if s.Tab() != TabAgents || *s.Cursor() != 0 || !reflect.DeepEqual(s.Settings, before) || s.page.editing {
 		t.Error("a key acted on the page behind the box")
 	}
 	if got := s.page.search.input.Value(); got != "[]s ,jk1qho" {
@@ -190,8 +191,8 @@ func TestSearchListsOnlyRowsTheTabShows(t *testing.T) {
 	s.HandleKey(h, press("/"))
 	for _, hit := range s.searchHits() {
 		var drawn []string
-		if hit.tab == TabNotify {
-			for _, r := range s.notifyRows() {
+		if hit.tab == TabAlerts {
+			for _, r := range s.alertsRows() {
 				drawn = append(drawn, r.Text)
 			}
 		} else {
@@ -205,7 +206,7 @@ func TestSearchListsOnlyRowsTheTabShows(t *testing.T) {
 	}
 	// A row that is not in a tab's list (the Codex rows of the Theme tab, say) is never listed.
 	for _, hit := range s.searchAll() {
-		if hit.tab == TabTheme && hit.label != "Colours" && hit.label != "Accent" && hit.label != "Program marks" {
+		if hit.tab == TabTheme && !slices.ContainsFunc(tabSettingRows(TabTheme), func(r SettingRow) bool { return r.label() == hit.label }) {
 			t.Errorf("Theme lists %q", hit.label)
 		}
 	}
@@ -223,8 +224,8 @@ func TestSlashOnIdentitiesDoesNotOpenSearch(t *testing.T) {
 func TestSearchFindsMCPServers(t *testing.T) {
 	e := newMCPEnv(t, twoServers)
 	s, h := e.s, e.h
-	s.MoveTab(h, 1) // off the MCP tab (to General)
-	for s.Tab() != TabGeneral {
+	s.MoveTab(h, 1) // off the MCP tab
+	for s.Tab() != TabAgents {
 		s.MoveTab(h, 1)
 	}
 	tab, cur := s.Tab(), *s.Cursor()
@@ -256,7 +257,7 @@ func TestSearchFindsMCPServers(t *testing.T) {
 		t.Errorf("cursor is on %+v, want the remote server", got.row)
 	}
 	// "mcp" the tab name finds every server; Esc leaves the page alone.
-	s.page.tab, s.page.cursors[TabGeneral] = TabGeneral, 0
+	s.page.tab, s.page.cursors[TabAgents] = TabAgents, 0
 	s.HandleKey(h, press("/"))
 	typeInto(s, h, "mcp")
 	n := 0
@@ -269,7 +270,7 @@ func TestSearchFindsMCPServers(t *testing.T) {
 		t.Errorf("mcp finds %d servers, want 2", n)
 	}
 	s.HandleKey(h, press("esc"))
-	if s.Tab() != TabGeneral {
+	if s.Tab() != TabAgents {
 		t.Error("Esc moved the tab")
 	}
 }
@@ -282,15 +283,15 @@ func TestSearchFindsNotificationsByTheirExplanation(t *testing.T) {
 	var enabled bool
 	for _, hit := range s.searchHits() {
 		got = append(got, hit.tab)
-		if hit.tab == TabNotify && hit.label == "Enabled" {
+		if hit.tab == TabAlerts && hit.label == "Notifications" {
 			enabled = true
 		}
 	}
 	if !enabled {
-		t.Fatalf("bell did not find Notifications > Enabled: %v", labels(s.searchHits()))
+		t.Fatalf("bell did not find Alerts > Notifications: %v", labels(s.searchHits()))
 	}
 	for i, hit := range s.searchHits() {
-		if hit.tab == TabNotify && hit.label == "Enabled" {
+		if hit.tab == TabAlerts && hit.label == "Notifications" {
 			s.page.search.cursor = i
 		}
 	}
@@ -363,7 +364,7 @@ func TestSearchRowsKeepTheStartOfTheNameOnNarrowLists(t *testing.T) {
 			}
 		}
 	}
-	if got := fitHit(searchHit{tab: TabGeneral, label: "Quiet", text: "Quiet: 20 min"}, 80); got != "General › Quiet: 20 min" {
+	if got := fitHit(searchHit{tab: TabAlerts, section: "Notifications", label: "Quiet", text: "Quiet: 20 min"}, 80); got != "Alerts › Notifications › Quiet: 20 min" {
 		t.Errorf("wide list: %q", got)
 	}
 }

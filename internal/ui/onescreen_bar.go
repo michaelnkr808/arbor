@@ -33,9 +33,10 @@ type OneBar struct {
 	Findable bool
 	// NoMore leaves out the closing ": more": ":" is a typed letter there (the
 	// Settings search box).
-	NoMore  bool
-	Width   int
-	MaxKeys int
+	NoMore    bool
+	Width     int
+	MaxKeys   int
+	MoreFirst bool
 }
 
 // needsText is the count that starts the line.
@@ -146,13 +147,14 @@ func oneBarFit(b OneBar) (needs string, parts, tail []Hint, more Hint) {
 		tails = oneBarTails()
 	}
 	keep := func(n int) []Hint { return oneBarKeep(all, n) }
+	withMore := !b.NoMore
 	fits := func(withNeeds bool, n int, tail []Hint) bool {
 		segs := hintTexts(keep(n))
 		if withNeeds {
 			segs = append([]string{needs}, segs...)
 		}
 		segs = append(segs, hintTexts(tail)...)
-		if !b.NoMore {
+		if withMore {
 			segs = append(segs, more.Text())
 		}
 		return ansi.StringWidth(" "+strings.Join(segs, oneBarSep)) <= b.Width
@@ -169,6 +171,15 @@ func oneBarFit(b OneBar) (needs string, parts, tail []Hint, more Hint) {
 		counts = []bool{true, false} // "none need you" is given up before the tail
 	}
 	full, short := tails[0], tails[min(1, len(tails)-1)]
+	if b.MoreFirst && withMore && !fits(counts[0], len(all), nil) {
+		withMore = false
+		for _, withNeeds := range counts {
+			if fits(withNeeds, len(all), nil) {
+				return shown(withNeeds), keep(len(all)), nil, Hint{}
+			}
+		}
+		withMore = true
+	}
 	// Each phase is a tail and the fewest keys it may keep, tried in order:
 	// both tail hints and at least two keys, then "~ home" alone with two keys,
 	// then "~ home" with fewer keys (Home is worth more than the second key),
@@ -234,7 +245,7 @@ func RenderOneBar(b OneBar) string {
 	}
 	segs = append(segs, hintFrags(parts)...)
 	segs = append(segs, hintFrags(tail)...)
-	if !b.NoMore {
+	if !b.NoMore && more.Key != "" {
 		segs = append(segs, hintFrag(more))
 	}
 	line := " " + joinSegments(segs)

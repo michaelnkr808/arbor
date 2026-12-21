@@ -6,15 +6,15 @@ import (
 	"github.com/michaelnkr808/arbor/internal/keys"
 )
 
-// "Offer to retire idle specialists after": on the General tab, 3 days by
+// "Offer to retire idle specialists after": on the Agents tab, 3 days by
 // default, cycles to off and back, saved the moment it changes, and an old
 // settings file loads as 3 days.
 func TestRetireRow(t *testing.T) {
 	h := &fakeHost{ws: &fakeWS{}}
 	s := newState(t, h, nil)
 	r := RowRetire
-	if indexOfRow(generalRows, r) < 0 {
-		t.Fatalf("%s is not on the General tab", r.Title())
+	if indexOfRow(tabSettingRows(TabAgents), r) < 0 {
+		t.Fatalf("%s is not on the Agents tab", r.Title())
 	}
 	if r.Title() != "Offer to retire idle specialists after" || r.label() == "" || r.explanation() == "" || r.keysHint() == "" {
 		t.Errorf("the row's words: %q %q %q %q", r.Title(), r.label(), r.explanation(), r.keysHint())

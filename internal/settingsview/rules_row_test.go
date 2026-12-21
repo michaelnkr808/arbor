@@ -17,8 +17,8 @@ func TestRulesRowShowsEachState(t *testing.T) {
 	h := &fakeHost{ws: &fakeWS{}}
 	s := newState(t, h, nil)
 	r := RowRules
-	if indexOfRow(generalRows, r) < 0 || r.label() != "Rules" || r.Title() != "Rules for every agent" {
-		t.Fatalf("row %q %q on General %v", r.label(), r.Title(), indexOfRow(generalRows, r) >= 0)
+	if indexOfRow(tabSettingRows(TabAgents), r) < 0 || r.label() != "Rules" || r.Title() != "Rules for every agent" {
+		t.Fatalf("row %q %q on Agents %v", r.label(), r.Title(), indexOfRow(tabSettingRows(TabAgents), r) >= 0)
 	}
 	path := filepath.Join(filepath.Dir(s.SettingsPath), "rules.md")
 	if got := s.SettingValue(r); got != "none ("+path+")" || s.settingShortValue(r) != "none" {
@@ -54,7 +54,7 @@ func TestRulesRowShowsEachState(t *testing.T) {
 	if got := s.SettingValue(r); !strings.HasPrefix(got, "rules.md is not UTF-8 text, so it was left out") {
 		t.Errorf("bad utf-8: %q", got)
 	}
-	if why := r.explanation(); !strings.Contains(why, "outside any project get no rules yet") || !strings.Contains(why, "Codex and OpenCode") || !strings.Contains(why, "does not rank") {
+	if why := r.explanation(); !strings.Contains(why, "in a project") || !strings.Contains(why, "Codex, OpenCode, Antigravity, Grok Build and Muse Code") || !strings.Contains(why, "never writes it") {
 		t.Errorf("explanation %q", why)
 	}
 }
@@ -63,7 +63,7 @@ func TestRulesRowEnterOpensTheFileInTheEditor(t *testing.T) {
 	h := &fakeHost{ws: &fakeWS{}}
 	s := newState(t, h, nil)
 	s.Settings.Editor = "myeditor -w"
-	*s.page.cursor() = indexOfRow(generalRows, RowRules)
+	*s.page.cursor() = indexOfRow(tabSettingRows(TabAgents), RowRules)
 	if r, _ := s.page.row(); r != RowRules {
 		t.Fatalf("cursor on %v", r)
 	}
@@ -96,7 +96,7 @@ func TestRulesRowReadsTheFileOnlyOnEvents(t *testing.T) {
 	if reads != 1 {
 		t.Fatalf("New read rules.md %d times, want 1", reads)
 	}
-	*s.page.cursor() = indexOfRow(generalRows, RowRules)
+	*s.page.cursor() = indexOfRow(tabSettingRows(TabAgents), RowRules)
 	for range 5 {
 		_ = s.List(60, 20)
 		_ = s.Detail(h, 60, 20)

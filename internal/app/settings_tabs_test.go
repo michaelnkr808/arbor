@@ -15,8 +15,8 @@ import (
 	"github.com/michaelnkr808/arbor/internal/settingsview"
 )
 
-// These tests cover the Settings page's tabs: switching, the Backends status
-// lines (with a fake codex program), the Notifications tab, and the 80x24
+// These tests cover the Settings page's tabs: switching, the program status
+// lines (with a fake codex program), the Alerts tab, and the 80x24
 // layout of every tab. Roles have their own file (roles_test.go).
 
 // goTab switches to a tab of the strip with the ] key. TabRoles is not in the
@@ -52,15 +52,15 @@ func pageText(m *Model) string { return ansi.Strip(m.View()) }
 func TestBracketsTabAndShiftTabSwitchTheTabsAndWrap(t *testing.T) {
 	e := settingsEnv(t)
 	m := e.m
-	if m.keys.Tab() != settingsview.TabGeneral {
-		t.Fatalf("the page opens on tab %d, want General", m.keys.Tab())
+	if m.keys.Tab() != settingsview.TabAgents {
+		t.Fatalf("the page opens on tab %d, want Agents", m.keys.Tab())
 	}
 	steps := []struct {
 		key  string
 		want settingsview.Tab
 	}{
-		{"]", settingsview.TabBackends}, {"tab", settingsview.TabNotify}, {"]", settingsview.TabTheme}, {"]", settingsview.TabMCP}, {"]", settingsview.TabGeneral},
-		{"[", settingsview.TabMCP}, {"[", settingsview.TabTheme}, {"[", settingsview.TabNotify}, {"shift+tab", settingsview.TabBackends},
+		{"]", settingsview.TabTheme}, {"tab", settingsview.TabAlerts}, {"]", settingsview.TabAutopilot}, {"]", settingsview.TabMCP}, {"]", settingsview.TabAdvanced}, {"]", settingsview.TabAgents},
+		{"[", settingsview.TabAdvanced}, {"[", settingsview.TabMCP}, {"[", settingsview.TabAutopilot}, {"shift+tab", settingsview.TabAlerts},
 	}
 	for _, s := range steps {
 		if s.key == "shift+tab" {
@@ -78,12 +78,12 @@ func TestHAndLSwitchTabsWithVimOn(t *testing.T) {
 	e := settingsEnv(t) // vim is on by default
 	press(e.m, "l")
 	press(e.m, "l")
-	if e.m.keys.Tab() != settingsview.TabNotify {
-		t.Errorf("l twice: tab %d, want Notifications", e.m.keys.Tab())
+	if e.m.keys.Tab() != settingsview.TabAlerts {
+		t.Errorf("l twice: tab %d, want Alerts", e.m.keys.Tab())
 	}
 	press(e.m, "h")
-	if e.m.keys.Tab() != settingsview.TabBackends || e.m.view != common.ViewSettings {
-		t.Errorf("h: tab %d view %v, want Backends on the Settings page", e.m.keys.Tab(), e.m.view)
+	if e.m.keys.Tab() != settingsview.TabTheme || e.m.view != common.ViewSettings {
+		t.Errorf("h: tab %d view %v, want Theme on the Settings page", e.m.keys.Tab(), e.m.view)
 	}
 }
 
@@ -93,7 +93,7 @@ func TestWithVimOffHStillGoesHomeAndBracketsSwitch(t *testing.T) {
 	goView(e.m, common.ViewAgents)
 	openSettings(e.m)
 	press(e.m, "]")
-	if e.m.keys.Tab() != settingsview.TabBackends {
+	if e.m.keys.Tab() != settingsview.TabTheme {
 		t.Fatalf("] with vim off: tab %d", e.m.keys.Tab())
 	}
 	goView(e.m, common.ViewAgents)
@@ -102,60 +102,60 @@ func TestWithVimOffHStillGoesHomeAndBracketsSwitch(t *testing.T) {
 	}
 }
 
-func TestEachTabKeepsItsCursorAndReopeningStartsOnGeneral(t *testing.T) {
+func TestEachTabKeepsItsCursorAndReopeningStartsOnAgents(t *testing.T) {
 	e := settingsEnv(t)
 	press(e.m, "j")
-	press(e.m, "j") // General: third row
+	press(e.m, "j") // Agents: third row
 	press(e.m, "]")
-	press(e.m, "j") // Backends: second row
+	press(e.m, "j") // Theme: second row
 	press(e.m, "[")
 	if got := *e.m.keys.Cursor(); got != 2 {
-		t.Errorf("General cursor = %d after coming back, want 2", got)
+		t.Errorf("Agents cursor = %d after coming back, want 2", got)
 	}
 	press(e.m, "]")
 	press(e.m, "esc")
 	openSettings(e.m)
-	if e.m.keys.Tab() != settingsview.TabGeneral {
-		t.Errorf("reopened on tab %d, want General", e.m.keys.Tab())
+	if e.m.keys.Tab() != settingsview.TabAgents {
+		t.Errorf("reopened on tab %d, want Agents", e.m.keys.Tab())
 	}
 }
 
-// ---- General and Backends ----
+// ---- Agents and Advanced ----
 
-func TestGeneralTabHasTheFourGeneralRowsOnly(t *testing.T) {
+func TestAgentsTabHasTheAgentRowsOnly(t *testing.T) {
 	e := settingsEnv(t)
 	text := pageText(e.m)
-	for _, want := range []string{"General", "Vim:", "Refresh every:", "Editor:", "Lead prompt:"} {
+	for _, want := range []string{"Agents", "Claude model:", "Rules:", "Team file:", "Lead prompt:"} {
 		if !strings.Contains(text, want) {
-			t.Errorf("General tab lacks %q:\n%s", want, text)
+			t.Errorf("Agents tab lacks %q:\n%s", want, text)
 		}
 	}
 	for _, not := range []string{"Provider:", "Model:", "Effort:"} {
 		if strings.Contains(text, not) {
-			t.Errorf("General tab still has %q", not)
+			t.Errorf("Agents tab still has %q", not)
 		}
 	}
 }
 
-func TestBackendsTabHasProviderModelEffortAndAStatusLinePerBackend(t *testing.T) {
+func TestAdvancedTabHasProviderModelEffortAndAStatusLinePerProgram(t *testing.T) {
 	t.Setenv("PATH", t.TempDir()) // no codex
 	e := newHomeEnv(t, true, keys.DefaultSettings())
 	send(e.m, tea.WindowSizeMsg{Width: 120, Height: 40})
 	goView(e.m, common.ViewAgents)
 	openSettings(e.m)
-	goTab(t, e.m, settingsview.TabBackends)
+	goTab(t, e.m, settingsview.TabAdvanced)
 	text := pageText(e.m)
 	for _, want := range []string{
-		"Provider: Claude Code", "Model: sonnet", "Effort:", "Claude Code: installed", "Codex: not installed",
+		"Notes run on: Claude Code", "Model: sonnet", "Effort:", "Claude Code: installed", "Codex: not installed",
 	} {
 		if !strings.Contains(text, want) {
-			t.Errorf("Backends tab lacks %q:\n%s", want, text)
+			t.Errorf("Advanced tab lacks %q:\n%s", want, text)
 		}
 	}
-	// Only the two subscriptions have a line: no API provider, no key.
+	// Each of the six programs has a line: no API provider, no key.
 	for _, gone := range []string{"Anthropic", "OpenAI", "Gemini", "OpenRouter", "Custom", "key saved", "key missing", ":keys"} {
 		if strings.Contains(text, gone) {
-			t.Errorf("Backends tab still has %q:\n%s", gone, text)
+			t.Errorf("Advanced tab still has %q:\n%s", gone, text)
 		}
 	}
 }
@@ -166,13 +166,13 @@ func TestClaudeStatusSaysNotFoundWhenClaudeIsMissing(t *testing.T) {
 	send(e.m, tea.WindowSizeMsg{Width: 120, Height: 40})
 	goView(e.m, common.ViewAgents)
 	openSettings(e.m)
-	goTab(t, e.m, settingsview.TabBackends)
+	goTab(t, e.m, settingsview.TabAdvanced)
 	if text := pageText(e.m); !strings.Contains(text, "Claude Code: not found") {
 		t.Errorf("claude missing is not shown:\n%s", text)
 	}
 }
 
-func TestModelAndEffortRowsLiveOnTheBackendsTab(t *testing.T) {
+func TestModelAndEffortRowsLiveOnTheAdvancedTab(t *testing.T) {
 	e := settingsEnv(t)
 	onRow(e.m, settingsview.RowModel)
 	press(e.m, "enter")
@@ -212,7 +212,7 @@ func fakeCodex(t *testing.T, script string) (dir string) {
 }
 
 // openBackendsWithCodex opens Settings (running the login check) and returns
-// the model on the Backends tab.
+// the model on the Advanced tab.
 func openBackendsWithCodex(t *testing.T) *Model {
 	t.Helper()
 	e := newHomeEnv(t, true, keys.DefaultSettings())
@@ -226,7 +226,7 @@ func openBackendsWithCodex(t *testing.T) *Model {
 		t.Errorf("codex line while checking: %q", text)
 	}
 	feed(e.m, cmd)
-	goTab(t, e.m, settingsview.TabBackends)
+	goTab(t, e.m, settingsview.TabAdvanced)
 	return e.m
 }
 
@@ -295,12 +295,12 @@ func TestNoCodexMeansNoCheck(t *testing.T) {
 	}
 }
 
-// ---- Notifications ----
+// ---- Alerts ----
 
 func TestNotificationsTabTogglesEnabledAndWritesNotifyJSON(t *testing.T) {
 	e := settingsEnv(t)
-	goTab(t, e.m, settingsview.TabNotify)
-	if text := pageText(e.m); !strings.Contains(text, "Enabled: on") {
+	goTab(t, e.m, settingsview.TabAlerts)
+	if text := pageText(e.m); !strings.Contains(text, "Notifications: on") {
 		t.Fatalf("default is not on:\n%s", text)
 	}
 	press(e.m, "enter")
@@ -308,7 +308,7 @@ func TestNotificationsTabTogglesEnabledAndWritesNotifyJSON(t *testing.T) {
 	if err != nil || cfg.Enabled {
 		t.Errorf("after enter: %+v, %v", cfg, err)
 	}
-	if text := pageText(e.m); !strings.Contains(text, "Enabled: off") {
+	if text := pageText(e.m); !strings.Contains(text, "Notifications: off") {
 		t.Errorf("tab did not follow:\n%s", text)
 	}
 	press(e.m, " ")
@@ -326,12 +326,13 @@ func TestNotificationsTabListsMutesAndDUnmutes(t *testing.T) {
 	}
 	press(e.m, "esc")
 	openSettings(e.m) // reopen so the tab reads the file
-	goTab(t, e.m, settingsview.TabNotify)
+	goTab(t, e.m, settingsview.TabAlerts)
 	text := pageText(e.m)
 	if !strings.Contains(text, "Muted: chatty") || !strings.Contains(text, "Muted: noisy") {
 		t.Fatalf("mutes not listed:\n%s", text)
 	}
-	press(e.m, "j") // past the Enabled and Quiet notices rows
+	press(e.m, "j") // past the Notifications, Quiet after and Quiet notices rows
+	press(e.m, "j")
 	press(e.m, "j") // chatty (sorted first)
 	press(e.m, "d")
 	cfg, _ := e.ws.LoadNotify()
@@ -350,7 +351,7 @@ func TestDOnTheEnabledRowDoesNotUnmuteAnything(t *testing.T) {
 	}
 	press(e.m, "esc")
 	openSettings(e.m)
-	goTab(t, e.m, settingsview.TabNotify)
+	goTab(t, e.m, settingsview.TabAlerts)
 	press(e.m, "d")
 	if cfg, _ := e.ws.LoadNotify(); !cfg.IsMuted("keep") {
 		t.Error("d on the Enabled row unmuted an agent")
@@ -371,7 +372,7 @@ func TestEveryTabFitsAt80x24And120x40(t *testing.T) {
 	openSettings(e.m)
 	for _, size := range [][2]int{{80, 24}, {120, 40}} {
 		send(e.m, tea.WindowSizeMsg{Width: size[0], Height: size[1]})
-		for tab := settingsview.TabGeneral; tab < settingsview.TabCount; tab++ {
+		for tab := settingsview.TabAgents; tab < settingsview.TabCount; tab++ {
 			goTab(t, e.m, tab)
 			rows := e.m.keys.RowCount()
 			for i := 0; i < rows; i++ {
@@ -379,7 +380,7 @@ func TestEveryTabFitsAt80x24And120x40(t *testing.T) {
 				view := e.m.View()
 				assertFits(t, view, size[0], size[1])
 				plain := ansi.Strip(view)
-				if !strings.Contains(plain, []string{"General", "Backends", "Notifications", "Theme", "MCP"}[tab]) {
+				if !strings.Contains(plain, []string{"Agents", "Theme", "Alerts", "Autopilot", "MCP", "Advanced"}[tab]) {
 					t.Errorf("%dx%d tab %d row %d: tab name missing:\n%s", size[0], size[1], tab, i, plain)
 				}
 				// Identities has its own page: the strip never names it.

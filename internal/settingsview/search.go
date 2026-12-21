@@ -28,7 +28,7 @@ import (
 // it, the way [ and ] load it.
 
 // searchTabs are the tabs the search looks through, in the order of the strip.
-var searchTabs = []Tab{TabGeneral, TabBackends, TabNotify, TabTheme, TabMCP}
+var searchTabs = []Tab{TabAgents, TabTheme, TabAlerts, TabAutopilot, TabMCP, TabAdvanced}
 
 // settingsSearch is the open search box. It lives in settingsPage.
 type settingsSearch struct {
@@ -41,30 +41,15 @@ type settingsSearch struct {
 
 // searchHit is one row of one tab, as the search lists it.
 type searchHit struct {
-	tab   Tab
-	index int    // the row's place in its tab, so Enter can put the cursor on it
-	name  string // an MCP server's name in mcp.json (its row is found by name once the tab is loaded)
-	label string // the row's name, without its value
-	text  string // the row as its tab draws it: "label: value"
-	title string // the right pane's title
-	value string // the right pane's "Now"
-	help  string // the plain-words explanation
-}
-
-// tabSettingRows lists the rows of the General, Backends or Theme tab; the
-// other tabs have none of this kind.
-func tabSettingRows(tab Tab) []SettingRow {
-	switch tab {
-	case TabGeneral:
-		return generalRows
-	case TabBackends:
-		return BackendRows()
-	case TabTheme:
-		return themeRows
-	default:
-		// the other tabs have no rows of this kind
-	}
-	return nil
+	tab     Tab
+	section string
+	index   int    // the row's place in its tab, so Enter can put the cursor on it
+	name    string // an MCP server's name in mcp.json (its row is found by name once the tab is loaded)
+	label   string // the row's name, without its value
+	text    string // the row as its tab draws it: "label: value"
+	title   string // the right pane's title
+	value   string // the right pane's "Now"
+	help    string // the plain-words explanation
 }
 
 // searchAll lists every row the search looks through: what each tab shows
@@ -72,22 +57,8 @@ func tabSettingRows(tab Tab) []SettingRow {
 func (s *State) searchAll() []searchHit {
 	var all []searchHit
 	for _, tab := range searchTabs {
-		if tab == TabNotify {
-			hooks := s.hookRows()
-			muted := len(s.page.notif.cfg.Muted)
-			for i, r := range s.notifyRows() {
-				label, _, _ := strings.Cut(r.Text, ": ")
-				help := notifyMutedHelp
-				switch {
-				case i == notifyRowQuiet:
-					help = notifyQuietHelp
-				case i < notifyFixedRows:
-					help = notifyEnabledHelp
-				case i >= notifyFixedRows+muted:
-					help = hooks[i-notifyFixedRows-muted].explain
-				}
-				all = append(all, searchHit{tab: tab, index: i, label: label, text: r.Text, title: label, value: strings.TrimPrefix(r.Text, label+": "), help: help})
-			}
+		if tab == TabAlerts {
+			all = append(all, s.alertsHits()...)
 			continue
 		}
 		if tab == TabMCP {
@@ -98,17 +69,42 @@ func (s *State) searchAll() []searchHit {
 			continue
 		}
 		for i, r := range tabSettingRows(tab) {
-			all = append(all, searchHit{tab: tab, index: i, label: r.label(), text: r.label() + ": " + s.settingShortValue(r),
+			all = append(all, searchHit{tab: tab, section: sectionOfRow(tab, i), index: i, label: r.label(), text: r.label() + ": " + s.settingShortValue(r),
 				title: r.Title(), value: s.SettingValue(r), help: r.explanation()})
 		}
 	}
 	return all
 }
 
+func (s *State) alertsHits() []searchHit {
+	var all []searchHit
+	hooks := s.hookRows()
+	muted := len(s.page.notif.cfg.Muted)
+	for i, r := range s.alertsRows() {
+		label, _, _ := strings.Cut(r.Text, ": ")
+		hit := searchHit{tab: TabAlerts, section: s.alertsSection(i), index: i, label: label, text: r.Text, title: label, value: strings.TrimPrefix(r.Text, label+": ")}
+		at, notify := alertsNotifyIndex(i)
+		switch {
+		case !notify:
+			hit.title, hit.value, hit.help = RowQuiet.Title(), s.SettingValue(RowQuiet), RowQuiet.explanation()
+		case at == notifyRowQuiet:
+			hit.help = notifyQuietHelp
+		case at < notifyFixedRows:
+			hit.help = notifyEnabledHelp
+		case at >= notifyFixedRows+muted:
+			hit.help = hooks[at-notifyFixedRows-muted].explain
+		default:
+			hit.help = notifyMutedHelp
+		}
+		all = append(all, hit)
+	}
+	return all
+}
+
 // matchSearch reports whether every word of the query is in the row's label,
-// its help or its tab's name, whatever the case.
+// its help, its section's name or its tab's name, whatever the case.
 func matchSearch(query string, h searchHit) bool {
-	hay := strings.ToLower(h.label + " " + h.help + " " + tabNames[h.tab])
+	hay := strings.ToLower(h.label + " " + h.help + " " + h.section + " " + tabNames[h.tab])
 	for _, w := range strings.Fields(strings.ToLower(query)) {
 		if !strings.Contains(hay, w) {
 			return false
@@ -179,7 +175,7 @@ func (s *State) handleSearchKey(h Host, msg tea.KeyMsg) tea.Cmd {
 		page.search = settingsSearch{}
 		page.tab = hit.tab
 		page.cursors[hit.tab] = hit.index
-		if hit.tab == TabGeneral {
+		if hit.tab == TabAgents {
 			s.refreshRules()
 		}
 		if hit.tab == TabMCP { // load the tab as [ and ] do, then find the server's row
@@ -253,21 +249,29 @@ func (s *State) searchDetail() ui.SettingsDetail {
 	hits := s.searchHits()
 	keysLine := "↑ ↓ move, ↵ goes to the setting, Esc closes the search"
 	if len(hits) == 0 {
-		return ui.SettingsDetail{Title: "Search settings", Explain: "Type a few letters of what a setting is called or does. Every word you type has to appear in its name, its explanation or its tab's name.", Keys: keysLine}
+		return ui.SettingsDetail{Title: "Search settings", Explain: "Type a few letters of what a setting is called or does. Every word you type has to appear in its name, its explanation, or its section's or tab's name.", Keys: keysLine}
 	}
 	hit := hits[common.ClampTo(s.page.search.cursor, len(hits))]
-	return ui.SettingsDetail{Title: tabNames[hit.tab] + " › " + hit.title, Value: hit.value, Explain: hit.help, Keys: keysLine}
+	return ui.SettingsDetail{Title: hit.place() + " › " + hit.title, Value: hit.value, Explain: hit.help, Keys: keysLine}
+}
+
+func (h searchHit) place() string {
+	if h.section == "" {
+		return tabNames[h.tab]
+	}
+	return tabNames[h.tab] + " › " + h.section
 }
 
 // fitHit is a hit's line in a list width columns wide. The setting's name
-// comes first in what is kept: "Tab › label: value" when it fits, then
-// without the value, then with the tab's name cut to three letters, and last
-// the name alone (the renderer cuts its end, never its start).
+// comes first in what is kept: "Tab › Section › label: value" when it fits,
+// then without the value, then without the section, then with the tab's name
+// cut to three letters, and last the name alone (the renderer cuts its end,
+// never its start).
 func fitHit(h searchHit, width int) string {
 	room := max(1, width-3) // the row's margin and mark
 	tab := tabNames[h.tab]
 	short := string([]rune(tab)[:min(3, len([]rune(tab)))])
-	for _, c := range []string{tab + " › " + h.text, tab + " › " + h.label, short + " › " + h.label} {
+	for _, c := range []string{h.place() + " › " + h.text, h.place() + " › " + h.label, tab + " › " + h.label, short + " › " + h.label} {
 		if ansi.StringWidth(c) <= room {
 			return c
 		}

@@ -942,8 +942,8 @@ func TestMCPTabCursorStaysWhenAReadLandsElsewhere(t *testing.T) {
 	e.s.reloadMCPTab(e.h)
 	read := e.s.CodexCheckCmd()
 	e.to("Add a server")
-	e.s.page.tab = TabGeneral
-	e.s.page.cursors[TabGeneral] = 0
+	e.s.page.tab = TabAgents
+	e.s.page.cursors[TabAgents] = 0
 	e.claudeHas(`{"a": {"command": "x"}, "b": {"command": "y"}}`)
 	for _, m := range msgsOf(read) {
 		e.s.Update(e.h, m)
@@ -952,8 +952,8 @@ func TestMCPTabCursorStaysWhenAReadLandsElsewhere(t *testing.T) {
 	if r, ok := e.s.mcpSelected(); !ok || !strings.HasPrefix(r.row.Text, "Add a server") {
 		t.Fatalf("the cursor moved to %q", r.row.Text)
 	}
-	if e.s.page.cursors[TabGeneral] != 0 {
-		t.Fatal("the General tab's cursor moved")
+	if e.s.page.cursors[TabAgents] != 0 {
+		t.Fatal("the Agents tab's cursor moved")
 	}
 }
 

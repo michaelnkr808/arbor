@@ -35,7 +35,7 @@ import (
 const checkUsage = `usage: arbor check [N]
 
 Gets an outside review of pull request N (or of the current branch's pull
-request) from the checker chosen in Settings (Backends tab: Codex, a custom
+request) from the checker chosen in Settings (Autopilot tab: Codex, a custom
 command, or off), posts it as one comment on the pull request, and prints a
 short summary. Run it inside the repository. It counts against the day's
 outside checks, and each head commit is reviewed once.`

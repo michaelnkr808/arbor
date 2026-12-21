@@ -73,6 +73,6 @@ folder:
 
 To turn notifications off completely, set `"enabled": false` in that file
 (a missing file or a missing `enabled` means on); `"quiet_notices": false`
-turns off only the quiet notices. Both switches are also on Settings, Notifications. To run a program of your own on these events (a status bar, a phone push), see [Event hooks](hooks.md). (An old `"handoff_notices"` key is ignored and kept when Arbor saves the file.) Arbor re-reads the file each time it is about to notify, so no
+turns off only the quiet notices. Both switches are also on Settings, Alerts, under Notifications. To run a program of your own on these events (a status bar, a phone push), see [Event hooks](hooks.md). (An old `"handoff_notices"` key is ignored and kept when Arbor saves the file.) Arbor re-reads the file each time it is about to notify, so no
 restart is needed.
 

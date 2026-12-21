@@ -91,10 +91,10 @@ func TestOneScreenCommaOpensSettingsAndHelpHasNoDigits(t *testing.T) {
 func TestOneScreenOverlayHoldsKeysUntilDrawn(t *testing.T) {
 	m := oneSceneKeys(t, 120, 30).m
 	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(",")}) // opened, not drawn yet
-	for m.keys.Tab() != settingsview.TabGeneral {
+	for m.keys.Tab() != settingsview.TabTheme {
 		m.keys.MoveTab(m.settingsHost(), 1)
 	}
-	onRow(m, settingsview.RowVim)
+	*m.keys.Cursor() = rowHere(m, settingsview.RowVim)
 	vim := m.keys.Settings.Vim
 	press(m, " ") // before the panel is drawn: dropped
 	if m.keys.Settings.Vim != vim {
@@ -129,9 +129,9 @@ func TestOneScreenSettingsOverlayKeysWork(t *testing.T) {
 			t.Errorf("%s does nothing in the Settings panel", key)
 		}
 	}
-	// ] [ move the tabs back to General; the Vim row changes with space.
+	// ] [ move the tabs to Theme; the Vim row changes with space.
 	m.keys.MoveTab(m.settingsHost(), 0)
-	for m.keys.Tab() != settingsview.TabGeneral {
+	for m.keys.Tab() != settingsview.TabTheme {
 		press(m, "]")
 	}
 	vim := m.keys.Settings.Vim
@@ -308,7 +308,7 @@ var overlayCases = []struct {
 	marker string
 	open   func(m *Model) bool
 }{
-	{"settings", "Vim: ", func(m *Model) bool { return m.one.overlay == ovSettings && m.view == common.ViewSettings }},
+	{"settings", "Permissions: ", func(m *Model) bool { return m.one.overlay == ovSettings && m.view == common.ViewSettings }},
 	{"identities", "Identities", func(m *Model) bool {
 		return m.one.overlay == ovIdentities && m.keys.Tab() == settingsview.TabRoles
 	}},

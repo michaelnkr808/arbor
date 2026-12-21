@@ -25,7 +25,7 @@ func TestAccentOnTheThemeTab(t *testing.T) {
 	onAccentRow := func(s string) bool { return strings.Contains(s, "Accent: ") && strings.Contains(s, "‹ Theme ›") }
 
 	d.Keys(pane, ",")
-	d.WaitScreen(pane, "Settings", func(s string) bool { return strings.Contains(s, "‹ General ›") })
+	d.WaitScreen(pane, "Settings", func(s string) bool { return strings.Contains(s, "‹ Agents ›") })
 	toThemeTab(d, pane)
 	// The whole tab, not a read of a half-drawn one: Colours is drawn above
 	// Accent.
@@ -41,7 +41,7 @@ func TestAccentOnTheThemeTab(t *testing.T) {
 	d.Keys(pane, "Escape")
 	d.Wait("the agent put back", Timeout, func() bool { _, _, ok := agentShownBeside(d, pane); return !ok })
 	d.Keys(pane, ",")
-	d.WaitScreen(pane, "Settings", func(s string) bool { return strings.Contains(s, "‹ General ›") })
+	d.WaitScreen(pane, "Settings", func(s string) bool { return strings.Contains(s, "‹ Agents ›") })
 	toThemeTab(d, pane)
 	d.WaitScreen(pane, "the Accent row", func(s string) bool { return strings.Contains(s, "Accent: green") })
 	if !strings.Contains(saved(), `"accent": "green"`) {
@@ -78,7 +78,7 @@ func TestAccentOnTheThemeTab(t *testing.T) {
 	pane = d.StartArbor("main")
 	toList(d, pane)
 	d.Keys(pane, ",")
-	d.WaitScreen(pane, "Settings", func(s string) bool { return strings.Contains(s, "‹ General ›") })
+	d.WaitScreen(pane, "Settings", func(s string) bool { return strings.Contains(s, "‹ Agents ›") })
 	toThemeTab(d, pane)
 	d.WaitScreen(pane, "the Theme tab", onAccentRow)
 	d.Keys(pane, "j")
@@ -89,7 +89,7 @@ func TestAccentOnTheThemeTab(t *testing.T) {
 // before the next press: keys that arrive together are refused as a burst.
 func toThemeTab(d *Desk, pane string) {
 	d.T.Helper()
-	for _, tab := range []string{"Backends", "Notifications", "Theme"} {
+	for _, tab := range []string{"Theme"} {
 		d.Keys(pane, "]")
 		d.WaitScreen(pane, "the "+tab+" tab", func(s string) bool { return strings.Contains(s, "‹ "+tab+" ›") })
 	}

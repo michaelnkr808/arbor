@@ -576,7 +576,7 @@ func (s Settings) CodexAutoReview() bool { return !s.CodexAutoReviewOff }
 // CodexRead reports whether Codex reads each lead's decisions log once a day.
 func (s Settings) CodexRead() bool { return !s.CodexReadOff }
 
-// The outside checker choices (Settings, Backends tab, "Outside checker").
+// The outside checker choices (Settings, Autopilot tab, "Outside checker").
 const (
 	CheckerCodex  = "codex"
 	CheckerCustom = "custom"

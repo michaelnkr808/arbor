@@ -6,14 +6,14 @@ import (
 	"github.com/michaelnkr808/arbor/internal/keys"
 )
 
-// "Team file": on the General tab, on by default, saved the moment it
+// "Team file": on the Agents tab, on by default, saved the moment it
 // changes, and an old settings file loads as on.
 func TestTeamFileRow(t *testing.T) {
 	h := &fakeHost{ws: &fakeWS{}}
 	s := newState(t, h, nil)
 	r := RowTeam
-	if indexOfRow(generalRows, r) < 0 {
-		t.Fatalf("%s is not on the General tab", r.Title())
+	if indexOfRow(tabSettingRows(TabAgents), r) < 0 {
+		t.Fatalf("%s is not on the Agents tab", r.Title())
 	}
 	if r.label() != "Team file" || r.explanation() == "" || r.keysHint() == "" {
 		t.Errorf("the row's words: %q %q %q", r.label(), r.explanation(), r.keysHint())

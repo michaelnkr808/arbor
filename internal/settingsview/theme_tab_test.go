@@ -21,20 +21,22 @@ func themeState(t *testing.T) (*State, *fakeHost) {
 	return s, h
 }
 
-// The Theme tab holds the two look rows, and the colours row is no longer on
-// General (its name no longer clashes with the tab's).
+// The Theme tab's Colours section holds the look rows, and no other tab has
+// them.
 func TestThemeTabHoldsColoursAndAccentOnly(t *testing.T) {
 	s, _ := themeState(t)
-	if got := s.page.rows(); !slices.Equal(got, []SettingRow{RowTheme, RowAccent, RowProgramMarks}) {
-		t.Fatalf("Theme tab rows = %v", got)
+	if got := tabSections(TabTheme)[0]; got.name != "Colours" || !slices.Equal(got.rows, []SettingRow{RowTheme, RowAccent, RowProgramMarks}) {
+		t.Fatalf("Theme tab's first section = %v", got)
 	}
 	if RowTheme.label() != "Colours" || RowAccent.label() != "Accent" {
 		t.Errorf("labels = %q, %q", RowTheme.label(), RowAccent.label())
 	}
-	if slices.Contains(generalRows, RowTheme) || slices.Contains(generalRows, RowAccent) {
-		t.Error("a look row is still on General")
+	for _, tab := range []Tab{TabAgents, TabAutopilot, TabAdvanced} {
+		if slices.Contains(tabSettingRows(tab), RowTheme) || slices.Contains(tabSettingRows(tab), RowAccent) {
+			t.Errorf("a look row is on %s", tabNames[tab])
+		}
 	}
-	if s.RowCount() != 3 {
+	if s.RowCount() != len(tabSettingRows(TabTheme)) {
 		t.Errorf("RowCount = %d", s.RowCount())
 	}
 }
@@ -116,7 +118,7 @@ func TestAccentEscDoesNotTouchAgentModelCycle(t *testing.T) {
 		t.Fatal("Esc in the accent box set the Agent model row's skip")
 	}
 	s.Settings.AgentModel = "default"
-	s.page.tab, s.page.cursors[TabGeneral] = TabGeneral, slices.Index(generalRows, RowAgentModel)
+	s.page.tab, s.page.cursors[TabAgents] = TabAgents, slices.Index(tabSettingRows(TabAgents), RowAgentModel)
 	s.cycleAgentModel(h) // next stop after default is other…: it must open the box
 	if !s.Editing() {
 		t.Error("the Agent model row skipped its other… stop after Esc on the accent box")

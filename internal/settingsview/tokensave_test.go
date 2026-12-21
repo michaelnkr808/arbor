@@ -32,11 +32,11 @@ func TestSummaryModelRowCyclesAndSaves(t *testing.T) {
 		t.Errorf("saved = %+v %v", saved, err)
 	}
 	found := false
-	for _, r := range generalRows {
+	for _, r := range tabSettingRows(TabAdvanced) {
 		found = found || r == RowSummaryModel
 	}
 	if !found {
-		t.Error("the General tab does not list the Summary model row")
+		t.Error("the Advanced tab does not list the Summary model row")
 	}
 }
 
@@ -46,10 +46,10 @@ func TestNoSettingsTextMentionsKeys(t *testing.T) {
 	h := &fakeHost{ws: &fakeWS{}}
 	s := newState(t, h, nil) // claude is missing, so ReadyNotice has text
 	texts := []string{s.ReadyNotice(), backendExplanation("anthropic")}
-	for _, r := range BackendRows() {
+	for _, r := range allSettingRows() {
 		texts = append(texts, r.explanation(), r.keysHint(), s.SettingValue(r))
 	}
-	for _, r := range generalRows {
+	for _, r := range allSettingRows() {
 		texts = append(texts, r.explanation(), r.keysHint())
 	}
 	for _, text := range texts {
@@ -63,14 +63,17 @@ func TestNoSettingsTextMentionsKeys(t *testing.T) {
 	}
 }
 
-// onRow puts the General tab's cursor on a row.
+// onRow shows the tab that lists a row and puts its cursor on the row.
 func onRow(t *testing.T, s *State, r SettingRow) {
 	t.Helper()
-	i := slices.Index(generalRows, r)
-	if i < 0 {
-		t.Fatalf("the General tab does not list row %d", r)
+	for _, tab := range searchTabs {
+		if i := slices.Index(tabSettingRows(tab), r); i >= 0 {
+			s.page.tab = tab
+			*s.Cursor() = i
+			return
+		}
 	}
-	*s.Cursor() = i
+	t.Fatalf("no tab lists row %d", r)
 }
 
 // typeInBox types text into the open setting text box and presses Enter.
@@ -137,8 +140,8 @@ func TestEscInTheOtherModelBoxMovesOnInsteadOfStickingAtDefault(t *testing.T) {
 func TestAgentEffortRowCyclesSavesAndOldFilesLoad(t *testing.T) {
 	h := &fakeHost{ws: &fakeWS{}}
 	s := newState(t, h, nil)
-	if !slices.Contains(generalRows, RowAgentEffort) {
-		t.Fatal("the General tab does not list the Agent effort row")
+	if !slices.Contains(tabSettingRows(TabAgents), RowAgentEffort) {
+		t.Fatal("the Agents tab does not list the Agent effort row")
 	}
 	if got := s.SettingValue(RowAgentEffort); got != "none" {
 		t.Fatalf("default = %q", got)

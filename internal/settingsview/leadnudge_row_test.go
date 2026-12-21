@@ -6,15 +6,15 @@ import (
 	"github.com/michaelnkr808/arbor/internal/keys"
 )
 
-// "Nudge a lead whose brief is stale after": on the General tab, 2 days by
+// "Nudge a lead whose brief is stale after": on the Agents tab, 2 days by
 // default, cycles through the day choices to off and back, saved the moment
 // it changes, and an old settings file loads as 2 days.
 func TestLeadNudgeRow(t *testing.T) {
 	h := &fakeHost{ws: &fakeWS{}}
 	s := newState(t, h, nil)
 	r := RowLeadNudge
-	if indexOfRow(generalRows, r) < 0 {
-		t.Fatalf("%s is not on the General tab", r.Title())
+	if indexOfRow(tabSettingRows(TabAgents), r) < 0 {
+		t.Fatalf("%s is not on the Agents tab", r.Title())
 	}
 	if r.Title() != "Nudge a lead whose brief is stale after" || r.label() == "" || r.explanation() == "" || r.keysHint() == "" {
 		t.Errorf("the row's words: %q %q %q %q", r.Title(), r.label(), r.explanation(), r.keysHint())

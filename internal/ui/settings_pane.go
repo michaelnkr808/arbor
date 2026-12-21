@@ -6,9 +6,9 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-// This file draws the Settings page. The page has four tabs (General,
-// Backends, Roles, Notifications). The left pane shows the current tab's name
-// and its rows; the right pane starts with the tab strip and then shows the
+// This file draws the Settings page. The page has six tabs (Agents, Theme,
+// Alerts, Autopilot, MCP, Advanced). The left pane shows the current tab's
+// name and its rows under faint section headings; the right pane starts with the tab strip and then shows the
 // selected row: its name, its value, a short explanation in plain words and
 // the keys that change it.
 

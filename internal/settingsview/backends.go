@@ -6,25 +6,27 @@ import (
 
 	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/keys"
+	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/workspace"
 )
 
-// This file is the status lines of the Settings page's Backends tab, and the
-// small things that happen when you open the page.
+// This file is the status lines of the Programs section on the Settings
+// page's Advanced tab, the outside checker rows, and the small things that
+// happen when you open the page.
 //
-// The idea in plain words: a backend is one way to run a model: Claude Code
-// or Codex, each on your own subscription. This tab shows, for each one,
-// whether it is ready to use: is the program installed, is it logged in.
-// Nothing on it costs money or sends anything to a model. The
-// only check that runs a program is Codex's login status, which prints one
-// line, and it runs once each time you open Settings.
+// The idea in plain words: each program Arbor can start gets one line saying
+// whether it is ready to use: is the program installed and, where Arbor has a
+// check for it, is it logged in. Nothing on it costs money or sends anything
+// to a model. The only check that runs a program is Codex's login status,
+// which prints one line, and it runs once each time you open Settings.
 
-// Enter runs whenever the Settings page opens: it starts on the General tab,
+// Enter runs whenever the Settings page opens: it starts on the Agents tab,
 // reads the roles and the notification settings from disk, and asks for
 // Codex's login status once (through the shared check in state.go).
 func (s *State) Enter(h Host) {
 	page := &s.page
-	page.tab, page.editing = TabGeneral, false
+	page.tab, page.editing = TabAgents, false
+	s.onPath = nil
 	page.roles = rolesTab{}
 	page.mcp = mcpTab{}
 	page.search = settingsSearch{}
@@ -39,28 +41,32 @@ func (s *State) Enter(h Host) {
 	s.CodexKnown, s.CodexWanted = false, true
 }
 
-// backendIDs lists the backends the Backends tab has a status line for: the
-// two subscriptions.
-func backendIDs() []string {
-	var ids []string
-	for _, p := range keys.Providers() {
-		ids = append(ids, p.ID)
-	}
-	return ids
-}
+var programIDs = []string{programs.IDClaudeCode, programs.IDCodex, programs.IDOpenCode, programs.IDAntigravity, programs.IDGrok, programs.IDMuse}
 
-// BackendRows are the rows of the Backends tab: Provider, Model, Effort, the
-// outside checker and its custom command, then one status line per backend.
-func BackendRows() []SettingRow {
-	rows := []SettingRow{RowProvider, RowModel, RowEffort, RowChecker, RowCheckerCommand, RowCheckerEnv}
-	for i := range backendIDs() {
-		rows = append(rows, rowBackendBase+SettingRow(i))
+func backendIDs() []string { return programIDs }
+
+func programRows() []SettingRow {
+	rows := make([]SettingRow, len(programIDs))
+	for i := range programIDs {
+		rows[i] = rowBackendBase + SettingRow(i)
 	}
 	return rows
 }
 
-// Rows are the rows of the General or Backends tab that is showing; the other
-// tabs have none.
+var programLookPath = exec.LookPath
+
+func (s *State) programOnPath(id string) bool {
+	if s.onPath == nil {
+		s.onPath = map[string]bool{}
+		for _, p := range programIDs {
+			s.onPath[p] = programs.ByID(p).OnPath(programLookPath)
+		}
+	}
+	return s.onPath[id]
+}
+
+// Rows are the rows of the settings.json tab that is showing; the other tabs
+// have none.
 func (s *State) Rows() []SettingRow { return s.page.rows() }
 
 // isBackendRow reports whether the row is a backend status line.
@@ -86,12 +92,18 @@ func (s *State) BackendStatus(id string) (short, long string) {
 	switch {
 	case id == workspace.BackendCodex:
 		return s.CodexLines() // a CLI with its own login check
-	case !keys.Known(id):
-		return "not available", common.BackendName(id) + " is not available."
-	case s.Ready[id]:
+	case id == workspace.BackendClaudeCode && s.Ready[id]:
 		return "installed", common.BackendName(id) + " is installed. Agents and Arbor's own jobs run on your subscription."
+	case id == workspace.BackendClaudeCode:
+		return "not found", "The claude program was not found on PATH."
+	case !slices.Contains(programIDs, id):
+		return "not available", common.BackendName(id) + " is not available."
 	}
-	return "not found", "The claude program was not found on PATH."
+	k := programs.ByID(id)
+	if s.programOnPath(id) {
+		return "installed", k.Name + " is installed: the " + k.Program + " program is on PATH."
+	}
+	return "not found", "The " + k.Program + " program was not found on PATH."
 }
 
 // ProviderByID finds one of the two providers.
@@ -125,6 +137,10 @@ func backendExplanation(id string) string {
 		return "Claude Code runs on your Claude subscription. It can run agents in tmux, one-shot tasks and reviews."
 	case workspace.BackendCodex:
 		return "The Codex CLI runs on your ChatGPT login. The status comes from `codex login status`, checked once each time you open Settings."
+	}
+	if slices.Contains(programIDs, id) {
+		k := programs.ByID(id)
+		return "Arbor starts " + k.Name + " agents with the " + k.Program + " program on your own login. Arbor has no sign-in check for " + k.Name + ", so this line only says whether the program is on PATH, looked up each time you open Settings."
 	}
 	return "A backend Arbor does not have."
 }
@@ -162,7 +178,7 @@ func (s *State) cycleChecker(h Host) {
 		return
 	}
 	if next == keys.CheckerCustom && len(s.Settings.OutsideCommand) == 0 {
-		h.Notice("Saved. Set the command on the Checker command row (enter to type it)")
+		h.Notice("Saved. Set the command on the Command row under it (enter to type it)")
 	}
 }
 
@@ -171,12 +187,12 @@ func (s *State) cycleChecker(h Host) {
 // stays open.
 func (s *State) saveCheckerCommand(h Host, text string) bool {
 	if text == "" {
-		return s.SaveSetting(h, "Checker command", func(st *keys.Settings) { st.OutsideCommand = nil })
+		return s.SaveSetting(h, "Command", func(st *keys.Settings) { st.OutsideCommand = nil })
 	}
 	words, err := keys.SplitCommand(text)
 	if err != nil {
 		h.Notice("Not saved: " + err.Error() + " (Esc cancels)")
 		return false
 	}
-	return s.SaveSetting(h, "Checker command", func(st *keys.Settings) { st.OutsideCommand = words })
+	return s.SaveSetting(h, "Command", func(st *keys.Settings) { st.OutsideCommand = words })
 }

@@ -61,8 +61,8 @@ func (s *State) LastEdit() *exec.Cmd { return s.page.roles.lastEdit }
 // Roles are the good role files the Identities page lists.
 func (s *State) Roles() []workspace.Role { return s.page.roles.roles }
 
-// Row is the selected row of the General or Backends tab. The bool is false on
-// the other tabs.
+// Row is the selected settings.json row. The bool is false when the selected
+// row is not one.
 func (s *State) Row() (SettingRow, bool) { return s.page.row() }
 
 // EditInput is the text box of a one-line setting.

@@ -194,8 +194,8 @@ What it does, in order:
    invisible marker is on the pull request.
 3. Fetches the diff with `gh pr diff` (the first 256 KiB are sent; the prompt
    says when it was cut).
-4. Picks the checker chosen in Settings (Backends tab, "Outside checker") and
-   takes one of the day's checks ("Codex checks per day", shared with the
+4. Picks the checker chosen in Settings (Autopilot tab, "Outside checker") and
+   takes one of the day's checks ("Checks per day", shared with the
    automatic review and the decisions-log read, across every Arbor window).
    Codex is used when it is installed, the cap is not reached, and its own
    limits do not say the plan is at 90% of a window. The custom command is used
@@ -236,7 +236,7 @@ shows the usage).
 
 Every agent in Arbor is Claude, so they share blind spots. When you have a
 Codex plan, Arbor uses it, within a daily cap, as a second opinion (the
-`Codex checks per day` row in [Settings](settings.md)). The automatic review is
+`Checks per day` row in [Settings](settings.md)). The automatic review is
 one of the two uses; the other is the [decisions-log read](agents.md#the-codex-read-of-a-leads-decisions).
 
 **When it runs.** For the pull requests an autopilot run opens (Arbor looks when
@@ -264,7 +264,7 @@ commit, and before posting Arbor reads the pull request's comments and stays
 quiet when the marker is there.
 
 **The outside checker first, Claude as the fallback.** The review runs on the
-checker chosen in Settings ("Outside checker" on the Backends tab). With the
+checker chosen in Settings ("Outside checker" on the Autopilot tab). With the
 custom command chosen, the command gets the review prompt and the branch's diff
 against its base (`git diff BASE...HEAD`, the first 256 KiB) on its standard
 input, as `arbor check` sends it, and the header is `Arbor review (NAME)`; when
@@ -297,12 +297,12 @@ notifies nobody and closes nothing. A post that fails never causes a second
 review or a switch to Claude: the findings are kept and the autopilot's next look
 tries the post once more, and then gives up with a daily-log line. The diff (or, on Codex, the repository's
 branch) is the only project text sent, as with `R`. Nothing is written outside
-the Arbor home except this comment. "Codex auto review" is off for a new install
+the Arbor home except this comment. "Review autopilot PRs" is off for a new install
 (setup says the current state); turn it on in Settings. An install that
 already had Arbor's data keeps it on, with or without a saved settings file. Off, the autopilot's pull requests
 get no review.
 
-**The daily cap.** "Codex checks per day" (6 by default, 0 is off) counts the
+**The daily cap.** "Checks per day" (6 by default, 0 is off) counts the
 automatic reviews that ran on Codex and the decisions-log reads together. The
 count lives in `outside-check.json`, is shared by every Arbor window on the
 home, and starts again at local midnight. A skipped or capped use says why in

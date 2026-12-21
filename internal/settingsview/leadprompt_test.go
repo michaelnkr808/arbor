@@ -9,15 +9,15 @@ import (
 	"github.com/michaelnkr808/arbor/internal/keys"
 )
 
-// The "Lead prompt" row: on the General tab, named for what it is now (the
+// The "Lead prompt" row: on the Agents tab, named for what it is now (the
 // file Arbor adds to each project lead's prompt), the default until changed,
 // and a new file saved to settings.json and read back.
 func TestLeadPromptRowRoundTrip(t *testing.T) {
 	h := &fakeHost{ws: &fakeWS{}}
 	s := newState(t, h, nil)
 	r := RowLeadPrompt
-	if indexOfRow(generalRows, r) < 0 {
-		t.Fatalf("%s is not on the General tab", r.Title())
+	if indexOfRow(tabSettingRows(TabAgents), r) < 0 {
+		t.Fatalf("%s is not on the Agents tab", r.Title())
 	}
 	if r.Title() != "Lead prompt" || r.label() != "Lead prompt" {
 		t.Errorf("names %q %q", r.Title(), r.label())
