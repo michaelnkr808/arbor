@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/michaelnkr808/arbor/internal/programs"
 )
 
 // TestLiveWrappedAgent checks foregroundIn against the real tmux, ps and zsh:
@@ -42,7 +44,7 @@ func TestLiveWrappedAgent(t *testing.T) {
 		return pid
 	}
 	check := func() error {
-		return d.checkTarget(ctx, Target{PaneID: pane, Session: "wr", PID: readPID()}, ProgramClaude)
+		return d.checkTarget(ctx, Target{PaneID: pane, Session: "wr", PID: readPID()}, programs.ByProgram(ProgramClaude))
 	}
 
 	time.Sleep(500 * time.Millisecond) // let zsh draw its prompt

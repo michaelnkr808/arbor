@@ -71,10 +71,33 @@ func TestTheNameTable(t *testing.T) {
 	}
 	free := func(n string) bool { return b.Free(n, NameHolder{}) }
 	b.Add("p", rec("1.8", "fa-2", nil))
-	for _, c := range [][2]string{{"fa", "fa-3"}, {"fa-2", "fa-3"}, {"new", "new"}, {"", ""}} {
-		if got := FreeName(c[0], free); got != c[1] {
-			t.Errorf("FreeName(%q) = %q, want %q", c[0], got, c[1])
+	for _, c := range [][3]string{
+		{"fa", "", "fa-3"}, {"fa", "fa", "fa-3"},
+		{"fa-2", "fa", "fa-3"},     // a start again of fa-2 asked as fa: fa-3, never fa-2-2
+		{"fa-2", "", "fa-2-2"},     // nothing asked: the name itself, never a shape-cut fa
+		{"fa-2", "fa-2", "fa-2-2"}, // the person named it fa-2
+		{"new", "", "new"}, {"", "", ""},
+	} {
+		if got := FreeName(c[0], c[1], free); got != c[2] {
+			t.Errorf("FreeName(%q, asked %q) = %q, want %q", c[0], c[1], got, c[2])
 		}
+	}
+}
+
+// The must-fix of PR #190's review: a record keeps "arb-97" (a paused agent
+// of that name). A new start asked "arb-97", and a start again of it when a
+// second record holds the name, take "arb-97-2": never "arb-2", which no
+// later start could bring back to "arb-97".
+func TestFreeNameKeepsDigitsARecordHolds(t *testing.T) {
+	b := NameBook{}
+	b.Add("p", &tree.Node{ID: "1.1", Type: tree.NodeAgent, Paused: true, Process: tree.Process{TmuxSession: "arb-97"}})
+	free := func(n string) bool { return b.Free(n, NameHolder{}) }
+	if got := FreeName("arb-97", "arb-97", free); got != "arb-97-2" {
+		t.Errorf("a new start asked arb-97 got %q, want arb-97-2", got)
+	}
+	b.Add("q", &tree.Node{ID: "1.2", Type: tree.NodeAgent, Status: tree.StatusIdle, Process: tree.Process{TmuxSession: "arb-97"}})
+	if got := FreeName("arb-97", "arb-97", b.FreeAgain); got != "arb-97-2" {
+		t.Errorf("a start again of arb-97 held twice got %q, want arb-97-2", got)
 	}
 }
 

@@ -1,10 +1,12 @@
 package app
 
 import (
+	"strconv"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/michaelnkr808/arbor/internal/agentsview"
 	"github.com/michaelnkr808/arbor/internal/common"
 )
 
@@ -19,8 +21,8 @@ import (
 // The memory is a tiny state machine: the state is "nothing pending" or "a g
 // or z is waiting for its second key", and feed moves between them. feed knows
 // nothing about lists; it only turns keys into a motion. Applying the motion
-// to the list that is showing is further down. There are no counts: the
-// digits 1 to 5 are always the view keys.
+// to the list that is showing is further down. A count typed before a move
+// (9j, 12G, 3 Ctrl-d) is kept in the same memory until the move comes.
 //
 // Everything here runs only when Model.Vim() is on and the left pane has
 // focus. No text box sees any of it.
@@ -46,20 +48,35 @@ const (
 	motionLeft                  // h
 	motionRight                 // l
 	motionCommand               // :
+	motionPageDown
+	motionPageUp
+	motionNextHead
+	motionPrevHead
+	motionScrollMiddle
+	motionScrollTop
+	motionScrollBottom
 )
+
+const maxCountDigits = 4
+
+const endedRowDigitCounts = true
 
 // motion is one finished command.
 type motion struct {
-	kind motionKind
+	kind  motionKind
+	count int
 }
 
 // motionState is the memory of keys typed so far.
 type motionState struct {
 	prefix string // "g" or "z" while waiting for the second key, else ""
+	count  string
 	query  string // the last search; while it is set, n and N step through matches
 	// queryView is the view the search was made in. A search belongs to one
 	// list, so in any other view n and N keep their ordinary meanings.
 	queryView common.ViewKind
+	oneTop    *int
+	onePlace  string
 }
 
 // feedResult is what feed decided about one key.
@@ -71,8 +88,8 @@ type feedResult struct {
 // pending is the text for the status bar: the key waiting for its partner, or
 // the active search when nothing is waiting. "" when there is nothing.
 func (s *motionState) pending(view common.ViewKind) string {
-	if s.prefix != "" {
-		return s.prefix
+	if s.count != "" || s.prefix != "" {
+		return s.count + s.prefix
 	}
 	if s.searching(view) {
 		return "/" + common.Shorten(s.query, 12)
@@ -85,8 +102,31 @@ func (s *motionState) searching(view common.ViewKind) bool {
 	return s.query != "" && s.queryView == view
 }
 
-// clear forgets the waiting prefix (not the search).
-func (s *motionState) clear() { s.prefix = "" }
+// clear forgets the waiting prefix and count (not the search).
+func (s *motionState) clear() { s.prefix, s.count = "", "" }
+
+func (s *motionState) chordEnd(key string) bool {
+	switch s.prefix {
+	case "g":
+		return key == "g"
+	case "z":
+		return strings.Contains("ztbaoc", key) && len(key) == 1
+	}
+	return false
+}
+
+func (s *motionState) takeCount() int {
+	n, _ := strconv.Atoi(s.count)
+	s.count = ""
+	return n
+}
+
+func countDigit(key string, started bool) bool {
+	if len(key) != 1 || key[0] < '0' || key[0] > '9' {
+		return false
+	}
+	return key != "0" || started
+}
 
 // feed takes one key name (as tea.KeyMsg.String() gives it) and moves the
 // state machine along. searchActive says whether n and N should mean "next
@@ -94,6 +134,12 @@ func (s *motionState) clear() { s.prefix = "" }
 func (s *motionState) feed(key string, searchActive bool) feedResult {
 	if s.prefix != "" {
 		return s.finishPrefix(key)
+	}
+	if countDigit(key, s.count != "") {
+		if len(s.count) < maxCountDigits {
+			s.count += key
+		}
+		return feedResult{consumed: true}
 	}
 	switch key {
 	case "g", "z":
@@ -103,6 +149,7 @@ func (s *motionState) feed(key string, searchActive bool) feedResult {
 		return s.escape(searchActive)
 	}
 	mo, ok := plainMotion(key, searchActive)
+	mo.count = s.takeCount()
 	if !ok {
 		return feedResult{} // not a vim key: it goes on to the view
 	}
@@ -115,22 +162,24 @@ func (s *motionState) feed(key string, searchActive bool) feedResult {
 func (s *motionState) finishPrefix(key string) feedResult {
 	prefix := s.prefix
 	s.prefix = ""
+	count := s.takeCount()
 	kinds := map[string]motionKind{
 		"gg": motionTop,
 		"zo": motionOpenFold, "zc": motionCloseFold, "za": motionToggleFold,
+		"zz": motionScrollMiddle, "zt": motionScrollTop, "zb": motionScrollBottom,
 	}
 	kind, ok := kinds[prefix+key]
 	if !ok {
 		return feedResult{consumed: true}
 	}
-	return feedResult{mo: motion{kind: kind}, consumed: true}
+	return feedResult{mo: motion{kind: kind, count: count}, consumed: true}
 }
 
 // escape clears whatever is pending. With nothing pending it clears the
 // search; with neither it is not used, so Esc keeps its ordinary meaning.
 func (s *motionState) escape(searchActive bool) feedResult {
 	switch {
-	case s.prefix != "":
+	case s.prefix != "" || s.count != "":
 		s.clear()
 		return feedResult{consumed: true}
 	case searchActive:
@@ -153,6 +202,14 @@ func plainMotion(key string, searchActive bool) (motion, bool) {
 		return motion{kind: motionHalfDown}, true
 	case "ctrl+u":
 		return motion{kind: motionHalfUp}, true
+	case "ctrl+f":
+		return motion{kind: motionPageDown}, true
+	case "ctrl+b":
+		return motion{kind: motionPageUp}, true
+	case "}":
+		return motion{kind: motionNextHead}, true
+	case "{":
+		return motion{kind: motionPrevHead}, true
 	case "h":
 		return motion{kind: motionLeft}, true
 	case "l":
@@ -186,6 +243,8 @@ type motionList struct {
 	// search, if set, is the list "/" and n/N look through instead of this
 	// one (the Tree includes nodes hidden by folding).
 	search *motionList
+	head   func(i int) bool
+	place  func(where string)
 }
 
 // halfPage is the number of rows in half of the left pane's list.
@@ -250,37 +309,78 @@ func (m *Model) stepRepeatedly(one func(int)) func(int) {
 
 // ---- applying motions ----
 
-// halfPageBy moves by half a page in one direction, to the end if that is
-// closer than half a page.
-func (l motionList) halfPageBy(dir int) {
+func (l motionList) moveBy(rows int) {
 	from := max(l.cursor, 0)
-	l.jump(common.ClampTo(from+dir*l.page, l.size))
+	l.jump(common.ClampTo(from+rows, l.size))
 }
+
+func (l motionList) headBy(dir, n int) {
+	if l.head == nil {
+		return
+	}
+	at := l.cursor
+	if at < 0 {
+		at = 0
+		n--
+	}
+	for ; n > 0; n-- {
+		next := at + dir
+		for next >= 0 && next < l.size && !l.head(next) {
+			next += dir
+		}
+		if next < 0 || next >= l.size {
+			at = common.ClampTo(next, l.size)
+			break
+		}
+		at = next
+	}
+	l.jump(at)
+}
+
+func (l motionList) countRow(n int) int { return common.ClampTo(n-1, l.size) }
 
 // applyListMotion carries out a motion that only needs a list: moves, jumps
 // and searching steps. It reports whether the motion was one of those.
 func (m *Model) applyListMotion(l motionList, mo motion) bool {
 	switch mo.kind {
-	case motionDown, motionUp, motionTop, motionBottom, motionHalfDown, motionHalfUp, motionNext, motionPrev:
+	case motionDown, motionUp, motionTop, motionBottom, motionHalfDown, motionHalfUp, motionNext, motionPrev,
+		motionPageDown, motionPageUp, motionNextHead, motionPrevHead, motionScrollMiddle, motionScrollTop, motionScrollBottom:
 	default:
 		return false
 	}
 	if l.size == 0 {
 		return true // an empty list has nowhere to go
 	}
+	n := min(max(mo.count, 1), l.size)
 	switch mo.kind {
 	case motionDown:
-		l.step(1)
+		l.step(n)
 	case motionUp:
-		l.step(-1)
+		l.step(-n)
 	case motionTop:
-		l.jump(0)
+		l.jump(l.countRow(max(mo.count, 1)))
 	case motionBottom:
-		l.jump(l.size - 1)
+		if mo.count > 0 {
+			l.jump(l.countRow(mo.count))
+		} else {
+			l.jump(l.size - 1)
+		}
 	case motionHalfDown:
-		l.halfPageBy(1)
+		l.moveBy(n * l.page)
 	case motionHalfUp:
-		l.halfPageBy(-1)
+		l.moveBy(-n * l.page)
+	case motionPageDown:
+		l.moveBy(n * 2 * l.page)
+	case motionPageUp:
+		l.moveBy(-n * 2 * l.page)
+	case motionNextHead:
+		l.headBy(1, n)
+	case motionPrevHead:
+		l.headBy(-1, n)
+	case motionScrollMiddle, motionScrollTop, motionScrollBottom:
+		if l.place != nil {
+			l.place(map[motionKind]string{motionScrollMiddle: "middle", motionScrollTop: "top", motionScrollBottom: "bottom"}[mo.kind])
+		}
 	case motionNext:
 		m.searchStep(l, 1)
 	case motionPrev:
@@ -309,11 +409,25 @@ func (m *Model) handleVimKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 	if m.settingsOwnsVimKey(key) {
 		return nil, false
 	}
+	if m.digitNotCount(key) {
+		return nil, false
+	}
 	res := m.motion.feed(key, m.motion.searching(m.view))
 	if !res.consumed {
 		return nil, false
 	}
 	return m.runMotion(res.mo)
+}
+
+func (m *Model) digitNotCount(key string) bool {
+	if m.motion.count != "" || m.motion.prefix != "" || !countDigit(key, false) || m.view != common.ViewAgents {
+		return false
+	}
+	if m.agents.AnswerModeOn() || m.agents.AnswerWaiting() {
+		return true
+	}
+	row, ok := m.agents.CursorRow()
+	return !endedRowDigitCounts && ok && agentsview.IsEndedRow(row)
 }
 
 // runMotion carries out a finished motion on the list that is showing.

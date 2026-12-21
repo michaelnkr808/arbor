@@ -132,12 +132,38 @@ type Node struct {
 	// continue that very session. It is not the row id the poll uses. Omitted
 	// when empty.
 	ResumeID string `json:"resume_id,omitempty"`
+	// ResumeSince, for a conversation learned from its program's own files in
+	// the agent's worktree, is when the tmux session it was learned in began
+	// (RFC 3339): every conversation that began in that worktree since then is
+	// one the agent may be in.
+	ResumeSince string `json:"resume_since,omitempty"`
+	// ResumeReported says ResumeID is the conversation the agent's own
+	// process last reported (ReportAs), not one learned from its program's
+	// files. Omitted when false.
+	ResumeReported bool `json:"resume_reported,omitempty"`
+	// ReportAs is the name of the report the agent's last start gave it
+	// (tmuxdesk.Report; its secret is never saved): its program tells Arbor
+	// its conversation under that name after each turn. ReportOwn says that
+	// start gave none because the person has that setting of their own.
+	// Empty for every other start and for old files.
+	ReportAs  string `json:"report_as,omitempty"`
+	ReportOwn bool   `json:"report_own,omitempty"`
+	// ReportUnread says ReportOwn came from a config file Arbor could not
+	// read for certain, not from a setting found in one.
+	ReportUnread bool `json:"report_unread,omitempty"`
 	// PrevResumeIDs are the conversations :close (and :refresh before it) left
 	// behind, oldest first: each was the agent's conversation before Arbor
 	// started it again as a new one (internal/app/close.go). Their transcripts stay on
 	// disk untouched, so claude --resume ID in the agent's folder brings one
 	// back by hand. Omitted when empty.
 	PrevResumeIDs []string `json:"prev_resume_ids,omitempty"`
+	// GivenID is the id Arbor last gave a new conversation of this agent
+	// itself (claude --session-id: :close's fresh start, or a restore that
+	// starts fresh for want of a transcript), recorded as ResumeID at once so
+	// the record knows it before any look at the agents lists it. Each such
+	// start makes a new id that replaces it; it is never given again. Empty
+	// for an agent no such start has run for, and for old files.
+	GivenID string `json:"given_id,omitempty"`
 	// ClaudeTitle is a title Claude Code gave a Claude agent in tmux, saved by
 	// older builds. Arbor no longer writes it and never passes it back with
 	// --name (a start again names the conversation after the agent); it is read
@@ -186,7 +212,15 @@ type Node struct {
 	// takes the agent over (:restart, :close): every later start (R, w,
 	// :restart, :close) names the conversation with it again, never with the
 	// tmux session's name. Empty for agents Arbor started and for old files.
-	AgentName        string `json:"agent_name,omitempty"`
+	AgentName string `json:"agent_name,omitempty"`
+	// AskedName is the name the agent was asked to start under, by the person
+	// or a lead (the c picker's name, an approved specialist's), written once
+	// when its record is made and never changed by a restart, resume or
+	// restore. A session that got name-2 only because the asked name was taken
+	// may go back to it on a later start (tmuxdesk.ClashPlainName); digits the
+	// asker put in the name are never taken away. Empty for records saved
+	// before it existed: those keep their tmux name as it is.
+	AskedName        string `json:"asked_name,omitempty"`
 	StoppedByRestart bool   `json:"stopped_by_restart,omitempty"`
 	// OutsideBranch is the branch of the linked worktree an outside agent works
 	// in ("" in the project's own folder). It is read again on every poll and
@@ -287,6 +321,10 @@ type BranchInfo struct {
 	ClaudePID   int
 	ClaudeStart string
 	ClaudeCwd   string
+}
+
+func (n *Node) AwaitsRestore() bool {
+	return n.Type == NodeAgent && n.StoppedByRestart && n.Status != StatusFolded
 }
 
 // BranchInfo returns the facts of an agent that has a worktree of its own, or

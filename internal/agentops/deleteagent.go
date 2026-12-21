@@ -3,11 +3,14 @@ package agentops
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/michaelnkr808/arbor/internal/claudecode"
 	"github.com/michaelnkr808/arbor/internal/common"
+	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/tracking"
 	"github.com/michaelnkr808/arbor/internal/tree"
 )
@@ -25,7 +28,10 @@ import (
 //   - a Claude session the owner started in tmux: the same polite SIGTERM to
 //     its recorded process that w uses (OutsideStop), never its pane;
 //   - an agent that is not running (paused, or stopped by a restart): there is
-//     nothing to end, so it is only forgotten.
+//     nothing to end, so it is only forgotten;
+//   - a record of a program Arbor doesn't know: nothing of it is ever ended; it
+//     is forgotten only when ps and tmux, asked right then, find none of its
+//     processes running and its pane gone.
 //
 // Forgetting marks the node "ended by you", which is what keeps a restart from
 // offering it back (restore.go), and ends it as a record in the tree.
@@ -37,6 +43,9 @@ const (
 	deleteForget  deleteKind = iota // nothing runs: only forget the agent
 	deleteStarted                   // an agent Arbor started in tmux: the checked stop
 	deleteOutside                   // a session the owner started: SIGTERM to its process
+	deleteUnseen
+	deleteEnded
+	deleteEndedGone
 )
 
 // agentDelete is the question d asked, kept until y or any other key answers.
@@ -57,6 +66,21 @@ type agentDelete struct {
 	// was lost). The process is found from the listing and proved the same way
 	// an adopted one is; the question is the stronger one.
 	Unrecorded bool
+	Quit       programs.Quit
+}
+
+type QuitTry struct {
+	Entered bool
+	Quit    bool
+	Why     string
+}
+
+type StartedQuitter interface {
+	QuitStartedAgent(ctx context.Context, session, pane string, pid int, q programs.Quit) (string, QuitTry, error)
+}
+
+type QuitChecker interface {
+	QuitBlocked(ctx context.Context, session, pane string, pid int, q programs.Quit) string
 }
 
 // deleteDoneMsg is the answer of ending the agent, before it is forgotten.
@@ -67,6 +91,9 @@ type deleteDoneMsg struct {
 	Stop    string // what happened to a tmux agent ("was stopped", "had already ended")
 	Err     error  // the stop was refused or failed: nothing was forgotten
 	Warn    string // the agent was put back from beside Arbor, with this warning
+	Ended   *endedStop
+	Quit    programs.Quit
+	Try     QuitTry
 }
 
 // BeginDeleteAgent is d on an agent node: say why not, or ask "Delete ...?
@@ -74,13 +101,17 @@ type deleteDoneMsg struct {
 func (m *State) BeginDeleteAgent() tea.Cmd {
 	n := m.host.CursorNode()
 	if m.fold != nil {
-		m.host.SetNotice("A pane is already open")
+		m.host.SetNotice(m.paneRefusal())
 		return nil
 	}
 	d, why := m.planDelete(n)
 	if why != "" {
 		m.host.SetNotice(why)
 		return nil
+	}
+	if d.Kind == deleteUnseen {
+		m.host.SetNotice("Checking whether " + d.Name + " still runs...")
+		return m.checkUnseen(n, d, false)
 	}
 	m.stopNode, m.stopName, m.agentDel, m.stopProject = n.ID, d.Name, &d, m.host.Project().ID
 	return nil
@@ -94,12 +125,17 @@ func (m *State) planDelete(n *tree.Node) (agentDelete, string) {
 	d := agentDelete{NodeID: n.ID, Name: agentName(n)}
 	switch {
 	case n.Status == tree.StatusKilled || n.Status == tree.StatusFolded || n.EndedByYou:
-		return d, "That agent has ended already; :delete removes its line"
+		return d, "That agent has ended already, so there is nothing to delete"
 	case m.book().restoring[n.ID]:
 		return d, "It is being restored right now; try again in a moment"
 	case n.Paused || n.StoppedByRestart:
 		d.Kind = deleteForget
 		return d, ""
+	case tracking.FollowsNothing(n):
+		d.Kind = deleteUnseen
+		return d, ""
+	case !programs.ByRuntime(n.AgentRuntime).Allows(programs.Delete):
+		return d, programs.ByRuntime(n.AgentRuntime).Rule(programs.Delete).Reason // no process of it is ever stopped
 	case n.Outside:
 		return m.planDeleteOutside(n, d)
 	case tracking.IdentityUnknown(n): // written while ps could not read its process: a poll reads it first
@@ -111,6 +147,113 @@ func (m *State) planDelete(n *tree.Node) (agentDelete, string) {
 		return d, why
 	}
 	return d, "Arbor didn't start this agent and can't tell which process it is, so it can't end it. Show it with Enter and quit it there"
+}
+
+type unseenCheckMsg struct {
+	NodeID  string
+	Project string
+	Delete  agentDelete
+	Process tree.Process
+	Confirm bool
+	Why     string
+}
+
+type recordedProc struct {
+	pid   int
+	start string
+}
+
+func recordedProcs(p tree.Process) []recordedProc {
+	paneStart := p.PaneStart
+	if paneStart == "" {
+		paneStart = p.ClaudeStart
+	}
+	var out []recordedProc
+	seen := map[recordedProc]bool{}
+	for _, proc := range []recordedProc{{p.TmuxPID, paneStart}, {p.AgentPID, p.AgentStart}, {p.ClaudePID, p.ClaudeStart}, {p.ReplacedPID, p.ReplacedStart}} {
+		if proc.pid > 1 && !seen[proc] {
+			seen[proc] = true
+			out = append(out, proc)
+		}
+	}
+	return out
+}
+
+func (m *State) checkUnseen(n *tree.Node, d agentDelete, confirm bool) tea.Cmd {
+	readPS, readPanes := m.host.ProcessReader(), m.host.PaneReader()
+	reason := programs.ByRuntime(n.AgentRuntime).Rule(programs.Delete).Reason
+	msg := unseenCheckMsg{NodeID: n.ID, Project: m.host.Project().ID, Delete: d, Process: n.Process, Confirm: confirm}
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), stopTimeout)
+		defer cancel()
+		msg.Why = unseenRuns(ctx, msg.Process, reason, readPS, readPanes)
+		return msg
+	}
+}
+
+func unseenRuns(ctx context.Context, p tree.Process, reason string, readPS func([]int) (map[int]string, map[int]bool), readPanes func(context.Context) ([]TmuxPane, error)) string {
+	if procs := recordedProcs(p); len(procs) > 0 {
+		pids := make([]int, len(procs))
+		for i, proc := range procs {
+			pids[i] = proc.pid
+		}
+		starts, asked := readPS(pids)
+		for _, proc := range procs {
+			if asked[proc.pid] && starts[proc.pid] != "" && (proc.start == "" || claudecode.SameProcess(proc.pid, proc.start, claudecode.FromTable(starts))) {
+				return reason + ". It still runs: quit it in its pane, then d forgets it"
+			}
+		}
+		for _, proc := range procs {
+			if !asked[proc.pid] {
+				return "Arbor couldn't ask ps whether its process " + strconv.Itoa(proc.pid) + " still runs; try again in a moment"
+			}
+		}
+	}
+	if p.TmuxPane == "" && p.TmuxSession == "" {
+		return ""
+	}
+	panes, err := readPanes(ctx)
+	if err != nil {
+		return "Arbor couldn't ask tmux whether its pane is still open (" + common.CleanLine(err.Error(), 100) + "); try again in a moment"
+	}
+	for _, x := range panes {
+		if p.TmuxPane != "" && x.Pane == p.TmuxPane || p.TmuxPane == "" && x.Session == p.TmuxSession {
+			return reason + ". Its tmux pane is still open: quit it there, then d forgets it"
+		}
+	}
+	return ""
+}
+
+func (m *State) handleUnseenCheck(msg unseenCheckMsg) {
+	n := m.host.Tree().Get(msg.NodeID)
+	if n == nil {
+		return
+	}
+	prefix := ""
+	if msg.Confirm {
+		prefix = "Not deleted: "
+	}
+	if c := m.host.CursorNode(); !msg.Confirm && (c == nil || c.ID != n.ID || m.agentDel != nil || m.fold != nil) {
+		return
+	}
+	now, why := m.planDelete(n)
+	switch {
+	case why != "":
+		m.host.SetNotice(prefix + common.CleanLine(why, 160))
+		return
+	case now != msg.Delete || n.Process != msg.Process:
+		m.host.SetNotice(prefix + "that agent changed while Arbor checked it; press d again")
+		return
+	case msg.Why != "":
+		m.host.SetNotice(prefix + common.CleanLine(msg.Why, 160))
+		return
+	case msg.Confirm:
+		m.finishDelete(n, "")
+		return
+	}
+	d := msg.Delete
+	m.host.SetNotice("")
+	m.stopNode, m.stopName, m.agentDel, m.stopProject = n.ID, d.Name, &d, m.host.Project().ID
 }
 
 // planDeleteUnrecorded handles an agent with no record of its process: the
@@ -127,7 +270,7 @@ func (m *State) planDeleteUnrecorded(n *tree.Node, d agentDelete) (agentDelete, 
 			e = &x
 		}
 	}
-	if e == nil || !e.Outside || e.Worker || e.Runtime == tree.RuntimeCodex {
+	if e == nil || !e.Outside || e.Worker || !tracking.ListsByProcess(e.Runtime) {
 		return d, false, ""
 	}
 	own := m.host.OwnTmuxSession()
@@ -167,6 +310,7 @@ func (m *State) planDeleteStarted(n *tree.Node, d agentDelete) (agentDelete, str
 		return d, "Arbor can't confirm which running agent this is (its tmux pane doesn't match what Arbor recorded), so nothing was ended"
 	}
 	d.Kind, d.Session, d.Pane, d.PID = deleteStarted, n.Process.TmuxSession, n.Process.TmuxPane, n.Process.TmuxPID
+	d.Quit = programs.ByRuntime(n.AgentRuntime).Quit()
 	return d, ""
 }
 
@@ -178,23 +322,31 @@ func (m *State) agentDeletePrompt() string {
 	if d.Unrecorded {
 		q = "Arbor didn't start " + d.Name + ". End it and take it off the list? Its conversation stays saved. y/n"
 		if n := m.host.Tree().Get(d.NodeID); n != nil && n.WorktreePath != "" {
-			q += " (only its Claude process ends; its worktree and branch are kept)"
+			q += " (only its agent process ends; its worktree and branch are kept)"
 		}
 		return q
 	}
 	switch d.Kind {
-	case deleteForget:
+	case deleteForget, deleteUnseen:
 		q += " (it is not running; this only forgets it"
 	case deleteOutside:
-		q += " (started outside Arbor: only its Claude process ends, your terminal stays"
+		q += " (started outside Arbor: only its agent process ends, your terminal stays"
 	case deleteStarted:
-		q += " (ends the agent"
+		if d.Quit.Set() {
+			q += " (types " + d.Quit.Typed + ", its own quit, and ends its pane only if it does not quit"
+		} else {
+			q += " (ends the agent"
+		}
+	case deleteEnded:
+		q += " (it has ended: this closes its ended pane and forgets it"
+	case deleteEndedGone:
+		q += " (it has ended: this only forgets it; the shell you opened in its session stays"
 	}
 	if n := m.host.Tree().Get(d.NodeID); n != nil && n.WorktreePath != "" {
 		q += "; its worktree and branch are kept"
 	}
 	q += ")"
-	if n := m.host.Tree().Get(d.NodeID); n != nil && n.ClaudeState == "working" && d.Kind != deleteForget {
+	if n := m.host.Tree().Get(d.NodeID); n != nil && n.ClaudeState == "working" && (d.Kind == deleteOutside || d.Kind == deleteStarted) {
 		q += " It is in the middle of a turn."
 	}
 	return q
@@ -204,6 +356,9 @@ func (m *State) agentDeletePrompt() string {
 func (m *State) agentDeleteKey(msg tea.KeyMsg) tea.Cmd {
 	d := *m.agentDel
 	m.agentDel, m.stopNode, m.stopName, m.stopProject = nil, "", "", ""
+	if d.Kind == deleteEnded || d.Kind == deleteEndedGone {
+		return m.endedDeleteKey(msg, d)
+	}
 	if msg.String() != "y" || m.host.CursorNode().ID != d.NodeID {
 		m.host.SetNotice("Not deleted")
 		return nil
@@ -231,6 +386,10 @@ func (m *State) agentDeleteKey(msg tea.KeyMsg) tea.Cmd {
 		return m.deleteOutsideRun(d)
 	case deleteStarted:
 		return m.deleteStartedRun(d)
+	case deleteUnseen:
+		m.host.SetNotice("Deleting " + d.Name + "...")
+		return m.checkUnseen(n, d, true)
+	case deleteEnded, deleteEndedGone:
 	}
 	return nil
 }
@@ -243,7 +402,7 @@ func (m *State) deleteStartedRun(d agentDelete) tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), foldTimeout)
 		defer cancel()
-		out := deleteDoneMsg{NodeID: d.NodeID, Project: project, Kind: d.Kind}
+		out := deleteDoneMsg{NodeID: d.NodeID, Project: project, Kind: d.Kind, Quit: d.Quit}
 		if err := host.PutBackShown(ctx, d.Pane); err != nil {
 			// A warning (only the window's layout was not restored) means the
 			// agent is back, so the delete goes on; the notice tells the owner.
@@ -253,6 +412,13 @@ func (m *State) deleteStartedRun(d agentDelete) tea.Cmd {
 				return out
 			}
 			out.Warn = common.CleanLine(err.Error(), 100)
+		}
+		if q, ok := host.(StartedQuitter); ok && d.Quit.Set() {
+			out.Stop, out.Try, out.Err = q.QuitStartedAgent(ctx, d.Session, d.Pane, d.PID, d.Quit)
+			return out
+		}
+		if d.Quit.Typed != "" && d.Quit.NotYet != "" {
+			out.Try.Why = "Arbor did not type " + d.Quit.Typed + ": " + d.Quit.NotYet
 		}
 		out.Stop, out.Err = host.StopStartedAgent(ctx, d.Session, d.Pane, d.PID)
 		return out
@@ -273,25 +439,37 @@ func (m *State) deleteOutsideRun(d agentDelete) tea.Cmd {
 
 // handleDeleteDone forgets the agent once its process is over. A refused stop
 // forgets nothing: the agent is still running and still listed.
-func (m *State) handleDeleteDone(msg deleteDoneMsg) {
+func (m *State) handleDeleteDone(msg deleteDoneMsg) tea.Cmd {
+	if msg.Ended != nil {
+		return m.handleEndedStop(msg)
+	}
 	n := m.host.Tree().Get(msg.NodeID)
 	if n == nil {
-		return
+		return nil
 	}
 	name := agentName(n)
 	if msg.Err != nil {
 		m.host.SetNotice("Not deleted: " + name + ": " + common.CleanLine(msg.Err.Error(), 160) + "; nothing else was touched")
 		m.host.LogEvent("Agent " + common.Quoted(name) + ": delete refused (" + common.CleanLine(msg.Err.Error(), 100) + ")")
-		return
+		return nil
 	}
 	extra := ""
 	if msg.Warn != "" {
 		extra = " It was put back from beside Arbor, but " + msg.Warn + "."
 	}
 	if msg.Kind == deleteOutside {
-		extra += " Only its Claude process ended, your terminal is as it was."
+		extra += " Only its agent process ended, your terminal is as it was."
+	}
+	if msg.Stop == "was stopped" && !msg.Try.Quit {
+		switch {
+		case msg.Try.Entered:
+			extra += " It did not quit with its own " + msg.Quit.Typed + ", so Arbor ended its pane."
+		case msg.Try.Why != "":
+			extra += " " + msg.Try.Why + ", so it ended its pane."
+		}
 	}
 	m.finishDelete(n, extra)
+	return nil
 }
 
 // finishDelete forgets an agent whose process is over (or never ran): it is
@@ -311,6 +489,8 @@ func (m *State) finishDelete(n *tree.Node, extra string) {
 	tracking.Unadopt(n) // Outside was cleared above already
 	tracking.ClearProcess(n)
 	n.ResumeID = "" // nothing may resume a deleted agent
+	m.dropReportOf(n)
+	n.ReportAs, n.ReportOwn, n.ReportUnread, n.ResumeReported = "", false, false, false
 	_ = t.MarkClaudeRemoved(n.ID)
 	delete(m.book().seenAlive, n.ID)
 	delete(m.book().seenServer, n.ID)

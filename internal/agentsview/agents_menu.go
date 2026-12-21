@@ -1,6 +1,7 @@
 package agentsview
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 
@@ -9,6 +10,8 @@ import (
 
 	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/keys"
+	"github.com/michaelnkr808/arbor/internal/programs"
+	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
 	"github.com/michaelnkr808/arbor/internal/ui"
 	"github.com/michaelnkr808/arbor/internal/workspace"
 )
@@ -88,21 +91,42 @@ func (m *State) openMenu(p *agentPicker, kind ChoiceKind) {
 		}
 		mn.rebuild(chosen)
 	case choiceModel, choiceEffort:
+		if k := programs.ByID(backendOf(p.Identity)); k.IsOpenCode() && (p.pickedProgram == "" || p.onOpenCode()) {
+			reason := common.CleanLine(p.Identity.identityName(), 24) + " is an OpenCode identity: its model comes from the identity, and effort doesn't apply to OpenCode"
+			mn.items = []menuItem{{name: "set by the identity", dim: true, refusal: reason, detail: k.Name, identity: -1}}
+			p.Menu = mn
+			return
+		}
+		if kind == choiceModel && p.onOpenCode() {
+			mn.items = m.listedModelItems(p)
+			mn.cursor = listedModelCursor(mn.items, p.OCModel)
+			p.Menu = mn
+			return
+		}
 		if kind == choiceModel {
-			mn.items = modelItems()
+			mn.items = modelItems(pickerKind(p.pickedProgram))
 		} else {
-			mn.items = effortItems()
+			mn.items = p.effortItems()
+		}
+		if k := programs.ByID(backendOf(p.Identity)); k.Limited() {
+			reason := basicFixedNote(k, kind)
+			mn.items = []menuItem{{name: "doesn't apply", dim: true, refusal: reason, detail: k.Name, identity: -1}}
+			p.Menu = mn
+			return
 		}
 		if id := p.Identity; id != nil && m.identityIsCodex(*id) {
 			// a Codex role has its own model and effort; the Claude lists don't apply
-			reason := common.CleanLine(id.identityName(), 24) + " is a Codex role: its model and effort come from the role"
-			mn.items = []menuItem{{name: "set by the role", dim: true, refusal: reason, detail: "Codex", identity: -1}}
+			reason := common.CleanLine(id.identityName(), 24) + " is a Codex identity: its model and effort come from the identity"
+			mn.items = []menuItem{{name: "set by the identity", dim: true, refusal: reason, detail: "Codex", identity: -1}}
 			p.Menu = mn
 			return
 		}
 		if kind == choiceEffort {
-			mn.cursor = max(0, slices.IndexFunc(mn.items, func(it menuItem) bool { return it.value == p.Effort }))
+			mn.cursor = max(0, slices.IndexFunc(mn.items, func(it menuItem) bool { return !it.dim && it.value == p.Effort }))
 			break
+		}
+		if p.listsModels() {
+			mn.items = m.listedModelItems(p)
 		}
 		mn.cursor = slices.IndexFunc(mn.items, func(it menuItem) bool { return !it.other && it.value == p.Model })
 		if mn.cursor < 0 { // a model typed in earlier: the cursor rests on "other…"
@@ -219,12 +243,19 @@ func (m *State) identityIsCodex(c AgentChoice) bool {
 	return c.Role.Backend == workspace.BackendCodex
 }
 
+func backendOf(identity *AgentChoice) string {
+	if identity == nil {
+		return ""
+	}
+	return identity.Role.Backend
+}
+
 // identityItems lists "none", then every agent role (each variant under its
 // parent), then "New identity...". A role that would be refused (a placeholder
 // prompt, a backend that can't run agents, a program that isn't installed) is
 // dim, with the reason in place of its details, and can't be picked.
 func (m *State) identityItems(p *agentPicker) []menuItem {
-	items := []menuItem{{label: "none (plain Claude Code)", identity: -1}}
+	items := []menuItem{{label: "none (plain " + plainProgramName(p.pickedProgram) + ")", identity: -1}}
 	for i, c := range p.Identities {
 		it := menuItem{label: c.Label(), detail: c.Detail(), identity: i, depth: c.Depth}
 		if i+1 < len(p.Identities) && p.Identities[i+1].Depth > c.Depth {
@@ -248,23 +279,27 @@ func (m *State) identityRefusal(c AgentChoice) string {
 	return m.tmuxRefusalFor(opts.Program)
 }
 
-// modelItems are the models of the Model pop-up, then "other…".
-func modelItems() []menuItem {
+// modelItems are the models of k's Model pop-up: the names its row lists,
+// "default" (no model flag: the program's own), then "other…" when the
+// program takes a model on its command line.
+func modelItems(k programs.Kind) []menuItem {
+	l := k.Launch()
 	var items []menuItem
-	for _, model := range agentModelChoices {
-		it := menuItem{name: modelWord(model), value: model}
-		if model == "" {
-			it.detail = "Claude Code's own"
-		}
-		items = append(items, it)
+	for _, model := range l.Models.Fixed {
+		items = append(items, menuItem{name: modelWord(model), value: model})
+	}
+	items = append(items, menuItem{name: modelWord(""), detail: k.Name + "'s own", value: ""})
+	if l.ModelFlag == "" {
+		return items
 	}
 	return append(items, menuItem{name: otherModelLabel, detail: "a full model name", other: true})
 }
 
-// effortItems are the efforts of the Effort pop-up: "default" passes no flag.
-func effortItems() []menuItem {
+// effortItems are the efforts of k's Effort pop-up: "default" passes no
+// flag, then the levels its row lists.
+func effortItems(k programs.Kind) []menuItem {
 	items := []menuItem{{name: "default", detail: "no flag", value: ""}}
-	for _, level := range keys.AgentEffortLevels {
+	for _, level := range k.Launch().Efforts {
 		items = append(items, menuItem{name: level, value: level})
 	}
 	return items
@@ -300,6 +335,8 @@ func (m *State) menuView(p *agentPicker) *ui.PickerMenu {
 		view.Typing, view.Prompt, view.Input = true, "Full model name (letters, digits, . - _ : @)", mn.input.View()
 		if mn.kind == choiceFlags {
 			view.Prompt = flagsPrompt
+		} else if p.onOpenCode() {
+			view.Prompt = openCodeModelPrompt
 		}
 		return view
 	}
@@ -349,6 +386,7 @@ func (m *State) menuKey(p *agentPicker, msg tea.KeyMsg) tea.Cmd {
 // menuPick takes the line Enter was pressed on.
 func (m *State) menuPick(p *agentPicker, it menuItem) tea.Cmd {
 	mn := p.Menu
+	var pickCmd tea.Cmd
 	switch {
 	case it.refusal != "":
 		mn.note = it.refusal // stays open: pick another or Esc
@@ -359,7 +397,12 @@ func (m *State) menuPick(p *agentPicker, it menuItem) tea.Cmd {
 		in := ui.NewInput()
 		in.Prompt = "> "
 		in.Width = 40
-		if mn.cursor == len(mn.items)-1 && !slices.Contains(agentModelChoices, p.Model) {
+		if p.onOpenCode() {
+			if !slices.ContainsFunc(mn.items, func(it menuItem) bool { return !it.other && !it.dim && it.value == p.OCModel }) {
+				in.SetValue(p.OCModel)
+				in.CursorEnd()
+			}
+		} else if mn.cursor == len(mn.items)-1 && !slices.ContainsFunc(mn.items, func(it menuItem) bool { return !it.other && it.value == p.Model }) {
 			in.SetValue(p.Model) // start from the name typed before
 			in.CursorEnd()
 		}
@@ -369,10 +412,26 @@ func (m *State) menuPick(p *agentPicker, it menuItem) tea.Cmd {
 	}
 	switch mn.kind {
 	case choiceIdentity:
+		keepOpenCode := p.onOpenCode() && !m.claudeMissing()
 		p.chooseIdentity(it.identity)
+		var fetches []tea.Cmd
+		for range pickerPrograms {
+			if p.Identity == nil || !p.picksProgram() || keepOpenCode {
+				break
+			}
+			fetches = append(fetches, m.cycleProgram(p))
+		}
+		if p.Identity == nil && !m.installed(p.pickedProgram) {
+			fetches = append(fetches, m.cycleProgram(p, m.openingProgram(m.pickerMemory())))
+		}
 		m.identityFlags(p) // its extra_flags fill the Command line
+		pickCmd = tea.Batch(fetches...)
 	case choiceModel:
-		p.Model, p.ModelSet = it.value, true
+		if p.onOpenCode() {
+			p.OCModel, p.ModelSet = it.value, true
+		} else {
+			p.Model, p.ModelSet = it.value, true
+		}
 	case choiceEffort:
 		p.Effort, p.EffortSet = it.value, true
 	default:
@@ -381,7 +440,7 @@ func (m *State) menuPick(p *agentPicker, it menuItem) tea.Cmd {
 	p.Menu = nil
 	p.Cursor = 0 // back on the start line: Enter starts the agent as set up
 	m.syncPicker(p)
-	return nil
+	return pickCmd
 }
 
 // chooseIdentity makes the role at index i of Identities the identity
@@ -389,10 +448,13 @@ func (m *State) menuPick(p *agentPicker, it menuItem) tea.Cmd {
 // Settings values for none and for one that names none, and whatever the owner
 // changed in this picker is forgotten: picking an identity starts over.
 func (p *agentPicker) chooseIdentity(i int) {
-	p.Identity = nil
+	p.Identity, p.kept = nil, nil
 	p.Model, p.Effort = p.DefaultModel, p.DefaultEffort
 	p.ModelSet, p.EffortSet = false, false
 	if i < 0 {
+		if _, ok := p.starts[p.pickedProgram]; ok {
+			p.loadPick()
+		}
 		return
 	}
 	chosen := p.Identities[i]
@@ -416,6 +478,21 @@ func (m *State) menuTypingKey(p *agentPicker, msg tea.KeyMsg) tea.Cmd {
 		return nil
 	case "enter":
 		name := strings.TrimSpace(mn.input.Value())
+		if p.onOpenCode() {
+			if err := tmuxdesk.CheckOpenCodeModel(name); err != nil {
+				mn.note = err.Error()
+				return nil
+			}
+			p.OCModel, p.ModelSet = name, true
+			p.Menu = nil
+			p.Cursor = 0
+			m.syncPicker(p)
+			return nil
+		}
+		if len(name) > programs.MaxModelName {
+			mn.note = fmt.Sprintf("Not a model name: at most %d characters", programs.MaxModelName)
+			return nil
+		}
 		if !keys.ValidAgentModelName(name) {
 			mn.note = "Not a model name: use letters, digits and . - _ : @ only, no spaces"
 			return nil

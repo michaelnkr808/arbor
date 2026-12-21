@@ -20,12 +20,18 @@ import (
 // login shell ran. On a Mac that leaves out where tmux, claude, codex and git
 // usually live (/opt/homebrew/bin, ~/.local/bin). So when a program Arbor needs
 // is missing, Arbor asks the owner's login shell once what its PATH is and
-// uses that for itself and everything it starts. It asks the login shell
-// first (-lc), which reads the files meant for a login; only when something is
-// still missing does it ask an interactive login shell (-ilc), which also runs
-// the files meant for a terminal (plugin managers and the like). The shell may print anything
+// adds the folders it does not have to its own PATH, behind the ones it has
+// (before the standard system folders), for itself and everything it starts.
+// It asks the login shell first (-lc), which reads the files meant for a
+// login; only when something is still missing does it ask an interactive login
+// shell (-ilc), which also runs the files meant for a terminal (plugin
+// managers and the like). The shell may print anything
 // while it starts (a banner, a fortune, terminal codes); only the one line
 // that begins with a marker made up for this run is read.
+
+// loginShellOff is false in the normal build; the scenario build can set it so
+// no login shell is ever run.
+var loginShellOff bool
 
 // loginShellTimeout limits the login shell's answer.
 const loginShellTimeout = 5 * time.Second
@@ -80,13 +86,17 @@ func (p pathRepair) repair(need []string) error {
 		value = "(string join : $PATH)"
 	}
 	script := fmt.Sprintf("printf '\\n%%s%%s%%s\\n' '%s' '%s' %s", marker[:half], marker[half:], value)
+	if loginShellOff {
+		return fmt.Errorf("%s not found on PATH; install %s or add %s to your PATH",
+			strings.Join(gone, " and "), plainList(gone, "it", "them"), plainList(gone, "its folder", "their folders"))
+	}
 	// The login shell first; an interactive one only if that was not enough.
 	for _, flags := range []string{"-lc", "-ilc"} {
 		ctx, cancel := context.WithTimeout(context.Background(), loginShellTimeout)
 		out, _ := p.AskShell(ctx, shell, flags, script) // a shell that fails may still have answered
 		cancel()
 		if found, ok := parseShellPath(out, marker); ok {
-			p.Setenv("PATH", mergePath(found, p.Getenv("PATH")))
+			p.Setenv("PATH", mergePathCallerFirst(found, p.Getenv("PATH")))
 			gone = p.missing(need)
 		}
 		if len(gone) == 0 {
@@ -165,6 +175,40 @@ func parseShellPath(out []byte, marker string) (string, bool) {
 		}
 	}
 	return found, ok
+}
+
+// mergePathCallerFirst keeps every folder of the caller's PATH in its order and
+// puts the shell's other folders just before the first standard system folder
+// (/usr/bin, /bin, /usr/sbin, /sbin) of the caller's PATH, or at the end when it
+// has none, so a program the caller put first is never shadowed by one the
+// login shell knows about.
+func mergePathCallerFirst(shellPath, old string) string {
+	seen := map[string]bool{}
+	var mine []string
+	for _, dir := range strings.Split(old, ":") {
+		if dir == "" || seen[dir] {
+			continue
+		}
+		seen[dir] = true
+		mine = append(mine, dir)
+	}
+	var fresh []string
+	for _, dir := range strings.Split(shellPath, ":") {
+		if dir == "" || seen[dir] {
+			continue
+		}
+		seen[dir] = true
+		fresh = append(fresh, dir)
+	}
+	at := len(mine)
+	for i, dir := range mine {
+		if dir == "/usr/bin" || dir == "/bin" || dir == "/usr/sbin" || dir == "/sbin" {
+			at = i
+			break
+		}
+	}
+	all := append(append(append([]string{}, mine[:at]...), fresh...), mine[at:]...)
+	return strings.Join(all, ":")
 }
 
 // mergePath puts the shell's folders first and keeps any folder of the old

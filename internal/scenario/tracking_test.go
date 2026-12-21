@@ -90,7 +90,7 @@ func TestCloseRightAfterRestartingAHandStartedAgent(t *testing.T) {
 	reply(d, pane, "side", "first message for side")
 	old, _, _ := agentIn(d, "side")
 	selectRow(d, pane, "side")
-	commandUntil(d, pane, "restart", "y/n")
+	commandUntil(d, pane, "restart side", "y/n")
 	confirm(d, pane, "y/n")
 	d.WaitText(pane, "Restarted")
 	waitSameConversation(d, "side", old)
@@ -102,8 +102,8 @@ func TestCloseRightAfterRestartingAHandStartedAgent(t *testing.T) {
 	if strings.Contains(s, "card any more") {
 		t.Fatalf(":close right after :restart could not read the card of the process the restart replaced\n%s", d.Dump())
 	}
-	for try := 0; !strings.Contains(s, "Close side?"); try++ {
-		if !strings.Contains(s, "just restarted, try again in a moment") || try == 15 {
+	for start := time.Now(); !strings.Contains(s, "Close side?"); {
+		if !strings.Contains(s, "just restarted, try again in a moment") || time.Since(start) > Timeout {
 			t.Fatalf(":close right after :restart neither asked nor said it was just restarted\n%s", d.Dump())
 		}
 		time.Sleep(time.Second)
@@ -157,7 +157,7 @@ func TestANewAgentDoesNotTakeTheNameOfARestartRow(t *testing.T) {
 	reboot(d)
 	pane = d.StartArbor("main")
 	toList(d, pane)
-	waitRow(d, pane, name, "restart")
+	waitRow(d, pane, name, "stopped")
 	before := len(d.Agents())
 	d.Press(pane, "c", "the start picker", func(s string) bool { return strings.Contains(s, "Start an agent") })
 	d.Press(pane, "Enter", "the name question", func(s string) bool { return nameLine.MatchString(s) })

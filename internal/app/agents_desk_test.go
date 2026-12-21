@@ -15,6 +15,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/michaelnkr808/arbor/internal/claudecode"
+	"github.com/michaelnkr808/arbor/internal/procgroup"
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
 	"github.com/michaelnkr808/arbor/internal/tree"
 )
@@ -52,6 +53,7 @@ func (d *deskEnv) setSessions(names ...string) {
 // env["TMUX"] to pretend otherwise.
 func newDeskEnv(t *testing.T) *deskEnv {
 	t.Helper()
+	procgroup.ReopenForTest()
 	dir := t.TempDir()
 	bin := sharedFakeTmux // written and run once in TestMain, see main_test.go
 	d := &deskEnv{
@@ -198,15 +200,17 @@ func selectAgent(t *testing.T, m *Model, name string) {
 
 // ---- sorting and grouping ----
 
-func TestRowsAreGroupedByProjectAndSortedByState(t *testing.T) {
+func TestRowsAreGroupedByProjectInTheOrderTheyStarted(t *testing.T) {
 	e := newDeskEnv(t)
+	needsA := blocked("a0000005", "needs-a", e.a.Path)
+	needsA.Age = 2 * time.Minute
 	e.listing(
 		finished("a0000001", "old-one", e.a.Path),
 		fakeSession{ID: "a0000002", Name: "zeta", Cwd: e.a.Path, State: "working", Status: "idle"},
 		working("a0000003", "bravo-work", e.a.Path),
 		blocked("a0000004", "needs-b", e.a.Path),
-		blocked("a0000005", "needs-a", e.a.Path),
-		fakeSession{ID: "a0000006", Name: "stopped-one", Cwd: e.a.Path, State: "stopped"},
+		needsA,
+		fakeSession{ID: "a0000006", Name: "stopped-one", Cwd: e.a.Path, State: "stopped", Age: 30 * time.Second},
 		working("b0000001", "other-work", e.b.Path),
 		blocked("b0000002", "other-need", e.b.Path),
 		blocked("c0000001", "elsewhere", "/nowhere/at/all"),
@@ -216,12 +220,14 @@ func TestRowsAreGroupedByProjectAndSortedByState(t *testing.T) {
 	got := rowNames(e.m)
 	want := []string{
 		"## " + e.a.Name,
-		"needs-a | needs you", "needs-b | needs you",
+		"old-one | done",
 		"bravo-work | working",
+		"needs-a | needs you", "needs-b | needs you",
+		"stopped-one | stopped",
 		"zeta | idle",
-		"old-one | done", "stopped-one | stopped",
 		"## " + e.b.Name,
-		"other-need | needs you", "other-work | working",
+		"other-work | working",
+		"other-need | needs you",
 		"## Other",
 		"elsewhere | needs you",
 	}

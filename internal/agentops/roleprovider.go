@@ -25,7 +25,7 @@ const (
 // ErrNoRole means there is no role to use for a job: no role of that name,
 // or a backend that cannot run headless turns. The job then simply
 // uses the current provider, with no notice.
-var ErrNoRole = errors.New("no role for this job")
+var ErrNoRole = errors.New("no identity for this job")
 
 // ProviderForRole builds the provider for the role called name, from the
 // role's backend, model and effort. A model or effort the role leaves out
@@ -46,12 +46,12 @@ func (m *State) ProviderForRole(name string) (llm.Provider, error) {
 		return nil, ErrNoRole
 	}
 	if role.Kind != workspace.RoleHeadless {
-		return nil, errors.New("The " + short + " role is a " + string(role.Kind) + " role, not a headless one")
+		return nil, errors.New("The " + short + " identity is a " + string(role.Kind) + " identity, not a headless one")
 	}
 	// A role's backend is named like the provider that runs it.
 	id := role.Backend
 	if why := m.host.BackendNotReady(id); why != "" {
-		return nil, errors.New("The " + short + " role's backend " + common.BackendName(id) + " isn't ready (" + why + ")")
+		return nil, errors.New("The " + short + " identity's backend " + common.BackendName(id) + " isn't ready (" + why + ")")
 	}
 	model := role.Model
 	if model == "" {

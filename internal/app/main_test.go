@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/michaelnkr808/arbor/internal/agentops"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/michaelnkr808/arbor/internal/agentsview"
 	"github.com/michaelnkr808/arbor/internal/claudecode"
@@ -19,6 +21,7 @@ import (
 	"github.com/michaelnkr808/arbor/internal/llm"
 	"github.com/michaelnkr808/arbor/internal/outsidecheck"
 	"github.com/michaelnkr808/arbor/internal/testkit"
+	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
 )
 
 // The fake claude and fake tmux scripts are written ONCE per test run, here,
@@ -52,6 +55,16 @@ const listedStart = "Mon Nov 30 09:00:00 2026"
 // process itself runs (the poll asks ps about it to check the answer).
 var selfStart = sync.OnceValues(func() (string, error) { return claudecode.PSStart(os.Getpid()) })
 
+func noBackgroundCommands(int) ([]string, error) { return nil, nil }
+
+var putRealBackground func()
+
+func useRealBackground(t *testing.T) {
+	t.Helper()
+	putRealBackground()
+	t.Cleanup(func() { agentsview.SetBackgroundCommands(noBackgroundCommands) })
+}
+
 func psStandIn(pid int) (string, error) {
 	if pid == os.Getpid() {
 		return selfStart()
@@ -77,6 +90,21 @@ func TestMain(m *testing.M) {
 	// homes have no close skill, and the tests of :close are about what it
 	// does once it may type. close_command_test.go puts the real look back.
 	closeCommandFound = func(string, string) bool { return true }
+	// The look before a resume (host_tree.go ConversationCheck) reads the
+	// real process table, where the tests' agents never run: none has the
+	// conversation, unless a test says so. agentops' watch of a resumed
+	// process is off too (the tests' processes are stand-ins).
+	conversationHolder = func(string, string, string, string) (string, bool) { return "", false }
+	agentops.ResumeSettle, agentops.EndedLookGap = 0, 0
+	agentops.ProcessGone = func(int) bool { return true }
+	closeWatch = func(func(context.Context, int) (string, string), int, string, string) error { return nil }
+	agentops.WatchFreshStart = func(context.Context, func(context.Context, int) (string, string), int, string) error {
+		return nil
+	} // the same for :close's start (the scenario suite watches a real one)
+	agentops.EndedRowStep, agentops.EndedRowWait = time.Millisecond, 3*time.Millisecond
+	// No test reads a real claude's help: the claude the tests start takes
+	// --session-id (the scenario suite reads its stand-in's help).
+	agentsview.SessionIDKnown = func(context.Context, *tmuxdesk.Desk) bool { return true }
 	homeAuto = false // the Home every launch opens would take the keys in every test; Home's tests turn it on
 	// The inbox never reads in the background in a test unless the test asks
 	// (inboxLive), never finds gh (so never reaches GitHub), and never opens a
@@ -111,12 +139,27 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	os.Setenv("TMPDIR", tmp)
+	// Nothing a test runs reads the owner's own Claude files (the MCP tab
+	// reads .claude.json in CLAUDE_CONFIG_DIR, else in HOME): HOME is an
+	// empty folder of the run, and CLAUDE_CONFIG_DIR is unset, as the tests
+	// of :close's look expect (a test that wants it sets its own).
+	// TestTheClaudeReaderStaysInTheTempFolder checks it.
+	testClaudeRoot = tmp
+	os.Unsetenv("CLAUDE_CONFIG_DIR")
+	home := filepath.Join(tmp, "home")
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		panic(err)
+	}
+	os.Setenv("HOME", home)
 	// No test's made-up process is one the real ps can see: a pid runs while
 	// the test's fake listing lists it, with a fixed start (psStandIn).
 	agentsview.SetStandInPS(psStandIn)
+	putRealBackground = agentsview.SetBackgroundCommands(noBackgroundCommands)
 	sharedFakeClaude = testkit.InstallFake(tmp, "claude", testkit.FakeClaudeScript())
 	sharedFakeTmux = testkit.InstallFake(tmp, "tmux", testkit.FakeTmuxScript())
+	unhide := hideRealPrograms()
 	code := m.Run()
+	unhide()
 	os.RemoveAll(tmp)
 	os.Exit(code)
 }

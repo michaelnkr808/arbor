@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"strconv"
 	"strings"
 	"time"
@@ -19,17 +20,20 @@ import (
 // into the one screen.
 //
 // The idea in plain words: a project's lead can ask the owner for a
-// specialist, or propose a new craft (`arbor specialist request`, `arbor
-// craft propose`). The owner answers here and only here: y approves, n
+// specialist, or propose a new identity (`arbor specialist request`, `arbor
+// identity propose`). The owner answers here and only here: y approves, n
 // declines, one key each. What y approves is what the owner was shown: the
 // inbox line and the details panel carry a hash of the request's files as
 // they were read for showing, y passes it on, and the approve refuses when
-// the files say anything else by then ("changed since you looked"). A craft
+// the files say anything else by then ("changed since you looked"). An identity
 // is installed only after its details (the whole file) were opened at that
 // hash. Approving a specialist starts it through the very start c uses
-// (agentsview.StartSpecialist) in the project's folder, as its craft, and
-// marks it a specialist of the project; approving a craft puts its file into
-// roles/. Nothing typed into a pane and nothing in a file can approve. Every
+// (agentsview.StartSpecialist) in the project's folder, as its identity, and
+// marks it a specialist of the project; approving an identity puts its file into
+// roles/. A new specialist of a new identity is one request and one y: like a new
+// identity, only after its details (the whole identity file) were opened at
+// that hash; y installs the identity, then starts the specialist through the
+// same start, in that order. Nothing typed into a pane and nothing in a file can approve. Every
 // file read and write of an answer runs in a command, never on the UI thread.
 //
 // A specialist that has done nothing for days (Settings, "Offer to retire
@@ -80,7 +84,7 @@ type (
 		log     string
 		project string // the project of the request's lead: log is filed under it
 
-		roles    bool                     // a craft was installed: the identities are read again
+		roles    bool                     // an identity was installed: the identities are read again
 		approved *workspace.ApproveResult // a specialist held for its start
 		marked   bool                     // a stale approve's agent runs: mark it
 	}
@@ -201,7 +205,7 @@ func (m *Model) inboxPause() tea.Cmd {
 		return nil
 	}
 	if why := m.closeBusyOn(row.Key); why != "" {
-		m.notice = why + ", so p did nothing"
+		m.notice = m.inboxPauseRefusal(row.Key, why)
 		return nil
 	}
 	var cmd tea.Cmd
@@ -209,6 +213,16 @@ func (m *Model) inboxPause() tea.Cmd {
 		m.notice = why + ", so p did nothing"
 	}
 	return cmd
+}
+
+// inboxPauseRefusal is p's notice for an agent a close holds. The ":close off"
+// hint is for a close of this window only: it does not stop another window's.
+func (m *Model) inboxPauseRefusal(key, why string) string {
+	notice := why + ", so p did nothing"
+	if m.closeOwnedHere(key) {
+		notice += " (:close off stops it while it waits)"
+	}
+	return notice
 }
 
 // inboxStop is the stop p runs: the Tree's StopLikeRestart. Tests wrap it to
@@ -238,6 +252,10 @@ func (m *Model) inboxAnswer(id string, kind workspace.RequestKind, hash string, 
 			if err != nil {
 				return requestAnsweredMsg{notice: "Not declined: " + common.CleanLine(err.Error(), 120)}
 			}
+			if r.State == workspace.RequestInstalled { // a lost start: its identity stays
+				return requestAnsweredMsg{notice: "Closed the request; the identity " + common.CleanLine(r.Craft, 30) + " stays installed, and the lead can ask again without --file",
+					log: "Closed the request " + r.ID + " after Arbor lost track of the start of " + common.Quoted(r.Name), project: r.ProjectID}
+			}
 			return requestAnsweredMsg{notice: "Declined the request from " + common.CleanLine(r.Lead, 30) + "'s pane; its status now says declined",
 				log: "Declined the request " + r.ID + " from " + common.Quoted(r.Lead) + "'s pane", project: r.ProjectID}
 		}
@@ -249,7 +267,7 @@ func (m *Model) inboxAnswer(id string, kind workspace.RequestKind, hash string, 
 	switch kind {
 	case workspace.RequestCraft:
 		if m.inboxSeenHash[id] != hash {
-			m.notice = "Open the craft's details first (Enter): a craft is installed only after you have read its file"
+			m.notice = "Open the identity's details first (Enter): an identity is installed only after you have read its file"
 			return nil
 		}
 		m.notice = "Installing..."
@@ -259,23 +277,62 @@ func (m *Model) inboxAnswer(id string, kind workspace.RequestKind, hash string, 
 				return requestAnsweredMsg{notice: "Not installed: " + common.CleanLine(err.Error(), 120)}
 			}
 			return requestAnsweredMsg{roles: true,
-				notice: "Installed the craft " + common.CleanLine(got.Craft, 30) + " as roles/" + got.Outcome + "; leads see it from their next start",
-				log:    "Installed the craft " + common.Quoted(got.Craft) + " proposed from " + common.Quoted(got.Lead) + "'s pane"}
+				notice: "Installed the identity " + common.CleanLine(got.Craft, 30) + " as roles/" + got.Outcome + "; leads see it from their next start",
+				log:    "Installed the identity " + common.Quoted(got.Craft) + " proposed from " + common.Quoted(got.Lead) + "'s pane"}
 		}
-	case workspace.RequestSpecialist:
-		inUse := m.agents.AgentNameUse()
+	case workspace.RequestSpecialist, workspace.RequestNewSpecialist:
+		// A new identity goes in only after its details were opened at this
+		// hash. A y without that look only ever reaches ResolveLostStart,
+		// which decides under the lock whether it is a lost start and can
+		// only record a running agent or close the request: whatever the
+		// request file says, it never installs or starts anything.
+		unread := kind == workspace.RequestNewSpecialist && m.inboxSeenHash[id] != hash
+		inUse, ours := m.agents.AgentNameUse(), m.agents.AgentStartedHere()
 		m.notice = "Approving..."
 		return func() tea.Msg {
-			res, err := ws.BeginApprove(id, hash, now, inUse)
-			if err != nil {
-				return requestAnsweredMsg{notice: "Not approved: " + common.CleanLine(err.Error(), 120)}
+			inboxAnswerHook()
+			var res workspace.ApproveResult
+			var err error
+			if unread {
+				res, err = ws.ResolveLostStart(id, now, inUse, ours)
+				if errors.Is(err, workspace.ErrNotLostStart) {
+					return requestAnsweredMsg{notice: "Open the request's details first (Enter): a new identity is installed, and its specialist started, only after you have read its file"}
+				}
+			} else {
+				res, err = ws.BeginApprove(id, hash, now, inUse, ours)
+				if errors.Is(err, workspace.ErrLostStart) {
+					res, err = ws.ResolveLostStart(id, now, inUse, ours)
+				}
 			}
-			return requestAnsweredMsg{approved: &res, marked: res.AlreadyStarted}
+			if err != nil {
+				var unread *workspace.TreeUnreadableError
+				if errors.As(err, &unread) { // 80 columns: the file is on the log line
+					msg := requestAnsweredMsg{notice: "Not approved: can't read a saved agents file (see the log)", log: "Not approved the request " + id + ": " + unread.Error()}
+					if r, _, rerr := ws.ReadRequest(id); rerr == nil {
+						msg.project = r.ProjectID
+					}
+					return msg
+				}
+				return requestAnsweredMsg{notice: "Not approved: " + common.CleanLine(err.Error(), 160)}
+			}
+			msg := requestAnsweredMsg{approved: &res, marked: res.AlreadyStarted}
+			if res.Closed && res.Why != "" { // the same sentence the notice and "arbor specialist status" say
+				msg.log, msg.project = "Closed the request "+res.Request.ID+": "+res.Why, res.Request.ProjectID
+			}
+			if r := res.Request; r.Installed != "" && r.State == workspace.RequestApproving {
+				msg.roles = true
+				msg.log, msg.project = "Installed the identity "+common.Quoted(r.Craft)+" as roles/"+r.Installed+" for a new specialist asked for from "+common.Quoted(r.Lead)+"'s pane", r.ProjectID
+			}
+			return msg
 		}
 	}
 	m.notice = "This Arbor does not know that kind of request"
 	return nil
 }
+
+// inboxAnswerHook runs first in an answer's command. Tests use it to change
+// the request file at that moment.
+var inboxAnswerHook = func() {}
 
 // handleRequestAnswered takes an answer: says it, logs it, and for an
 // approved specialist starts it (or marks the one a stale approve started).
@@ -293,6 +350,12 @@ func (m *Model) handleRequestAnswered(msg requestAnsweredMsg) tea.Cmd {
 	if a := msg.approved; a != nil {
 		r := a.Request
 		switch {
+		case a.Closed && a.Why != "":
+			// The notice fits 80 columns, advice first; the whole sentence is in
+			// the log and in "arbor specialist status".
+			m.notice = "Closed: " + common.CleanLine(a.Request.Name, 24) + " isn't Arbor's here (see the log)"
+		case a.Closed:
+			m.notice = common.CleanLine(r.Name, 30) + " is not running, so the request is closed; the identity " + common.CleanLine(r.Craft, 30) + " stays installed, and the lead can ask again without --file"
 		case msg.marked:
 			m.notice = common.CleanLine(r.Name, 30) + " was started by an earlier approve and runs; recorded as started, nothing more was started"
 			cmds = append(cmds, m.agents.MarkStartedSpecialist(r.ProjectID, r.Name))
@@ -301,11 +364,19 @@ func (m *Model) handleRequestAnswered(msg requestAnsweredMsg) tea.Cmd {
 			if why != "" {
 				ws, id, attempt := m.ws, r.ID, a.Attempt
 				m.notice = "Not started: " + common.CleanLine(why, 120)
-				cmds = append(cmds, func() tea.Msg { _ = ws.AbandonApprove(id, attempt, why); return inboxRequestsMsg{refresh: true} })
+				if r.Installed != "" {
+					installed := r
+					installed.State = workspace.RequestInstalled
+					m.notice = agentsview.InstalledNotStarted(installed, why)
+				}
+				cmds = append(cmds, func() tea.Msg { _, _ = ws.AbandonApprove(id, attempt, why); return inboxRequestsMsg{refresh: true} })
 				break
 			}
-			m.notice = "Starting " + common.CleanLine(r.Name, 30) + " as a " + common.CleanLine(r.Craft, 30) + " specialist of " + common.CleanLine(r.Project, 30) + "..."
-			_ = m.logEventIn(m.nameOfProject(r.ProjectID), "Approved the request "+r.ID+" for a "+common.Quoted(r.Craft)+" specialist "+common.Quoted(r.Name))
+			m.notice = "Starting " + common.CleanLine(r.Name, 30) + " as a specialist of " + common.CleanLine(r.Project, 30) + " (identity " + common.CleanLine(r.Craft, 30) + ")..."
+			if r.Installed != "" {
+				m.notice = "Installed the identity " + common.CleanLine(r.Craft, 30) + "; starting " + common.CleanLine(r.Name, 30) + " as a specialist of " + common.CleanLine(r.Project, 30) + "..."
+			}
+			_ = m.logEventIn(m.nameOfProject(r.ProjectID), "Approved the request "+r.ID+" for a specialist "+common.Quoted(r.Name)+" of the identity "+common.Quoted(r.Craft))
 			cmds = append(cmds, cmd)
 		}
 	}
@@ -340,7 +411,7 @@ func (m *Model) inboxOpenRequest(id string) tea.Cmd {
 }
 
 // handleRequestLoaded opens the panel on what was read, and remembers its
-// hash: a craft can be installed only at a hash its details were opened at.
+// hash: an identity can be installed only at a hash its details were opened at.
 func (m *Model) handleRequestLoaded(msg requestLoadedMsg) tea.Cmd {
 	if msg.err != nil {
 		m.notice = "The request can't be read: " + common.CleanLine(msg.err.Error(), 80)
@@ -409,7 +480,7 @@ func (m *Model) requestKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 }
 
 // requestLines are a request's details, before wrapping. The first line
-// after who asks says what the craft starts with (model, permission, skip).
+// after who asks says what the identity starts with (model, permission, skip).
 func requestLines(s workspace.RequestSnapshot, now time.Time) []string {
 	r := s.Request
 	clean := func(t string) string { return common.CleanLine(t, 200) }
@@ -421,19 +492,39 @@ func requestLines(s workspace.RequestSnapshot, now time.Time) []string {
 			"A request for a specialist in "+clean(r.Project)+", from "+from+" (the lead's name is what the request says; your y is what decides).",
 			"Starts with: "+clean(s.Facts),
 			"",
-			"Craft:   "+clean(r.Craft),
+			"Identity:   "+clean(r.Craft),
 			"Name:    "+clean(r.Name),
 			"Why:     "+clean(r.Why),
 			"",
 			"y starts it in the project's own folder (not a new worktree) and marks it a specialist under the lead. n declines.")
 	case workspace.RequestCraft:
 		out = append(out,
-			"A new craft "+clean(r.Craft)+" for "+clean(r.Project)+", from "+from+" (the lead's name is what the request says; your y is what decides).",
+			"A new identity "+clean(r.Craft)+" for "+clean(r.Project)+", from "+from+" (the lead's name is what the request says; your y is what decides).",
 			"Starts with: "+clean(s.Facts),
 			"y puts exactly this file into your identities (roles/) under its name; n declines. The whole file:", "")
-		for _, l := range strings.Split(strings.ReplaceAll(s.Draft, "\r\n", "\n"), "\n") {
-			out = append(out, "  "+common.CleanLine(strings.ReplaceAll(l, "\t", "    "), 400))
+		out = append(out, draftLines(s.Draft)...)
+	case workspace.RequestNewSpecialist:
+		if r.LostStart(now) {
+			out = append(out,
+				"Arbor lost track of starting "+clean(r.Name)+", a new specialist of "+clean(r.Project)+" with the new identity "+clean(r.Craft)+": you approved it, the identity went into your identities as roles/"+clean(r.Installed)+", and Arbor stopped before it knew whether the start worked.",
+				"y records "+clean(r.Name)+" as the project's specialist when it runs, and otherwise closes the request (the lead can ask again without --file). n closes it. Nothing is installed or started by either. The installed file:", "")
+			out = append(out, draftLines(s.Draft)...)
+			break
 		}
+		craft := "Identity:   " + clean(r.Craft) + " (new: not in your identities yet)"
+		if s.CraftTaken {
+			craft = "Identity:   " + clean(r.Craft) + " (an identity of that name is in your identities by now: y will be refused; n declines)"
+		}
+		out = append(out,
+			"A request for a new specialist with a new identity in "+clean(r.Project)+", from "+from+" (the lead's name is what the request says; your y is what decides).",
+			"Starts with: "+clean(s.Facts),
+			"",
+			craft,
+			"Name:    "+clean(r.Name),
+			"Why:     "+clean(r.Why),
+			"",
+			"y puts exactly this file into your identities (roles/) under its name, then starts "+clean(r.Name)+" in the project's own folder (not a new worktree) as a specialist under the lead. n declines: nothing is installed. The whole identity file:", "")
+		out = append(out, draftLines(s.Draft)...)
 	}
 	state := r.StatusLine(now)
 	if left := workspace.RequestTTL - now.Sub(r.Created); r.Open(now) && left > 0 {
@@ -446,6 +537,15 @@ func requestLines(s workspace.RequestSnapshot, now time.Time) []string {
 	out = append(out, "", "Request "+r.ID+": "+state)
 	if r.Note != "" {
 		out = append(out, "Last try: "+clean(r.Note))
+	}
+	return out
+}
+
+// draftLines are an identity file's lines as the details show them, indented.
+func draftLines(draft string) []string {
+	var out []string
+	for _, l := range strings.Split(strings.ReplaceAll(draft, "\r\n", "\n"), "\n") {
+		out = append(out, "  "+common.CleanLine(strings.ReplaceAll(l, "\t", "    "), 400))
 	}
 	return out
 }

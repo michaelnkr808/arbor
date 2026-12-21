@@ -67,7 +67,7 @@ func TestAFailedSpecialistStartLeavesNoMark(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	res, err := ws.BeginApprove(req.ID, snap.Hash, now, func(string) (bool, error) { return false, nil })
+	res, err := ws.BeginApprove(req.ID, snap.Hash, now, func(string) (bool, error) { return false, nil }, ownsAll)
 	if err != nil {
 		t.Fatal(err)
 	}

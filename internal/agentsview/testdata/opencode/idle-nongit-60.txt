@@ -1,0 +1,39 @@
+   Simple ok response            +
+
+  ┃
+  ┃  Reply with the word ok.
+  ┃
+
+     ok
+
+     Build · Big Pickle · 1.5s · 333.3 tok/s
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ┃
+  ┃
+  ┃
+  ┃  Build · Big Pickle OpenCode
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  /…/cl…/s/532658035533/scratchpad/oclook/proj2  9.7K (5%)

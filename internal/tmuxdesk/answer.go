@@ -1,18 +1,24 @@
 package tmuxdesk
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/michaelnkr808/arbor/internal/claudecode"
+	"github.com/michaelnkr808/arbor/internal/programs"
 )
 
 // This file answers an agent's question from Arbor.
@@ -57,7 +63,28 @@ const (
 	// keys move the cursor, the screen is read again, then Enter. Arbor never
 	// picks one by itself; the owner presses A and a digit.
 	PromptClaudeTrust
+	// PromptClaudeChoice is Claude Code's generic numbered select dialog
+	// (a plugin's "Turn on the plugin ...?", the model's AskUserQuestion):
+	// numbered options with the cursor on one, above the footer "Enter to
+	// select · ↑/↓ to navigate · Esc to cancel". The digit alone picks and
+	// submits (seen on Claude Code 2.1.337), except on a "Type something"
+	// option, where it only opens a text field: that option is never offered,
+	// and a dialog whose cursor sits in that field is not read as a prompt.
+	// A multi-select dialog ("[ ]" boxes, where a digit only ticks a box) is
+	// not one either.
+	PromptClaudeChoice
 )
+
+func (k PromptKind) program() programs.Kind {
+	switch k {
+	case PromptClaudePermission, PromptClaudeStartup, PromptClaudeTrust, PromptClaudeChoice:
+		return programs.ByProgram(ProgramClaude)
+	case PromptCodexApproval:
+		return programs.ByProgram(ProgramCodex)
+	case PromptNone, PromptRefused:
+	}
+	return programs.ByProgram("")
+}
 
 // Option is one numbered choice of a prompt.
 type Option struct {
@@ -75,6 +102,14 @@ type Prompt struct {
 	Block string
 	// Refusal is, for PromptRefused, the notice to show.
 	Refusal string
+	// Whole is set when the whole question is in the capture: for
+	// PromptClaudeChoice, the dialog's top rule and its tab line ("☐ ...")
+	// are on screen, so Block is the dialog from its first line. A cut-off
+	// dialog (only its last lines in the capture) is never Whole: two of
+	// those can look the same while the parts above the cut differ, so
+	// answering several agents at once requires it (agentsview answer_all.go).
+	// The other kinds leave it false.
+	Whole bool
 	// PaneID is the pane the screen was read from. ParsePrompt leaves it
 	// empty; the caller that captured the pane sets it, and AnswerChoice
 	// refuses a prompt that was read from another pane than the target.
@@ -153,7 +188,7 @@ func (p Prompt) Summary() string {
 
 // Answerable reports whether the prompt can be answered with a digit.
 func (p Prompt) Answerable() bool {
-	return (p.Kind == PromptClaudePermission || p.Kind == PromptCodexApproval || p.Kind == PromptClaudeStartup || p.Kind == PromptClaudeTrust) && len(p.Options) > 0
+	return (p.Kind == PromptClaudePermission || p.Kind == PromptCodexApproval || p.Kind == PromptClaudeStartup || p.Kind == PromptClaudeTrust || p.Kind == PromptClaudeChoice) && len(p.Options) > 0
 }
 
 // Label is the words of option number n, "" when there is no such option.
@@ -259,6 +294,9 @@ func ParsePrompt(screen string) Prompt {
 		return Prompt{Kind: PromptRefused, Refusal: refusal}
 	}
 	if p := parseStartup(lines); p.Kind != PromptNone {
+		return p
+	}
+	if p := parseChoice(lines); p.Kind != PromptNone { // its own strict tail: one session rule at most
 		return p
 	}
 	lines = dropTrailingRules(lines)
@@ -640,10 +678,12 @@ const (
 	workingMark = "esc to interrupt"
 )
 
-// isRule is true for a horizontal rule ("────"), also one with a short label
-// drawn into it. Claude Code draws the session name into the right end of the
-// input box's rule ("──────── my-agent ─"), for a fresh named session as well
-// as a resumed one, so the shape is "a long run of ─ at one end, little else".
+// isRule is true for a horizontal rule ("────"), one with a short label drawn
+// into it (at least twice as many ─ as other characters, a run of ─ at one
+// end), or the session rule of any name length (sessionRule: ─ from the first
+// column, one label of up to 48 characters, " ─" at the end). Claude Code draws
+// the session name into the right end of the input box's rule
+// ("──────── my-agent ─"), for a fresh named session as well as a resumed one.
 func isRule(line string) bool {
 	r := []rune(strings.TrimSpace(line))
 	if len(r) < 8 || (r[0] != '─' && r[len(r)-1] != '─') {
@@ -657,7 +697,7 @@ func isRule(line string) bool {
 			other++
 		}
 	}
-	return rules >= 8 && other <= 48 && rules >= 2*other
+	return rules >= 8 && other <= 48 && rules >= 2*other || sessionRule(line)
 }
 
 // plainRule is a rule that starts in the first column and has only ─ in it:
@@ -734,27 +774,183 @@ func tipWraps(line, next string, width int) bool {
 // menu or first-run screen is on top of it. Claude's input line is the "❯"
 // line with a rule line right above it (the ruled box), so a shell's "❯"
 // prompt does not count. When it is not ready, why says so in words for a
-// notice. program is ProgramClaude or ProgramCodex.
+// notice. program is ProgramClaude, ProgramCodex or Antigravity's
+// (AntigravityReadiness).
 func ReplyReady(screen, program string) (ok bool, why string) {
 	return replyReady(screen, program, claudeComposerLines)
 }
 
+// NotReady says, as a value, why a screen is not ready for a reply
+// (ReplyReadiness), so a caller can tell a working agent from one that asks
+// something without reading the words.
+type NotReady int
+
+const (
+	Ready           NotReady = iota // at rest at its input line
+	NotReadyRefused                 // a first-run screen Arbor never types into
+	NotReadyAsking                  // a question with numbered options
+	NotReadyWorking                 // working on a turn ("esc to interrupt")
+	NotReadyMenu                    // another menu or question of Claude's
+	NotReadyNoInput                 // its input line is not on the screen
+)
+
+const (
+	AskingWhy     = "It's asking a question with numbered options"
+	AskingAdvice  = "; press a number, or show it with Enter and answer there"
+	WorkingWhy    = "It's working"
+	WorkingAdvice = "; wait until it is idle, or show it with Enter"
+)
+
+// ReplyReadiness is ReplyReady with the reason as a value: Ready when the
+// agent is at rest at its input line, else why not, and the words.
+func ReplyReadiness(screen, program string) (NotReady, string) {
+	return replyReadiness(screen, program, claudeComposerLines)
+}
+
+// ActivePanes are the panes someone is typing into now: the active pane of
+// the current window of every client attached to the tmux server (one
+// list-clients call). A pane shown beside Arbor counts only while the
+// person's cursor is in it.
+func (d *Desk) ActivePanes(ctx context.Context) (map[string]bool, error) {
+	out, err := d.tmux(ctx, d.Timeout, "list-clients", "-F", "#{pane_id}")
+	if err != nil {
+		return nil, err
+	}
+	return parseActivePanes(out), nil
+}
+
+// PaneProcess tells one run of the program in a pane from the next: the
+// pane's own process and its terminal's foreground process group
+// ("pid/tpgid"). A Codex started again from the pane's shell is another
+// foreground group; one that was the pane's own program comes back in a new
+// pane. An error when either can't be read.
+func (d *Desk) PaneProcess(ctx context.Context, paneID string) (string, error) {
+	if !paneIDPattern.MatchString(paneID) || d.ReadJob == nil {
+		return "", errors.New("not a pane Arbor can read")
+	}
+	n, err := d.PanePID(ctx, paneID)
+	if err != nil {
+		return "", err
+	}
+	job, err := d.ReadJob(ctx, n)
+	if err != nil {
+		return "", err
+	}
+	if job.TPGID <= 1 {
+		return "", errors.New("the pane has no foreground process")
+	}
+	return strconv.Itoa(n) + "/" + strconv.Itoa(job.TPGID), nil
+}
+
+func (d *Desk) PanePID(ctx context.Context, paneID string) (int, error) {
+	if !paneIDPattern.MatchString(paneID) {
+		return 0, errors.New("not a pane Arbor can read")
+	}
+	out, err := d.tmux(ctx, d.Timeout, "display-message", "-p", "-t", paneID, "#{pane_id}\t#{pane_pid}")
+	if err != nil {
+		return 0, err
+	}
+	return ParsePanePID(out, paneID)
+}
+
+func ParsePanePID(out, paneID string) (int, error) {
+	id, pid, _ := strings.Cut(strings.TrimSpace(out), "\t")
+	if paneID != "" && id != paneID || !paneIDPattern.MatchString(id) {
+		return 0, ErrNotAgent
+	}
+	n, err := strconv.Atoi(pid)
+	if err != nil || n <= 1 {
+		return 0, errors.New("tmux did not say which process runs in the pane")
+	}
+	return n, nil
+}
+
+// parseActivePanes reads list-clients' "#{pane_id}" lines.
+func parseActivePanes(out string) map[string]bool {
+	panes := map[string]bool{}
+	for _, line := range strings.Split(out, "\n") {
+		if id := strings.TrimSpace(line); paneIDPattern.MatchString(id) {
+			panes[id] = true
+		}
+	}
+	return panes
+}
+
 // pastedWindow is how far up from the bottom the input line is looked for
 // once text has been pasted into it: Claude's box grows by one line for every
-// wrapped line of the text (at least 20 characters to a line), so a long reply
-// pushes the "❯" line up past claudeComposerLines.
+// line of the text and every wrapped line of it (at least 20 characters to a
+// line), so a long reply pushes the "❯" line up past claudeComposerLines.
 func pastedWindow(text string) int {
-	return claudeComposerLines + min(60, utf8.RuneCountInString(text)/20+1)
+	rows := 0
+	for _, line := range strings.Split(text, "\n") {
+		rows += utf8.RuneCountInString(line)/20 + 1
+	}
+	return claudeComposerLines + min(60, rows)
 }
 
 // replyReady is ReplyReady with the input line looked for in the bottom
 // window lines.
 func replyReady(screen, program string, window int) (ok bool, why string) {
+	r, why := replyReadiness(screen, program, window)
+	return r == Ready, why
+}
+
+// codexPastedLines is how far up from the bottom Codex's input line is
+// looked for once text has been pasted into it: Codex's box grows by a row
+// for every wrapped row of the text (at least 20 characters to a row, as
+// pastedWindow counts), with no cap of its own, and its "›" stays on the
+// first. Text that fits on one row of 20 is looked for where ComposerVisible
+// looks.
+func codexPastedLines(text string) int {
+	return composerLines + min(60, utf8.RuneCountInString(text)/20)
+}
+
+// pastedReady is replyReady once text has been pasted: Claude's input line
+// is looked for in the bottom pastedWindow lines, Codex's in the bottom
+// codexPastedLines; Antigravity is at its box (antigravityAtBox).
+func pastedReady(screen, program, text string) bool {
+	if programs.ByProgram(program).IsAntigravity() {
+		return antigravityAtBox(cleanLines(screen))
+	}
+	if programs.ByProgram(program).IsOpenCode() {
+		return openCodeStillAtBox(readOpenCodeLook(screen))
+	}
+	if programs.ByProgram(program).IsGrok() {
+		return grokStillAtBox(screen)
+	}
+	if programs.ByProgram(program).IsMuse() {
+		return museAtBox(screen)
+	}
+	r, _ := replyReadinessIn(screen, program, pastedWindow(text), codexPastedLines(text))
+	return r == Ready
+}
+
+// replyReadiness is ReplyReadiness with the input line looked for in the
+// bottom window lines.
+func replyReadiness(screen, program string, window int) (NotReady, string) {
+	return replyReadinessIn(screen, program, window, composerLines)
+}
+
+// replyReadinessIn is replyReadiness with Codex's input line looked for in
+// the bottom codexWindow lines.
+func replyReadinessIn(screen, program string, window, codexWindow int) (NotReady, string) {
+	if programs.ByProgram(program).IsAntigravity() {
+		return AntigravityReadiness(screen)
+	}
+	if programs.ByProgram(program).IsOpenCode() {
+		return OpenCodeReadiness(screen)
+	}
+	if programs.ByProgram(program).IsGrok() {
+		return GrokReadiness(screen)
+	}
+	if programs.ByProgram(program).IsMuse() {
+		return MuseReadiness(screen)
+	}
 	switch p := ParsePrompt(screen); p.Kind {
 	case PromptRefused:
-		return false, p.Refusal
-	case PromptClaudePermission, PromptCodexApproval, PromptClaudeStartup, PromptClaudeTrust:
-		return false, "It's asking a question with numbered options; press a number, or show it with Enter and answer there"
+		return NotReadyRefused, p.Refusal
+	case PromptClaudePermission, PromptCodexApproval, PromptClaudeStartup, PromptClaudeTrust, PromptClaudeChoice:
+		return NotReadyAsking, AskingWhy + AskingAdvice
 	case PromptNone:
 		// not a prompt Arbor knows: the input line decides below
 	}
@@ -762,61 +958,91 @@ func replyReady(screen, program string, window int) (ok bool, why string) {
 	tail := lines[max(0, len(lines)-window):]
 	for _, line := range tail {
 		if strings.Contains(line, workingMark) {
-			return false, "It's working; wait until it is idle, or show it with Enter"
+			return NotReadyWorking, WorkingWhy + WorkingAdvice
 		}
 	}
-	if program == ProgramCodex {
-		if ComposerVisible(screen) {
-			return true, ""
+	if programs.ByProgram(program).IsCodex() {
+		if composerVisibleIn(screen, codexWindow) {
+			return Ready, ""
 		}
-		return false, "Codex is not showing its input line"
+		return NotReadyNoInput, "Codex is not showing its input line"
 	}
 	composer := false
 	for i, line := range tail {
 		t := strings.TrimSpace(line)
 		// Any other menu or question has one of these words on screen.
 		if strings.Contains(t, "Esc to cancel") || strings.Contains(t, "Enter to confirm") || strings.Contains(t, "Enter to select") {
-			return false, "Claude is showing a menu; show it with Enter to answer it"
+			return NotReadyMenu, "Claude is showing a menu; show it with Enter to answer it"
 		}
 		if (t == "❯" || strings.HasPrefix(t, "❯ ")) && !optionLine.MatchString(t) && i > 0 && isRule(tail[i-1]) {
 			composer = true
 		}
 	}
 	if !composer {
-		return false, "Claude is not showing its input line"
+		return NotReadyNoInput, "Claude is not showing its input line"
 	}
-	return true, ""
+	return Ready, ""
 }
 
-// pastedStart reports whether the input line of the screen shows the start of
-// text (or the program's own "[Pasted text" stand-in for a long paste).
+// pastedStart reports whether Claude's input box (claudeBox) shows the start
+// of text (or the program's own "[Pasted text" stand-in for a long paste).
 func pastedStart(screen, text string) bool {
+	shown, _ := claudeBox(screen)
+	return startShown(shown, text)
+}
+
+func pastedStartCodex(screen, text string) bool {
+	return startShown(codexInput(screen), text)
+}
+
+func startShown(shown, text string) bool {
+	start := []rune(noSpace(text))
+	if len(start) > 20 {
+		start = start[:20]
+	}
+	return shown != "" && (strings.Contains(shown, string(start)) || strings.Contains(shown, "[Pastedtext"))
+}
+
+func codexInput(screen string) string {
 	lines := cleanLines(screen)
-	tail := lines[max(0, len(lines)-max(10, pastedWindow(text))):]
 	at := -1
-	for i, line := range tail {
+	for i, line := range lines {
 		t := strings.TrimSpace(line)
-		if (strings.HasPrefix(t, "❯") || strings.HasPrefix(t, "›")) && optionNumber(t) == 0 {
+		if strings.HasPrefix(t, composerMark) && !menuChoice.MatchString(t) {
 			at = i
 		}
 	}
 	if at < 0 {
-		return false
+		return ""
 	}
-	shown := strings.Join(strings.Fields(strings.Join(tail[at:], " ")), " ")
-	start := []rune(strings.Join(strings.Fields(text), " "))
-	if len(start) > 20 {
-		start = start[:20]
+	var b strings.Builder
+	b.WriteString(strings.TrimPrefix(strings.TrimSpace(lines[at]), composerMark))
+	for _, line := range lines[at+1:] {
+		if strings.TrimSpace(line) == "" || !strings.HasPrefix(line, "  ") {
+			break
+		}
+		b.WriteString(line)
 	}
-	return strings.Contains(shown, string(start)) || strings.Contains(shown, "[Pasted text")
+	return noSpace(b.String())
 }
 
 // ---- cleaning a reply ----
 
 const (
-	// MaxReplyRunes is the most characters a reply may have. The input box in
-	// the Agents view has the same limit.
+	// MaxReplyRunes is the most characters a one-line reply may have: what
+	// Reply sends (a fold's summary, a reply for a blocked worker in one go,
+	// the autopilot's brief) and what the reply box sends to a Codex agent.
 	MaxReplyRunes = 2000
+	// MaxMessageRunes is the most characters a message typed in the reply box
+	// may have for a Claude agent (ReplyMessage). A message longer than
+	// MaxSendBytes goes to tmux on the standard input of load-buffer, which
+	// has no size limit of its own (an argument does: tmux 3.6b refuses a
+	// command of about 9,900 bytes, which is why MaxSendBytes is 8,000), so
+	// the cap is a choice: about four pages of text.
+	MaxMessageRunes = 10000
+	// maxMessageBytes caps a message in bytes too. A character is at most 4
+	// bytes in UTF-8, so MaxMessageRunes is always the cap that is reached.
+	maxMessageBytes = 4 * MaxMessageRunes
 )
 
 // hiddenRune says a character must never be typed into an agent: control,
@@ -860,6 +1086,83 @@ func CleanReply(text string) (cleaned string, cut bool) {
 	return strings.TrimRight(b.String(), " "), cut
 }
 
+// lineBreak says r ends a line: a line feed, a carriage return (a CRLF pair
+// is one break), the next-line control (U+0085) and the Unicode line and
+// paragraph separators (U+2028, U+2029).
+func lineBreak(r rune) bool {
+	return r == '\n' || r == '\r' || r == 0x85 || r == 0x2028 || r == 0x2029
+}
+
+// tabSpaces is what a tab becomes in a message: the reply box turns a tab
+// into the same four spaces.
+const tabSpaces = "    "
+
+// CleanMessage prepares a message from the reply box for a Claude agent. It
+// is CleanReply that keeps the line breaks: a CRLF (or a lone CR, or a
+// Unicode line separator) becomes one "\n", a tab becomes four spaces and any
+// other white space one space (runs of spaces stay, so an indented line keeps
+// its indent), and every control, format, bidi, zero-width and variation
+// character is dropped as before. Spaces at the end of a line go, blank lines
+// at the start and the end go, more than two blank lines in a row become two,
+// and the message starts at its first character that is not white space (so
+// the "/", "!" and "#" rule sees it). The result is cut to MaxMessageRunes
+// characters; cut says text was dropped.
+func CleanMessage(text string) (cleaned string, cut bool) {
+	var lines []string
+	var line strings.Builder
+	prevCR := false
+	for _, r := range text {
+		if r == '\n' && prevCR { // the second half of a CRLF
+			prevCR = false
+			continue
+		}
+		prevCR = r == '\r'
+		switch {
+		case lineBreak(r):
+			lines = append(lines, strings.TrimRight(line.String(), " "))
+			line.Reset()
+			continue
+		case r == '\t':
+			line.WriteString(tabSpaces)
+			continue
+		case unicode.IsSpace(r):
+			r = ' '
+		}
+		if hiddenRune(r) {
+			continue
+		}
+		line.WriteRune(r)
+	}
+	lines = append(lines, strings.TrimRight(line.String(), " "))
+	var b strings.Builder
+	blanks, runes := 0, 0
+	for _, l := range lines {
+		if b.Len() == 0 {
+			l = strings.TrimLeft(l, " ")
+			if l == "" {
+				continue // blank lines and spaces before the first character
+			}
+		}
+		if l == "" {
+			blanks++
+			continue
+		}
+		next := strings.Repeat("\n", min(blanks, 2)+1)
+		if b.Len() == 0 {
+			next = ""
+		}
+		blanks = 0
+		for _, r := range next + l {
+			if runes == MaxMessageRunes || b.Len()+utf8.RuneLen(r) > maxMessageBytes {
+				return strings.TrimRight(b.String(), " \n"), true
+			}
+			b.WriteRune(r)
+			runes++
+		}
+	}
+	return b.String(), false
+}
+
 // ReplyPrefixProblem says why text can't be sent as a reply because of its
 // first character, "" when it can. A leading "/", "!" or "#" would be taken by
 // the agent as a command, a shell escape or a memory note, not as a message.
@@ -877,18 +1180,125 @@ func ReplyPrefixProblem(text string) string {
 // not pressed).
 var ErrScreenChanged = errors.New("the screen changed; look again")
 
+// ErrBoxHoldsPaste is the refusal, before anything is typed, when Claude's
+// input box already shows a "[Pasted text #N ...]" stand-in: a paste of
+// Arbor's would join it, and the look before Enter could not tell the two
+// apart.
+var ErrBoxHoldsPaste = errors.New("the agent's input box already holds a pasted text; open the agent and send or clear it")
+
+// ErrLeftInBox is a reply that was pasted into the agent's input box but not
+// sent: the look after the paste did not show it (or the read or Enter
+// failed), so Enter was not pressed and the text sits in the agent's box. An
+// error that is ErrLeftInBox is also its cause (ErrScreenChanged when the
+// screen was not the message), so callers that take ErrScreenChanged as
+// "text may be in the box" still do. Every other error of a reply means
+// nothing was typed.
+var ErrLeftInBox = errors.New("the text is in the agent's input box, unsent")
+
+// leftInBox is ErrLeftInBox with its cause. It is also ErrPasteTried.
+type leftInBox struct{ cause error }
+
+func (e leftInBox) Error() string   { return ErrLeftInBox.Error() + ": " + e.cause.Error() }
+func (e leftInBox) Unwrap() []error { return []error{ErrLeftInBox, ErrPasteTried, e.cause} }
+
+// ErrPasteTried is every error of a reply that came once the paste had been
+// tried: the text may be in the agent's input box (a paste cut short by a
+// timeout or by Arbor quitting may have reached tmux). Every other error of a
+// reply came before the paste and typed nothing. ErrLeftInBox is one.
+var ErrPasteTried = errors.New("the paste was tried; the text may be in the agent's input box")
+
+// pasteTried is a failed paste step, with its cause.
+type pasteTried struct{ cause error }
+
+func (e pasteTried) Error() string   { return e.cause.Error() }
+func (e pasteTried) Unwrap() []error { return []error{ErrPasteTried, e.cause} }
+
+var ErrSendTried = errors.New("the key send was tried; the key may have reached the agent")
+
+type sendTried struct{ cause error }
+
+func (e sendTried) Error() string   { return e.cause.Error() }
+func (e sendTried) Unwrap() []error { return []error{ErrSendTried, e.cause} }
+
+func (d *Desk) answerKey(ctx context.Context, pane, key string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if _, err := d.tmux(ctx, d.Timeout, "send-keys", "-t", pane, key); err != nil {
+		return sendTried{err}
+	}
+	return nil
+}
+
+// beforePasteKey is the context key of WithBeforePaste's function.
+type beforePasteKey struct{}
+
+type afterPasteKey struct{}
+
+func WithAfterPaste(ctx context.Context, f func()) context.Context {
+	return context.WithValue(ctx, afterPasteKey{}, f)
+}
+
+// WithBeforePaste gives a reply a function to call right before its paste
+// step, after every check: an error from it refuses the reply there, with
+// nothing typed. (A held message stamps its "being sent" mark again there.)
+func WithBeforePaste(ctx context.Context, f func() error) context.Context {
+	return context.WithValue(ctx, beforePasteKey{}, f)
+}
+
+// ErrPaneInMode is the refusal, before anything is typed, when the agent's
+// pane is in a tmux mode (copy mode, say): tmux gives a paste to the program
+// but keeps Enter for the mode, so a reply would sit unsent while Arbor said
+// it was sent (checked on tmux 3.6b).
+var ErrPaneInMode = errors.New("the agent's pane is in copy mode (press q there); nothing was typed")
+
+// PaneInMode reports whether the pane is in a tmux mode (#{pane_in_mode}).
+func (d *Desk) PaneInMode(ctx context.Context, paneID string) (bool, error) {
+	if !paneIDPattern.MatchString(paneID) {
+		return false, errors.New("not a pane Arbor can read")
+	}
+	out, err := d.tmux(ctx, d.Timeout, "display-message", "-p", "-t", paneID, "#{pane_id}\t#{pane_in_mode}")
+	if err != nil {
+		return false, err
+	}
+	id, mode, _ := strings.Cut(strings.TrimSpace(out), "\t")
+	if id != paneID {
+		return false, ErrNotAgent
+	}
+	return mode != "0", nil
+}
+
+// ErrBoxNotEmpty is the refusal, before anything is typed, when Claude's or
+// Antigravity's input box already holds typed text (a draft of the owner's, or another
+// window's reply left there): a paste would join it.
+var ErrBoxNotEmpty = errors.New("the agent's input box already holds text; open the agent and send or clear it")
+
 // ErrNotAgent is the refusal when the pane does not run the agent any more.
 var ErrNotAgent = errors.New("that pane is not running the agent any more")
+
+var ErrTypedAtShell = errors.New("the agent ended as the text was pasted; the text is on the shell's line in its pane")
+
+var ErrEndedWhilePasting = errors.New("the agent ended as the text was pasted; the shell in its pane may have it")
+
+var ErrProcessUnread = errors.New("Arbor could not check the agent's process just now; nothing was typed, try again in a moment")
 
 // Target is a pane Arbor may type into: the pane's id, the tmux session it is
 // in, and the agent's process id (Claude Code; 0 for Codex, which is found by
 // the program tmux runs in the pane). The caller got them from the poll that
 // identified the agent (the process followed up through its parents to the
-// pane).
+// pane). Cards and Conversation, for a target that is the pane's shell, are
+// the session card folder and the conversation the claude below must be in.
 type Target struct {
-	PaneID  string
-	Session string
-	PID     int
+	PaneID       string
+	Session      string
+	PID          int
+	Start        string
+	Cards        string
+	Conversation string
+}
+
+func (t Target) SameAgent(o Target) bool {
+	return t.PaneID == o.PaneID && t.Session == o.Session && t.PID == o.PID
 }
 
 // shells are the programs a pane runs when the agent is gone; Arbor never
@@ -899,10 +1309,11 @@ var shells = map[string]bool{"sh": true, "bash": true, "zsh": true, "fish": true
 // id, Arbor's own pane (or, only when tmux does not say which pane Arbor is
 // in, Arbor's whole session), a pane that is in
 // another session than the poll said, a pane whose program is a shell (for
-// Claude Code, unless the agent process below that shell still runs claude
-// and is in the terminal's foreground process group on the pane's terminal:
-// runsClaude, foregroundIn), an agent process that is gone or no longer
-// inside that pane, or (Codex) a pane that does not run codex.
+// Claude Code, unless the agent process below that shell, or the one claude
+// below it when the target is the shell itself, still runs claude and is in
+// the foreground process group on the pane's terminal: runsClaude,
+// foregroundIn), an agent process that is gone or no longer inside that pane,
+// or (Codex, Antigravity) a pane that does not run that program.
 //
 // One pane in another session passes: an agent shown beside Arbor. Showing it
 // moves its pane into Arbor's own session, so tmux names Arbor's session, but
@@ -911,13 +1322,21 @@ var shells = map[string]bool{"sh": true, "bash": true, "zsh": true, "fish": true
 // well formed and names t.Session (shownFrom), or when another Arbor window
 // shows it: its mark names t.Session and the stand-in tagged with its id sits
 // in t.Session (shownAway, shown.go). Every other check still applies.
-func (d *Desk) checkTarget(ctx context.Context, t Target, program string) error {
+func (d *Desk) checkTarget(ctx context.Context, t Target, k programs.Kind) error {
+	_, _, err := d.checkedAgent(ctx, t, k)
+	return err
+}
+
+func (d *Desk) checkedAgent(ctx context.Context, t Target, k programs.Kind) (pid int, current string, err error) {
+	if !k.Allows(programs.Reply) || !k.IsClaudeCode() && !k.IsCodex() && !k.IsAntigravity() && !k.IsOpenCode() && !k.IsGrok() && !k.IsMuse() {
+		return 0, "", ErrNotAgent
+	}
 	if !paneIDPattern.MatchString(t.PaneID) || !ValidName(t.Session) {
-		return errors.New("not a pane Arbor can type into")
+		return 0, "", errors.New("not a pane Arbor can type into")
 	}
 	ownPane := d.Getenv("TMUX_PANE")
 	if ownPane != "" && ownPane == t.PaneID {
-		return errors.New("that is Arbor's own pane")
+		return 0, "", errors.New("that is Arbor's own pane")
 	}
 	// Arbor is its pane, not its session: an agent the owner started in
 	// another window of the session Arbor runs in is typed into like any
@@ -925,67 +1344,136 @@ func (d *Desk) checkTarget(ctx context.Context, t Target, program string) error 
 	// refused, since any pane of it could then be Arbor's.
 	ownSession, inOwn, err := d.OwnSession(ctx)
 	if err != nil {
-		return err
+		return 0, "", err
 	} else if inOwn && ownPane == "" && ownSession == t.Session {
-		return errors.New("that is Arbor's own session, and tmux does not say which pane Arbor is")
+		return 0, "", errors.New("that is Arbor's own session, and tmux does not say which pane Arbor is")
 	}
 	// The answer starts with the pane's own id: for a pane that is gone tmux
 	// answers about some other pane, and nothing may be typed into that.
 	out, err := d.tmux(ctx, d.Timeout, "display-message", "-p", "-t", t.PaneID,
 		"#{pane_id}\t#{session_name}\t#{pane_current_command}\t#{pane_pid}\t#{pane_start_command}")
 	if err != nil {
-		return err
+		return 0, "", err
 	}
 	id, rest, _ := strings.Cut(strings.TrimRight(out, "\n"), "\t")
 	if id != t.PaneID {
-		return ErrNotAgent
+		return 0, "", ErrNotAgent
 	}
 	f := strings.SplitN(rest, "\t", 4)
 	if len(f) != 4 {
-		return ErrNotAgent
+		return 0, "", ErrNotAgent
 	}
 	if f[0] != t.Session && !(inOwn && f[0] == ownSession && d.shownFrom(ctx, t.PaneID, ownSession, t.Session)) {
 		// Shown beside another Arbor window: its marks still name t.Session.
 		if _, ok := d.shownAway(ctx, t.PaneID, t.Session); !ok {
-			return ErrNotAgent
+			return 0, "", ErrNotAgent
 		}
 	}
-	current, start := f[1], f[3]
+	current = f[1]
+	start := f[3]
 	isShell := shells[filepath.Base(strings.TrimPrefix(strings.TrimSpace(current), "-"))]
 	panePID, _ := strconv.Atoi(f[2])
-	if program == ProgramCodex {
+	if k.IsCodex() {
 		if isShell || !IsCodexCommand(current, start) {
-			return ErrNotAgent
+			return 0, "", ErrNotAgent
 		}
-		return nil
+		return 0, current, nil
+	}
+	if k.IsAntigravity() || k.IsOpenCode() || k.IsGrok() || k.IsMuse() {
+		if isShell || !IsProgramCommand(k.Program, current, start) {
+			return 0, "", ErrNotAgent
+		}
+		return 0, current, nil
 	}
 	if t.PID <= 1 {
-		return ErrNotAgent
+		return 0, "", ErrNotAgent
 	}
 	parents, err := d.ParentTable(ctx)
 	if err != nil {
-		return err
+		return 0, "", err
 	}
 	if _, alive := parents[t.PID]; !alive {
-		return ErrNotAgent
+		return 0, "", ErrNotAgent
+	}
+	if t.Start != "" {
+		if d.ReadStart == nil {
+			return 0, "", ErrProcessUnread
+		}
+		got, err := d.ReadStart(t.PID)
+		switch {
+		case err != nil:
+			return 0, "", ErrProcessUnread
+		case !claudecode.SameProcess(t.PID, t.Start, claudecode.FromTable(map[int]string{t.PID: got})):
+			return 0, "", ErrNotAgent
+		}
 	}
 	if _, ok := walkToPane(parents, t.PID, func(p int) bool { return p == panePID }); !ok {
-		return ErrNotAgent
+		return 0, "", ErrNotAgent
+	}
+	pid = t.PID
+	if isShell && pid == panePID {
+		if pid, err = d.onlyClaudeBelow(ctx, parents, panePID, t); err != nil {
+			return 0, "", err
+		}
 	}
 	// Never an Arbor window, this one's or another's: a claude Arbor runs as
 	// its own child (a headless claude -p, say) sits under Arbor's pane, and
 	// Arbor's pane is never typed into. The pane's program is Arbor, or a
 	// process between the agent and the pane is.
-	if d.arborPane(ctx, parents, t.PID, panePID, current) {
-		return errArborPane
+	if d.arborPane(ctx, parents, pid, panePID, current) {
+		return 0, "", errArborPane
 	}
-	// Below a shell, the agent is never the shell itself (the pane's own
-	// process), its command line is still claude's (a reused pid is not), and
-	// it is in the terminal's foreground process group.
-	if isShell && (t.PID == panePID || !d.runsClaude(ctx, t.PID) || !d.foregroundIn(ctx, t.PID, t.PaneID)) {
-		return ErrNotAgent
+	// Below a shell, the agent (the one claude below it, when the target is
+	// the shell) is never the shell itself, its command line is still
+	// claude's, and it is in the terminal's foreground process group.
+	if isShell && (pid == panePID || !d.runsClaude(ctx, pid) || !d.foregroundIn(ctx, pid, t.PaneID)) {
+		return 0, "", ErrNotAgent
 	}
-	return nil
+	return pid, current, nil
+}
+
+func (d *Desk) onlyClaudeBelow(ctx context.Context, parents map[int]int, panePID int, t Target) (int, error) {
+	if d.ReadArgs == nil || d.ReadStart == nil || t.Cards == "" {
+		return 0, ErrNotAgent
+	}
+	pane := map[int]bool{panePID: true}
+	var below []int
+	for p := range parents {
+		if p != panePID && HasAncestor(parents, p, pane) {
+			below = append(below, p)
+		}
+	}
+	args, err := d.ProcessArgs(ctx, below)
+	if err != nil {
+		return 0, ErrProcessUnread
+	}
+	found, conversation := 0, ""
+	for _, p := range below {
+		if !isClaudeArgs(args[p]) {
+			continue
+		}
+		card, err := claudecode.ReadCard(t.Cards, p)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		} else if err != nil {
+			return 0, ErrProcessUnread
+		}
+		start, err := d.ReadStart(p)
+		if err != nil {
+			return 0, ErrProcessUnread
+		}
+		if !card.Interactive() || !card.IsLive(claudecode.FromTable(map[int]string{p: start})) {
+			continue
+		}
+		if found != 0 {
+			return 0, ErrNotAgent
+		}
+		found, conversation = p, card.SessionID
+	}
+	if found == 0 || t.Conversation != "" && conversation != t.Conversation {
+		return 0, ErrNotAgent
+	}
+	return found, nil
 }
 
 // errArborPane refuses a pane where an Arbor runs.
@@ -1059,19 +1547,7 @@ func (d *Desk) runsClaude(ctx context.Context, pid int) bool {
 }
 
 // isClaudeArgs is the test of runsClaude on one command line.
-func isClaudeArgs(line string) bool {
-	f := strings.Fields(line)
-	if len(f) == 0 {
-		return false
-	}
-	switch filepath.Base(f[0]) {
-	case "claude":
-		return true
-	case "node", "bun":
-		return len(f) > 1 && strings.Contains(strings.ToLower(f[1]), "claude")
-	}
-	return false
-}
+func isClaudeArgs(line string) bool { return ClaudeAt(strings.Fields(line)) >= 0 }
 
 // foregroundIn reports whether process pid is in the foreground process group
 // of the terminal of pane: its process group is the terminal's foreground
@@ -1160,9 +1636,13 @@ const answerLines = 60
 // AnswerChoice presses the digit of option number n in the target pane, but
 // only if the pane still shows exactly the prompt the user chose from (want,
 // as ParsePrompt read it from this same pane). Only the digit goes in
-// (send-keys -l), with no Enter: both programs take the digit alone. It
-// returns the short label of the option that was chosen. A prompt that has
-// changed is ErrScreenChanged and nothing is typed.
+// (send-keys -l), with no Enter: both programs take the digit alone. It goes
+// through the same guard inside tmux as a reply's paste (agentGuard): the
+// pane must be as it was when the prompt was read, and the agent must still
+// run in it, at the moment tmux types the digit. It returns the short label
+// of the option that was chosen. A prompt that has changed, or a pane the
+// guard refuses, is ErrScreenChanged (ErrNotAgent when the agent ended) and
+// nothing is typed.
 func (d *Desk) AnswerChoice(ctx context.Context, t Target, want Prompt, n int) (string, error) {
 	label := want.ShortLabel(n)
 	if !want.Answerable() || label == "" || n < 1 || n > 9 {
@@ -1171,88 +1651,749 @@ func (d *Desk) AnswerChoice(ctx context.Context, t Target, want Prompt, n int) (
 	if want.PaneID != t.PaneID {
 		return "", ErrScreenChanged // the prompt was read from another pane
 	}
+	if in, err := d.PaneInMode(ctx, t.PaneID); err != nil {
+		return "", err
+	} else if in {
+		return "", ErrPaneInMode
+	}
 	if want.Kind == PromptClaudeStartup {
 		return d.answerStartup(ctx, t, want, n, label)
 	}
 	if want.Kind == PromptClaudeTrust {
 		return d.answerTrust(ctx, t, want, n, label)
 	}
-	program := ProgramClaude
-	if want.Kind == PromptCodexApproval {
-		program = ProgramCodex
-	}
-	if err := d.checkTarget(ctx, t, program); err != nil {
-		return "", err
-	}
-	screen, err := d.CapturePaneByID(ctx, t.PaneID, answerLines)
+	pid, name, err := d.checkedAgent(ctx, t, want.Kind.program())
 	if err != nil {
 		return "", err
 	}
-	if got := ParsePrompt(screen); got.Kind != want.Kind || got.Block != want.Block {
+	token := replyToken()
+	screen, err := d.captureForPaste(ctx, t.PaneID, false, token)
+	if err != nil {
+		return "", err
+	}
+	if got := ParsePrompt(screen); got.Kind != want.Kind || got.Block != want.Block || want.Whole && !got.Whole {
 		return "", ErrScreenChanged
 	}
-	_, err = d.tmux(ctx, d.Timeout, "send-keys", "-t", t.PaneID, "-l", "--", strconv.Itoa(n))
-	return label, err
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	g := agentGuard{pane: t.PaneID, token: token, pid: pid, name: name}
+	out, err := d.tmux(ctx, d.Timeout, g.args("send-keys -t "+t.PaneID+" -l -- "+strconv.Itoa(n), "display-message -p "+digitRefused, false)...)
+	if err != nil {
+		return label, sendTried{err}
+	}
+	if strings.Contains(out, digitRefused) {
+		if gone, err := d.agentGone(ctx, t, pid, name); err == nil && gone {
+			return "", ErrNotAgent
+		}
+		return "", ErrScreenChanged
+	}
+	return label, nil
 }
+
+const digitRefused = "arbor-digit-refused"
 
 // replyCounter makes the paste buffer names different.
 var replyCounter int64
+
+// ReplyMessage is Reply for a message typed in the reply box. For a Claude
+// agent its line breaks stay (CleanMessage), it may be up to MaxMessageRunes
+// characters, and the look after the paste wants the box to show exactly that
+// message, in one of the three shapes Claude Code draws (messageShown). An
+// OpenCode agent keeps its line breaks too, and the look after wants the
+// message or OpenCode's own stand-in for it (openCodePasted). For a Codex
+// agent it is Reply: nobody has looked at how Codex shows a paste of several
+// lines, so the message goes as one line.
+func (d *Desk) ReplyMessage(ctx context.Context, t Target, program, text string) (cut bool, err error) {
+	k := programs.ByProgram(program)
+	if !k.IsClaudeCode() && !k.IsOpenCode() && !k.IsGrok() {
+		return d.Reply(ctx, t, program, text)
+	}
+	text, cut = CleanMessage(text)
+	return cut, d.pasteReply(ctx, t, program, text, k.IsClaudeCode())
+}
 
 // Reply types text into the target pane and presses Enter, as one pasted
 // message. Before pasting it checks the target (checkTarget) and that the
 // agent is idle at its input line (ReplyReady). After pasting it reads the
 // screen again and presses Enter only if the input line still shows the start
 // of the pasted text and is still ready; otherwise the text is left in the
-// agent's box and the error is ErrScreenChanged. The text is cleaned
-// (CleanReply) and goes through tmux as arguments, never through a shell, in
-// a bracketed paste (paste-buffer -p). cut says the text was shortened.
+// agent's box and the error is ErrLeftInBox (also ErrScreenChanged). The text is cleaned
+// (CleanReply: one line, at most MaxReplyRunes characters) and goes through
+// tmux as arguments, never through a shell, in a bracketed paste
+// (paste-buffer -p). cut says the text was shortened.
 func (d *Desk) Reply(ctx context.Context, t Target, program, text string) (cut bool, err error) {
 	text, cut = CleanReply(text)
+	return cut, d.pasteReply(ctx, t, program, text, false)
+}
+
+// pasteReply is the one way a reply is typed: the checks before, the paste,
+// the look after and Enter. text is already cleaned. message is true for a
+// message of the reply box to a Claude agent (ReplyMessage): the look after
+// wants the whole message in the box (messageShown); for a one-line reply it
+// wants the start of the text on the input line, as it always has. A Claude
+// box that already shows a "[Pasted text" stand-in is refused before anything
+// is typed (ErrBoxHoldsPaste); a box that scrolled (scrolledPaste) is taken
+// only when it was empty before the paste. The look after is repeated for
+// about 2 s (lookAgain) before the text is left in the box.
+func (d *Desk) pasteReply(ctx context.Context, t Target, program, text string, message bool) error {
 	if text == "" {
-		return cut, errors.New("nothing to send")
+		return errors.New("nothing to send")
 	}
 	if why := ReplyPrefixProblem(text); why != "" {
-		return cut, errors.New("the reply " + why)
+		return errors.New("the reply " + why)
 	}
-	if err := d.checkTarget(ctx, t, program); err != nil {
-		return cut, err
+	k := programs.ByProgram(program)
+	if why := openCodeTextProblem(text); k.IsOpenCode() && why != "" {
+		return errors.New("the reply " + why)
 	}
-	screen, err := d.CapturePaneByID(ctx, t.PaneID, answerLines)
+	if why := grokTextProblem(text); k.IsGrok() && why != "" {
+		return errors.New("the reply " + why)
+	}
+	pid, name, err := d.checkedAgent(ctx, t, k)
 	if err != nil {
-		return cut, err
+		return err
+	}
+	// A pane in copy mode takes the paste for the program but Enter for
+	// itself: refused, nothing typed.
+	if in, err := d.PaneInMode(ctx, t.PaneID); err != nil {
+		return err
+	} else if in {
+		return ErrPaneInMode
+	}
+	token := replyToken()
+	// Claude's screen is read with its styles, to tell typed text in its box
+	// from the dim placeholder; the rest of the checks read it plain.
+	var screen, styled string
+	var look openCodeLook
+	if k.IsOpenCode() {
+		var out string
+		out, err = d.captureWith(ctx, t.PaneID, true, true, token)
+		look = readOpenCodeLook(out)
+		screen = look.plain()
+	} else if k.IsClaudeCode() || k.IsAntigravity() {
+		styled, err = d.captureForPaste(ctx, t.PaneID, true, token)
+		screen = plainOf(styled)
+	} else {
+		screen, err = d.captureForPaste(ctx, t.PaneID, false, token)
+	}
+	if err != nil {
+		return err
 	}
 	if ok, _ := ReplyReady(screen, program); !ok {
-		return cut, ErrScreenChanged
+		return ErrScreenChanged
 	}
-	arg := text
-	// tmux reads a trailing ";" as the end of a command, so it is sent as "\;".
-	if strings.HasSuffix(arg, ";") {
-		arg = strings.TrimSuffix(arg, ";") + `\;`
+	// Claude's box before the paste must be empty: a paste would join text
+	// already there, an older stand-in would pass for this paste's, and a box
+	// that held text cannot be told from the message once it scrolls. When
+	// the box can't be read (no closed box at the bottom), only a stand-in
+	// refuses, and a scrolled box is not taken after the paste.
+	emptyBefore := false
+	if k.IsClaudeCode() {
+		typed, found := ClaudeInputText(styled)
+		box, _ := claudeBox(screen)
+		switch {
+		case strings.Contains(noSpace(typed), "[Pastedtext") || strings.Contains(box, "[Pastedtext"):
+			return ErrBoxHoldsPaste
+		case found && typed != "":
+			return ErrBoxNotEmpty
+		}
+		emptyBefore = found
 	}
-	// One tmux call sets the buffer and pastes it (-p brackets the paste, -d
-	// deletes the buffer); the ";" argument joins the two commands. The name
-	// is different every time.
-	replyCounter++
-	buffer := fmt.Sprintf("arbor-reply-%d-%d", time.Now().UnixNano(), replyCounter)
-	if _, err := d.tmux(ctx, d.Timeout, "set-buffer", "-b", buffer, "--", arg, ";",
-		"paste-buffer", "-p", "-d", "-b", buffer, "-t", t.PaneID); err != nil {
-		_, _ = d.tmux(ctx, d.Timeout, "delete-buffer", "-b", buffer) // nothing may stay behind
-		return cut, err
+	if k.IsAntigravity() {
+		if typed, found := AntigravityInputText(styled); !found {
+			return ErrScreenChanged
+		} else if typed != "" {
+			return ErrBoxNotEmpty
+		}
 	}
-	if !sleepCtx(ctx, d.EnterDelay) { // let the paste land before looking
-		return cut, ctx.Err()
+	if k.IsMuse() {
+		if typed, found := MuseInputText(screen); !found {
+			return ErrScreenChanged
+		} else if typed != "" {
+			return ErrBoxNotEmpty
+		}
 	}
-	after, err := d.CapturePaneByID(ctx, t.PaneID, answerLines)
+	if k.IsOpenCode() {
+		if box, r, _ := look.atBox(); r != Ready {
+			return ErrScreenChanged
+		} else if typed, found := look.typed(box); !found {
+			return ErrScreenChanged
+		} else if typed != "" {
+			return ErrBoxNotEmpty
+		}
+		if r, _ := openCodeReady(look); r != Ready {
+			return ErrScreenChanged
+		}
+	}
+	if k.IsGrok() {
+		if box, r, _ := grokAtBox(cleanLines(screen)); r != Ready {
+			return ErrScreenChanged
+		} else if box.typed() != "" {
+			return ErrBoxNotEmpty
+		}
+	}
+	if f, ok := ctx.Value(beforePasteKey{}).(func() error); ok && f != nil {
+		if err := f(); err != nil {
+			return err // nothing typed
+		}
+	}
+	guard := agentGuard{pane: t.PaneID, token: token, pid: pid, name: name, load: k.IsAntigravity() || k.IsOpenCode() || k.IsGrok() || k.IsMuse(), look: k.IsOpenCode()}
+	if err := d.paste(ctx, guard, text); errors.Is(err, errPasteRefused) {
+		if gone, err := d.agentGone(ctx, t, pid, name); err == nil && gone {
+			return ErrNotAgent
+		}
+		return ErrScreenChanged
+	} else if err != nil {
+		return pasteTried{err} // a paste cut short may have reached the box
+	}
+	if f, ok := ctx.Value(afterPasteKey{}).(func()); ok && f != nil {
+		f()
+	}
+	shown := func(after string) bool {
+		scrolled := k.IsClaudeCode() && emptyBefore && scrolledPaste(after, text)
+		if message {
+			return messageShown(after, text) || scrolled
+		}
+		if k.IsAntigravity() {
+			return antigravityPasted(after, text)
+		}
+		if k.IsMuse() {
+			return musePasted(after, text)
+		}
+		if k.IsOpenCode() {
+			return openCodePasted(readOpenCodeLook(after), text)
+		}
+		if k.IsGrok() {
+			return grokPasted(after, text)
+		}
+		ready := pastedReady(after, program, text)
+		started := pastedStart
+		if k.IsCodex() {
+			started = pastedStartCodex
+		}
+		return ready && started(after, text) || scrolled
+	}
+	// Looking again is worth it only while the agent is still at rest at its
+	// input line: one that works or asks something is not waited for.
+	atRest := func(after string) bool {
+		return pastedReady(after, program, text)
+	}
+	guard.token = token + "-enter"
+	ok, last, err := d.lookAgain(ctx, guard, shown, atRest)
 	if err != nil {
-		return cut, err
+		return pasteTried{fmt.Errorf("%w (%v)", ErrPasteUnknown, err)}
 	}
-	ready, _ := replyReady(after, program, pastedWindow(text))
-	if !(ready && pastedStart(after, text)) && !(program == ProgramClaude && scrolledPaste(after, text)) {
-		return cut, ErrScreenChanged
+	if k.IsOpenCode() {
+		last = readOpenCodeLook(last).plain()
 	}
-	_, err = d.tmux(ctx, d.Timeout, "send-keys", "-t", t.PaneID, "Enter")
-	return cut, err
+	if !ok {
+		return d.notTaken(ctx, t, guard, last, text, leftInBox{ErrScreenChanged})
+	}
+	if err := d.enter(ctx, guard); errors.Is(err, errEnterRefused) {
+		if in, err := d.PaneInMode(ctx, t.PaneID); err == nil && in {
+			return d.notTaken(ctx, t, guard, last, text, leftInBox{ErrPaneInMode})
+		}
+		return d.notTaken(ctx, t, guard, last, text, leftInBox{ErrScreenChanged})
+	} else if err != nil {
+		return leftInBox{err}
+	}
+	return nil
 }
+
+func (d *Desk) notTaken(ctx context.Context, t Target, g agentGuard, last, text string, alive error) error {
+	gone, err := d.agentGone(ctx, t, g.pid, g.name)
+	switch {
+	case err != nil:
+		return pasteTried{fmt.Errorf("%w (%v)", ErrPasteUnknown, err)}
+	case gone && onShellLine(last, text):
+		return pasteTried{ErrTypedAtShell}
+	case gone:
+		return pasteTried{ErrEndedWhilePasting}
+	}
+	return alive
+}
+
+func (d *Desk) agentGone(ctx context.Context, t Target, pid int, name string) (bool, error) {
+	out, err := d.tmux(ctx, d.Timeout, "display-message", "-p", "-t", t.PaneID,
+		"#{pane_id}\t#{session_name}\t#{pane_current_command}\t#{pane_pid}\t#{pane_dead}")
+	if err != nil {
+		return false, err
+	}
+	f := strings.Split(strings.TrimRight(out, "\n"), "\t")
+	if len(f) < 4 || f[0] != t.PaneID || len(f) > 4 && f[4] == "1" || f[2] != name {
+		return true, nil
+	}
+	if pid <= 1 {
+		return false, nil
+	}
+	parents, err := d.ParentTable(ctx)
+	if err != nil {
+		return false, err
+	}
+	_, alive := parents[pid]
+	return !alive, nil
+}
+
+// lookAgainTimes is how many times the screen is read after a paste before
+// Arbor gives up on seeing it: the first read EnterDelay after the paste, the
+// others half that apart (600 ms, then every 300 ms: about 2 s in all), so a
+// slow redraw of a big paste is waited for.
+const lookAgainTimes = 5
+
+// lookAgain reads the pane after a paste until shown says the screen is the
+// one Enter may go to, at most lookAgainTimes times: true on the first read
+// that is, false when none was, or as soon as a read is not atRest (the
+// agent works or asks: no later read may send). last is the last screen read.
+func (d *Desk) lookAgain(ctx context.Context, g agentGuard, shown, atRest func(string) bool) (ok bool, last string, err error) {
+	if !sleepCtx(ctx, d.EnterDelay) { // let the paste land before looking
+		return false, "", ctx.Err()
+	}
+	for i := 1; ; i++ {
+		after, err := d.captureWith(ctx, g.pane, g.look, g.look, g.token)
+		if err != nil {
+			return false, last, err
+		}
+		last = after
+		if shown(after) {
+			return true, last, nil
+		}
+		if i == lookAgainTimes || !atRest(after) {
+			return false, last, nil
+		}
+		if !sleepCtx(ctx, d.EnterDelay/2) {
+			return false, last, ctx.Err()
+		}
+	}
+}
+
+func onShellLine(screen, text string) bool {
+	lines := strings.Split(strings.TrimRight(text, "\n"), "\n")
+	want := []rune(noSpace(lines[len(lines)-1]))
+	if len(want) < 4 {
+		return false
+	}
+	want = want[max(0, len(want)-40):]
+	rows := strings.Split(screen, "\n")
+	var tail []string
+	for i := len(rows) - 1; i >= 0 && len(tail) < 2; i-- {
+		if strings.TrimSpace(rows[i]) != "" {
+			tail = append([]string{rows[i]}, tail...)
+		}
+	}
+	return strings.Contains(noSpace(strings.Join(tail, "")), string(want))
+}
+
+// ClaudeInputText reads Claude's input box from a styled capture
+// (capture-pane -e): the text typed in it, "" when it is empty. found is false
+// when the screen shows no input line (a "❯" line with a rule line above it).
+// Claude draws its placeholder (and prompt
+// suggestions) dimmed, with the cursor as an inverse first letter, so those
+// letters are not typed text. tmux carries a style from one line to the next,
+// so the whole capture is read in order and a wrapped dim placeholder stays
+// dim on its next row.
+func ClaudeInputText(styled string) (typed string, found bool) {
+	lines := strings.Split(strings.TrimRight(styled, "\n"), "\n")
+	plain := make([]string, len(lines))
+	rows := make([][]styledCell, len(lines))
+	var sgr sgrState
+	for i, l := range lines {
+		rows[i] = sgr.cells(l)
+		var b strings.Builder
+		for _, c := range rows[i] {
+			b.WriteRune(c.r)
+		}
+		plain[i] = strings.TrimSpace(b.String())
+	}
+	at := -1
+	for i := 1; i < len(lines); i++ { // the last one: the box is at the bottom
+		if strings.HasPrefix(plain[i], "❯") && strings.HasPrefix(plain[i-1], "─") {
+			at = i
+		}
+	}
+	if at < 0 {
+		return "", false
+	}
+	var cells []styledCell
+	for i := at; i < len(lines) && (i == at || !strings.HasPrefix(plain[i], "─")); i++ {
+		row := rows[i]
+		if i == at {
+			for j, c := range row {
+				if c.r == '❯' {
+					row = row[j+1:]
+					break
+				}
+			}
+		}
+		cells = append(cells, row...)
+		cells = append(cells, styledCell{r: ' '})
+	}
+	var visible []styledCell
+	for _, c := range cells {
+		if c.r != ' ' {
+			visible = append(visible, c)
+		}
+	}
+	placeholder := len(visible) > 0
+	for i, c := range visible {
+		switch {
+		case c.dim:
+		case i == 0 && c.inverse && len(visible) > 1: // the cursor on the placeholder's first letter
+		default:
+			placeholder = false
+		}
+	}
+	if placeholder {
+		return "", true
+	}
+	var b strings.Builder
+	for _, c := range cells {
+		if !c.dim {
+			b.WriteRune(c.r)
+		}
+	}
+	return strings.Join(strings.Fields(b.String()), " "), true
+}
+
+// plainOf is a styled capture with its escape sequences taken out: what
+// capture-pane without -e prints.
+func plainOf(styled string) string {
+	lines := strings.Split(styled, "\n")
+	var sgr sgrState
+	for i, l := range lines {
+		var b strings.Builder
+		for _, c := range sgr.cells(l) {
+			b.WriteRune(c.r)
+		}
+		lines[i] = b.String()
+	}
+	return strings.Join(lines, "\n")
+}
+
+// styledCell is one character of a styled capture and how it is drawn.
+type styledCell struct {
+	r            rune
+	dim, inverse bool
+}
+
+// sgrState is the drawing style while a styled capture is read, carried from
+// one line to the next as tmux does.
+type sgrState struct{ dim, inverse bool }
+
+// cells reads one line of a styled capture. SGR sequences set dim (2, off
+// with 22 or 0) and inverse (7, off with 27 or 0); the arguments of a colour
+// (38, 48 or 58 with ;5;N or ;2;R;G;B, and any colon form) are skipped, so a
+// colour number is never read as a style. Any other escape sequence is
+// skipped; a no-break space is a space.
+func (st *sgrState) cells(line string) []styledCell {
+	var out []styledCell
+	rs := []rune(line)
+	for i := 0; i < len(rs); i++ {
+		r := rs[i]
+		if r == 0x1b {
+			if i+1 < len(rs) && rs[i+1] == '[' {
+				j := i + 2
+				for j < len(rs) && (rs[j] < 0x40 || rs[j] > 0x7e) {
+					j++
+				}
+				if j < len(rs) && rs[j] == 'm' {
+					st.apply(string(rs[i+2 : j]))
+				}
+				i = j
+				continue
+			}
+			// Another escape (OSC and the like): skip to its end.
+			for i+1 < len(rs) && rs[i+1] != 0x07 && rs[i+1] != '\\' {
+				i++
+			}
+			i++
+			continue
+		}
+		if r == 0xa0 {
+			r = ' '
+		}
+		if unicode.IsControl(r) {
+			continue
+		}
+		out = append(out, styledCell{r: r, dim: st.dim, inverse: st.inverse})
+	}
+	return out
+}
+
+// apply takes in one SGR sequence's parameters.
+func (st *sgrState) apply(params string) {
+	if params == "" {
+		params = "0"
+	}
+	ps := strings.Split(params, ";")
+	for k := 0; k < len(ps); k++ {
+		p := ps[k]
+		if strings.Contains(p, ":") {
+			continue // a colon form (38:2::R:G:B, 4:3): its arguments are inside it
+		}
+		switch p {
+		case "0", "":
+			st.dim, st.inverse = false, false
+		case "2":
+			st.dim = true
+		case "22":
+			st.dim = false
+		case "7":
+			st.inverse = true
+		case "27":
+			st.inverse = false
+		case "38", "48", "58":
+			if k+1 < len(ps) {
+				switch ps[k+1] {
+				case "5":
+					k += 2
+				case "2":
+					k += 4
+				}
+			}
+		}
+	}
+}
+
+// claudeBox is the text in Claude's input box, white space left out: the
+// last "❯" line with a rule right above it, down to the next rule. found is
+// false when there is no such closed box (one that scrolled has no "❯" line).
+func claudeBox(screen string) (text string, found bool) {
+	lines := cleanLines(screen)
+	start := -1
+	for i, line := range lines {
+		t := strings.TrimSpace(line)
+		if (t == "❯" || strings.HasPrefix(t, "❯ ")) && i > 0 && isRule(lines[i-1]) {
+			start = i
+		}
+	}
+	if start < 0 {
+		return "", false
+	}
+	var box strings.Builder
+	box.WriteString(strings.TrimPrefix(strings.TrimSpace(lines[start]), "❯"))
+	for _, line := range lines[start+1:] {
+		if isRule(line) {
+			return noSpace(box.String()), true
+		}
+		box.WriteString(line)
+	}
+	return "", false
+}
+
+const pasteCheck = "@arbor-paste-check"
+
+const pasteState = "#{pane_pid}:#{pane_current_command}:#{pane_dead}:#{cursor_x}:#{cursor_y}:#{history_size}:#{alternate_on}:#{bracket_paste_flag}:#{pane_key_mode}"
+
+func (d *Desk) captureForPaste(ctx context.Context, pane string, styled bool, token string) (string, error) {
+	return d.captureWith(ctx, pane, styled, false, token)
+}
+
+func (d *Desk) captureWith(ctx context.Context, pane string, styled, cursor bool, token string) (string, error) {
+	if !paneIDPattern.MatchString(pane) {
+		return "", errors.New("not a pane id Arbor can read: " + pane)
+	}
+	args := []string{"capture-pane", "-p"}
+	if styled {
+		args = append(args, "-e")
+	}
+	args = append(args, "-t", pane, "-S", "-"+strconv.Itoa(answerLines))
+	if cursor {
+		args = append(args, ";", "display-message", "-p", "-t", pane, openCodeCursorFormat())
+	}
+	args = append(args, ";", "set-option", "-p", "-t", pane, "-F", pasteCheck, token+"|"+pasteState)
+	out, err := d.tmux(ctx, d.Timeout, args...)
+	if err != nil {
+		return "", err
+	}
+	if cursor {
+		body, mark, _ := strings.Cut(out, "\n"+openCodeCursorMark+" ")
+		return tailBytes(body, MaxCaptureBytes) + "\n" + openCodeCursorMark + " " + mark, nil
+	}
+	return tailBytes(out, MaxCaptureBytes), nil
+}
+
+const pasteRefused = "arbor-paste-refused"
+
+var errPasteRefused = errors.New("the pane changed before the paste; nothing was typed")
+
+const enterRefused = "arbor-enter-refused"
+
+var errEnterRefused = errors.New("the pane changed before Enter; Enter was not pressed")
+
+var ErrPasteUnknown = errors.New("Arbor could not tell whether the agent was still running after the paste; the text may be in its box or on the shell's line in its pane")
+
+type agentGuard struct {
+	pane, token, name string
+	pid               int
+	load, look        bool
+}
+
+var safeName = regexp.MustCompile(`^[A-Za-z0-9._+-]{1,64}$`)
+
+func replyToken() string {
+	return fmt.Sprintf("arbor-reply-%d-%d", time.Now().UnixNano(), atomic.AddInt64(&replyCounter, 1))
+}
+
+func (g agentGuard) args(then, refused string, lines bool) []string {
+	cond := "#{&&:#{==:#{" + pasteCheck + "}," + g.token + "|" + pasteState + "},#{==:#{pane_in_mode},0}}"
+	if safeName.MatchString(g.name) {
+		cond = "#{&&:" + cond + ",#{==:#{pane_current_command}," + g.name + "}}"
+	}
+	if lines {
+		cond = "#{&&:" + cond + ",#{!=:#{bracket_paste_flag},0}}"
+	}
+	if g.pid <= 1 {
+		return []string{"if-shell", "-F", "-t", g.pane, cond, then, refused}
+	}
+	inner := "if-shell -F -t " + g.pane + " '" + cond + "' '" + then + "' '" + refused + "'"
+	return []string{"if-shell", "-t", g.pane, "kill -0 " + strconv.Itoa(g.pid), inner, refused}
+}
+
+// paste puts text into a paste buffer and pastes it into the pane in one
+// tmux call, only when the guard passes (errPasteRefused otherwise). Text
+// that fits in MaxSendBytes goes as an argument of set-buffer, longer text,
+// and every text of a guard that loads (an Antigravity agent's), on
+// load-buffer's standard input. A failed call deletes the buffer.
+func (d *Desk) paste(ctx context.Context, g agentGuard, text string) error {
+	buffer := g.token
+	guarded := g.args("paste-buffer -p -d -b "+buffer+" -t "+g.pane, "delete-buffer -b "+buffer+" ; display-message -p "+pasteRefused, strings.Contains(text, "\n"))
+	var out string
+	var err error
+	if len(text) < MaxSendBytes && !g.load {
+		arg := text
+		// tmux reads a trailing ";" as the end of a command, so it is sent as "\;".
+		if strings.HasSuffix(arg, ";") {
+			arg = strings.TrimSuffix(arg, ";") + `\;`
+		}
+		out, err = d.tmux(ctx, d.Timeout, append([]string{"set-buffer", "-b", buffer, "--", arg, ";"}, guarded...)...)
+	} else {
+		out, err = d.tmuxInputOut(ctx, d.Timeout, text, append([]string{"load-buffer", "-b", buffer, "-", ";"}, guarded...)...)
+	}
+	if err != nil {
+		// Nothing may stay behind, also when ctx was cancelled during the
+		// load: the cleanup gets a short context of its own.
+		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
+		_, _ = d.tmux(cctx, cleanupTimeout, "delete-buffer", "-b", buffer)
+		cancel()
+		return err
+	}
+	if strings.Contains(out, pasteRefused) {
+		return errPasteRefused
+	}
+	return nil
+}
+
+func (d *Desk) enter(ctx context.Context, g agentGuard) error {
+	out, err := d.tmux(ctx, d.Timeout, g.args("send-keys -t "+g.pane+" Enter", "display-message -p "+enterRefused, false)...)
+	if err != nil {
+		return err
+	}
+	if strings.Contains(out, enterRefused) {
+		return errEnterRefused
+	}
+	return nil
+}
+
+// cleanupTimeout is how long the delete-buffer after a failed paste may take.
+const cleanupTimeout = 2 * time.Second
+
+// tmuxInput is tmux (desk.go) with input on the command's standard input,
+// for load-buffer's "-": the text is not an argument, so the length of a tmux
+// command does not limit it. It is refused on a read-only desk, as every
+// command that is not a read is.
+func (d *Desk) tmuxInput(ctx context.Context, timeout time.Duration, input string, args ...string) error {
+	_, err := d.tmuxInputOut(ctx, timeout, input, args...)
+	return err
+}
+
+func (d *Desk) tmuxInputOut(ctx context.Context, timeout time.Duration, input string, args ...string) (string, error) {
+	if !d.Available() {
+		return "", ErrNotInstalled
+	}
+	if d.ReadOnly {
+		return "", ErrReadOnly
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, d.TmuxBin, d.withSocket(append([]string{"-u"}, args...))...)
+	cmd.Env = cleanEnv()
+	cmd.WaitDelay = time.Second
+	cmd.Stdin = strings.NewReader(input)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return stdout.String(), callError(ctx, args[0], &stderr, err)
+	}
+	return stdout.String(), nil
+}
+
+// pastedStandIn matches what Claude Code shows in its box in place of a long
+// paste, with the white space taken out: "[Pasted text #3 +24 lines]" from 4
+// lines on (the number is the lines after the first), "[Pasted text #11]"
+// for one line of more than about 800 characters.
+var pastedStandIn = regexp.MustCompile(`^\[Pastedtext#\d+(?:\+(\d+)lines?)?\]$`)
+
+// messageShown reports whether Claude's input box shows exactly the message
+// text, in one of the two shapes it uses when the box is not scrolled (seen
+// on Claude Code 2.1.337): up to 3 lines (and up to about 800 characters) as
+// typed, the lines after the first under the "❯" line; from 4 lines, or one
+// line of more than about 800 characters, "[Pasted text #N +K lines]" alone in
+// the box, where K must be the number of line breaks in text (and absent for
+// one line). The box is the "❯" line with a rule right above it, down to the
+// next rule; white space is left out of the comparison, since the box wraps
+// lines anywhere. Nothing on the screen may ask or work. A box that scrolled
+// (a narrow pane) is scrolledPaste.
+func messageShown(screen, text string) bool {
+	if ParsePrompt(screen).Kind != PromptNone {
+		return false
+	}
+	lines := cleanLines(screen)
+	tail := lines[max(0, len(lines)-pastedWindow(text)):]
+	start := -1
+	for i, line := range tail {
+		t := strings.TrimSpace(line)
+		if strings.Contains(t, workingMark) || strings.Contains(t, "Esc to cancel") || strings.Contains(t, "Enter to confirm") || strings.Contains(t, "Enter to select") {
+			return false
+		}
+		if (t == "❯" || strings.HasPrefix(t, "❯ ")) && i > 0 && isRule(tail[i-1]) {
+			start = i // the last one: the box is at the bottom
+		}
+	}
+	if start < 0 {
+		return false
+	}
+	var box strings.Builder
+	box.WriteString(strings.TrimPrefix(strings.TrimSpace(tail[start]), "❯"))
+	closed := false
+	for _, line := range tail[start+1:] {
+		if isRule(line) {
+			closed = true
+			break
+		}
+		box.WriteString(line)
+	}
+	if !closed {
+		return false
+	}
+	got := noSpace(box.String())
+	if got == noSpace(text) {
+		return got != ""
+	}
+	m := pastedStandIn.FindStringSubmatch(got)
+	if m == nil {
+		return false
+	}
+	breaks := strings.Count(text, "\n")
+	if breaks == 0 {
+		return m[1] == ""
+	}
+	return m[1] == strconv.Itoa(breaks)
+}
+
+// noSpace is s with every white space character taken out.
+func noSpace(s string) string { return strings.Join(strings.Fields(s), "") }
 
 // scrolledPaste reports whether Claude's input box shows the end of text in
 // a box it scrolled: a long paste in a narrow pane makes the box show only
@@ -1288,7 +2429,6 @@ func scrolledPaste(screen, text string) bool {
 		}
 		shown.WriteString(line)
 	}
-	noSpace := func(s string) string { return strings.Join(strings.Fields(s), "") }
 	got, want := noSpace(shown.String()), noSpace(text)
 	return closed && len([]rune(got)) >= 20 && strings.HasSuffix(want, got)
 }
@@ -1332,12 +2472,13 @@ var ErrCommandMenu = errors.New("Claude's command menu does not put it first, so
 // Enter runs it; an agent at work or an empty box by then (the first Enter
 // ran it) gets no more keys. Otherwise the command is left in the box and the error is
 // ErrScreenChanged, or ErrCommandMenu for a menu that highlights something
-// else. A cancelled ctx stops it before each Enter.
+// else. A cancelled ctx stops it before each Enter. Every error once the
+// command's keys were sent is also ErrPasteTried: it may have been typed.
 func (d *Desk) SlashCommand(ctx context.Context, t Target, command string) error {
 	if !slashCommands[command] {
 		return errors.New(strconv.Quote(command) + " is not a command Arbor types")
 	}
-	if err := d.checkTarget(ctx, t, ProgramClaude); err != nil {
+	if err := d.checkTarget(ctx, t, programs.ByProgram(ProgramClaude)); err != nil {
 		return err
 	}
 	screen, err := d.CapturePaneByID(ctx, t.PaneID, answerLines)
@@ -1350,6 +2491,13 @@ func (d *Desk) SlashCommand(ctx context.Context, t Target, command string) error
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if err := d.slashTyped(ctx, t, command); err != nil {
+		return pasteTried{err}
+	}
+	return nil
+}
+
+func (d *Desk) slashTyped(ctx context.Context, t Target, command string) error {
 	if _, err := d.tmux(ctx, d.Timeout, "send-keys", "-t", t.PaneID, "-l", "--", command); err != nil {
 		return err
 	}
@@ -1405,7 +2553,7 @@ var argHint = regexp.MustCompile(`^\[[^\]]*\]$`)
 func commandBox(screen, command string) commandScreen {
 	var out commandScreen
 	switch ParsePrompt(screen).Kind {
-	case PromptRefused, PromptClaudePermission, PromptCodexApproval, PromptClaudeStartup, PromptClaudeTrust:
+	case PromptRefused, PromptClaudePermission, PromptCodexApproval, PromptClaudeStartup, PromptClaudeTrust, PromptClaudeChoice:
 		return out
 	case PromptNone:
 	}
@@ -1468,7 +2616,7 @@ func commandBox(screen, command string) commandScreen {
 // the chosen line and the question is otherwise unchanged. Otherwise nothing
 // more is typed.
 func (d *Desk) answerStartup(ctx context.Context, t Target, want Prompt, n int, label string) (string, error) {
-	if err := d.checkTarget(ctx, t, ProgramClaude); err != nil {
+	if err := d.checkTarget(ctx, t, programs.ByProgram(ProgramClaude)); err != nil {
 		return "", err
 	}
 	screen, err := d.CapturePaneByID(ctx, t.PaneID, answerLines)
@@ -1481,12 +2629,12 @@ func (d *Desk) answerStartup(ctx context.Context, t Target, want Prompt, n int, 
 	}
 	cur := startupCursor(cleanLines(screen))
 	for ; cur < n; cur++ {
-		if _, err := d.tmux(ctx, d.Timeout, "send-keys", "-t", t.PaneID, "Down"); err != nil {
+		if err := d.answerKey(ctx, t.PaneID, "Down"); err != nil {
 			return "", err
 		}
 	}
 	for ; cur > n; cur-- {
-		if _, err := d.tmux(ctx, d.Timeout, "send-keys", "-t", t.PaneID, "Up"); err != nil {
+		if err := d.answerKey(ctx, t.PaneID, "Up"); err != nil {
 			return "", err
 		}
 	}
@@ -1500,8 +2648,7 @@ func (d *Desk) answerStartup(ctx context.Context, t Target, want Prompt, n int, 
 	if p := ParsePrompt(after); p.Kind != PromptClaudeStartup || p.Block != want.Block || startupCursor(cleanLines(after)) != n {
 		return "", ErrScreenChanged
 	}
-	_, err = d.tmux(ctx, d.Timeout, "send-keys", "-t", t.PaneID, "Enter")
-	return label, err
+	return label, d.answerKey(ctx, t.PaneID, "Enter")
 }
 
 // answerTrust chooses option n of the trust question (1 trust, 2 exit). As
@@ -1510,7 +2657,7 @@ func (d *Desk) answerStartup(ctx context.Context, t Target, want Prompt, n int, 
 // the question otherwise the same (the block: the dialog itself, nothing
 // above it). Otherwise nothing more is typed.
 func (d *Desk) answerTrust(ctx context.Context, t Target, want Prompt, n int, label string) (string, error) {
-	if err := d.checkTarget(ctx, t, ProgramClaude); err != nil {
+	if err := d.checkTarget(ctx, t, programs.ByProgram(ProgramClaude)); err != nil {
 		return "", err
 	}
 	screen, err := d.CapturePaneByID(ctx, t.PaneID, answerLines)
@@ -1529,7 +2676,7 @@ func (d *Desk) answerTrust(ctx context.Context, t Target, want Prompt, n int, la
 		key, steps = "Up", -steps
 	}
 	for range steps {
-		if _, err := d.tmux(ctx, d.Timeout, "send-keys", "-t", t.PaneID, key); err != nil {
+		if err := d.answerKey(ctx, t.PaneID, key); err != nil {
 			return "", err
 		}
 	}
@@ -1544,6 +2691,5 @@ func (d *Desk) answerTrust(ctx context.Context, t Target, want Prompt, n int, la
 	if p := ParsePrompt(after); !ok || p.Kind != PromptClaudeTrust || p.Block != want.Block || now != n {
 		return "", ErrScreenChanged
 	}
-	_, err = d.tmux(ctx, d.Timeout, "send-keys", "-t", t.PaneID, "Enter")
-	return label, err
+	return label, d.answerKey(ctx, t.PaneID, "Enter")
 }

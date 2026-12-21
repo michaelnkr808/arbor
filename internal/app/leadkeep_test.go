@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -241,6 +242,23 @@ func TestTheBriefNudgeWaitsForAnIdleLead(t *testing.T) {
 	}
 }
 
+// A nudge whose paste step failed may be in the lead's box: it is not tried
+// again that day.
+func TestTheBriefNudgeIsNotRetriedAfterAFailedPaste(t *testing.T) {
+	l := newLeadEnv(t)
+	l.setTimes(t, 3*24*time.Hour, time.Hour)
+	l.listing(fakeSession{ID: "ag000010", Name: "boss", Cwd: l.a.Path, State: "idle", Status: "idle", Age: time.Hour, SessionID: "sess-boss"})
+	l.poll(t)
+	l.send.fail = fmt.Errorf("tmux timed out: %w", tmuxdesk.ErrPasteTried)
+	l.tick(t)
+	l.send.fail = nil
+	l.clock.jump(leadNudgeRetry)
+	l.tick(t)
+	if got := l.send.all(); len(got) != 0 {
+		t.Errorf("tried again after a paste that may have landed: %v", got)
+	}
+}
+
 // While an autopilot run owns the lead, the nudge never types into it.
 func TestTheBriefNudgeLeavesAnAutopilotRunAlone(t *testing.T) {
 	l := newLeadEnv(t)
@@ -342,6 +360,40 @@ func TestTheBriefNudgeRecordFollowsThePlainName(t *testing.T) {
 	again := inboxview.LeadSeen{ProjectID: "p1", Name: "boss-2", Plain: tmuxdesk.PlainName("boss-2")}
 	if ok, _ := ws.ClaimLeadNudge(inboxview.NudgeKey(again), now.Add(time.Hour), leadNudgeEvery, leadNudgeRetry); ok {
 		t.Error("boss-2 got a second nudge the same day")
+	}
+}
+
+func TestANudgeOfLeadArb97LeavesLeadArbsRecordAlone(t *testing.T) {
+	l := newLeadEnv(t)
+	m := l.m
+	delete(fixtureHosts[l.deskEnv], "ag000010")
+	l.listing(fakeSession{ID: "ag000010", Name: "arb-97", Cwd: l.a.Path, State: "idle", Status: "idle", Age: time.Hour, SessionID: "sess-boss"})
+	l.poll(t)
+	m.tv.ClaudeNodeFor("ag000010").AskedName = "arb-97"
+	if err := m.ws.SetProjectLead(l.a.ID, "arb-97"); err != nil {
+		t.Fatal(err)
+	}
+	l.poll(t)
+	if lead := m.agents.LeadOf(l.a.ID); lead != "arb-97" {
+		t.Fatalf("lead %q (notice %q)", lead, m.notice)
+	}
+	l.setTimes(t, 3*24*time.Hour, time.Hour)
+	arbKey := workspace.LeadNudgeKey(l.a.ID, "arb")
+	now := l.clock.now()
+	if ok, _ := m.ws.ClaimLeadNudge(arbKey, now, leadNudgeEvery, leadNudgeRetry); !ok {
+		t.Fatal("claim")
+	}
+	before, _ := m.ws.LeadNudges()
+	l.tick(t)
+	if got := l.send.all(); len(got) != 1 {
+		t.Fatalf("arb-97 was not nudged: %v", got)
+	}
+	after, _ := m.ws.LeadNudges()
+	if after[arbKey] != before[arbKey] {
+		t.Errorf("arb's record changed: %+v to %+v", before[arbKey], after[arbKey])
+	}
+	if rec := after[workspace.LeadNudgeKey(l.a.ID, "arb-97")]; rec.At.IsZero() {
+		t.Errorf("no record for arb-97: %+v", after)
 	}
 }
 

@@ -1,0 +1,32 @@
+name: mac
+
+on:
+  push:
+    branches: [main, 'ci/**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit:
+    if: toJSON(github.event.repository.private) == 'false'
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Install tmux
+        run: command -v tmux >/dev/null || brew install tmux
+      - name: Git identity for tests
+        run: |
+          git config --global user.name ci
+          git config --global user.email ci@example.invalid
+          git config --global init.defaultBranch main
+      - run: scripts/check.sh --only unit

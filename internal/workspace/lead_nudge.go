@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -158,6 +159,10 @@ func (w *Workspace) changeLeadNudges(change func(map[string]LeadNudge)) error {
 // flockFor takes an exclusive lock on the file at path, waiting up to wait for
 // another holder; busy is the error when it is still held then.
 func flockFor(path string, wait time.Duration, busy error) (*Lock, error) {
+	return flockForCtx(context.Background(), path, wait, busy)
+}
+
+func flockForCtx(ctx context.Context, path string, wait time.Duration, busy error) (*Lock, error) {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, fileMode)
 	if err != nil {
 		return nil, fmt.Errorf("open %s: %w", path, err)
@@ -176,6 +181,11 @@ func flockFor(path string, wait time.Duration, busy error) (*Lock, error) {
 			f.Close()
 			return nil, busy
 		}
-		time.Sleep(5 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			f.Close()
+			return nil, ctx.Err()
+		case <-time.After(5 * time.Millisecond):
+		}
 	}
 }

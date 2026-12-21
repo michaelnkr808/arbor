@@ -5,6 +5,7 @@ import (
 
 	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/keys"
+	"github.com/michaelnkr808/arbor/internal/workspace"
 )
 
 // State is everything the Settings page keeps: the saved settings, which of
@@ -26,6 +27,7 @@ type State struct {
 	CodexKnown  bool         // an answer has arrived
 	CodexWhy    string       // the answer: "" means ready
 	page        settingsPage // the Settings page's cursor and text box (page.go)
+	rules       workspace.Rules
 }
 
 // New makes the Settings state from the settings already loaded from
@@ -33,6 +35,7 @@ type State struct {
 func New(h Host, settings keys.Settings, settingsPath string) *State {
 	s := &State{Settings: settings, SettingsPath: settingsPath}
 	s.RefreshReady()
+	s.refreshRules()
 	// Codex is judged when its check answers (HandleCodexStatus), not here.
 	if s.Settings.Provider == keys.Codex {
 		s.CodexWanted = true
@@ -58,12 +61,21 @@ type CodexStatusMsg struct{ Why string }
 // startup with Codex selected, on opening Settings, on a switch of provider).
 // It returns nil otherwise, so a user who never touches Codex never starts a
 // codex process. The check runs as a Cmd, off the Update loop.
+//
+// The shell calls it after every key and every message, so it also starts
+// the MCP tab's background read of Claude Code's files when the tab asked
+// for one (mcp.go).
 func (s *State) CodexCheckCmd() tea.Cmd {
+	mcp := s.mcpReadCmd()
 	if !s.CodexWanted {
-		return nil
+		return mcp
 	}
 	s.CodexWanted = false
-	return func() tea.Msg { return CodexStatusMsg{Why: common.CodexStatus()} }
+	codex := func() tea.Msg { return CodexStatusMsg{Why: common.CodexStatus()} }
+	if mcp == nil {
+		return codex
+	}
+	return tea.Batch(codex, mcp)
 }
 
 // HandleCodexStatus records the answer of the Codex check. When Codex is the

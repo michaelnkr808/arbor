@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -600,12 +601,14 @@ func TestResumeOfACodexAgentLetsTheHostFindTheThread(t *testing.T) {
 	r.child.AgentRuntime = tree.RuntimeCodex
 	r.child.ClaudeID, r.child.LiveKey = "add-b", "codex:add-b"
 	r.h.sources = map[string]SideSource{"codex:add-b": {Fork: "", Folder: r.cwt, ListedPane: "%5"}}
+	r.child.ResumeID = "t-1"
+	codexThread(t, codexHome(t), "t-1", r.cwt, time.Minute)
 	r.paused(t)
 	r.pause(t)
-	if len(r.h.resumes) != 1 || r.h.resumes[0].Runtime != tree.RuntimeCodex || r.h.resumes[0].ID != "" {
+	if len(r.h.resumes) != 1 || r.h.resumes[0].Runtime != tree.RuntimeCodex || r.h.resumes[0].ID != "t-1" {
 		t.Fatalf("resumes = %v notice %q", r.h.resumes, r.h.notice)
 	}
-	if n := r.h.tree.Get(r.child.ID); n.LiveKey != "tmux:add-b" || n.Paused {
+	if n := r.h.tree.Get(r.child.ID); n.LiveKey != "codex:add-b" || n.Paused {
 		t.Errorf("node = %+v", n)
 	}
 }
@@ -720,5 +723,24 @@ func TestPauseRightAfterACloseReadsTheNewConversationWhenAnswered(t *testing.T) 
 	r.press(t, "y")
 	if len(r.h.stopCalls) != 1 || !n.Paused || n.ResumeID != "conv-new" {
 		t.Errorf("y after the poll: stops %v paused %v resume %q notice %q", r.h.stopCalls, n.Paused, n.ResumeID, r.h.notice)
+	}
+}
+
+var liveClosingRe = regexp.MustCompile(`(?i)\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b:?\s+(?:(?:[\w.-]+/[\w.-]+)?#[0-9]+|https://github\.com/[\w.-]+/[\w.-]+/issues/[0-9]+)`)
+
+func TestShipCommitMessageCannotCloseAnIssueOrMentionAPerson(t *testing.T) {
+	r := newFoldRig(t, true)
+	addOrigin(t, r)
+	fakeGH(t, 0, "")
+	r.ship(t)
+	summary := "Fixes #12 and closed acme/app#3, resolves https://github.com/acme/app/issues/4.\ncc @octocat\n\n```\nfixes #9\n```"
+	r.st.fold.Summary = summary
+	r.press(t, "y")
+	got := git(t, r.repo, "log", "-1", "--format=%B", "arbor/child")
+	if !strings.HasPrefix(strings.ReplaceAll(got, "\xe2\x80\x8b", ""), "branch: add b\n\n"+summary) {
+		t.Errorf("the message reads differently: %q", got)
+	}
+	if liveClosingRe.MatchString(got) || regexp.MustCompile("@[A-Za-z0-9]").MatchString(got) {
+		t.Errorf("the commit message can still close an issue or mention someone: %q", got)
 	}
 }

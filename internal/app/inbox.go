@@ -15,7 +15,11 @@ import (
 	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/inboxview"
 	"github.com/michaelnkr808/arbor/internal/keys"
+	"github.com/michaelnkr808/arbor/internal/machines"
+	"github.com/michaelnkr808/arbor/internal/notify"
+	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/ui"
+	"github.com/michaelnkr808/arbor/internal/workspace"
 )
 
 // This file wires the inbox (internal/inboxview), Arbor's second main view,
@@ -47,7 +51,11 @@ type inboxFields struct {
 	reqPanel      requestPanel
 	inboxActivity activityState
 	// inboxSeenHash is, per request, the hash its details panel was opened at.
-	inboxSeenHash map[string]string
+	inboxSeenHash  map[string]string
+	remoteNotifier *notify.Notifier
+	remoteWatch    *notify.RemoteWatch
+	remoteCfg      workspace.NotifyConfig
+	remoteStatuses func() []machines.Status
 }
 
 // inboxAuto turns the background reads on (every agents poll asks whether a
@@ -105,9 +113,10 @@ func (m *Model) inboxShowing() bool {
 
 // ---- what is in it ----
 
-// inboxNeeds are the local agents that need you, with the list's own test
+// inboxNeeds are the agents that need you, with the list's own test
 // (oneNeedsYou, the pinned section's), over every project's rows with the
-// folds ignored. Other machines' agents are left out.
+// folds ignored. Another machine's agents are in too, marked with its name
+// (inboxRemoteNeed); a faint row of a machine that is not connected is not.
 func (m *Model) inboxNeeds() []inboxview.Item {
 	rows := m.agents.InboxRows()
 	where := map[string]string{}
@@ -118,7 +127,11 @@ func (m *Model) inboxNeeds() []inboxview.Item {
 	}
 	var out []inboxview.Item
 	for _, r := range rows {
-		if r.Remote != nil || !oneNeedsYou(r) {
+		if !oneNeedsYou(r) {
+			continue
+		}
+		if r.Remote != nil {
+			out = append(out, m.inboxRemoteNeed(r))
 			continue
 		}
 		out = append(out, inboxview.Item{
@@ -147,6 +160,8 @@ func (m *Model) inboxQuestion(r agentsview.Row) string {
 	// (the tool and the command), not its message from before.
 	if asks := m.agents.WaitingSummary(r.Key); asks != "" {
 		parts = append(parts, common.CleanLine(asks, 200))
+	} else if r.Asks != "" {
+		parts = append(parts, r.Asks)
 	} else if last := inboxview.LastLine(m.agents.LastOf(r.Key), 200); last != "" {
 		parts = append(parts, last)
 	}
@@ -198,11 +213,15 @@ func (m *Model) inboxTick(opening bool) tea.Cmd {
 			return inboxFlagsMsg{items: items, note: note, requests: reqs, idle: idle}
 		})
 	}
-	if m.inbox.PRDue(now, opening) {
+	if m.inbox.PRDue(now, opening) || m.pipelineFlowDue() {
 		m.inbox.StartPR(now)
 		poller := inboxDefaultPoller
 		if m.inboxPoller != nil {
 			poller = *m.inboxPoller
+		}
+		poller.Flow = m.pipe.open
+		if m.pipe.open {
+			poller.MergedSince = m.pipelineCountFrom()
 		}
 		cmds = append(cmds, func() tea.Msg {
 			var projects []inboxview.Project
@@ -281,6 +300,12 @@ func (m *Model) inboxOpen() tea.Cmd {
 	return m.inboxTick(true)
 }
 
+func (m *Model) inboxSelectionIsListRow() bool {
+	it, ok := m.inbox.Selected(m.inboxItems())
+	row, on := m.agents.CursorRow()
+	return ok && on && it.Kind == inboxview.KindNeeds && it.RowKey == row.Key
+}
+
 // inboxClose goes back to the list. The list's cursor stays where the inbox
 // left it (on the last agent selected there).
 func (m *Model) inboxClose() { m.inbox.Open = false }
@@ -344,6 +369,9 @@ func (m *Model) inboxMotions() motionList {
 // agent letters, which show their agent as on the list.
 func (m *Model) inboxKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 	key := msg.String()
+	if m.refuseInboxOnUnknownClaude(key) {
+		return nil, true
+	}
 	switch key {
 	case "tab":
 		m.inboxClose()
@@ -360,6 +388,9 @@ func (m *Model) inboxKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 	case "x":
 		return m.inboxDismiss(), true
 	case "y", "n":
+		if m.inboxAnswersOnRow() && m.answerRefused(msg) {
+			return nil, true
+		}
 		return m.inboxRowAnswer(key), true
 	case "p":
 		return m.inboxPause(), true
@@ -480,16 +511,15 @@ func (m *Model) inboxAgentKey(msg tea.KeyMsg) tea.Cmd {
 		m.notice = msg.String() + " answers an agent that needs you; move onto one first"
 		return nil
 	}
+	if it.Machine != "" {
+		return m.remoteInboxKey(it.RowKey, msg.String())
+	}
 	if !m.inboxPoint(it.RowKey) {
 		return nil
 	}
-	if msg.String() == "A" && !m.agents.ScreenReadFor(it.RowKey) {
-		// Its project was folded, so the cursor was not on it yet and its
-		// screen was not read; it is read right after this key.
-		m.notice = "Reading " + common.CleanLine(it.Title, 30) + "'s screen; press A again"
-		return nil
-	}
 	cmd, _ := m.agents.HandleKey(msg)
+	m.agents.TagAnswerWait(answerWaitInbox)
+	m.agents.TagAnswerMode(answerWaitInbox)
 	return cmd
 }
 
@@ -572,8 +602,14 @@ func (m *Model) inboxHintContext() string {
 	}
 	switch it.Kind {
 	case inboxview.KindNeeds:
+		if m.inboxAnsweredInPane(it) {
+			return ui.HintInboxNeedsPane
+		}
 		return ui.HintInboxNeeds
 	case inboxview.KindPR:
+		if m.inboxLeadOf(it.ProjectID) == "" {
+			return ui.HintInboxPRNoLead
+		}
 		return ui.HintInboxPR
 	case inboxview.KindRequest:
 		return ui.HintInboxRequest
@@ -584,6 +620,36 @@ func (m *Model) inboxHintContext() string {
 		return ui.HintInboxFlag
 	}
 	return ui.HintInboxNone
+}
+
+// inboxAnsweredInPane reports whether the agent of a needs-you item is of a
+// program Arbor can't reply to, or an Antigravity, Grok Build or OpenCode agent that asks a question
+// (answered in its pane, never by Arbor), so r and A are not offered for it.
+func (m *Model) inboxAnsweredInPane(it inboxview.Item) bool {
+	k, _, ok := programs.OfKey(it.RowKey)
+	if !ok {
+		return false
+	}
+	if !k.Allows(programs.Reply) {
+		return true
+	}
+	if k.IsOpenCode() {
+		for _, r := range m.agents.InboxRows() {
+			if r.Key == it.RowKey {
+				return r.NeedsYou()
+			}
+		}
+		return true
+	}
+	if !k.IsAntigravity() && !k.IsGrok() {
+		return false
+	}
+	for _, r := range m.agents.InboxRows() {
+		if r.Key == it.RowKey {
+			return r.Asks != ""
+		}
+	}
+	return true
 }
 
 // inboxBarParts are the bottom line's keys while the inbox is up: Esc first

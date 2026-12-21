@@ -1,0 +1,39 @@
+   Simple ok response            +
+
+  ┃                                                                                                                                                             Simple ok response
+  ┃  Reply with the word ok.
+  ┃                                                                                                                                                             Context
+                                                                                                                                                                9,691 tokens
+     ok                                                                                                                                                         5% used
+
+     Build · Big Pickle · 1.5s · 333.3 tok/s
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                                                                  ⬖ Getting started                ✕
+
+                                                                                                                                                                    OpenCode includes free models so
+                                                                                                                                                                    you can start immediately.
+
+                                                                                                                                                                    Connect from 75+ providers to
+                                                                                                                                                                    use other models, including
+  ┃                                                                                                                                                                 Claude, GPT, Gemini etc
+  ┃
+  ┃                                                                                                                                                                 Connect provider        /connect
+  ┃  Build · Big Pickle OpenCode
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  /private/tmp/claude-501/s/532658035533/scratchpad/oclook/proj2                                                                  9.7K (5%)  ctrl+p commands    /…/5326580355…/scratchpad/oclook/proj2

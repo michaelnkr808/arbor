@@ -19,6 +19,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/tree"
 	"github.com/michaelnkr808/arbor/internal/ui"
 )
@@ -28,8 +29,17 @@ import (
 type State struct {
 	host Host
 
+	leavesByHand bool
+
 	// Factory builds the llm.Provider a summary or a review runs on; tests swap it.
 	Factory ProviderFactory
+
+	// ProgramMissing says why the program of a kind can't start an agent on
+	// this machine (it is not installed), "" when it can or when nil: R leaves
+	// out the records of a program that is missing.
+	ProgramMissing func(programs.Kind) string
+
+	StartAgainRefusal func(*tree.Node) string
 
 	// stopNode is the agent node s asked "stop it? y/n" about, "" when no
 	// question is open (see agents.go). stopName is how the question names it,
@@ -54,6 +64,8 @@ type State struct {
 	// deleteagent.go), nil when it is not open. It shares stopNode and the
 	// stop question's prompt and key path.
 	agentDel *agentDelete
+	endedAsk *endedAsk
+	endedRun *endedRun
 	// AgentBranchHook is where b on an agent goes: the Agents view asks what
 	// the branch should do first.
 	AgentBranchHook func(parent *tree.Node) tea.Cmd
@@ -92,11 +104,33 @@ type Book struct {
 	// conversation (Host.ClaimRestore), by conversation id, once its result is
 	// recorded.
 	restoreClaims map[string]func()
-	seenAlive     map[string]bool   // node id -> seen listed this run
-	seenServer    map[string]string // node id -> the tmux server when it was last seen (only when tmux answered)
+	// startClaims gives back the start claim (startclaim.go) of each resume
+	// or restart under way, by its key, once its answer is recorded.
+	startClaims map[string]func()
+	// starts is each w resume under way, by its claim's key: what the way
+	// out of Arbor finishes and records (startclaim.go startJob).
+	starts     map[string]*startJob
+	seenAlive  map[string]bool   // node id -> seen listed this run
+	seenServer map[string]string // node id -> the tmux server when it was last seen (only when tmux answered)
 	// stopping is the agent nodes p is stopping the way :restart does
 	// (restartall.go), until the stop's answer comes back.
 	stopping map[string]bool
+	// pausedAt is when this window recorded each node's pause (w, or a
+	// :restart's stop): a poll that began before it can still list the
+	// process just stopped (agents.go syncRecord).
+	pausedAt map[string]time.Time
+	// startedUnder is the paused nodes this window started again since their
+	// pause (w, :restart) by a start whose error does not prove that nothing
+	// of it runs (tmuxdesk.StartedNothing): a later listing under such a
+	// record's name is that start's process, which the record follows. A
+	// listing under a paused name Arbor did not start is never taken for the
+	// agent.
+	startedUnder map[string]bool
+	// ownStart is the pane and pid this window started a record's agent in
+	// (a w, :restart or R of a program that binds by its row key): until a
+	// poll lists that pane, the record is what Arbor started, as justStarted
+	// says for a Claude agent.
+	ownStart map[string]string
 	// syncs counts the polls this run whose list the project's nodes were
 	// matched to (SyncClaudeNodes): R waits for enough of them to tell which
 	// agents a restart stopped (restore.go restoreEarly).
@@ -104,7 +138,19 @@ type Book struct {
 	// legacyWaits counts, by node id, the polls in a row that a record of an
 	// earlier build (no start time) waited on a live pid that no listing was
 	// bound to (agents.go syncRecord).
-	legacyWaits map[string]int
+	legacyWaits    map[string]int
+	unprovenWaits  map[string]int
+	unprovenMissed map[string]int
+	declined       map[string]bool
+	// threads counts, by node id, the conversations the last poll saw in the
+	// worktree of an agent whose program is known by its own files
+	// (conversation.go learnConversation).
+	threads map[string]int
+	// reportsJudged keeps, by node id, the time of the newest report the
+	// last poll judged (conversation.go learnReported), so Codex's files are
+	// read again only when another report comes.
+	reportsJudged map[string]time.Time
+	cut           cutBook
 }
 
 // forget drops what the Book remembers about nodes that are gone.
@@ -115,12 +161,52 @@ func (b *Book) forget(gone map[string]bool) {
 		delete(b.seenServer, id)
 		delete(b.stopping, id)
 		delete(b.legacyWaits, id)
+		delete(b.declined, id)
+		delete(b.threads, id)
+		delete(b.reportsJudged, id)
+		delete(b.pausedAt, id)
+		delete(b.startedUnder, id)
+		delete(b.ownStart, id)
+	}
+}
+
+// KeepSeen holds what this run saw of the agents ids (seen running, and on
+// which tmux server) through a forget of those nodes, and put gives it back.
+// A node another window started again as a new conversation of the same
+// agent (its :close) is gone from this window's tree as a node, yet this run
+// saw that agent running as surely as the window that closed it did: both
+// then judge its new conversation's end alike.
+func (b *Book) KeepSeen(ids map[string]bool) (put func()) {
+	alive, server := map[string]bool{}, map[string]string{}
+	for id := range ids {
+		if b.seenAlive[id] {
+			alive[id] = true
+		}
+		if s, ok := b.seenServer[id]; ok {
+			server[id] = s
+		}
+	}
+	return func() {
+		for id := range alive {
+			if b.seenAlive == nil {
+				b.seenAlive = map[string]bool{}
+			}
+			b.seenAlive[id] = true
+		}
+		for id, s := range server {
+			if b.seenServer == nil {
+				b.seenServer = map[string]string{}
+			}
+			b.seenServer[id] = s
+		}
 	}
 }
 
 // Busy reports whether a restore or a stop is still running in the project:
 // its answer must find this Book.
-func (b *Book) Busy() bool { return len(b.restoring) > 0 || len(b.stopping) > 0 }
+func (b *Book) Busy() bool {
+	return len(b.restoring) > 0 || len(b.stopping) > 0 || len(b.startClaims) > 0
+}
 
 // ---- which project a flow belongs to ----
 //
@@ -139,6 +225,8 @@ func (m *State) FlowProject() string {
 	switch {
 	case m.stopNode != "":
 		return m.stopProject
+	case m.endedAsk != nil:
+		return m.endedAsk.project
 	case m.fold != nil && m.fold.Restart == nil:
 		return m.fold.Plan.Project
 	}
@@ -220,7 +308,9 @@ func (m *State) Update(msg tea.Msg) (tea.Cmd, bool) {
 		m.handleStopOne(msg)
 		return nil, true
 	case deleteDoneMsg: // d on an agent: its process is over (deleteagent.go)
-		m.handleDeleteDone(msg)
+		return m.handleDeleteDone(msg), true
+	case unseenCheckMsg:
+		m.handleUnseenCheck(msg)
 		return nil, true
 	case outsideStopMsg: // w on an agent Arbor did not start (outside.go)
 		m.handleOutsideStop(msg)
@@ -232,8 +322,9 @@ func (m *State) Update(msg tea.Msg) (tea.Cmd, bool) {
 		m.handleResumeDone(msg)
 		return nil, true
 	case restoreDoneMsg: // R or w on an agent stopped by a restart (restore.go)
-		m.handleRestoreDone(msg)
-		return nil, true
+		return m.handleRestoreDone(msg), true
+	case restoreWatchedMsg: // the watch of a fresh start a restore made (restore.go)
+		return m.handleRestoreWatched(msg), true
 	}
 	return nil, false
 }

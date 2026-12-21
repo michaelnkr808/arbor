@@ -1,0 +1,13 @@
+  Muse Code 1.4.28
+
+❯ please work on this
+
+◆ echo: please work on this
+
+◈ Double checking (18s · esc to interrupt)
+└ Checking that the task is finished · send a message to skip
+
+── Voice input (⌥ + v to start) ────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  echo · ~/work2 · Auto-review

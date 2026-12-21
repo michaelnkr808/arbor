@@ -13,6 +13,12 @@ const (
 	EventFinished                  // it went from working to idle, or to done
 	EventEnded                     // its session was stopped, or left the list
 	EventQuiet                     // its screen stopped changing (agents_quiet.go)
+	// EventBlocked is a lead's worker that reported BLOCKED: the lead is the
+	// agent, and its bell is a needs-you one (the notifier treats the two
+	// alike; the event hooks tell them apart).
+	EventBlocked
+	// EventFailed is an agent in tmux whose session ended with an error.
+	EventFailed
 )
 
 // AgentEvent is one thing that happened to an agent. The notifications turn
@@ -22,6 +28,11 @@ type AgentEvent struct {
 	Text string // the whole notification text
 	Name string // the agent's name, for mutes; "" for a worker
 	Tmux string // the agent's tmux session, to skip the one Arbor is in
+	// Key is the agent's row key in the Agents list ("claude:<id>",
+	// "codex:<tmux name>"), for the event hooks' facts; "" when not known.
+	Key string
+	// Worker is the blocked worker's name, for EventBlocked only.
+	Worker string
 }
 
 // AgentListener is a function that wants to know what happened to the agents.

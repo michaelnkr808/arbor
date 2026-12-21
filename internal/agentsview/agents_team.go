@@ -17,6 +17,7 @@ import (
 	"github.com/michaelnkr808/arbor/internal/claudecode"
 	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/llm"
+	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
 	"github.com/michaelnkr808/arbor/internal/workspace"
 )
@@ -76,6 +77,24 @@ type teamAgent struct {
 	Message string
 	Role    string // the identity it was started as, "" when unknown
 	Recap   string // its latest recap, "" when none
+	Send    bool
+	NoMail  bool
+}
+
+func (m *State) teamPaneRunning(name string, k programs.Kind) bool {
+	panes, own := m.agents.CodexPanes, false
+	switch {
+	case k.IsOpenCode():
+		panes = m.agents.OpenCodePanes
+	case !k.IsCodex():
+		panes, own = m.agents.BasicPanes, true
+	}
+	for _, p := range panes {
+		if p.Name == name && (!own || programs.ByRuntime(p.Runtime).ID == k.ID) {
+			return true
+		}
+	}
+	return false
 }
 
 // maxTeamAsks is how many model calls run at once; the rest wait for the
@@ -101,9 +120,10 @@ func (m *State) TeamOn() bool { return m.team.on.Load() }
 func (m *State) syncTeamSetting() { m.team.on.Store(m.host.TeamSetting()) }
 
 // teamMembers lists, per project, the live Claude Code agents the list shows
-// under it (working, idle, needing you, starting). A paused agent can't answer
-// a message, so it is left out, and so are workers, ended agents, Codex
-// agents and other machines' agents. Every Arbor window works out
+// under it (working, idle, needing you, starting), and the running agents of
+// the other programs arbor send reaches. A paused agent can't answer
+// a message, so it is left out, and so are workers, ended agents and other
+// machines' agents. Every Arbor window works out
 // the same list.
 func (m *State) teamMembers() map[string][]teamAgent {
 	a := &m.agents
@@ -119,8 +139,18 @@ func (m *State) teamMembers() map[string][]teamAgent {
 			continue
 		}
 		var ag teamAgent
-		switch {
-		case strings.HasPrefix(r.Key, "claude:"):
+		switch k := programs.ByRuntime(r.Runtime); {
+		case !k.IsClaudeCode() && !programs.IsClaudeKey(r.Key) && workspace.MailProgram(k.Program):
+			if r.TmuxName == "" || !m.teamPaneRunning(r.TmuxName, k) {
+				continue
+			}
+			ag = teamAgent{Name: r.TmuxName, Role: a.Started[r.TmuxName].Role, Send: true}
+		case k.IsAntigravity():
+			if r.TmuxName == "" || !m.teamPaneRunning(r.TmuxName, k) {
+				continue
+			}
+			ag = teamAgent{Name: r.TmuxName, Role: a.Started[r.TmuxName].Role, NoMail: true}
+		case programs.IsClaudeKey(r.Key):
 			if r.Session == nil || teamEnded(r.Session.State) {
 				continue
 			}
@@ -388,7 +418,7 @@ func (m *State) teamLines(projectID string) []workspace.TeamMember {
 		case p.IsSpecialist(ag.Name):
 			position = workspace.PositionSpecialist
 		}
-		ms = append(ms, workspace.TeamMember{Name: ag.Name, Message: ag.Message, Line: notes[ag.Name].Line(), Position: position})
+		ms = append(ms, workspace.TeamMember{Name: ag.Name, Message: ag.Message, Line: notes[ag.Name].Line(), Position: position, Send: ag.Send, NoMail: ag.NoMail})
 	}
 	return ms
 }

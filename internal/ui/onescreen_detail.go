@@ -14,7 +14,14 @@ type OneDetail struct {
 	Stale           bool // a prompt of yours came after the recap
 	// ExtraFlags are the owner's extra flags it was started with, "" for none.
 	ExtraFlags string
+	Model      string
+	Usage      string
+	Program    string
 	In, Out    []OneDetailLine
+	Note       string
+	// MCP are the lines about the MCP servers the agent was handed
+	// (agentsview MCPLinesOf), empty for an agent with none to tell.
+	MCP []string
 }
 
 // OneDetailLine is one handoff of a OneDetail.
@@ -34,9 +41,31 @@ func RenderOneDetail(d OneDetail, width, height int) []string {
 		}
 	}
 	blank()
-	put(accent.Render(" " + MiddleCut(d.Name, room)))
+	switch logo := ProgramLogo(d.Program); {
+	case d.Name == "":
+	case logo != "" && room >= 8:
+		put(accent.Render(" " + logo + " " + MiddleCut(d.Name, room-3)))
+	default:
+		put(accent.Render(" " + MiddleCut(d.Name, room)))
+	}
+	if d.Model != "" {
+		wrap(dim, "Model: "+OneLine(d.Model))
+	}
+	if d.Usage != "" {
+		wrap(dim, "Used: "+OneLine(d.Usage))
+	}
 	if d.ExtraFlags != "" {
 		wrap(dim, "Extra flags: "+d.ExtraFlags)
+	}
+	if d.Note != "" {
+		blank()
+		wrap(text, d.Note)
+	}
+	if len(d.MCP) > 0 {
+		blank()
+		for _, l := range d.MCP {
+			wrap(dim, l)
+		}
 	}
 	if d.Recap != "" {
 		blank()

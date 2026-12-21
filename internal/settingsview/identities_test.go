@@ -426,7 +426,7 @@ func TestRenamingARoleWarnsThatThePickerFindsRolesByName(t *testing.T) {
 	keysPress(s, h, "enter", "enter")
 	s.page.roles.input.SetValue("Helper")
 	keysPress(s, h, "enter")
-	if !strings.Contains(h.notice, "finds roles by name") {
+	if !strings.Contains(h.notice, "finds identities by name") {
 		t.Errorf("notice = %q", h.notice)
 	}
 }

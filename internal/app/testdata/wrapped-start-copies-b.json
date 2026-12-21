@@ -1,0 +1,44 @@
+{
+  "root_id": "1",
+  "active_node_id": "1",
+  "nodes": {
+    "1": {
+      "id": "1",
+      "parent_id": "",
+      "title": "Root",
+      "type": "root",
+      "status": "idle",
+      "children_ids": [
+        "1.1"
+      ]
+    },
+    "1.1": {
+      "id": "1.1",
+      "parent_id": "1",
+      "title": "p2",
+      "type": "agent_link",
+      "status": "idle",
+      "claude_id": "97f48c8d",
+      "claude_name": "p2",
+      "agent_runtime": "claude",
+      "kept": true,
+      "worktree_path": "/home/tester/Library/Application Support/arbor/worktrees/proj2-18f335/p2",
+      "worktree_branch": "arbor/p2",
+      "base_branch": "main",
+      "resume_id": "2c8b6d64-1122-1180-d195-ee43781170e9",
+      "agent_model": "sonnet",
+      "asked_name": "p2",
+      "stopped_by_restart": true,
+      "children_ids": [],
+      "tmux_session": "p2",
+      "tmux_pane": "%6",
+      "tmux_pid": 14391,
+      "proc_server": "1796964209:77189",
+      "pane_start": "Fri Dec 11 04:48:43 2026",
+      "agent_pid": 14391,
+      "agent_start": "Fri Dec 11 04:48:43 2026",
+      "proc_at": 1796964523220,
+      "claude_start": "Fri Dec 11 04:48:43 2026"
+    }
+  }
+}

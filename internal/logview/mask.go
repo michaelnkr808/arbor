@@ -2,6 +2,7 @@ package logview
 
 import (
 	"regexp"
+	"slices"
 	"unicode"
 )
 
@@ -31,12 +32,16 @@ var longToken = regexp.MustCompile(`[A-Za-z0-9_-]{32,}`)
 // MaskSecrets replaces anything in text that looks like a key with "[hidden]".
 // A long run is only hidden when it mixes letters and digits, so a long plain
 // word or a row of dashes is left alone.
-func MaskSecrets(text string) string {
+func MaskSecrets(text string) string { return MaskSecretsExcept(text) }
+
+// MaskSecretsExcept is MaskSecrets, except that a run that is exactly one of
+// ids is left as it is.
+func MaskSecretsExcept(text string, ids ...string) string {
 	for _, shape := range secretShapes {
 		text = shape.ReplaceAllString(text, hidden)
 	}
 	return longToken.ReplaceAllStringFunc(text, func(run string) string {
-		if mixesLettersAndDigits(run) {
+		if mixesLettersAndDigits(run) && !slices.Contains(ids, run) {
 			return hidden
 		}
 		return run

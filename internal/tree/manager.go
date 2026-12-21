@@ -103,6 +103,7 @@ func (m *Manager) FoldAgent(id, summary string) error {
 	node.Status, node.Summary, node.ClaudeState = StatusFolded, summary, ""
 	node.WorktreePath, node.Kept = "", true
 	node.MergeAsked, node.MergeAskSummary, node.MergedByParent = "", "", false
+	node.StoppedByRestart = false
 	return nil
 }
 

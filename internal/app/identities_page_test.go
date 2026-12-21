@@ -21,7 +21,7 @@ import (
 func TestSettingsHasNoIdentitiesTab(t *testing.T) {
 	e := settingsEnv(t)
 	m := e.m
-	want := []string{"General", "Backends", "Notifications", "Theme"}
+	want := []string{"General", "Backends", "Notifications", "Theme", "MCP"}
 	for i := 0; i < 2*len(want); i++ {
 		strip := ansi.Strip(m.View())
 		if strings.Contains(strip, "Identities") {

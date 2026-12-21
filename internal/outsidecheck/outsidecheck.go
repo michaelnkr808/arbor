@@ -42,7 +42,7 @@ const NearLimit = 90
 
 // ErrNoClaudeRole means no Claude review role is set, so a review that cannot
 // use Codex has nowhere to run.
-var ErrNoClaudeRole = errors.New("no Claude review role is set (Settings, Identities)")
+var ErrNoClaudeRole = errors.New("no Claude review identity is set (Settings, Identities)")
 
 // Config is the Settings rows, read at the time of each use.
 type Config struct {
@@ -155,7 +155,7 @@ func (e *Env) cfg() Config {
 	if e.Config != nil {
 		return e.Config()
 	}
-	return Config{Limit: 6, AutoReview: true, Read: true}
+	return Config{Limit: 6, AutoReview: false, Read: true}
 }
 
 func (e *Env) codex() Codex {
@@ -358,7 +358,7 @@ func (e *Env) Review(ctx context.Context, key, head string, t review.Target) (st
 	if err != nil {
 		return "", err
 	}
-	return review.AutoComment(Header(choice)+" "+review.Marker(head), capFindings(text)), nil
+	return review.AutoComment(Header(choice)+" "+review.Marker(head), review.CapFindings(text)), nil
 }
 
 // pendingPost is a finished review whose comment could not be posted.
@@ -407,7 +407,7 @@ func (e *Env) ReviewAndPost(ctx context.Context, key, head string, t review.Targ
 		return "", err
 	}
 	header := Header(choice)
-	p = &pendingPost{dir: t.Dir, number: number, body: review.AutoComment(header+" "+marker, capFindings(text)), marker: marker}
+	p = &pendingPost{dir: t.Dir, number: number, body: review.AutoComment(header+" "+marker, review.CapFindings(text)), marker: marker}
 	return header, e.post(ctx, key, p)
 }
 

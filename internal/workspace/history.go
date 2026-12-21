@@ -17,21 +17,24 @@ const (
 	EndedFinished = "finished" // it finished its work (working to idle, or done)
 	EndedStopped  = "stopped"  // the owner stopped it from Arbor
 	EndedVanished = "vanished" // its session ended or left the list some other way
+	EndedFailed   = "failed"   // its session ended with an error
 )
 
 // HistoryRecord is one finished agent run. It holds names, times and counts
 // only: never the agent's screen, never a review's findings.
 type HistoryRecord struct {
-	Name       string    `json:"name"`
-	ProjectID  string    `json:"project_id,omitempty"`
-	Project    string    `json:"project,omitempty"`
-	Runtime    string    `json:"runtime,omitempty"` // "claude" or "codex"
-	Started    time.Time `json:"started,omitzero"`
-	Ended      time.Time `json:"ended"`
-	Branch     string    `json:"branch,omitempty"` // only for an agent in a worktree
-	Files      int       `json:"files"`            // changed files; -1 when they could not be counted
-	Verdict    string    `json:"verdict,omitempty"`
-	HowItEnded string    `json:"how"` // EndedFinished, EndedStopped or EndedVanished
+	Name         string    `json:"name"`
+	Conversation string    `json:"conversation,omitempty"`
+	ProjectID    string    `json:"project_id,omitempty"`
+	Project      string    `json:"project,omitempty"`
+	Runtime      string    `json:"runtime,omitempty"` // the program's runtime word: "claude", "codex", "opencode", "grok"...
+	Tmux         string    `json:"tmux,omitempty"`
+	Started      time.Time `json:"started,omitzero"`
+	Ended        time.Time `json:"ended"`
+	Branch       string    `json:"branch,omitempty"` // only for an agent in a worktree
+	Files        int       `json:"files"`            // changed files; -1 when they could not be counted
+	Verdict      string    `json:"verdict,omitempty"`
+	HowItEnded   string    `json:"how"` // EndedFinished, EndedStopped, EndedVanished or EndedFailed
 }
 
 // Limits on reading a day: the longest line and the most records returned
@@ -45,8 +48,9 @@ func (w *Workspace) historyDir() string { return filepath.Join(w.home, "history"
 
 // clean puts every text field through the one-line cleaner the log uses.
 func (r HistoryRecord) clean() HistoryRecord {
-	r.Name, r.ProjectID, r.Project = oneLine(r.Name), oneLine(r.ProjectID), oneLine(r.Project)
-	r.Runtime, r.Branch = oneLine(r.Runtime), oneLine(r.Branch)
+	r.Name, r.Conversation = oneLine(r.Name), oneLine(r.Conversation)
+	r.ProjectID, r.Project = oneLine(r.ProjectID), oneLine(r.Project)
+	r.Runtime, r.Branch, r.Tmux = oneLine(r.Runtime), oneLine(r.Branch), oneLine(r.Tmux)
 	r.Verdict, r.HowItEnded = oneLine(r.Verdict), oneLine(r.HowItEnded)
 	return r
 }
@@ -59,12 +63,42 @@ func (w *Workspace) AppendHistory(rec HistoryRecord) error {
 	if err != nil {
 		return fmt.Errorf("encode history record: %w", err)
 	}
+	return appendLine(filepath.Join(w.historyDir(), w.historyDay(rec)+".jsonl"), string(line)+"\n")
+}
+
+func (w *Workspace) historyDay(rec HistoryRecord) string {
 	day := rec.Ended // the file is the day the agent ended, even just before midnight
 	if day.IsZero() {
 		day = w.now()
 	}
-	path := filepath.Join(w.historyDir(), day.Format(DayLayout)+".jsonl")
-	return appendLine(path, string(line)+"\n")
+	return day.Format(DayLayout)
+}
+
+var errHistoryBusy = errors.New("the history is busy in another Arbor window")
+
+func (w *Workspace) AppendHistoryOnce(rec HistoryRecord, since time.Time) (written bool, err error) {
+	if rec.Started.IsZero() {
+		return true, w.AppendHistory(rec)
+	}
+	if err := os.MkdirAll(w.historyDir(), dirMode); err != nil {
+		return false, fmt.Errorf("create history folder: %w", err)
+	}
+	lock, err := flockFor(filepath.Join(w.historyDir(), "history.lock"), 3*time.Second, errHistoryBusy)
+	if err != nil {
+		return true, w.AppendHistory(rec)
+	}
+	defer lock.Release()
+	recs, err := w.ReadHistory(w.historyDay(rec))
+	if err != nil {
+		return true, w.AppendHistory(rec)
+	}
+	want := rec.clean()
+	for _, r := range recs {
+		if r.Name == want.Name && r.Conversation == want.Conversation && r.Started.Equal(want.Started) && r.Ended.After(since) {
+			return false, nil
+		}
+	}
+	return true, w.AppendHistory(rec)
 }
 
 // ReadHistory returns one day's records (day is YYYY-MM-DD), newest first. A

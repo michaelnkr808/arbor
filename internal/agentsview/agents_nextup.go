@@ -69,15 +69,26 @@ func (m *State) NextUpRows() []Row { return m.nextUpRows() }
 // An Arbor worker waiting for a y/n opens in the Tree, where y and n are; any
 // other agent is shown in the Agents view with the cursor on it, where r and a
 // digit answer it.
-func (m *State) NextUp() { m.nextUp("") }
+func (m *State) NextUp() { m.nextUp() }
 
 // NextUpAfterAnswer is NextUp right after the owner answered the agent in the
 // tmux session answered: it goes on from that agent and never lands back on it
-// (the poll may not have seen yet that it no longer waits).
-func (m *State) NextUpAfterAnswer(answered string) { m.nextUp(answered) }
+// (the poll may not have seen yet that it no longer waits). also are the tmux
+// sessions of agents answered with it (answering them all, answer_all.go):
+// it never lands on those either.
+func (m *State) NextUpAfterAnswer(answered string, also ...string) {
+	m.nextUp(append([]string{answered}, also...)...)
+}
 
-// nextUp is NextUp, skipping the agent in the tmux session skip ("" skips none).
-func (m *State) nextUp(skip string) {
+// nextUp is NextUp, skipping the agents in the tmux sessions skip ("" skips
+// none).
+func (m *State) nextUp(skip ...string) {
+	skipped := map[string]bool{}
+	for _, s := range skip {
+		if s != "" {
+			skipped[s] = true
+		}
+	}
 	first := m.nextUpProject()
 	rows := m.nextUpRows()
 	if len(rows) == 0 {
@@ -95,10 +106,10 @@ func (m *State) nextUp(skip string) {
 			next = (i + 1) % len(rows)
 		}
 	}
-	if skip != "" {
+	if len(skipped) > 0 {
 		found := false
 		for k := range rows {
-			if j := (next + k) % len(rows); rows[j].TmuxName != skip {
+			if j := (next + k) % len(rows); !skipped[rows[j].TmuxName] {
 				next, found = j, true
 				break
 			}

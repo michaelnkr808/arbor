@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -38,6 +39,7 @@ type closeEnv struct {
 	*leadEnv
 	starts []string // "dir name" of each start
 	skips  []bool   // whether each start skipped the permission prompts
+	ids    []string // the conversation id each start was given
 	stops  int
 	nodes  map[string]string // node ids by name
 	// realStop runs the stop's tmux part too (on the fake tmux it finds the
@@ -99,7 +101,8 @@ func newCloseEnv(t *testing.T) *closeEnv {
 	if row, _ := l.m.agents.CursorRow(); !l.m.agents.IsSpecialist(row) {
 		t.Fatalf("spec is no specialist: %q", l.m.notice)
 	}
-	closeAuto = false // the steps are driven one by one (afterPoll)
+	t.Cleanup(func() { r.m.keeper().shutdown() }) // no renewal outlives the test's home
+	closeAuto = false                             // the steps are driven one by one (afterPoll)
 	t.Cleanup(func() { closeAuto = true })
 	wasStop, wasStart := closeStop, closeStart
 	// The stop is :restart's own (StopLikeRestart: its checks, the node held
@@ -111,18 +114,25 @@ func newCloseEnv(t *testing.T) *closeEnv {
 		if cmd == nil || r.realStop {
 			return cmd
 		}
+		node := m.closing.node
+		for _, c := range m.closeRuns() { // a project's close: the close of this agent
+			if c.key == key {
+				node = c.node
+			}
+		}
 		return func() tea.Msg {
-			if n := m.tree.Get(m.closing.node); n != nil {
+			if n := m.tree.Get(node); n != nil {
 				n.Paused, n.StoppedByRestart = false, true
 			}
 			return nil
 		}
 	}
-	closeStart = func(*Model) func(context.Context, string, string, bool) (tmuxdesk.Started, error) {
-		return func(_ context.Context, dir, name string, skip bool) (tmuxdesk.Started, error) {
+	closeStart = func(*Model) func(context.Context, string, string, bool, string) (tmuxdesk.Started, error) {
+		return func(_ context.Context, dir, name string, skip bool, id string) (tmuxdesk.Started, error) {
 			r.starts = append(r.starts, dir+" "+name)
 			r.skips = append(r.skips, skip)
-			return tmuxdesk.Started{Name: name, Pane: closeNewPane, PID: closeNewPID}, nil
+			r.ids = append(r.ids, id)
+			return tmuxdesk.Started{Name: name, Pane: closeNewPane, PID: closeNewPID, SessionID: id}, nil
 		}
 	}
 	wasTimer := closeTimer
@@ -148,7 +158,12 @@ func (r *closeEnv) list(states map[string]string, newOf ...string) {
 			continue
 		}
 		if len(newOf) > 0 && newOf[0] == name {
-			s = fakeSession{ID: closeNewID, Name: name, Cwd: r.a.Path, State: "idle", Status: "idle", Age: time.Minute, SessionID: "sess-new"}
+			// The new conversation is listed under the id :close gave it.
+			conv := "sess-new"
+			if len(r.ids) > 0 && r.ids[len(r.ids)-1] != "" {
+				conv = r.ids[len(r.ids)-1]
+			}
+			s = fakeSession{ID: closeNewID, Name: name, Cwd: r.a.Path, State: "idle", Status: "idle", Age: time.Minute, SessionID: conv}
 		}
 		all = append(all, s)
 	}
@@ -197,7 +212,7 @@ func closeStep(m *Model, cmd tea.Cmd) {
 		var next []tea.Cmd
 		for _, msg := range messages(cmd) {
 			switch msg.(type) {
-			case closeTypedMsg, closeSummaryMsg, closeStoppedMsg, closeStartedMsg, closeGreetedMsg, closeRenewedMsg:
+			case closeTypedMsg, closeSummaryMsg, closeStoppedMsg, closeStartedMsg, closeWatchedMsg, closeGreetedMsg, closeRenewedMsg, closeAllClaimedMsg:
 				_, c := m.Update(msg)
 				next = append(next, c)
 			default:
@@ -212,7 +227,9 @@ func closeStep(m *Model, cmd tea.Cmd) {
 
 // afterPoll runs the close's look after a poll.
 func (r *closeEnv) afterPoll() {
-	r.m.closing.busy = false // a poll's own commands are not run in these tests
+	for _, c := range r.m.closeRuns() {
+		c.busy = false // a poll's own commands are not run in these tests
+	}
 	closeStep(r.m, r.m.closeAfterPoll())
 }
 
@@ -304,7 +321,12 @@ func (r *closeEnv) closes(t *testing.T, name string) {
 		t.Fatalf("starts %v, notice %q, phase %v", r.starts, m.notice, m.closing.phase)
 	}
 	n := m.tree.Get(r.nodes[name])
-	if n == nil || len(n.PrevResumeIDs) != 1 || n.PrevResumeIDs[0] != "sess-"+name || n.ResumeID != "" ||
+	// The new conversation's id is the one Arbor gave the start, known at
+	// once (a reboot before the next poll still has it to restore).
+	if len(r.ids) != 1 || !closeUUID.MatchString(r.ids[0]) {
+		t.Fatalf("the start was given the conversation id %q", r.ids)
+	}
+	if n == nil || len(n.PrevResumeIDs) != 1 || n.PrevResumeIDs[0] != "sess-"+name || n.ResumeID != r.ids[0] || n.GivenID != r.ids[0] ||
 		n.Process.TmuxSession != name || n.Process.TmuxPane != closeNewPane || n.Process.TmuxPID != closeNewPID || n.Paused || n.StoppedByRestart {
 		t.Fatalf("node %+v", n)
 	}
@@ -746,9 +768,9 @@ func TestCloseRefusals(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, _ = store.Change(func(s *autopilot.State) error { s.Phase = autopilot.PhaseEnded; return nil })
-	// Another machine's row: the palette word is refused there.
-	if allowed, ok := remotePaletteWords["close"]; !ok || allowed {
-		t.Error(":close may run on a remote row")
+	// Another machine's row: the palette word goes to that machine (remote_act.go).
+	if allowed, ok := remotePaletteWords["close"]; !ok || !allowed {
+		t.Error(":close on a remote row is not sent to that machine")
 	}
 	// n on the question: nothing typed.
 	selectAgent(t, m, "spec")
@@ -819,8 +841,8 @@ func TestCloseFailedStopRestartsNothing(t *testing.T) {
 // conversation back.
 func TestCloseFailedStartLeavesTheOldConversation(t *testing.T) {
 	r := newCloseEnv(t)
-	closeStart = func(*Model) func(context.Context, string, string, bool) (tmuxdesk.Started, error) {
-		return func(context.Context, string, string, bool) (tmuxdesk.Started, error) {
+	closeStart = func(*Model) func(context.Context, string, string, bool, string) (tmuxdesk.Started, error) {
+		return func(context.Context, string, string, bool, string) (tmuxdesk.Started, error) {
 			return tmuxdesk.Started{}, errors.New("no tmux")
 		}
 	}
@@ -870,6 +892,43 @@ func TestCloseTypesThroughTheCheckedPaste(t *testing.T) {
 			}
 			if r.m.ws.ClosingAgent("lead", "%7", time.Now()) {
 				t.Error("the claim was kept")
+			}
+		})
+	}
+}
+
+// tmux fails on the Enter after "/close" went in, or the Enter times out,
+// although tmux may have delivered it: /close may be running in the agent.
+// :close says so, tells the person to look at the pane before trying again,
+// and never types a second /close.
+func TestCloseFailureAfterTheCommandWentInSaysItMayHaveBeenTyped(t *testing.T) {
+	for _, env := range []string{"FAKE_TMUX_FAIL_ENTER", "FAKE_TMUX_SLOW_ENTER"} {
+		t.Run(env, func(t *testing.T) {
+			r := newCloseEnv(t)
+			selectAgent(t, r.m, "spec")
+			colon(r.m, "close")
+			d, log := autopilotDesk(t, claudeEmpty, claudeEmpty, claudeTyped(CloseText), claudeEmpty)
+			if env == "FAKE_TMUX_SLOW_ENTER" {
+				d.Timeout = time.Second
+				t.Setenv(env, "30")
+			} else {
+				t.Setenv(env, "1")
+			}
+			r.m.leadSendFn = newAutopilotSender(d).SendCommand
+			r.m.closing.target = autopilotTestTarget
+			closeStep(r.m, pressCmd(r.m, "y"))
+			if r.m.closing.phase != closeNone || strings.Contains(r.m.notice, "typed nothing") ||
+				!strings.Contains(r.m.notice, "/close may have been typed into spec") || !strings.Contains(r.m.notice, "Look at spec's pane before you close it again") {
+				t.Errorf("phase %v notice %q", r.m.closing.phase, r.m.notice)
+			}
+			commands := 0
+			for _, c := range autopilotTyped(t, log) {
+				if strings.HasSuffix(c, "/close") {
+					commands++
+				}
+			}
+			if commands != 1 {
+				t.Errorf("/close typed %d times: %q", commands, autopilotTyped(t, log))
 			}
 		})
 	}
@@ -952,7 +1011,7 @@ func TestCloseTwoWindows(t *testing.T) {
 	}
 	selectAgent(t, r.m, "spec")
 	colon(r.m, "close")
-	if r.m.closing.phase != closeNone || r.m.notice != "Not closed: spec is being closed in another window" {
+	if r.m.closing.phase != closeNone || !strings.HasPrefix(r.m.notice, "Not closed: spec is being closed in another window (it clears by ") {
 		t.Errorf(":close: phase %v notice %q", r.m.closing.phase, r.m.notice)
 	}
 	_ = r.m.ws.ReleaseClose(key, "other-window", time.Now())
@@ -985,7 +1044,7 @@ func TestCloseFirstMessageOnlyIntoAnUntouchedConversation(t *testing.T) {
 	if real, err := filepath.EvalSymlinks(dir); err == nil {
 		dir = real
 	}
-	tr := filepath.Join(r.userHome, ".claude", "projects", crew.Slug(dir), "sess-new.jsonl")
+	tr := filepath.Join(r.userHome, ".claude", "projects", crew.Slug(dir), r.ids[len(r.ids)-1]+".jsonl") // the id :close gave it
 	if err := os.WriteFile(tr, []byte(`{"type":"user","message":{"role":"user","content":"hi"}}`+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -1319,3 +1378,6 @@ func TestCloseUsesTheListsNameEverywhere(t *testing.T) {
 		t.Errorf("notice %q", r.m.notice)
 	}
 }
+
+// closeUUID is the shape of the conversation id :close gives a new conversation.
+var closeUUID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)

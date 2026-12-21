@@ -1,0 +1,39 @@
+ ⠋ Numbers 1 to 40               +
+     21
+     22
+     23
+     24
+     25
+     26
+     27
+     28
+     29
+     30
+     31                           sear                                             esc
+     32
+     33                       ┃   Show sidebar                      Session · ctrl+x b
+     34                           Tool grouping                     Settings · Session
+     35
+     36
+     37
+     38
+     39
+     40
+     ok
+
+     Build · Big Pickle · 3.3s · 154.6 tok/s
+
+  ┃
+  ┃  Run this shell command and show the output: sleep 40; echo hi
+  ┃
+
+     ⠴ 1 thought
+
+     Press ctrl+b to move running work to the background
+
+  ┃
+  ┃
+  ┃
+  ┃  Build · Big Pickle OpenCode
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+   ⬝⬝⬝⬝⬝⬝⬝⬝ esc interrupt                                                       ↓ 1 shell · 9.9K (5%)  ctrl+p commands

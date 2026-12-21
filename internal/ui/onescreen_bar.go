@@ -31,7 +31,11 @@ type OneBar struct {
 	// Findable ends a line with Parts (the inbox's) with "? keys" and
 	// "~ home" too, as the list's line always is.
 	Findable bool
-	Width    int
+	// NoMore leaves out the closing ": more": ":" is a typed letter there (the
+	// Settings search box).
+	NoMore  bool
+	Width   int
+	MaxKeys int
 }
 
 // needsText is the count that starts the line.
@@ -56,7 +60,7 @@ func OneBarParts(b OneBar) []Hint {
 	}
 	if b.Parts != nil {
 		parts = append(parts, b.Parts...)
-		return parts[:min(len(parts), oneBarMaxKeys)]
+		return parts[:min(len(parts), max(b.MaxKeys, oneBarMaxKeys))]
 	}
 	if b.Shown.Key != "" {
 		parts = append(parts, b.Shown)
@@ -148,7 +152,10 @@ func oneBarFit(b OneBar) (needs string, parts, tail []Hint, more Hint) {
 			segs = append([]string{needs}, segs...)
 		}
 		segs = append(segs, hintTexts(tail)...)
-		return ansi.StringWidth(" "+strings.Join(append(segs, more.Text()), oneBarSep)) <= b.Width
+		if !b.NoMore {
+			segs = append(segs, more.Text())
+		}
+		return ansi.StringWidth(" "+strings.Join(segs, oneBarSep)) <= b.Width
 	}
 	shown := func(withNeeds bool) string {
 		if withNeeds {
@@ -186,7 +193,10 @@ func oneBarFit(b OneBar) (needs string, parts, tail []Hint, more Hint) {
 // oneBarKeep is n of the keys, in their order: the ones at the end go first,
 // except "c" (start an agent), which goes last of all, since it is how
 // someone new gets going (on a project heading it outlasts "e edit brief"
-// and the fold).
+// and the fold), and "w", which on a project heading pauses the whole
+// project, or brings a paused one back (named there with :close and
+// :restart): a key that stops or starts agents is never hidden while it
+// works.
 func oneBarKeep(all []Hint, n int) []Hint {
 	if n >= len(all) {
 		return all
@@ -195,7 +205,7 @@ func oneBarKeep(all []Hint, n int) []Hint {
 	gone := make([]bool, len(all))
 	for pass := 0; pass < 2 && drop > 0; pass++ {
 		for i := len(all) - 1; i >= 0 && drop > 0; i-- {
-			if !gone[i] && (all[i].Key == "c") == (pass == 1) {
+			if !gone[i] && (all[i].Key == "c" || all[i].Key == "w") == (pass == 1) {
 				gone[i] = true
 				drop--
 			}
@@ -224,7 +234,9 @@ func RenderOneBar(b OneBar) string {
 	}
 	segs = append(segs, hintFrags(parts)...)
 	segs = append(segs, hintFrags(tail)...)
-	segs = append(segs, hintFrag(more))
+	if !b.NoMore {
+		segs = append(segs, hintFrag(more))
+	}
 	line := " " + joinSegments(segs)
 	return line + strings.Repeat(" ", max(0, b.Width-ansi.StringWidth(line)))
 }

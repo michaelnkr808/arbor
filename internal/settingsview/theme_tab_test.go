@@ -25,7 +25,7 @@ func themeState(t *testing.T) (*State, *fakeHost) {
 // General (its name no longer clashes with the tab's).
 func TestThemeTabHoldsColoursAndAccentOnly(t *testing.T) {
 	s, _ := themeState(t)
-	if got := s.page.rows(); !slices.Equal(got, []SettingRow{RowTheme, RowAccent}) {
+	if got := s.page.rows(); !slices.Equal(got, []SettingRow{RowTheme, RowAccent, RowProgramMarks}) {
 		t.Fatalf("Theme tab rows = %v", got)
 	}
 	if RowTheme.label() != "Colours" || RowAccent.label() != "Accent" {
@@ -34,7 +34,7 @@ func TestThemeTabHoldsColoursAndAccentOnly(t *testing.T) {
 	if slices.Contains(generalRows, RowTheme) || slices.Contains(generalRows, RowAccent) {
 		t.Error("a look row is still on General")
 	}
-	if s.RowCount() != 2 {
+	if s.RowCount() != 3 {
 		t.Errorf("RowCount = %d", s.RowCount())
 	}
 }

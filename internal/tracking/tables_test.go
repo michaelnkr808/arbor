@@ -7,6 +7,12 @@ import (
 
 // The other tables, row by row.
 
+func exactly(p proc, printed, exact time.Duration) Sighting {
+	s := p.sighting(true)
+	s.Proc.Start, s.StartedAt = at(printed), t0.Add(exact)
+	return s
+}
+
 func TestOriginOfEveryRow(t *testing.T) {
 	s := direct.sighting(true)
 	rec := base(direct)
@@ -27,6 +33,9 @@ func TestOriginOfEveryRow(t *testing.T) {
 		{"a plain start: its pane's process, start equal (the entry is written after it starts)", OriginFacts{Journal: []JournalEntry{{Pane: direct.pane, Written: t0.Add(time.Second), Project: "api"}}, OnServer: true}, s, ByJournal, "api"},
 		{"its pane's pid, another start", OriginFacts{Journal: []JournalEntry{{Pane: Pane{"srv1", "par", "%3", Proc{300, at(-time.Hour)}}, Written: t0}}, OnServer: true}, s, Adoptable, ""},
 		{"a start into a shell: the claude below it in the window", OriginFacts{Journal: []JournalEntry{{Pane: wrapped.pane, Written: t0, Project: "api"}}, OnServer: true}, wrapped.sighting(true), ByJournal, "api"},
+		{"a start into a shell: ps reads the claude two seconds early, its exact start is after the entry", OriginFacts{Journal: []JournalEntry{{Pane: wrapped.pane, Written: t0, Project: "api"}}, OnServer: true}, exactly(wrapped, -2*time.Second, 300*time.Millisecond), ByJournal, "api"},
+		{"a start into a shell: an exact start under a second before the entry", OriginFacts{Journal: []JournalEntry{{Pane: wrapped.pane, Written: t0, Project: "api"}}, OnServer: true}, exactly(wrapped, -2*time.Second, -900*time.Millisecond), ByJournal, "api"},
+		{"a start into a shell: an exact start more than a second before the entry", OriginFacts{Journal: []JournalEntry{{Pane: wrapped.pane, Written: t0, Project: "api"}}, OnServer: true}, exactly(wrapped, 0, -1100*time.Millisecond), Adoptable, ""},
 		{"a start into a shell, its claude's card missing (start from ps)", OriginFacts{Journal: []JournalEntry{{Pane: wrapped.pane, Written: t0, Project: "api"}}, OnServer: true}, func() Sighting { w := wrapped.sighting(true); w.StartedAt = time.Time{}; return w }(), ByJournal, "api"},
 		{"a claude below the shell that started before the entry", OriginFacts{Journal: []JournalEntry{{Pane: wrapped.pane, Written: t0.Add(time.Minute)}}, OnServer: true}, wrapped.sighting(true), Adoptable, ""},
 		{"the owner's claude typed into the shell minutes later", OriginFacts{Journal: []JournalEntry{{Pane: wrapped.pane, Written: t0}}, OnServer: true}, others(wrapped)[6].sighting(true), Adoptable, ""},

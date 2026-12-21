@@ -205,3 +205,74 @@ func TestReconcileLeavesARecordWrittenAfterThePollBegan(t *testing.T) {
 		t.Errorf("fate %v after %d misses, want it left alone", f, n)
 	}
 }
+
+// A record a start again is bringing back (Starting: its claim is held in
+// some window) holds back a listing of its new process: the start's answer
+// writes the record a moment later, and a record of the listing's own would
+// hold the agent's name too. The listing is the start's by the record's
+// conversation, or by a name the start may give it (its own, or another of
+// its plain name's: a resume that started fresh, or followed a /clear, lists
+// under a conversation of its own).
+func TestReconcileHoldsBackTheNewProcessOfARecordBeingStarted(t *testing.T) {
+	rec, _, ps := reconcileRig()
+	rec.Live, rec.Pane.Session = false, "sage" // paused
+	starting := func(on bool, facts RecordFacts) []SyncRecord {
+		return []SyncRecord{{Facts: facts, Key: "claude:L1", ProcKnown: true, Gone: true, Starting: on}}
+	}
+	step := func(records []SyncRecord, conv, name string) Step {
+		t.Helper()
+		s := Sighting{ListID: "L2", Conv: conv, Proc: Proc{300, "S300"}, Interactive: true,
+			Pane: Pane{Server: "srv", Session: name, ID: "%9", First: Proc{300, "S300"}}}
+		facts := make([]RecordFacts, len(records))
+		for i, r := range records {
+			facts[i] = r.Facts
+		}
+		ix := Build(facts, []Sighting{s}, ps)
+		l := SyncListing{Key: "claude:L2", ListID: "L2", Conv: conv}
+		if name != "" {
+			l.TmuxKey = "tmux:" + name
+		}
+		return Reconcile(ix, "a", records, []SyncListing{l}, 3, nil).Listings["claude:L2"].Step
+	}
+	for _, c := range []struct {
+		conv, name string
+		want       Step
+	}{
+		{"c1", "sage", Skip},     // its conversation, its name
+		{"c1", "other", Skip},    // its conversation
+		{"c9", "sage", Skip},     // a fresh start or a /clear: its name
+		{"c9", "sage-2", Skip},   // name-N
+		{"c9", "sage-100", Make}, // not a name FreeName gives
+		{"c9", "sagex", Make},    // another name
+		{"c9", "", Make},         // no name, another conversation
+	} {
+		if got := step(starting(true, rec), c.conv, c.name); got != c.want {
+			t.Errorf("listing %s in %q while the record is started: %v, want %v", c.conv, c.name, got, c.want)
+		}
+	}
+	// A start again of sage-3 may go back to sage.
+	back := rec
+	back.Pane.Session = "sage-3"
+	if got := step(starting(true, back), "c9", "sage"); got != Skip {
+		t.Errorf("its plain name while sage-3 is started: %v, want skip", got)
+	}
+	// No start under way: the listing gets a record of its own, as before.
+	if got := step(starting(false, rec), "c1", "sage"); got != Make {
+		t.Errorf("no start under way: %v, want make", got)
+	}
+	// A record with no tmux name (a stopped adopted agent being started
+	// again) holds back no listing that has none either: an empty name is
+	// no name.
+	unnamed := rec
+	unnamed.Pane.Session = ""
+	if got := step(starting(true, unnamed), "c9", ""); got != Make {
+		t.Errorf("a listing with no name while a record with no name is started: %v, want make", got)
+	}
+	// A record with no conversation (claimed by its record) matches no
+	// listing by an empty conversation.
+	noConv := rec
+	noConv.Conv = ""
+	if got := step(starting(true, noConv), "", "other"); got != Make {
+		t.Errorf("a listing with no conversation, another name: %v, want make", got)
+	}
+}

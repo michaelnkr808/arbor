@@ -53,10 +53,10 @@ func (w *Workspace) BackupsDir() string { return filepath.Join(w.home, "backups"
 // that is never a failed save.
 func (w *Workspace) SetRoleField(file, key, value string) (notice string, err error) {
 	if file == "" || filepath.Base(file) != file || !strings.HasSuffix(file, ".md") {
-		return "", fmt.Errorf("%q is not a role file name", file)
+		return "", fmt.Errorf("%q is not an identity file name", file)
 	}
 	if !slices.Contains(roleKeys, key) {
-		return "", fmt.Errorf("%q is not a role setting", key)
+		return "", fmt.Errorf("%q is not an identity setting", key)
 	}
 	value = strings.TrimSpace(value)
 	if strings.ContainsFunc(value, unicode.IsControl) {
@@ -124,7 +124,7 @@ func (w *Workspace) insideHome(file string) (string, error) {
 	}
 	rel, err := filepath.Rel(home, target)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return "", fmt.Errorf("this role is a link to %s, outside Arbor's home; press e to edit it in your editor", target)
+		return "", fmt.Errorf("this identity is a link to %s, outside Arbor's home; press e to edit it in your editor", target)
 	}
 	return target, nil
 }

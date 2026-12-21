@@ -51,6 +51,9 @@ func TestAReplacedListingIsItsRecordsRow(t *testing.T) {
 	if r, ok := ix.ReplacedBy(s.ListID); !ok || r.Node != rec.Node {
 		t.Errorf("the replaced listing: %+v %v", r, ok)
 	}
+	if !rec.Live || ix.Stopped(s.ListID) {
+		t.Errorf("the process a live record's start replaced is taken for one Arbor stopped for a record with no live claim (live %v)", rec.Live)
+	}
 	other := base(direct)
 	other.Node, other.Claude, other.FirstClaudeSeen = "1.2", Proc{direct.pid, direct.start}, true
 	ix = Build([]RecordFacts{rec, other}, []Sighting{s}, psOf(false, direct))

@@ -2,10 +2,13 @@ package ui
 
 import (
 	"strings"
+	"sync/atomic"
 	"unicode"
 
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/michaelnkr808/arbor/internal/programs"
 )
 
 // This file is Arbor's look, in one place. The one screen (the agents list) is
@@ -28,6 +31,72 @@ var (
 	ThemeDone     = ArborPalette.Done     // done, success
 	ThemeKilled   = ArborPalette.Killed   // killed, failed
 )
+
+type programColour struct {
+	own, term lipgloss.Color
+	plain     bool
+}
+
+var programColours = map[string]programColour{
+	programs.IDClaudeCode:  {own: "#d97757", term: "166"},
+	programs.IDCodex:       {own: "#c4c9d4", term: "250"},
+	programs.IDAntigravity: {own: "#6c9ef8", term: "4"},
+	programs.IDGrok:        {plain: true},
+	programs.IDMuse:        {plain: true},
+	programs.IDOpenCode:    {plain: true},
+}
+
+func ProgramColour(id string) lipgloss.Color {
+	c, ok := programColours[id]
+	if !ok || c.plain {
+		return ThemeText
+	}
+	if ThemeBG == "" {
+		return c.term
+	}
+	own, ok1 := parseHex(string(c.own))
+	bg, ok2 := parseHex(string(ThemeBG))
+	if !ok1 || !ok2 {
+		return c.own
+	}
+	sel, ok := parseHex(string(ThemeSelected))
+	if !ok {
+		sel = bg
+	}
+	fg, ok := parseHex(string(ThemeText))
+	if !ok {
+		fg = own
+	}
+	return readable(own, fg, bg, sel, minDimContrast, true).color()
+}
+
+var programLetters atomic.Bool
+
+func SetProgramLetters(on bool) { programLetters.Store(on) }
+
+type ProgramBadge struct {
+	ID, Mark, Letter, Name, Nick string
+}
+
+func (b ProgramBadge) Sign() string {
+	if programLetters.Load() && b.Letter != "" {
+		return b.Letter
+	}
+	if logo := logoToken(b.ID); logo != "" && b.Mark != "" {
+		return logo
+	}
+	return b.Mark
+}
+
+func ProgramLegend(badges []ProgramBadge) string {
+	var parts []string
+	for _, b := range badges {
+		if b.Sign() != "" {
+			parts = append(parts, ThemeOn(ProgramColour(b.ID)).Render(b.Sign())+ThemeOn(ThemeDim).Render(" "+b.Name))
+		}
+	}
+	return strings.Join(parts, ThemeOn(ThemeDim).Render("  "))
+}
 
 // Ready-made styles. DimStyle and AccentStyle are plain foreground colours;
 // HeadingStyle is a section heading like the list's project names. They are

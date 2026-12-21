@@ -30,7 +30,7 @@ func TestAutopilotUsableTargets(t *testing.T) {
 		t.Fatalf("a running Claude lead: %+v %q", tg, why)
 	}
 	for name, change := range map[string]func(*agentsview.RestartRow){
-		"codex":       func(r *agentsview.RestartRow) { r.Runtime = tree.RuntimeCodex },
+		"grok":        func(r *agentsview.RestartRow) { r.Runtime = "grok" },
 		"worker":      func(r *agentsview.RestartRow) { r.Worker = true },
 		"paused":      func(r *agentsview.RestartRow) { r.NodeRow = true },
 		"arbor's own": func(r *agentsview.RestartRow) { r.OwnHost = true },
@@ -95,7 +95,7 @@ func TestAutopilotPicksTheSelectedAgentOrTheLead(t *testing.T) {
 
 	m.agents.PointAgentsAt("head:" + m.project.ID) // the project's heading: no agent
 	colon(m, "autopilot")
-	if m.one.overlay == ovAutopilot || !strings.Contains(m.notice, "Select a running Claude agent") {
+	if m.one.overlay == ovAutopilot || !strings.Contains(m.notice, "Select a running agent") {
 		t.Errorf("no lead: overlay %v, notice %q", m.one.overlay, m.notice)
 	}
 	in := m.agents.Inner()
@@ -129,6 +129,9 @@ func TestAutopilotPanelNOrEscStartsNothing(t *testing.T) {
 		m.autopilot.pending = &st
 		m.openOverlay(ovAutopilot)
 		text := m.autopilotText(100, 30)
+		if flat := strings.Join(strings.Fields(text), " "); !strings.Contains(flat, "nudges it to decide and go on (after ") || strings.Contains(flat, "ago idle") || strings.Contains(flat, "ago, at most") {
+			t.Errorf("a span reads as a point in the past:\n%s", text)
+		}
 		for _, want := range []string{"the lead", "finish the docs", "Wed 08:00", "/w/p/.arbor-autopilot/x.md", "y starts"} {
 			if !strings.Contains(text, want) {
 				t.Errorf("the confirm lacks %q:\n%s", want, text)
@@ -340,6 +343,8 @@ func TestAutopilotTypesThroughACheckedPaste(t *testing.T) {
 	}
 }
 
+var nbsp = string(rune(0xa0))
+
 // claudePlaceholder is an empty input box as Claude draws it, captured with
 // its styling: a no-break space, the cursor as an inverse first letter, then
 // the dimmed placeholder.
@@ -370,7 +375,7 @@ func TestAutopilotPlaceholderIsAnEmptyBox(t *testing.T) {
 		"wrapped placeholder": {"\n" + claudeRule + "\n❯ \x1b[2mTry a long suggestion that\nwraps onto a second row\x1b[0m\n" + claudeRule + "\n", "", true},
 	}
 	for name, c := range cases {
-		typed, found := autopilotInputText(c.screen)
+		typed, found := tmuxdesk.ClaudeInputText(c.screen)
 		if typed != c.typed || found != c.found {
 			t.Errorf("%s: typed %q found %v, want %q %v", name, typed, found, c.typed, c.found)
 		}
@@ -382,6 +387,58 @@ func TestAutopilotPlaceholderIsAnEmptyBox(t *testing.T) {
 	}
 	if got := autopilotTyped(t, log); len(got) != 2 {
 		t.Errorf("typed %q", got)
+	}
+}
+
+// A paste whose tmux call failed may still have reached the box. When the
+// box shows text after it, the pane is blocked as for a paste left without
+// Enter, and nothing more is typed there until the box is empty.
+func TestAutopilotFailedPasteWithTextInTheBoxIsLeft(t *testing.T) {
+	text := "[Autopilot, typed by Arbor] keep going"
+	d, log := autopilotDesk(t, claudeEmpty, claudeEmpty, claudeTyped(text), claudeTyped(text))
+	t.Setenv("FAKE_TMUX_FAIL_PASTE", "1")
+	s := newAutopilotSender(d)
+	if err := s.Send(context.Background(), autopilotTestTarget, text); !errors.Is(err, errPasteLeft) || !errors.Is(err, autopilot.ErrMaybeSent) {
+		t.Fatalf("a failed paste with the text in the box: %v, want errPasteLeft and may have been sent", err)
+	}
+	if err := s.Send(context.Background(), autopilotTestTarget, text); !errors.Is(err, errPasteLeft) {
+		t.Errorf("the next send: %v, want errPasteLeft", err)
+	}
+	for _, c := range autopilotTyped(t, log) {
+		if strings.HasPrefix(c, "send-keys") {
+			t.Errorf("a key was sent: %q", c)
+		}
+	}
+}
+
+// Any failure at or after the paste step may have sent the message, whatever
+// the box shows after it: the send says so (autopilot.ErrMaybeSent), so the
+// run never types it again.
+func TestAutopilotFailureAfterThePasteMayHaveSent(t *testing.T) {
+	text := "[Autopilot, typed by Arbor] keep going"
+	cases := map[string]struct {
+		env     string
+		screens []string
+		timeout time.Duration
+	}{
+		"Enter fails after it was delivered": {"FAKE_TMUX_FAIL_ENTER", []string{claudeEmpty, claudeEmpty, claudeTyped(text), claudeEmpty}, 0},
+		"Enter times out":                    {"FAKE_TMUX_SLOW_ENTER", []string{claudeEmpty, claudeEmpty, claudeTyped(text), claudeEmpty}, time.Second},
+		"the paste fails, the box is empty":  {"FAKE_TMUX_FAIL_PASTE", []string{claudeEmpty, claudeEmpty, claudeEmpty}, 0},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			d, _ := autopilotDesk(t, c.screens...)
+			if c.timeout > 0 {
+				d.Timeout = c.timeout
+				t.Setenv(c.env, "30")
+			} else {
+				t.Setenv(c.env, "1")
+			}
+			err := newAutopilotSender(d).Send(context.Background(), autopilotTestTarget, text)
+			if !errors.Is(err, autopilot.ErrMaybeSent) || errors.Is(err, errPasteLeft) {
+				t.Errorf("err %v, want may have been sent (and not left in the box)", err)
+			}
+		})
 	}
 }
 

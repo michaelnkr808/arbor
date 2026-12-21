@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"testing"
+
+	"github.com/michaelnkr808/arbor/internal/programs"
 )
 
 // Two Arbor windows in one tmux session (review of the pane-level rule): the
@@ -37,7 +39,7 @@ func TestAnotherArborsPaneIsNeverATarget(t *testing.T) {
 		d, _ := answerDesk(t, claudeIdle)
 		inSession(d)
 		t.Setenv("FAKE_TMUX_PANEINFO", "ag	arbor	100	arbor")
-		if err := d.checkTarget(ctx, agTarget, ProgramClaude); !errors.Is(err, errArborPane) {
+		if err := d.checkTarget(ctx, agTarget, programs.ByProgram(ProgramClaude)); !errors.Is(err, errArborPane) {
 			t.Errorf("err = %v, want errArborPane", err)
 		}
 	})
@@ -48,7 +50,7 @@ func TestAnotherArborsPaneIsNeverATarget(t *testing.T) {
 			return map[int]int{4242: 300, 300: 100, 100: 1}, nil
 		}
 		d.ReadArgs = reader
-		if err := d.checkTarget(ctx, agTarget, ProgramClaude); !errors.Is(err, errArborPane) {
+		if err := d.checkTarget(ctx, agTarget, programs.ByProgram(ProgramClaude)); !errors.Is(err, errArborPane) {
 			t.Errorf("err = %v, want errArborPane", err)
 		}
 		if _, err := d.Reply(ctx, agTarget, ProgramClaude, "hi"); err == nil {
@@ -64,7 +66,7 @@ func TestAnotherArborsPaneIsNeverATarget(t *testing.T) {
 		args[300] = "bash run-claude.sh"
 		defer func() { args[300] = "/usr/local/bin/arbor --config-dir /x" }()
 		d.ReadArgs = reader
-		if err := d.checkTarget(ctx, agTarget, ProgramClaude); err != nil {
+		if err := d.checkTarget(ctx, agTarget, programs.ByProgram(ProgramClaude)); err != nil {
 			t.Errorf("err = %v, want none", err)
 		}
 	})

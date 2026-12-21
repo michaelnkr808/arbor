@@ -1,0 +1,43 @@
+ ▐▛███▛█   Claude Code v2.1.337
+▝▜██████▀  Haiku 5.5 · Claude Test
+ ▝▝   ▝▝   /tmp/proj
+
+⚠ Code Mode (experimental) is on · this session can be resumed only with Code Mode on
+
+❯ Use the AskUserQuestion tool exactly once with multiSelect set to true to ask me which colors I
+  like, with the options Red, Blue and Green. Do not do anything else.
+
+⏺ Declined to answer Claude's questions:
+  ⎿  · Which colors do you like? (Red / Blue / Green)
+
+❯ Use the AskUserQuestion tool exactly once with two questions in the same call: first which color
+  I like (Red or Blue), second which fruit I like (Apple or Pear). Do not do anything else.
+
+⏺ Working · 7s…
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+←  ☒ Color  ☒ Fruit  ✔ Submit  →
+
+Review your answers
+
+ ● Which color do you like?
+   → Blue
+ ● Which fruit do you like?
+   → Apple
+
+❯ 1. Submit answers
+  2. Cancel

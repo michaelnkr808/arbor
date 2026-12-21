@@ -13,7 +13,9 @@ import (
 
 	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/keys"
+	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
+	"github.com/michaelnkr808/arbor/internal/tracking"
 	"github.com/michaelnkr808/arbor/internal/tree"
 	"github.com/michaelnkr808/arbor/internal/workspace"
 )
@@ -68,6 +70,8 @@ func (m *State) leadRow() (Row, string) {
 		return Row{}, "Put the cursor on an agent first"
 	case r.ProjectID == "" || r.ProjectID == RecentKey || r.ProjectID == workspace.PersonalID:
 		return Row{}, "Only an agent in a project can be its lead"
+	case !programs.ByRuntime(firstText(r.RecordRuntime, r.Runtime)).Known() && !m.IsLead(r):
+		return Row{}, programs.ByRuntime(firstText(r.RecordRuntime, r.Runtime)).Rule(programs.Drive).Reason
 	}
 	return r, ""
 }
@@ -83,11 +87,14 @@ func (m *State) SetProjectLead() string {
 	if why != "" {
 		return why
 	}
+	if k := programs.ByRuntime(firstText(r.RecordRuntime, r.Runtime)); !m.IsLead(r) && !k.Allows(programs.Drive) {
+		return "It can't lead: " + k.Rule(programs.Drive).Reason
+	}
 	name := leadAgentName(r)
 	project := common.CleanLine(m.projectNameOf(r.ProjectID), 30)
 	if old := m.LeadOf(r.ProjectID); old != "" {
 		if m.IsLead(r) { // :lead on the lead asks to take the lead off
-			m.agents.Prompt.swap = &leadSwap{ProjectID: r.ProjectID, Name: name, Old: name, Clear: true}
+			m.agents.Prompt.swap = &leadSwap{ProjectID: r.ProjectID, Name: name, Old: old, Clear: true}
 			m.openQuestion(StageLeadSwap, "Take the lead off "+common.CleanLine(name, 30)+"? Its specialists stop counting until a lead is set. y yes, n or Esc cancels")
 			return ""
 		}
@@ -142,9 +149,28 @@ func (m *State) answerLeadSwap(key string) tea.Cmd {
 		return nil
 	}
 	m.reloadProjectInMemory(swap.ProjectID)
+	newCodex, oldCodex := m.codexAgentIn(swap.ProjectID, swap.Name), m.codexAgentIn(swap.ProjectID, swap.Old)
+	when := "Each gets its new position's lines on its next start or :restart."
+	switch {
+	case newCodex && oldCodex:
+		when = "Each gets its new position's lines on its next :close or start."
+	case newCodex:
+		when = common.CleanLine(swap.Name, 30) + " gets its new position's lines on its next :close or start, " + common.CleanLine(swap.Old, 30) + " on its next start or :restart."
+	case oldCodex:
+		when = common.CleanLine(swap.Name, 30) + " gets its new position's lines on its next start or :restart, " + common.CleanLine(swap.Old, 30) + " on its next :close or start."
+	}
 	m.host.SetNotice(common.CleanLine(swap.Name, 30) + " is now the lead of " + project + " and " + common.CleanLine(swap.Old, 30) +
-		" a specialist under it. Each gets its new position's lines on its next start or :restart.")
+		" a specialist under it. " + when)
 	return nil
+}
+
+func (m *State) codexAgentIn(projectID, name string) bool {
+	for _, r := range m.agentRowsWith(false) {
+		if r.ProjectID == projectID && !r.Head && workspace.SameAgentName(leadAgentName(r), name) {
+			return programs.ByRuntime(r.Runtime).IsCodex()
+		}
+	}
+	return false
 }
 
 // answerLeadClear takes the answer to "take the lead off NAME?": y removes
@@ -155,7 +181,7 @@ func (m *State) answerLeadClear(swap *leadSwap, key string) tea.Cmd {
 		m.host.SetNotice("Nothing changed: " + common.CleanLine(swap.Name, 30) + " still leads " + project)
 		return nil
 	}
-	if m.LeadOf(swap.ProjectID) != swap.Name {
+	if m.LeadOf(swap.ProjectID) != swap.Old {
 		m.host.SetNotice("Nothing changed: the lead of " + project + " changed since you were asked")
 		return nil
 	}
@@ -193,8 +219,12 @@ func (m *State) SetProjectSpecialist() string {
 		return "Could not mark the specialist: " + common.CleanLine(err.Error(), 80)
 	}
 	m.reloadProjectInMemory(r.ProjectID)
+	when := "on its next start or :restart"
+	if m.codexAgentIn(r.ProjectID, name) || programs.ByRuntime(r.Runtime).IsCodex() {
+		when = "on its next :close or start"
+	}
 	return common.CleanLine(name, 30) + " is now a specialist of " + project + " under " + common.CleanLine(lead, 30) +
-		". It gets its position's lines on its next start or :restart."
+		". It gets its position's lines " + when + "."
 }
 
 // clearProjectSpecialist takes the agent under the cursor off its project's
@@ -309,14 +339,14 @@ func (m *State) BriefOf(projectID string) (BriefInfo, bool) {
 // project without a lead (and the team off), a Codex agent, a fork and any
 // failure leave the options as they were: an agent must never fail to start
 // because of its brief.
-func (m *State) briefed(opts tmuxdesk.StartOptions, projectID string) tmuxdesk.StartOptions {
+func (m *State) briefed(opts tmuxdesk.StartOptions, projectID string) (tmuxdesk.StartOptions, string) {
 	return m.composed(opts, projectID, m.TeamOn(), keepFor{}, false)
 }
 
 // briefedAsSpecialist is briefed for the first start of an approved
 // specialist: the project does not list it as one yet (that is written once
 // the start worked), so it is told here that it is.
-func (m *State) briefedAsSpecialist(opts tmuxdesk.StartOptions, projectID string) tmuxdesk.StartOptions {
+func (m *State) briefedAsSpecialist(opts tmuxdesk.StartOptions, projectID string) (tmuxdesk.StartOptions, string) {
 	return m.composed(opts, projectID, m.TeamOn(), keepFor{}, true)
 }
 
@@ -325,8 +355,136 @@ func (m *State) briefedAsSpecialist(opts tmuxdesk.StartOptions, projectID string
 // takes the identity its conversation was last started with (keepFor).
 // before are the conversation ids it may have had before (the one a /clear
 // went on from).
-func (m *State) briefedKeeping(opts tmuxdesk.StartOptions, before ...string) tmuxdesk.StartOptions {
+func (m *State) briefedKeeping(opts tmuxdesk.StartOptions, before ...string) (tmuxdesk.StartOptions, string) {
 	return m.composed(opts, "", m.TeamOn(), keepFor{none: true, ids: before}, false)
+}
+
+func (m *State) argBriefed(opts tmuxdesk.StartOptions, projectID string, team, asSpecialist bool) (tmuxdesk.StartOptions, string, string, bool) {
+	if programs.ByProgram(opts.Program).FirstPrompt != programs.PromptArg || len(opts.Args) != 1 {
+		return opts, "", "", false
+	}
+	keep := programs.ByProgram(opts.Program).Launch().PromptLines
+	rules, lines, left, ok := m.projectParts(opts, projectID, team, asSpecialist)
+	if !ok {
+		return opts, left, "", false
+	}
+	text, cut := joinPromptParts(opts.Args[0], rules, lines)
+	if keep {
+		text, cut = joinPromptWith(opts.Args[0], rules, lines, "\n\n", tmuxdesk.CleanPromptLinesCut)
+	}
+	opts.Args = []string{text}
+	return opts, left, cut, true
+}
+
+func (m *State) typedBriefed(opts tmuxdesk.StartOptions, first, projectID string, asSpecialist, always bool) (text, left, cut string) {
+	if programs.ByProgram(opts.Program).FirstPrompt != programs.PromptTyped || first == "" && !always {
+		return first, "", ""
+	}
+	rules, lines, left, ok := m.projectParts(opts, projectID, m.TeamOn(), asSpecialist)
+	if !ok {
+		return first, left, ""
+	}
+	text, cut = joinPromptParts(first, rules, lines)
+	return text, left, cut
+}
+
+func (m *State) projectParts(opts tmuxdesk.StartOptions, projectID string, team, asSpecialist bool) (rules, lines, left string, ok bool) {
+	ws := m.host.Workspace()
+	clean := tmuxdesk.CleanSendTextCut
+	if programs.ByProgram(opts.Program).Launch().PromptLines {
+		clean = tmuxdesk.CleanPromptLinesCut
+	}
+	if projectID == "" {
+		p, found, err := projectForDir(ws, opts.Dir)
+		if err != nil || !found {
+			return "", "", "", false
+		}
+		projectID = p.ID
+	}
+	if projectID != workspace.PersonalID {
+		read := ws.ReadRules()
+		left = read.Left
+		if strings.TrimSpace(read.Text) != "" {
+			rules, _ = clean(workspace.RulesHeading + "\n" + read.Text)
+		}
+	}
+	if path, changed, err := ws.ComposeAgentPromptWith(projectID, opts.Name, "", team, workspace.Positions{Specialist: asSpecialist}); err == nil && changed {
+		lines, _, _ = readPromptFor(opts.Program, path)
+	}
+	return rules, lines, left, rules != "" || lines != ""
+}
+
+func joinPromptParts(identity, rules, lines string) (string, string) {
+	return joinPromptWith(identity, rules, lines, " ", tmuxdesk.CleanSendTextCut)
+}
+
+func joinPromptWith(identity, rules, lines, sep string, clean func(string) (string, bool)) (string, string) {
+	full := identity
+	for _, part := range []string{rules, lines} {
+		switch {
+		case part == "":
+		case full == "":
+			full = part
+		default:
+			full += sep + part
+		}
+	}
+	text, over := clean(full)
+	rulesCut := rules != "" && len(identity)+len(sep)+len(rules) > tmuxdesk.MaxSendBytes
+	switch {
+	case !over:
+		return text, ""
+	case rulesCut && lines != "":
+		return text, cutRulesAndLines
+	case rulesCut || lines == "":
+		return text, cutRules
+	}
+	return text, cutLines
+}
+
+func cutKindAt(identity, rules, lines string, kept int) (identityCut bool, kind string) {
+	full, _ := joinPromptParts(identity, rules, lines)
+	if kept >= len(full) {
+		return false, ""
+	}
+	rulesEnd := len(identity) + len(rules)
+	if identity != "" && rules != "" {
+		rulesEnd++
+	}
+	switch {
+	case rules != "" && kept < rulesEnd && lines != "":
+		kind = cutRulesAndLines
+	case rules != "" && kept < rulesEnd:
+		kind = cutRules
+	case lines != "":
+		kind = cutLines
+	}
+	return kept < len(identity), kind
+}
+
+func FirstMessageCut(promptCut bool, linesCut string) string {
+	switch {
+	case promptCut && linesCut != "":
+		return "only the start of its identity's prompt went in, without its " + linesCut
+	case promptCut:
+		return "only the start of its identity's prompt went in"
+	case linesCut != "":
+		return cutWords(linesCut) + " did not fit"
+	}
+	return ""
+}
+
+const (
+	cutLines         = "project lines"
+	cutRules         = "rules"
+	cutRulesAndLines = "rules and project lines"
+)
+
+func cutWords(cut string) string {
+	if cut == cutRulesAndLines {
+		return "the end of its rules and all of its project lines"
+	}
+	return "the end of its " + cut
 }
 
 // keepFor is how a start uses the identity its conversation was last started
@@ -339,11 +497,23 @@ type keepFor struct {
 	ids  []string // more conversation ids the record may be under
 }
 
+func (m *State) briefedCut(opts tmuxdesk.StartOptions, projectID string, asSpecialist bool) (tmuxdesk.StartOptions, string, string) {
+	if argOpts, left, cut, ok := m.argBriefed(opts, projectID, m.TeamOn(), asSpecialist); ok {
+		return argOpts, left, cut
+	}
+	out, left := m.composed(opts, projectID, m.TeamOn(), keepFor{}, asSpecialist)
+	return out, left, ""
+}
+
 // asSpecialist is true only for the first start of an approved specialist.
-func (m *State) composed(opts tmuxdesk.StartOptions, projectID string, team bool, keep keepFor, asSpecialist bool) tmuxdesk.StartOptions {
+func (m *State) composed(opts tmuxdesk.StartOptions, projectID string, team bool, keep keepFor, asSpecialist bool) (tmuxdesk.StartOptions, string) {
+	if argOpts, left, _, ok := m.argBriefed(opts, projectID, team, asSpecialist); ok {
+		return argOpts, left
+	}
 	ws := m.host.Workspace()
-	if opts.Program == tmuxdesk.ProgramCodex || opts.Fork != nil {
-		return opts
+	left := ""
+	if opts.Program == tmuxdesk.ProgramCodex || opts.Program == tmuxdesk.ProgramOpenCode && opts.PromptFile == "" || programs.ByProgram(opts.Program).Limited() || opts.Fork != nil && opts.Program != tmuxdesk.ProgramOpenCode {
+		return opts, left
 	}
 	kept, useKept := m.keptIdentity(ws, opts, keep)
 	handed := opts.PromptFile
@@ -359,7 +529,7 @@ func (m *State) composed(opts tmuxdesk.StartOptions, projectID string, team bool
 				}
 			}
 			m.keepRecord(ws, opts.Resume, handed, kept, useKept, identityPrompt{})
-			return opts
+			return opts, left
 		}
 		projectID = p.ID
 	}
@@ -376,17 +546,25 @@ func (m *State) composed(opts tmuxdesk.StartOptions, projectID string, team bool
 	if useKept {
 		pos.Kept = kept
 	}
+	if projectID != workspace.PersonalID {
+		rules := ws.ReadRules()
+		pos.Rules = rules.Text
+		left = rules.Left
+	}
 	path, changed, err := ws.ComposeAgentPromptWith(projectID, opts.Name, opts.PromptFile, team, pos)
+	if err != nil && pos.Rules != "" {
+		left = "Arbor couldn't write its prompt file with the current rules in rules.md (" + common.CleanLine(err.Error(), 80) + ")"
+	}
 	if err != nil && opts.Resume != "" && opts.PromptFile != "" {
 		m.setRoleNote(common.CleanLine(opts.Name, 20) + " started with the prompt file it was handed, as it is: Arbor couldn't add its position lines (" +
 			common.CleanLine(err.Error(), 80) + ")")
 	}
 	if err != nil {
-		return opts
+		return opts, left
 	}
 	m.keepRecord(ws, opts.Resume, handed, kept, useKept, identity)
 	if !changed {
-		return opts
+		return opts, left
 	}
 	opts.PromptFile = path
 	if _, marked := opts.ExtraEnv[LeadPromptVariable]; marked {
@@ -399,7 +577,7 @@ func (m *State) composed(opts tmuxdesk.StartOptions, projectID string, team bool
 		}
 		opts.ExtraEnv = env
 	}
-	return opts
+	return opts, left
 }
 
 // keptIdentity is the identity the conversation of a resumed start was last
@@ -569,9 +747,126 @@ type roleRecord struct {
 // roleBook is the records by tmux session name, safe to read from a command
 // goroutine. It is rebuilt from the tree after every update.
 type roleBook struct {
-	mu   sync.Mutex
-	by   map[string]roleRecord
-	note string // what to tell the owner on the next update
+	mu sync.Mutex
+	by map[string]roleRecord
+	// records is each record's asked name (tree.Node.AskedName) and node by
+	// project and tmux session name (askedKey), with no tie-break between
+	// projects.
+	records map[string]sessionRecord
+	learned map[string]time.Time
+	// ended is, by learnedKey, the conversations :close ended for the
+	// records that learned that one (tree.Node.PrevResumeIDs).
+	ended      map[string][]string
+	server     string
+	note       string // what to tell the owner on the next update
+	rulesHeld  map[startedProcess]string
+	rulesReady []rulesLeftNote
+}
+
+func askedKey(project, session string) string { return project + "\x00" + session }
+
+func learnedKey(id, dir string) string { return id + "\x00" + filepath.Clean(dir) }
+
+// learnedEnded is the conversations :close ended for the records that
+// learned conversation id from its program's own files in dir
+// (tree.Node.PrevResumeIDs): never taken as another candidate for id.
+func (b *roleBook) learnedEnded(id, dir string) []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.ended[learnedKey(id, dir)]
+}
+
+// learnedSince is when the tmux session began in which a record learned
+// conversation id from its program's own files in dir
+// (tree.Node.ResumeSince): the earliest when several records say, zero when
+// none does.
+func (b *roleBook) learnedSince(id, dir string) time.Time {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.learned[learnedKey(id, dir)]
+}
+
+type sessionRecord struct {
+	asked, node string
+	two, keeps  bool
+	convs       []string
+	server      string
+	pid         int
+	runtime     string
+}
+
+func (b *roleBook) recordUnder(project, session string) (string, tracking.NameHolder) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	r := b.records[askedKey(project, session)]
+	if r.node == "" || r.two {
+		return r.asked, tracking.NameHolder{}
+	}
+	return r.asked, tracking.NameHolder{Project: project, Node: r.node}
+}
+
+func (b *roleBook) pausedServer(project, session string) (pid int, moved, same bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	r := b.records[askedKey(project, session)]
+	if r.node == "" || r.two || r.server == "" || b.server == "" {
+		return 0, false, false
+	}
+	if r.server == b.server {
+		return 0, false, true
+	}
+	return r.pid, true, false
+}
+
+func (b *roleBook) projectOfSession(session, conv string) string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	found := ""
+	for key, r := range b.records {
+		project, name, ok := strings.Cut(key, "\x00")
+		if !ok || name != session {
+			continue
+		}
+		if r.keeps && (conv == "" || !slices.Contains(r.convs, conv)) {
+			continue
+		}
+		if found != "" && found != project {
+			return ""
+		}
+		found = project
+	}
+	return found
+}
+
+func (b *roleBook) agyConversation(session string) string {
+	return b.conversationOf(session, programs.Kind.IsAntigravity)
+}
+
+func (b *roleBook) programConversation(session string) string {
+	if id := b.agyConversation(session); id != "" {
+		return id
+	}
+	return b.conversationOf(session, programs.Kind.IsGrok)
+}
+
+func (b *roleBook) conversationOf(session string, is func(programs.Kind) bool) string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	found := ""
+	for key, r := range b.records {
+		_, name, ok := strings.Cut(key, "\x00")
+		if !ok || name != session || r.node == "" {
+			continue
+		}
+		if r.two || !is(programs.ByRuntime(r.runtime)) || len(r.convs) == 0 || r.convs[0] == "" {
+			return ""
+		}
+		if found != "" && found != r.convs[0] {
+			return ""
+		}
+		found = r.convs[0]
+	}
+	return found
 }
 
 func (b *roleBook) get(name string) (roleRecord, bool) {
@@ -589,12 +884,34 @@ func (b *roleBook) get(name string) (roleRecord, bool) {
 // project in the list.
 func (m *State) syncRoles() {
 	by := map[string]roleRecord{}
-	from := map[string]string{}               // name -> the project its record came from
+	records := map[string]sessionRecord{}
+	from := map[string]string{} // name -> the project its record came from
+	learned := map[string]time.Time{}
+	ended := map[string][]string{}
 	for _, p := range m.host.ProjectTrees() { // the open project comes first
 		for _, n := range p.Tree.State().Nodes {
+			if at, err := time.Parse(time.RFC3339Nano, n.ResumeSince); err == nil && n.ResumeID != "" && n.WorktreePath != "" {
+				k := learnedKey(n.ResumeID, n.WorktreePath)
+				if learned[k].IsZero() || at.Before(learned[k]) {
+					learned[k] = at
+				}
+				ended[k] = append(ended[k], n.PrevResumeIDs...)
+			}
 			if n.Type != tree.NodeAgent || n.Process.TmuxSession == "" || n.EndedByYou || n.Status == tree.StatusKilled || n.Status == tree.StatusFolded {
 				continue
 			}
+			key := askedKey(p.ID, n.Process.TmuxSession)
+			r, seen := records[key]
+			if n.AskedName != "" {
+				r.asked = n.AskedName
+			}
+			r.node, r.two, r.keeps, r.convs = n.ID, seen, n.Paused || n.StoppedByRestart, []string{n.ResumeID, n.ClaudeID}
+			r.runtime = n.AgentRuntime
+			r.server, r.pid = "", 0
+			if n.Paused {
+				r.server, r.pid = n.Process.ProcServer, n.Process.TmuxPID
+			}
+			records[key] = r
 			if n.AgentRole == "" && n.AgentModel == "" && n.AgentFlags == "" && n.AgentPermission == "" && n.AgentEffort == "" && n.AgentName == "" {
 				continue // nothing to give back (giveRoleBack gives the permission mode and effort with or without an identity)
 			}
@@ -605,8 +922,12 @@ func (m *State) syncRoles() {
 			by[name], from[name] = roleRecord{n.AgentRole, n.AgentEffort, n.AgentPermission, n.AgentModel, n.AgentFlags, p.ID, n.AgentName}, p.ID
 		}
 	}
+	server, known := m.TmuxServer()
+	if !known {
+		server = ""
+	}
 	m.roles.mu.Lock()
-	m.roles.by = by
+	m.roles.by, m.roles.records, m.roles.server, m.roles.learned, m.roles.ended = by, records, server, learned, ended
 	m.roles.mu.Unlock()
 }
 
@@ -636,6 +957,25 @@ func (m *State) showRoleNote() {
 	m.roles.mu.Unlock()
 	if note != "" {
 		m.host.SetNotice(note)
+	}
+	m.showRulesLeft()
+}
+
+func (m *State) openCodeIdentityBack(opts *tmuxdesk.StartOptions, role string) {
+	if role == "" || !programs.ByProgram(opts.Program).IsOpenCode() {
+		return
+	}
+	got, problem := m.host.ResolveAgentStart(role)
+	if k := pickerKind(got.Program); problem == "" && !k.IsOpenCode() {
+		problem = "it is " + strings.ToLower(k.Article()) + " " + k.Name + " identity now"
+	}
+	if problem != "" {
+		m.setRoleNote(common.CleanLine(opts.Name, 20) + " started without its " + common.CleanLine(role, 20) + " identity: " + common.CleanLine(problem, 80))
+		return
+	}
+	opts.PromptFile = got.PromptFile
+	if opts.Model == "" {
+		opts.Model = got.Model
 	}
 }
 
@@ -675,6 +1015,12 @@ func (m *State) giveRoleBack(opts *tmuxdesk.StartOptions, r roleRecord) {
 	role, problem := m.host.ResolveAgentStart(r.Role)
 	if problem == "" && role.Program == tmuxdesk.ProgramCodex {
 		problem = "it is a Codex identity now"
+	}
+	if k := programs.ByProgram(role.Program); problem == "" && k.Limited() {
+		problem = "it is a " + k.Name + " identity now"
+	}
+	if k := programs.ByProgram(role.Program); problem == "" && k.IsOpenCode() {
+		problem = "it is an " + k.Name + " identity now"
 	}
 	if problem != "" {
 		m.roles.mu.Lock()

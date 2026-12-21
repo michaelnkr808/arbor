@@ -32,11 +32,7 @@ func startAgentTyping(d *Desk, pane, flags string) string {
 // returns the name once the start was asked for, not waiting for it to run.
 func beginAgentTyping(d *Desk, pane, flags string) string {
 	d.T.Helper()
-	d.Press(pane, "c", "the start picker", func(s string) bool { return strings.Contains(s, "Start an agent") })
-	d.Press(pane, "j", "the More line", func(s string) bool { return strings.Contains(s, "More") })
-	d.Keys(pane, "Enter")
-	d.WaitText(pane, "Command", "claude")
-	d.Keys(pane, "j", "j", "j", "j", "j")
+	openCommandLine(d, pane)
 	d.Press(pane, "Enter", "the extra flags box", func(s string) bool { return strings.Contains(s, "Extra flags for claude") })
 	d.Type(pane, flags)
 	d.Keys(pane, "Enter")
@@ -129,7 +125,7 @@ func TestExtraFlagsSurvivePauseAndReboot(t *testing.T) {
 	reboot(d)
 	pane = d.StartArbor("main")
 	toList(d, pane)
-	waitRow(d, pane, name, "restart")
+	waitRow(d, pane, name, "stopped")
 	d.Keys(pane, "R")
 	confirm(d, pane, "y/n")
 	waitSameConversation(d, name, old)

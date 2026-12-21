@@ -129,10 +129,11 @@ type Host interface {
 // older build keeps it for as long as it has it open): R does not offer its
 // stopped agents, so the bottom line does not count them either.
 type ProjectTree struct {
-	ID   string
-	Name string // its name, for a heading drawn before a poll has read the list
-	Tree *tree.Manager
-	Held bool
+	ID        string
+	Name      string // its name, for a heading drawn before a poll has read the list
+	Tree      *tree.Manager
+	Held      bool
+	Undecided map[string]bool
 }
 
 // treeOf is the tree of a listed project, nil when Arbor holds none.

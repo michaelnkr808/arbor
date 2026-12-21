@@ -1,0 +1,40 @@
+   New session                   +
+
+  ┃
+  ┃  Fix the typo in the README
+  ┃
+
+     You've used today's free messages. They reset at 5:00 PM.
+     Upgrade to OpenCode Go → /connect · Switch model → /models
+
+     Build · Big Pickle · 0.6s
+
+                                 Free limit reached                                 esc
+
+                                 You've used today's free messages. Resets at 5:00 PM.
+                                 OpenCode Go gives you reliable access to the best
+                                 open-source models for $10/month.
+
+
+
+                                             █▀▀█ █▀▀█ █▀▀█ █▀▀▄ █▀▀▀ █▀▀█
+                                             █  █ █  █ █▀▀▀ █  █ █ ▀█ █  █
+                                             ▀▀▀▀ █▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀
+                                                 https://opencode.ai/go
+
+
+                                   don't show again             dismiss     subscribe
+
+
+
+
+
+
+
+
+  ┃
+  ┃  Fix the typo in the README
+  ┃
+  ┃  Build · Big Pickle OpenCode
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  /…/scratchpad/oclive/work:main                                                     shift+tab agents  ctrl+p commands

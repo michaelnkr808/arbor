@@ -2,10 +2,12 @@ package agentops
 
 import (
 	"context"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/michaelnkr808/arbor/internal/claudecode"
+	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
 	"github.com/michaelnkr808/arbor/internal/tracking"
 	"github.com/michaelnkr808/arbor/internal/tree"
 	"github.com/michaelnkr808/arbor/internal/workspace"
@@ -57,6 +59,16 @@ type Host interface {
 	// no other Arbor window restores the same agent meanwhile; release gives
 	// it back. The error says in plain words why it can't be had.
 	ClaimRestore(conversation string) (release func(), err error)
+	// StartClaimed reports whether some Arbor window (this one included)
+	// holds the claim ClaimRestore takes on key right now. A look only: it
+	// never takes the claim, never waits, and never makes a claim fail.
+	StartClaimed(key string) bool
+	// ConversationCheck is what a resume asks right before it starts, off
+	// the screen thread: whether a Claude process already has conversation
+	// id (whatever its kind or parent), in plain words, "" when none does. It
+	// also answers with a reason when the processes can't be read or one is
+	// unclear: a resume then starts nothing.
+	ConversationCheck() func(id, dir string) string
 
 	// ---- the tree and its cursor ----
 
@@ -184,6 +196,8 @@ type Host interface {
 	// process Arbor recorded (pid, and its start time when known) is no longer
 	// running. known is false when that poll did not read it (restore.go).
 	ProcessGone(pid int, start string) (gone, known bool)
+	ProcessReader() func(pids []int) (starts map[int]string, asked map[int]bool)
+	PaneReader() func(ctx context.Context) ([]TmuxPane, error)
 	// RestartedProcessOf finds the live Claude process an agent Arbor started
 	// runs as now, when the process its node recorded is gone: the one live
 	// session card in the node's conversation (or the one it went on as by a
@@ -244,6 +258,12 @@ type Host interface {
 	EditText(text string, done func(text string, err error) tea.Msg) tea.Cmd
 }
 
+type TmuxPane struct {
+	Session string
+	Pane    string
+	PID     int
+}
+
 // AgentEntry is one agent of the open project as the Agents view lists it.
 // It is the Agents view's TreeEntry, copied across by the shell.
 type AgentEntry struct {
@@ -258,7 +278,7 @@ type AgentEntry struct {
 	TmuxName  string
 	// An agent Arbor did not start (agentsview.TreeEntry has the same fields).
 	// For an agent Arbor started that is listed in a tmux pane, PID, ProcStart,
-	// SessionID, Cwd and Pane are filled too, with Outside false.
+	// SessionID, Cwd, Pane and PanePID are filled too, with Outside false.
 	Outside     bool
 	PID         int
 	ProcStart   string
@@ -266,6 +286,7 @@ type AgentEntry struct {
 	Cwd         string
 	Pane        string
 	PanePID     int
+	PaneStart   string
 	TmuxSession string
 	Branch      string
 	StartedHere bool
@@ -274,6 +295,7 @@ type AgentEntry struct {
 	// StartedStart and StartedServer are that process's start time and tmux
 	// server, as read right after the start ("" when not read).
 	StartedStart, StartedServer string
+	StartedConv                 string
 	StartedSkip                 bool
 	StartedModel                string
 	StartedDir                  string
@@ -282,6 +304,20 @@ type AgentEntry struct {
 	StartedRole, StartedEffort, StartedPermission string
 	// StartedFlags are the owner's extra flags it was started with ("" for none).
 	StartedFlags string
+	// StartedAsked is the name the start was asked to take (tree.Node.AskedName),
+	// "" when this window's start record does not know it.
+	StartedAsked string
+	// SessionBegan is when the tmux session of an agent of a program tracked
+	// by its row key was created: a conversation its record learns from its
+	// program's own files began after it (learnConversations).
+	SessionBegan time.Time
+	// StartedReport is the report this window's start gave that very pane
+	// and process, zero when it gave none (followReport).
+	StartedReport   tmuxdesk.Report
+	ListedPane      string
+	ListedPanePID   int
+	ListedPaneStart string
+	ListedPaneArgv  []string
 }
 
 // RestartRow is one listed agent with the facts :restart needs. It is the
@@ -293,6 +329,7 @@ type RestartRow struct {
 	Project        string
 	Runtime        string
 	Worker         bool
+	LeadKey        string // a worker's lead's row key (planRestartAll)
 	State          string
 	NodeRow        bool
 	Startup        bool
@@ -307,6 +344,7 @@ type RestartRow struct {
 	PID            int
 	ProcStart      string
 	Outside        bool
+	NotIdle        string
 }
 
 // LiveProcess is a running agent process as a record holds it: its tmux

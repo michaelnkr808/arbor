@@ -92,9 +92,9 @@ func switcherRow(r SwitcherRow, selected bool, innerW int) string {
 	name := ansi.Truncate(r.Name, 16, "…")
 	folder := r.Folder
 	if folder == "" {
-		folder = "no folder: what Arbor opens in your home folder"
+		folder = "no folder: for agents outside any project"
 	}
-	return ThemeRow(fmt.Sprintf("%-18s %s", name, folder), innerW, selected)
+	return ThemeRow(fmt.Sprintf("%-18s %s", name, PathCut(folder, max(1, innerW-20))), innerW, selected)
 }
 
 // switcherFooter is the hints for a mode.

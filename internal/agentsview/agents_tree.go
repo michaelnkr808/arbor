@@ -2,9 +2,12 @@ package agentsview
 
 import (
 	"path/filepath"
+	"time"
 
 	"github.com/michaelnkr808/arbor/internal/claudecode"
 	"github.com/michaelnkr808/arbor/internal/common"
+	"github.com/michaelnkr808/arbor/internal/programs"
+	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
 	"github.com/michaelnkr808/arbor/internal/tree"
 )
 
@@ -50,7 +53,7 @@ type TreeEntry struct {
 	// SessionID is the conversation it is in now, Cwd its folder, PanePID the
 	// pane's first process, Branch the branch of the linked worktree it is in.
 	// For an agent Arbor started that is listed in a tmux pane, PID, ProcStart,
-	// SessionID, Cwd and Pane are filled too (Outside stays false): the Tree
+	// SessionID, Cwd, Pane and PanePID are filled too (Outside stays false): the Tree
 	// matches its node by them and keeps what a restore needs (restore, R2).
 	Outside     bool
 	PID         int
@@ -59,6 +62,7 @@ type TreeEntry struct {
 	Cwd         string
 	Pane        string
 	PanePID     int
+	PaneStart   string
 	TmuxSession string
 	Branch      string
 	// StartedHere is set on an agent Arbor started in this run, and on one
@@ -71,6 +75,7 @@ type TreeEntry struct {
 	// StartedStart and StartedServer are that process's start time and tmux
 	// server, as read right after the start ("" when not read).
 	StartedStart, StartedServer string
+	StartedConv                 string
 	// What Arbor started it with, saved on its node for a restore: permission
 	// prompts skipped, the model ("" for the default) and the folder.
 	StartedSkip  bool
@@ -81,6 +86,19 @@ type TreeEntry struct {
 	StartedRole, StartedEffort, StartedPermission string
 	// StartedFlags are the owner's extra flags it was started with ("" for none).
 	StartedFlags string
+	// StartedAsked is the name the start was asked to take (tree.Node.AskedName),
+	// "" when this window's start record does not know it.
+	StartedAsked string
+	// SessionBegan is when the tmux session of an agent of a program tracked
+	// by its row key was created (CodexPane.Created).
+	SessionBegan time.Time
+	// StartedReport is the report this window's start gave that very pane
+	// and process (tmuxdesk Desk.ReportOf), zero when it gave none.
+	StartedReport   tmuxdesk.Report
+	ListedPane      string
+	ListedPanePID   int
+	ListedPaneStart string
+	ListedPaneArgv  []string
 }
 
 // TreeEntries lists the open project's agents in the order the Agents view
@@ -129,10 +147,10 @@ func (m *State) TreeEntriesByProject() map[string][]TreeEntry {
 				// what its record keeps.
 				st := m.agents.Started[w.journal]
 				e.StartedHere, e.StartedPane, e.StartedPID = true, st.Pane, st.PID
-				e.StartedStart, e.StartedServer = st.Start, st.Server
+				e.StartedStart, e.StartedServer, e.StartedConv = st.Start, st.Server, st.Conv
 				e.StartedModel, e.StartedDir, e.StartedSkip = st.Model, st.Dir, st.Skip
 				e.StartedRole, e.StartedEffort, e.StartedPermission = st.Role, st.Effort, st.Permission
-				e.StartedFlags = st.Flags
+				e.StartedFlags, e.StartedAsked = st.Flags, st.Asked
 			case w.marks != nil && r.Outside == nil:
 				// Started by Arbor, proven by its marks (origin row 4), with no
 				// record yet: what it was launched with is what a record keeps.
@@ -140,10 +158,11 @@ func (m *State) TreeEntriesByProject() map[string][]TreeEntry {
 				e.StartedHere, e.StartedPane, e.StartedPID = true, rec.Pane, rec.PID
 				e.StartedSkip, e.StartedModel, e.StartedDir = rec.Launch.Skip, rec.Launch.Model, rec.Cwd
 				e.StartedRole, e.StartedEffort, e.StartedPermission = rec.Role, rec.effort(), rec.Launch.Permission
-				e.StartedFlags = rec.Flags
+				e.StartedFlags, e.StartedAsked = rec.Flags, rec.Asked
 			}
-		case r.Runtime == runtimeCodex:
-			e.Runtime, e.ID, e.Worktree = tree.RuntimeCodex, r.TmuxName, r.PaneDir
+		case programs.ByRuntime(r.Runtime).Tracking == programs.TrackByRowKey:
+			e.Runtime, e.ID, e.Worktree = programs.ByRuntime(r.Runtime).Runtime, r.TmuxName, r.PaneDir
+			m.startedByKey(&e)
 		case r.TmuxName != "": // started in tmux, not listed by Claude Code yet
 		default:
 			continue // a worker folder or something else with no agent in it
@@ -151,6 +170,60 @@ func (m *State) TreeEntriesByProject() map[string][]TreeEntry {
 		out[project] = append(out[project], e)
 	}
 	return out
+}
+
+// panesOf are the listed panes of agents of program k: Codex's own list for
+// Codex, OpenCode's own list for OpenCode, the panes of the programs with
+// partial or basic support that run k for any other.
+func (m *State) panesOf(k programs.Kind) []CodexPane {
+	if k.IsCodex() {
+		return m.agents.CodexPanes
+	}
+	if k.IsOpenCode() {
+		return m.agents.OpenCodePanes
+	}
+	var out []CodexPane
+	for _, p := range m.agents.BasicPanes {
+		if programs.ByRuntime(p.Runtime).ID == k.ID {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// startedByKey fills in, on the entry of an agent of a program tracked by its
+// row key, when its tmux session began and, when this window's start record is of that
+// very pane and program, what it was started with: its record is written
+// then, as a Claude Code agent's is, so a later start knows its folder,
+// model, effort and permission choice. Only a program that learns its
+// conversation from its own files is recorded this way.
+func (m *State) startedByKey(e *TreeEntry) {
+	k := programs.ByRuntime(e.Runtime)
+	if !k.Learns(programs.ConversationOwnFolder) && !k.Learns(programs.ConversationNamed) {
+		return
+	}
+	var pane CodexPane
+	for _, p := range m.panesOf(k) {
+		if p.Name == e.TmuxName {
+			pane = p
+		}
+	}
+	e.SessionBegan = pane.Created
+	if pane.PaneID != "" && pane.PanePID > 1 {
+		e.ListedPane, e.ListedPanePID, e.ListedPaneStart, e.ListedPaneArgv = pane.PaneID, pane.PanePID, pane.PaneStart, pane.PaneArgv
+	}
+	st, ok := m.agents.Started[e.TmuxName]
+	if !ok || st.Ended || st.Pane == "" || st.Pane != pane.PaneID || programs.ByProgram(st.Program).ID != k.ID {
+		return
+	}
+	e.StartedHere, e.StartedPane, e.StartedPID = true, st.Pane, st.PID
+	e.StartedStart, e.StartedServer = st.Start, st.Server
+	e.StartedModel, e.StartedDir, e.StartedSkip = st.Model, st.Dir, st.Skip
+	e.StartedEffort, e.StartedAsked, e.StartedConv = st.Effort, st.Asked, st.Conv
+	e.StartedRole = st.Role
+	if m.desk != nil {
+		e.StartedReport, _ = m.desk.ReportOf(st.Pane, st.PID)
+	}
 }
 
 // treeState is a row's state as the words a node mirrors.
@@ -165,9 +238,15 @@ func treeState(r Row) string {
 		return string(claudecode.StateDone)
 	case r.Session != nil:
 		return string(r.Session.State)
-	case r.Runtime == runtimeCodex && r.Rank == RankIdle:
+	case countsScreen(programs.ByRuntime(r.Runtime)) && r.State == string(CodexWorking):
+		return string(claudecode.StateWorking)
+	case countsScreen(programs.ByRuntime(r.Runtime)) && r.State == string(CodexIdle):
 		return string(claudecode.StateIdle)
-	case r.Runtime == runtimeCodex:
+	case countsScreen(programs.ByRuntime(r.Runtime)):
+		return ""
+	case programs.ByRuntime(r.Runtime).State == programs.StateFromScreen && r.Rank == RankIdle:
+		return string(claudecode.StateIdle)
+	case programs.ByRuntime(r.Runtime).State == programs.StateFromScreen:
 		return string(claudecode.StateWorking)
 	}
 	return ""

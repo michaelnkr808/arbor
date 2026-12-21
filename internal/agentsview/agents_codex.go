@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/michaelnkr808/arbor/internal/common"
+	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
 	"github.com/michaelnkr808/arbor/internal/ui"
 	"github.com/michaelnkr808/arbor/internal/workspace"
@@ -51,6 +53,9 @@ const (
 	CodexStarting CodexState = "starting"
 	CodexIdle     CodexState = "idle"
 	CodexNeedsYou CodexState = "needs you"
+
+	OpenCodeRunning = "running"
+	OpenCodeUnknown = "unknown"
 )
 
 // CodexState is what a Codex agent's screen shows: one of
@@ -159,6 +164,13 @@ type CodexPane struct {
 	Found       bool   // false means "Other"
 	Path        string // the pane's folder, for R (review.go)
 	PaneID      string // the tmux pane that runs codex, to read its screen for the quiet check
+	Runtime     string
+	Model       string
+	Asks        string
+	NotIdle     string
+	PanePID     int
+	PaneStart   string
+	PaneArgv    []string
 }
 
 // CodexResult is what one poll learned about Codex agents.
@@ -171,23 +183,56 @@ type CodexResult struct {
 // the poll command (a goroutine), never in Update. The captured text lives
 // only inside this function.
 func AskCodex(ctx context.Context, desk *tmuxdesk.Desk, ws *workspace.Workspace) CodexResult {
+	codex, _ := AskAgentPanes(ctx, desk, ws)
+	return codex
+}
+
+func AskAgentPanes(ctx context.Context, desk *tmuxdesk.Desk, ws *workspace.Workspace) (codex, openCode CodexResult) {
+	codex, openCode, _ = askAllPanes(ctx, desk, ws)
+	return codex, openCode
+}
+
+func askAllPanes(ctx context.Context, desk *tmuxdesk.Desk, ws *workspace.Workspace) (codex, openCode, basic CodexResult) {
 	if desk == nil || !desk.Available() {
-		return CodexResult{}
+		return CodexResult{}, CodexResult{}, CodexResult{}
 	}
-	found, err := desk.CodexPanes(ctx)
+	cx, oc, bs, err := desk.AllAgentPanes(ctx)
 	if err != nil {
-		return CodexResult{}
+		return CodexResult{}, CodexResult{}, CodexResult{}
 	}
+	for i := range oc {
+		oc[i].Program = programs.ByID(programs.IDOpenCode).Program
+	}
+	return paneResult(ctx, desk, ws, cx, true), paneResult(ctx, desk, ws, oc, false), paneResult(ctx, desk, ws, bs, false)
+}
+
+func paneResult(ctx context.Context, desk *tmuxdesk.Desk, ws *workspace.Workspace, found []tmuxdesk.CodexPane, screen bool) CodexResult {
 	res := CodexResult{Ok: true}
 	for _, p := range found {
 		if len(res.Panes) == maxCodexPanes {
 			break
 		}
 		pane := CodexPane{Name: p.Session, State: CodexStarting, Created: p.Created, Path: p.Path, PaneID: p.PaneID}
+		pane.Runtime = programs.ByProgram(p.Program).Runtime
 		// The codex pane itself is read (a session may have other panes). A
 		// failed capture leaves the state at "working": no evidence of a prompt.
-		if screen, err := desk.CapturePaneByID(ctx, p.PaneID, codexTailLines); err == nil {
-			pane.State = CodexScreenState(screen)
+		read := screenReaderOf(p.Program)
+		pane.NotIdle = unreadNotIdle(p.Program)
+		switch {
+		case screen:
+			if text, err := desk.CapturePaneByID(ctx, p.PaneID, codexTailLines); err == nil {
+				pane.State = CodexScreenState(text)
+			}
+		case read != nil:
+			if text, err := desk.CapturePaneByID(ctx, p.PaneID, codexTailLines); err == nil {
+				pane.State, pane.Model = read(text)
+				if asks := screenAsksOf(p.Program); asks != nil && pane.State == CodexNeedsYou {
+					pane.Asks = asks(text)
+				}
+				pane.NotIdle = screenNotIdle(p.Program, text)
+			}
+		default:
+			pane.State = ""
 		}
 		if proj, ok, err := projectForDir(ws, p.Path); err == nil && ok {
 			pane.ProjectID, pane.ProjectName, pane.Found = proj.ID, proj.Name, true
@@ -196,6 +241,34 @@ func AskCodex(ctx context.Context, desk *tmuxdesk.Desk, ws *workspace.Workspace)
 	}
 	return res
 }
+
+func unreadNotIdle(program string) string {
+	switch k := programs.ByProgram(program); {
+	case k.IsOpenCode():
+		return tmuxdesk.OpenCodeUnreadWhy
+	case k.IsMuse():
+		return museNotIdleWords + tmuxdesk.MuseUnreadWhy
+	case k.IsGrok():
+		return tmuxdesk.GrokUnreadWhy
+	}
+	return ""
+}
+
+func screenNotIdle(program, text string) string {
+	switch k := programs.ByProgram(program); {
+	case k.IsOpenCode():
+		return tmuxdesk.OpenCodeNotIdle(text)
+	case k.IsMuse():
+		if why := tmuxdesk.MuseNotIdle(text); why != "" {
+			return museNotIdleWords + why
+		}
+	case k.IsGrok():
+		return tmuxdesk.GrokNotIdle(text)
+	}
+	return ""
+}
+
+const museNotIdleWords = "not idle: "
 
 // claudeTmuxNames is the set of tmux sessions that host a Claude Code agent.
 // A session that hosts one is shown as that agent, never also as Codex.
@@ -223,12 +296,110 @@ func (m *State) addCodexRows(byGroup map[string][]Row, names map[string]string) 
 		}
 		byGroup[id] = append(byGroup[id], m.codexRow(p))
 	}
+	for _, p := range m.agents.OpenCodePanes {
+		if claude[p.Name] {
+			continue
+		}
+		id := ""
+		if p.Found {
+			id = p.ProjectID
+			names[id] = p.ProjectName
+		}
+		byGroup[id] = append(byGroup[id], m.openCodeRow(p))
+	}
+	for _, p := range m.agents.BasicPanes {
+		if claude[p.Name] {
+			continue
+		}
+		id := ""
+		if p.Found {
+			id = p.ProjectID
+			names[id] = p.ProjectName
+		}
+		byGroup[id] = append(byGroup[id], m.basicRow(p))
+	}
+}
+
+func (m *State) basicDetail(row Row) ui.ClaudeDetail {
+	k := programs.ByRuntime(row.Runtime)
+	d := ui.ClaudeDetail{Name: row.Name, Project: m.codexProjectName(row.TmuxName), State: row.State}
+	if row.NeedsYou() && row.Asks != "" {
+		d.Reason = "It asks \"" + row.Asks + "\"; answer it in its pane"
+	}
+	d.Hint = k.Article() + " " + k.Name + " agent" + m.identityWords(row) + ". " + k.SupportNote() + ". " + k.StartNote + m.tmuxHint()
+	return d
+}
+
+func (m *State) IdentityOf(row Row) string {
+	return common.CleanLine(m.agents.Started[row.TmuxName].Role, 40)
+}
+
+func (m *State) identityWords(row Row) string {
+	if id := m.IdentityOf(row); id != "" {
+		return ", started as the identity " + id
+	}
+	return ""
+}
+
+func (m *State) basicRow(p CodexPane) Row {
+	k := programs.ByRuntime(p.Runtime)
+	row := Row{Key: k.RowKey(p.Name), TmuxName: p.Name, Rank: RankWorking, PaneDir: p.Path, ShownModel: p.Model, Since: p.Created}
+	row.AgentRow = ui.AgentRow{Name: common.CleanLine(p.Name, common.MaxTitleRunes), State: OpenCodeRunning, Age: common.ShortAge(p.Created), Runtime: k.Runtime}
+	if k.IsMuse() {
+		row.State = OpenCodeUnknown
+	}
+	switch {
+	case k.State != programs.StateFromScreen:
+	case p.State == CodexIdle:
+		row.State, row.Rank = string(CodexIdle), RankIdle
+	case p.State == CodexWorking:
+		row.State = string(CodexWorking)
+	}
+	screenState(&row, k, p.State)
+	if row.NeedsYou() {
+		row.Asks = p.Asks
+	}
+	if st, ok := m.agents.Started[p.Name]; ok && st.Skip {
+		row.Tag = "skip"
+	}
+	m.markTokens(&row)
+	return row
+}
+
+func (m *State) openCodeDetail(row Row) ui.ClaudeDetail {
+	k := programs.ByID(programs.IDOpenCode)
+	d := ui.ClaudeDetail{Name: row.Name, Project: m.codexProjectName(row.TmuxName), State: row.State}
+	d.Hint = "An " + k.Name + " agent: " + k.Warning + ". " + m.tmuxHint()
+	if row.Warn && row.Rank == RankNeedsYou {
+		d.Reason = k.Name + " is asking for a permission or an answer; answer it in its pane"
+	}
+	return d
+}
+
+// openCodeModel is the model an OpenCode agent was started with: this
+// window's own start record, else the model its saved record keeps, which
+// every other window and a restarted Arbor read. "" when neither knows it.
+func (m *State) openCodeModel(name string) string {
+	if model := m.agents.Started[name].Model; model != "" {
+		return model
+	}
+	r, _ := m.roles.get(name)
+	return r.Model
+}
+
+func (m *State) openCodeRow(p CodexPane) Row {
+	k := programs.ByID(programs.IDOpenCode)
+	row := Row{Key: k.RowKey(p.Name), TmuxName: p.Name, Rank: RankWorking, PaneDir: p.Path, ShownModel: m.openCodeModel(p.Name), Since: p.Created}
+	row.AgentRow = ui.AgentRow{Name: common.CleanLine(p.Name, common.MaxTitleRunes), State: OpenCodeUnknown, Age: common.ShortAge(p.Created), Runtime: k.Runtime}
+	screenState(&row, k, p.State)
+	m.markTokens(&row)
+	return row
 }
 
 // codexNames is the set of tmux sessions found to run Codex.
 func (m *State) codexNames() map[string]bool {
 	names := map[string]bool{}
-	for _, p := range m.agents.CodexPanes {
+	for _, p := range slices.Concat(m.agents.CodexPanes, m.agents.OpenCodePanes, m.agents.BasicPanes) {
 		names[p.Name] = true
 	}
 	return names
@@ -243,7 +414,7 @@ func (m *State) codexRow(p CodexPane) Row {
 	// confirmation id is "tmux:<name>" (see agentsEnter), the same one a tmux
 	// session Claude has not listed uses, because the jump goes to a tmux
 	// session whatever runs in it.
-	row := Row{Key: "codex:" + p.Name, TmuxName: p.Name, Rank: RankWorking, PaneDir: p.Path}
+	row := Row{Key: programs.CodexKey(p.Name), TmuxName: p.Name, Rank: RankWorking, PaneDir: p.Path, Since: p.Created}
 	shown := p.State
 	if shown == CodexStarting {
 		shown = CodexWorking // the row has no word of its own for "no evidence yet"
@@ -275,7 +446,7 @@ func (m *State) codexRow(p CodexPane) Row {
 
 // codexProjectName is the project a Codex agent's folder belongs to, or "Other".
 func (m *State) codexProjectName(name string) string {
-	for _, p := range m.agents.CodexPanes {
+	for _, p := range slices.Concat(m.agents.CodexPanes, m.agents.OpenCodePanes, m.agents.BasicPanes) {
 		if p.Name == name && p.Found {
 			return p.ProjectName
 		}
@@ -305,23 +476,22 @@ var CodexComposerWait = 10 * time.Second
 
 // codexPromptBlocked is what the bar says when Codex never showed its input
 // line, so the role prompt was not typed.
-const codexPromptBlocked = "Codex is showing a prompt; show it with Enter to answer it, then paste the role prompt yourself"
+const codexPromptBlocked = "Codex is showing a prompt; show it with Enter to answer it, then paste the identity prompt yourself"
 
-// takeCodexPrompt is for a Codex agent only. Codex has no system-prompt flag,
-// so the prompt file is not passed to it. Instead the file is read here, the
-// option is cleared (tmuxdesk refuses a prompt file for Codex), and the text
-// comes back to be typed in as the first message. cut says the text was cut
-// to fit. The last result is the reason the agent can't start, or "". A
-// Claude agent is left alone.
 func takeCodexPrompt(opts *tmuxdesk.StartOptions) (text string, cut bool, problem string) {
-	if opts.Program != tmuxdesk.ProgramCodex || opts.PromptFile == "" {
+	arg := programs.ByProgram(opts.Program).FirstPrompt == programs.PromptArg
+	if opts.Program != tmuxdesk.ProgramCodex && !arg || opts.PromptFile == "" {
 		return "", false, ""
 	}
 	path := opts.PromptFile
 	opts.PromptFile = ""
-	text, cut, err := ReadPromptText(path)
+	text, cut, err := readPromptFor(opts.Program, path)
 	if err != nil {
 		return "", false, "Could not read the prompt file " + common.CleanLine(path, 40) + ": " + common.CleanLine(err.Error(), 80)
+	}
+	if arg {
+		opts.Args = []string{text}
+		return "", cut, ""
 	}
 	return text, cut, ""
 }
@@ -330,6 +500,17 @@ func takeCodexPrompt(opts *tmuxdesk.StartOptions) (text string, cut bool, proble
 // text, ready for tmuxdesk.SendText. cut is true when the file or the text was
 // longer than what is kept. A read error is returned as an error.
 func ReadPromptText(path string) (text string, cut bool, err error) {
+	return readPromptWith(path, tmuxdesk.CleanSendTextCut)
+}
+
+func readPromptFor(program, path string) (string, bool, error) {
+	if programs.ByProgram(program).Launch().PromptLines {
+		return readPromptWith(path, tmuxdesk.CleanPromptLinesCut)
+	}
+	return ReadPromptText(path)
+}
+
+func readPromptWith(path string, clean func(string) (string, bool)) (text string, cut bool, err error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return "", false, err
@@ -344,7 +525,7 @@ func ReadPromptText(path string) (text string, cut bool, err error) {
 	if cut {
 		data = data[:MaxPromptFile]
 	}
-	text, textCut := tmuxdesk.CleanSendTextCut(string(data))
+	text, textCut := clean(string(data))
 	if text == "" {
 		return "", false, errors.New("the file has no text")
 	}
@@ -353,21 +534,22 @@ func ReadPromptText(path string) (text string, cut bool, err error) {
 
 // PromptSentMsg is the answer to typing a Codex agent's first message.
 type PromptSentMsg struct {
-	Name string // the tmux session
-	Cut  bool   // the prompt was cut to fit
-	Err  error
+	Name     string // the tmux session
+	Cut      bool   // the prompt was cut to fit
+	LinesCut string
+	Err      error
 }
 
 // sendFirstMessageCmd types the role prompt into a new Codex agent. It waits
 // for Codex's input line first (SendFirstMessage), so it runs as a command,
 // off the Update loop.
-func (m *State) sendFirstMessageCmd(session, text string, cut bool) tea.Cmd {
+func (m *State) sendFirstMessageCmd(session, text string, cut bool, linesCut string) tea.Cmd {
 	desk, ctx := m.desk, m.agents.Ctx
 	return func() tea.Msg {
 		callCtx, cancel := context.WithTimeout(ctx, CodexComposerWait+desk.SettleDelay+callTimeout)
 		defer cancel()
 		err := desk.SendFirstMessage(callCtx, session, text, CodexComposerWait)
-		return PromptSentMsg{Name: session, Cut: cut, Err: err}
+		return PromptSentMsg{Name: session, Cut: cut, LinesCut: linesCut, Err: err}
 	}
 }
 
@@ -377,14 +559,19 @@ func (m *State) HandlePromptSent(msg PromptSentMsg) tea.Cmd {
 	name := common.CleanLine(msg.Name, noticeNameRunes)
 	switch {
 	case msg.Err == nil:
-		m.host.SetNotice("Sent the role prompt to " + name + " as its first message")
-		if msg.Cut {
+		m.host.SetNotice("Sent the identity prompt to " + name + " as its first message")
+		switch {
+		case msg.Cut && msg.LinesCut != "":
+			m.host.SetNotice(m.host.Notice() + fmt.Sprintf(" (cut at %d characters), without its %s", tmuxdesk.MaxSendBytes, msg.LinesCut))
+		case msg.Cut:
 			m.host.SetNotice(m.host.Notice() + fmt.Sprintf(" (cut at %d characters)", tmuxdesk.MaxSendBytes))
+		case msg.LinesCut != "":
+			m.host.SetNotice(m.host.Notice() + ", but " + cutWords(msg.LinesCut) + " did not fit")
 		}
 	case errors.Is(msg.Err, tmuxdesk.ErrComposerNotShown):
 		m.host.SetNotice(codexPromptBlocked)
 	default:
-		m.host.SetNotice("Could not send the role prompt to " + name + ": " + common.ClaudeErrorText(msg.Err))
+		m.host.SetNotice("Could not send the identity prompt to " + name + ": " + common.ClaudeErrorText(msg.Err))
 	}
 	return nil
 }

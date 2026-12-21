@@ -21,6 +21,10 @@ import (
 // stopped (agents_restore.go). "" when there is nothing to say.
 func (m *State) StatusNote() string {
 	switch {
+	case m.agents.Answer.Wait.waiting:
+		return replyWaitingNote
+	case m.claudeEnabled() && !m.agents.Found && m.agents.OthersFound:
+		return "Claude Code wasn't found on PATH; c starts the other programs you have"
 	case !m.claudeEnabled() || !m.agents.Found:
 		return "Claude Code wasn't found on PATH, so Claude sessions aren't shown and c is off"
 	case m.agents.PollErr != "":
@@ -37,7 +41,10 @@ func (m *State) agentsDetail(width, height int) string {
 	row, ok := m.CursorRow()
 	switch {
 	case !ok:
-		return ui.RenderEmptyDetail("Select an agent to see it here. Press c to start a Claude Code session.", width, height)
+		if m.OnlyOtherPrograms() {
+			return ui.RenderEmptyDetail("Select an agent to see it here. Press c to start an agent.", width, height)
+		}
+		return ui.RenderEmptyDetail("Select an agent to see it here. Press c to start an agent.", width, height)
 	case row.Head:
 		return m.headingDetail(row, width, height)
 	case row.ProjectID == RecentKey:

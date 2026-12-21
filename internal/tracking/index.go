@@ -1,6 +1,9 @@
 package tracking
 
-import "sort"
+import (
+	"sort"
+	"time"
+)
 
 // Index is Binds applied across every record of every project at once: for
 // each listing, the records that say Yes. One Yes binds; several are a
@@ -15,6 +18,8 @@ type Index struct {
 	verdicts  map[string]map[string]Verdict
 	procs     map[string]Proc     // list id -> its process, the start read from ps when its card had none
 	held      map[string][]string // list id -> the records, live or not, that hold that very process
+	kept      map[string]bool
+	starts    []RecordFacts
 }
 
 func recordKey(project, node string) string { return project + "|" + node }
@@ -24,7 +29,15 @@ func recordKey(project, node string) string { return project + "|" + node }
 func Build(records []RecordFacts, sightings []Sighting, ps PS) *Index {
 	ix := &Index{bound: map[string]RecordFacts{}, byRecord: map[string]Sighting{}, conflicts: map[string][]RecordFacts{},
 		unknown: map[string]bool{}, verdicts: map[string]map[string]Verdict{}, replaced: map[string]RecordFacts{}, procs: map[string]Proc{},
-		held: map[string][]string{}}
+		held: map[string][]string{}, kept: map[string]bool{}}
+	for _, r := range records {
+		if r.KeepsName && r.Pane.Session != "" {
+			ix.kept[r.Pane.Session] = true
+		}
+		if r.Pane.ID != "" && r.Pane.First.PID > 1 {
+			ix.starts = append(ix.starts, r)
+		}
+	}
 	for _, s := range sightings { // Binds never binds another source's listing
 		if s.Source == Local {
 			p := s.Proc
@@ -235,6 +248,36 @@ func (ix *Index) Undecided(listID string) bool {
 	}
 	return false
 }
+
+func (ix *Index) NameKept(name string) bool { return name != "" && ix.kept[name] }
+
+func (ix *Index) StartHeld(p Pane, listID string) bool {
+	b, bound := ix.bound[listID]
+	for _, r := range ix.starts {
+		if bound && r.Project == b.Project && r.Node == b.Node {
+			continue
+		}
+		if r.Pane.ID == p.ID && r.Pane.First.PID == p.First.PID && agree(r.Pane.First.Start, p.First.Start) && agree(r.Pane.Server, p.Server) {
+			return true
+		}
+	}
+	return false
+}
+
+func (ix *Index) StartTaken(p Pane, listID string, asked time.Time) bool {
+	if asked.IsZero() {
+		return false
+	}
+	b, bound := ix.bound[listID]
+	for _, r := range ix.starts {
+		if r.Pane.ID == p.ID && agree(r.Pane.Server, p.Server) && !r.Written.Before(asked.Add(-time.Second)) && !(bound && r.Node == b.Node && r.Project == b.Project) {
+			return true
+		}
+	}
+	return false
+}
+
+func agree(a, b string) bool { return a == "" || b == "" || a == b }
 
 // Conflict is the records that all claim one listing, nil for none.
 func (ix *Index) Conflict(listID string) []RecordFacts { return ix.conflicts[listID] }

@@ -1,0 +1,13 @@
+{
+  // a model server of the person's own on this machine
+  "provider": {
+    "mybox": {
+      "options": { "baseURL": "http://localhost:8080/v1", },
+      "models": { "llama": {} },
+    },
+    "lmstudio": {
+      /* moved to another machine */
+      "options": { "baseURL": "http://10.0.0.5:1234/v1" }
+    }
+  }
+}

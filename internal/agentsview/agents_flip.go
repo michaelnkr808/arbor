@@ -37,7 +37,11 @@ func (m *State) rememberShown(row Row) {
 // FlipBack shows the agent that was beside Arbor before the one there now (or,
 // with nothing shown, the last one that was), with the cursor on its row. It
 // says so in the notice when there is no such agent or it is gone.
-func (m *State) FlipBack() tea.Cmd {
+func (m *State) FlipBack() tea.Cmd { return m.flipBack(true) }
+
+func (m *State) ShowPutBackAgain() tea.Cmd { return m.flipBack(false) }
+
+func (m *State) flipBack(keys bool) tea.Cmd {
 	f := &m.agents.Flip
 	target, name := f.Cur, f.CurName
 	if shown, ok := m.shownRow(); ok && shown.ident() == f.Cur {
@@ -52,7 +56,7 @@ func (m *State) FlipBack() tea.Cmd {
 			continue
 		}
 		m.PointAgentsAt(r.Key)
-		return m.showLabelled(r)
+		return m.showLabelledKeys(r, keys)
 	}
 	m.host.SetNotice(name + ", the agent shown before, is gone, so there is nothing to flip back to")
 	return nil

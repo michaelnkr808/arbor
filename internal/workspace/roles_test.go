@@ -271,6 +271,7 @@ func TestCapabilitiesTable(t *testing.T) {
 	want := map[string]caps{
 		"claudecode": {true, true, true},
 		"codex":      {true, true, true},
+		"opencode":   {true, true, true},
 		"anthropic":  {false, false, false},
 		"openrouter": {false, false, false},
 		"custom":     {false, false, false},
@@ -462,7 +463,7 @@ func TestRoleExtraFlags(t *testing.T) {
 	}
 }
 
-// A craft a lead proposes can't carry extra flags: only the owner adds
+// An identity a lead proposes can't carry extra flags: only the owner adds
 // flags to an identity.
 func TestProposedCraftCannotCarryExtraFlags(t *testing.T) {
 	w := newWS(t)

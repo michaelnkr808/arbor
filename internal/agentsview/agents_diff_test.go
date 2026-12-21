@@ -96,6 +96,7 @@ func TestDiffAsksGitForTheForkPointThenTheBaseBranch(t *testing.T) {
 		t.Fatalf("base pane:\n%s", pane)
 	}
 	r.g.calls = nil
+	r.d(t)
 	r.d(t) // back to normal: nothing is read
 	if _, ok := r.s.diffPane(80, 20); ok || len(r.g.calls) != 0 {
 		t.Errorf("third D: pane on %v, git calls %v", ok, r.g.calls)
@@ -172,6 +173,7 @@ func TestDiffScrollIsKeptInsideTheText(t *testing.T) {
 	if r.s.agents.Diff.Scroll != 0 {
 		t.Error("scrolling up did not stop at the top")
 	}
+	r.d(t)
 	r.d(t)
 	r.d(t) // off again
 	if r.s.DiffScroll(3) {

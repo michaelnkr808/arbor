@@ -836,7 +836,7 @@ func TestACloseLogsUnderItsAgentsProject(t *testing.T) {
 	e := newProjectEnv(t)
 	m := e.m
 	m.closing = closeState{phase: closeWaiting, name: "q2", projectID: e.b.ID}
-	_ = m.closeLog("Close of \"q2\": typed /close")
+	_ = m.closeLog(&m.closing, "Close of \"q2\": typed /close")
 	if len(logLines(t, e.ws, "· "+e.b.Name+" ·", "typed /close")) != 1 {
 		t.Error("the close's line is not filed under the agent's project")
 	}

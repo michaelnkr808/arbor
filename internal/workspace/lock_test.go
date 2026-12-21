@@ -6,6 +6,9 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync"
+	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -225,4 +228,149 @@ func TestSweepDoesNotDeleteAClaimMadeMeanwhile(t *testing.T) {
 func TestNilLockReleaseIsSafe(t *testing.T) {
 	var l *Lock
 	l.Release()
+}
+
+// A look at a restore claim (RestoreClaimed) says whether some window holds
+// it now, and nothing else: it makes no file, and a file a dead window left
+// unlocked is no claim.
+func TestRestoreClaimedOnlyLooks(t *testing.T) {
+	home := t.TempDir()
+	one, two := Open(home), Open(home) // two Arbor windows
+	if two.RestoreClaimed("conv-1") {
+		t.Fatal("claimed before anyone claimed it")
+	}
+	if _, err := os.Stat(filepath.Join(home, "restoring")); !os.IsNotExist(err) {
+		t.Fatalf("the look made the claim folder: %v", err)
+	}
+	lock, err := one.LockRestore("conv-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !two.RestoreClaimed("conv-1") || !one.RestoreClaimed("conv-1") {
+		t.Error("a held claim does not read as claimed")
+	}
+	if two.RestoreClaimed("conv-2") {
+		t.Error("another conversation reads as claimed")
+	}
+	lock.Release()
+	if two.RestoreClaimed("conv-1") {
+		t.Error("claimed after it was given back")
+	}
+	// A dead window's file: there, not locked.
+	if err := os.WriteFile(one.restoreClaimPath("conv-3"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if two.RestoreClaimed("conv-3") {
+		t.Error("a leftover file reads as claimed")
+	}
+}
+
+// A claim taken while another window is looking (its shared flock held for
+// that instant, here held on purpose for longer) waits the look out: a look
+// never makes a claim fail. A real claim still does.
+func TestALookNeverMakesAClaimFail(t *testing.T) {
+	home := t.TempDir()
+	w := Open(home)
+	path := w.restoreClaimPath("conv-1")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB); err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		f.Close() // the look lets go
+	}()
+	lock, err := Open(home).LockRestore("conv-1")
+	if err != nil {
+		t.Fatalf("a claim during a look failed: %v", err)
+	}
+	if _, err := Open(home).LockRestore("conv-1"); !errors.Is(err, ErrLocked) {
+		t.Errorf("a second claim: %v, want ErrLocked", err)
+	}
+	lock.Release()
+}
+
+// Many windows at once on one conversation: in each round several claim it
+// together while others look at it in a loop. Exactly one claim wins, the
+// others are refused as held, two never hold it at once, and a claim made
+// alone among the looks always wins. (Run with -race.)
+func TestClaimsAndLooksAtOnce(t *testing.T) {
+	home := t.TempDir()
+	rounds := 200
+	if testing.Short() {
+		rounds = 30
+	}
+	stop := make(chan struct{})
+	var lookers sync.WaitGroup
+	for i := 0; i < 4; i++ {
+		lookers.Add(1)
+		go func() {
+			defer lookers.Done()
+			w := Open(home)
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+					w.RestoreClaimed("conv-1")
+				}
+			}
+		}()
+	}
+	defer func() { close(stop); lookers.Wait() }()
+
+	var holding atomic.Int32
+	for round := 0; round < rounds; round++ {
+		claimers := 1 + round%4 // one alone every fourth round
+		var wins, refused atomic.Int32
+		var wg sync.WaitGroup
+		ready := make(chan struct{})
+		var mu sync.Mutex
+		var errs []error
+		var locks []*Lock
+		for c := 0; c < claimers; c++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-ready
+				l, err := Open(home).LockRestore("conv-1")
+				switch {
+				case err == nil:
+					if holding.Add(1) > 1 {
+						mu.Lock()
+						errs = append(errs, errors.New("two claims held at once"))
+						mu.Unlock()
+					}
+					wins.Add(1)
+					mu.Lock()
+					locks = append(locks, l)
+					mu.Unlock()
+				case errors.Is(err, ErrLocked):
+					refused.Add(1)
+				default:
+					mu.Lock()
+					errs = append(errs, err)
+					mu.Unlock()
+				}
+			}()
+		}
+		close(ready)
+		wg.Wait()
+		for _, err := range errs {
+			t.Fatalf("round %d: %v", round, err)
+		}
+		if wins.Load() != 1 || int(refused.Load()) != claimers-1 {
+			t.Fatalf("round %d: %d claimers, %d won, %d refused; want exactly one winner", round, claimers, wins.Load(), refused.Load())
+		}
+		for _, l := range locks {
+			holding.Add(-1)
+			l.Release()
+		}
+	}
 }

@@ -1,0 +1,522 @@
+package tokens
+
+import (
+	"encoding/binary"
+	"encoding/json"
+	"math"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/michaelnkr808/arbor/internal/sqlread"
+)
+
+const (
+	maxOpenCodeMessages = 20000
+	maxOpenCodeFolders  = 256
+)
+
+type Spent struct {
+	In, Out, Reasoning, CacheRead, CacheWrite int
+	Cost                                      float64
+}
+
+func (s Spent) Text() string {
+	if s.In <= 0 && s.Out <= 0 && s.CacheRead <= 0 && s.CacheWrite <= 0 {
+		return ""
+	}
+	parts := []string{Count(s.In) + " in", Count(s.Out) + " out"}
+	if s.Reasoning > 0 {
+		parts = append(parts, Count(s.Reasoning)+" reasoning")
+	}
+	if s.CacheRead > 0 {
+		parts = append(parts, Count(s.CacheRead)+" read from cache")
+	}
+	if s.CacheWrite > 0 {
+		parts = append(parts, Count(s.CacheWrite)+" written to cache")
+	}
+	if s.Cost > 0 {
+		parts = append(parts, "$"+strconv.FormatFloat(s.Cost, 'f', 2, 64))
+	}
+	return strings.Join(parts, " · ")
+}
+
+func OpenCodeDB(home string) string {
+	return filepath.Join(home, ".local", "share", "opencode", "opencode.db")
+}
+
+type openCodeTokens struct {
+	Input     int `json:"input"`
+	Output    int `json:"output"`
+	Reasoning int `json:"reasoning"`
+	Cache     struct {
+		Read  int `json:"read"`
+		Write int `json:"write"`
+	} `json:"cache"`
+}
+
+func (t openCodeTokens) sum() int {
+	return t.Input + t.Output + t.Reasoning + t.Cache.Read + t.Cache.Write
+}
+
+type openCodeModel struct {
+	ID       string `json:"id"`
+	Provider string `json:"providerID"`
+}
+
+func (m openCodeModel) name() string {
+	if m.ID == "" {
+		return ""
+	}
+	if m.Provider == "" {
+		return m.ID
+	}
+	return m.Provider + "/" + m.ID
+}
+
+type openCodeMessage struct {
+	Tokens  *openCodeTokens `json:"tokens"`
+	Model   openCodeModel   `json:"model"`
+	Content []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	} `json:"content"`
+	Time struct {
+		Created   int64 `json:"created"`
+		Completed int64 `json:"completed"`
+	} `json:"time"`
+}
+
+func (m openCodeMessage) text() string {
+	var parts []string
+	for _, c := range m.Content {
+		if c.Type == "text" && strings.TrimSpace(c.Text) != "" {
+			parts = append(parts, c.Text)
+		}
+	}
+	return strings.Join(parts, "\n")
+}
+
+type openCodeSession struct {
+	id      string
+	updated int64
+	model   string
+	spent   Spent
+}
+
+type OpenCodeAgent struct {
+	Dir   string
+	Since time.Time
+}
+
+func ReadOpenCode(path string, agents []OpenCodeAgent) (figs map[int]Figure) {
+	defer func() {
+		if recover() != nil {
+			figs = nil
+		}
+	}()
+	err := sqlread.Read(path, func(db *sqlread.DB) error {
+		figs = nil
+		sessions := openCodeSessionsOf(db, agents)
+		if len(sessions) == 0 {
+			return nil
+		}
+		answers := lastOpenCodeAnswers(db, sessions)
+		figs = map[int]Figure{}
+		for i, s := range sessions {
+			msg, ok := answers[s.id]
+			if !ok {
+				continue
+			}
+			fig := Figure{Tokens: msg.Tokens.sum(), Spent: s.spent, Model: msg.Model.name(), Last: msg.text()}
+			if fig.Model == "" {
+				fig.Model = s.model
+			}
+			at := msg.Time.Completed
+			if at <= 0 {
+				at = msg.Time.Created
+			}
+			if at > 0 {
+				fig.LastActive = time.UnixMilli(at)
+			}
+			figs[i] = fig
+		}
+		return nil
+	})
+	if err != nil {
+		return nil
+	}
+	return figs
+}
+
+func openCodeSessionsOf(db *sqlread.DB, agents []OpenCodeAgent) map[int]openCodeSession {
+	t, err := db.Table("session_v2")
+	if err != nil {
+		return nil
+	}
+	col := map[string]int{}
+	for _, name := range []string{"id", "directory", "parent_id", "time_created", "time_updated", "time_archived", "model", "cost",
+		"tokens_input", "tokens_output", "tokens_reasoning", "tokens_cache_read", "tokens_cache_write"} {
+		if col[name] = t.Col(name); col[name] < 0 {
+			return nil
+		}
+	}
+	type want struct {
+		raw, real string
+		from      int64
+	}
+	wants := map[int]want{}
+	for i, a := range agents {
+		if a.Dir == "" || a.Since.IsZero() {
+			continue
+		}
+		raw := filepath.Clean(a.Dir)
+		wants[i] = want{raw: raw, real: cleanDir(raw), from: a.Since.Truncate(time.Second).UnixMilli()}
+	}
+	if len(wants) == 0 {
+		return nil
+	}
+	realOf := map[string]string{}
+	best := map[int]openCodeSession{}
+	err = t.Rows(false, func(r *sqlread.Row) bool {
+		got, _ := r.Text(col["directory"])
+		if got == "" {
+			return true
+		}
+		got = filepath.Clean(got)
+		var match []int
+		for i, w := range wants {
+			if got == w.raw || got == w.real {
+				match = append(match, i)
+			}
+		}
+		if len(match) == 0 {
+			real, seen := realOf[got]
+			if !seen {
+				if len(realOf) < maxOpenCodeFolders {
+					real = cleanDir(got)
+					realOf[got] = real
+				} else {
+					real = got
+				}
+			}
+			for i, w := range wants {
+				if real == w.real {
+					match = append(match, i)
+				}
+			}
+		}
+		if len(match) == 0 {
+			return true
+		}
+		if parent, _ := r.Text(col["parent_id"]); parent != "" || !r.Null(col["time_archived"]) {
+			return true
+		}
+		created, ok := r.Int(col["time_created"])
+		if !ok {
+			return true
+		}
+		var s openCodeSession
+		s.id, _ = r.Text(col["id"])
+		s.updated, _ = r.Int(col["time_updated"])
+		in, _ := r.Int(col["tokens_input"])
+		out, _ := r.Int(col["tokens_output"])
+		reasoning, _ := r.Int(col["tokens_reasoning"])
+		read, _ := r.Int(col["tokens_cache_read"])
+		write, _ := r.Int(col["tokens_cache_write"])
+		s.spent = Spent{In: int(in), Out: int(out), Reasoning: int(reasoning), CacheRead: int(read), CacheWrite: int(write)}
+		s.spent.Cost, _ = r.Float(col["cost"])
+		if s.id == "" || in+out+reasoning+read+write <= 0 {
+			return true
+		}
+		if raw, ok := r.Text(col["model"]); ok {
+			var m openCodeModel
+			if json.Unmarshal([]byte(raw), &m) == nil {
+				s.model = m.name()
+			}
+		}
+		for _, i := range match {
+			if created < wants[i].from {
+				continue
+			}
+			if b, ok := best[i]; !ok || s.updated > b.updated {
+				best[i] = s
+			}
+		}
+		return true
+	})
+	if err != nil {
+		return nil
+	}
+	return best
+}
+
+func lastOpenCodeAnswers(db *sqlread.DB, sessions map[int]openCodeSession) map[string]openCodeMessage {
+	t, err := db.Table("session_message")
+	if err != nil {
+		return nil
+	}
+	sc, tc, dc := t.Col("session_id"), t.Col("type"), t.Col("data")
+	if sc < 0 || tc < 0 || dc < 0 {
+		return nil
+	}
+	wanted := map[string]bool{}
+	for _, s := range sessions {
+		wanted[s.id] = true
+	}
+	out := map[string]openCodeMessage{}
+	seen := 0
+	err = t.Rows(true, func(r *sqlread.Row) bool {
+		if seen++; seen > maxOpenCodeMessages {
+			return false
+		}
+		id, _ := r.Text(sc)
+		if !wanted[id] {
+			return true
+		}
+		if _, done := out[id]; done {
+			return true
+		}
+		if typ, _ := r.Text(tc); typ != "assistant" {
+			return true
+		}
+		raw, ok := r.Text(dc)
+		if !ok {
+			return true
+		}
+		var m openCodeMessage
+		if json.Unmarshal([]byte(raw), &m) != nil || m.Tokens == nil || m.Tokens.sum() <= 0 {
+			return true
+		}
+		out[id] = m
+		return len(out) < len(wanted)
+	})
+	if err != nil {
+		return nil
+	}
+	return out
+}
+
+func cleanDir(dir string) string {
+	dir = filepath.Clean(dir)
+	if real, err := filepath.EvalSymlinks(dir); err == nil {
+		return real
+	}
+	return dir
+}
+
+func ReadAntigravity(path string) (fig Figure, found bool) {
+	defer func() {
+		if recover() != nil {
+			fig, found = Figure{}, false
+		}
+	}()
+	err := sqlread.Read(path, func(db *sqlread.DB) error {
+		fig, found = antigravityContext(db)
+		if !found {
+			return nil
+		}
+		if spent, at, ok := antigravitySpent(db); ok {
+			fig.Spent, fig.LastActive = spent, at
+		}
+		return nil
+	})
+	if err != nil {
+		return Figure{}, false
+	}
+	return fig, found
+}
+
+func antigravityContext(db *sqlread.DB) (Figure, bool) {
+	t, err := db.Table("gen_metadata")
+	if err != nil || t.Col("data") < 0 {
+		return Figure{}, false
+	}
+	var fig Figure
+	found := false
+	err = t.Rows(true, func(r *sqlread.Row) bool {
+		data, ok := r.Blob(t.Col("data"))
+		if !ok {
+			return true
+		}
+		gen, ok := protoMessage(data, 1)
+		if !ok {
+			return true
+		}
+		var used, limit uint64
+		if usage, ok := protoMessage(gen, 9); ok {
+			if window, ok := protoMessage(usage, 10); ok {
+				used, _ = protoVarint(window, 1)
+				limit, _ = protoVarint(window, 4)
+			}
+		}
+		if used == 0 || used > math.MaxInt32 || limit > math.MaxInt32 {
+			return true
+		}
+		fig = Figure{Tokens: int(used), Window: int(limit)}
+		if name, ok := protoMessage(gen, 21); ok && len(name) > 0 {
+			fig.Model = string(name)
+		} else if id, ok := protoMessage(gen, 19); ok {
+			fig.Model = string(id)
+		}
+		found = true
+		return false
+	})
+	return fig, found && err == nil
+}
+
+func antigravitySpent(db *sqlread.DB) (Spent, time.Time, bool) {
+	t, err := db.Table("steps")
+	if err != nil || t.Col("metadata") < 0 {
+		return Spent{}, time.Time{}, false
+	}
+	var s Spent
+	var last time.Time
+	err = t.Rows(false, func(r *sqlread.Row) bool {
+		meta, ok := r.Blob(t.Col("metadata"))
+		if !ok {
+			return true
+		}
+		usage, ok := protoMessage(meta, 9)
+		if !ok {
+			return true
+		}
+		count := func(field int) int {
+			v, _ := protoVarint(usage, field)
+			return int(min(v, math.MaxInt32))
+		}
+		s.In += count(2)
+		s.Out += count(3)
+		s.CacheWrite += count(4)
+		s.CacheRead += count(5)
+		s.Reasoning += count(9)
+		if bits, ok := protoFixed32(meta, 10); ok {
+			if cost := float64(math.Float32frombits(bits)); cost > 0 && !math.IsInf(cost, 0) && !math.IsNaN(cost) {
+				s.Cost += cost
+			}
+		}
+		if done, ok := protoMessage(meta, 8); ok {
+			sec, _ := protoVarint(done, 1)
+			nano, _ := protoVarint(done, 2)
+			if sec > 0 && sec < math.MaxInt32*4 {
+				last = time.Unix(int64(sec), int64(nano%1e9))
+			}
+		}
+		return true
+	})
+	return s, last, err == nil
+}
+
+type protoField struct {
+	num  int
+	wire int
+	v    uint64
+	data []byte
+}
+
+func protoEach(b []byte, fn func(protoField) bool) bool {
+	for len(b) > 0 {
+		key, n := binary.Uvarint(b)
+		if n <= 0 {
+			return false
+		}
+		b = b[n:]
+		f := protoField{num: int(key >> 3), wire: int(key & 7)}
+		switch f.wire {
+		case 0:
+			v, n := binary.Uvarint(b)
+			if n <= 0 {
+				return false
+			}
+			f.v, b = v, b[n:]
+		case 1:
+			if len(b) < 8 {
+				return false
+			}
+			f.v, b = binary.LittleEndian.Uint64(b), b[8:]
+		case 2:
+			l, n := binary.Uvarint(b)
+			if n <= 0 || l > uint64(len(b)-n) {
+				return false
+			}
+			f.data, b = b[n:n+int(l)], b[n+int(l):]
+		case 5:
+			if len(b) < 4 {
+				return false
+			}
+			f.v, b = uint64(binary.LittleEndian.Uint32(b)), b[4:]
+		default:
+			return false
+		}
+		if !fn(f) {
+			return true
+		}
+	}
+	return true
+}
+
+func protoFind(b []byte, num, wire int) (protoField, bool) {
+	var got protoField
+	found := false
+	ok := protoEach(b, func(f protoField) bool {
+		if f.num == num && f.wire == wire {
+			got, found = f, true
+		}
+		return true
+	})
+	return got, ok && found
+}
+
+func protoMessage(b []byte, num int) ([]byte, bool) {
+	f, ok := protoFind(b, num, 2)
+	return f.data, ok
+}
+
+func protoVarint(b []byte, num int) (uint64, bool) {
+	f, ok := protoFind(b, num, 0)
+	return f.v, ok
+}
+
+func protoFixed32(b []byte, num int) (uint32, bool) {
+	f, ok := protoFind(b, num, 5)
+	return uint32(f.v), ok
+}
+
+func GrokUsageFile(home, session string) string {
+	return filepath.Join(home, ".grok", "agent-host", "sessions", session, "usage.json")
+}
+
+type grokCounts struct {
+	InputTokens         int `json:"inputTokens"`
+	OutputTokens        int `json:"outputTokens"`
+	CachedReadTokens    int `json:"cachedReadTokens"`
+	CacheCreationTokens int `json:"cacheCreationTokens"`
+	ReasoningTokens     int `json:"reasoningTokens"`
+	TotalTokens         int `json:"totalTokens"`
+}
+
+func ReadGrok(path string) (Figure, bool) {
+	raw, err := os.ReadFile(path)
+	if err != nil || len(raw) > grokUsageMax {
+		return Figure{}, false
+	}
+	var u struct {
+		UpdatedAt time.Time    `json:"updatedAt"`
+		Session   grokCounts   `json:"session"`
+		Turns     []grokCounts `json:"turns"`
+	}
+	if json.Unmarshal(raw, &u) != nil || len(u.Turns) == 0 {
+		return Figure{}, false
+	}
+	last := u.Turns[len(u.Turns)-1]
+	if last.TotalTokens <= 0 {
+		return Figure{}, false
+	}
+	s := u.Session
+	return Figure{Tokens: last.TotalTokens, LastActive: u.UpdatedAt,
+		Spent: Spent{In: s.InputTokens, Out: s.OutputTokens, Reasoning: s.ReasoningTokens, CacheRead: s.CachedReadTokens, CacheWrite: s.CacheCreationTokens}}, true
+}
+
+const grokUsageMax = 16 << 20

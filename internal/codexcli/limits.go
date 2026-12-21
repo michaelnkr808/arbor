@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"os/exec"
 	"time"
+
+	"github.com/michaelnkr808/arbor/internal/procgroup"
 )
 
 // Window is how much of one subscription usage window is used.
@@ -158,16 +160,20 @@ func (c *Client) Limits(ctx context.Context) (Limits, error) {
 	if err != nil {
 		return Limits{}, &Error{Op: "app-server", Cause: err}
 	}
-	// The polite stop: closing its standard input makes the server exit by
-	// itself. Go kills it only if it is still there a second later.
-	cmd.Cancel = func() error { return in.Close() }
-	if err := cmd.Start(); err != nil {
+	ownGroup(cmd)
+	stopServer := cmd.Cancel
+	cmd.Cancel = func() error {
+		_ = in.Close()
+		return stopServer()
+	}
+	untrack, err := procgroup.Start(cmd)
+	if err != nil {
 		return Limits{}, &Error{Op: "app-server", Cause: err}
 	}
-	// Whatever happens, the server is stopped and reaped.
 	defer func() {
 		_ = in.Close()
-		_ = cmd.Wait() // returns once it exited, or after the kill
+		_ = cmd.Wait()
+		untrack()
 	}()
 
 	fail := func(cause error) (Limits, error) {

@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/tokens"
 	"github.com/michaelnkr808/arbor/internal/ui"
 )
@@ -71,7 +72,7 @@ func (m *State) takeCatchUps(read map[string]tokens.CatchUp) {
 	}
 	a.CatchUps = map[string]tokens.CatchUp{}
 	for _, s := range a.Sessions {
-		key := "claude:" + s.ID
+		key := programs.ClaudeKey(s.ID)
 		up, ok := read[key]
 		if !ok {
 			continue

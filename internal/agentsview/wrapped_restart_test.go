@@ -210,12 +210,12 @@ func TestAnAgentThatQuitInsideAWrapperLeavesNoRow(t *testing.T) {
 func TestShellOnlyMarksOnlyTheRecordThePollRead(t *testing.T) {
 	old := time.Now().Add(-time.Hour)
 	a := &agentsState{Started: map[string]StartedAgent{"z4": {At: time.Now(), Pane: "%2"}}}
-	a.markShellOnly([]startedPane{{Name: "z4", Pane: "%2", At: old, Only: true}})
+	a.markShellOnly([]startedPane{{Name: "z4", Pane: "%2", At: old, Read: tmuxdesk.PaneRead{Known: true, OnlyShell: true}}})
 	if a.Started["z4"].ShellOnly {
 		t.Fatal("the new record of the same pane was marked")
 	}
 	a.Started["z4"] = StartedAgent{At: old, Pane: "%2"}
-	a.markShellOnly([]startedPane{{Name: "z4", Pane: "%2", At: old, Only: true}})
+	a.markShellOnly([]startedPane{{Name: "z4", Pane: "%2", At: old, Read: tmuxdesk.PaneRead{Known: true, OnlyShell: true}}})
 	if !a.Started["z4"].ShellOnly {
 		t.Fatal("the record the poll read was not marked")
 	}
@@ -334,7 +334,7 @@ func TestNoteRestartedTakesSkipOnlyFromItsCaller(t *testing.T) {
 	if s.agents.Started["z4"].Skip {
 		t.Fatal("the new record under z4 took skip from another agent's record")
 	}
-	s.NoteRestarted(RestoreSpec{Name: "z5-2"}, Restored{Name: "z5", Pane: "%3", PID: 43})
+	s.NoteRestarted(RestoreSpec{Name: "z5-2", AskedName: "z5"}, Restored{Name: "z5", Pane: "%3", PID: 43})
 	if s.agents.Started["z5"].Skip {
 		t.Fatal("going back to the plain name took skip from the name-2 record")
 	}

@@ -1,20 +1,21 @@
 package agentsview
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"unicode/utf8"
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/michaelnkr808/arbor/internal/claudecode"
+	"github.com/michaelnkr808/arbor/internal/codexcli"
 	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/crew"
+	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
 )
 
@@ -53,14 +54,14 @@ func (m *State) SendToAgent(key, prefix, text string) (tea.Cmd, bool) {
 // Arbor: nobody types this text by hand, so "type in it directly" is no answer.
 func (m *State) targetForKey(key string) (answerTarget, string) {
 	switch {
-	case strings.HasPrefix(key, "claude:"):
-		s := m.sessionByID(strings.TrimPrefix(key, "claude:"))
+	case programs.IsClaudeKey(key):
+		s := m.sessionByID(programs.ClaudeKeyIDOf(key))
 		if s == nil {
 			return answerTarget{}, "That agent is gone already"
 		}
 		return m.answerTargetFor(Row{Session: s, TmuxName: m.tmuxNameOf(s.ID)})
-	case strings.HasPrefix(key, "codex:"):
-		name := strings.TrimPrefix(key, "codex:")
+	case programs.IsCodexKey(key):
+		name := programs.CodexKeyIDOf(key)
 		return m.answerTargetFor(Row{Runtime: runtimeCodex, TmuxName: name})
 	}
 	return answerTarget{}, "Arbor can't type into that agent"
@@ -91,7 +92,7 @@ type SideSource struct {
 // false when no such agent is listed. A fold compares it with what it
 // recorded, so a new agent that reuses a tmux name is not taken for the old one.
 func (m *State) AgentIdentity(key string, withThread bool) (pane, thread string, ok bool) {
-	name, isCodex := strings.CutPrefix(key, "codex:")
+	name, isCodex := programs.CodexKeyID(key)
 	if !isCodex {
 		return "", "", false
 	}
@@ -107,12 +108,15 @@ func (m *State) AgentIdentity(key string, withThread bool) (pane, thread string,
 }
 
 // SideSource finds the opening context for a fold of the agent with the
-// row key: "claude:<id>", "codex:<tmux name>" or "worker:<lead id>:<worker id>".
+// row key: "claude:<id>", "codex:<tmux name>" or "worker:<lead id>:<worker id>",
+// for another program whose conversation Arbor learns from its own files in
+// the agent's worktree ("agy:<tmux name>"), only where its pane runs, and for
+// any other known program only where its pane runs and in which folder.
 func (m *State) SideSource(key string, maxTail int) SideSource {
 	home := m.host.UserHome()
 	switch {
-	case strings.HasPrefix(key, "claude:"):
-		s := m.sessionByID(strings.TrimPrefix(key, "claude:"))
+	case programs.IsClaudeKey(key):
+		s := m.sessionByID(programs.ClaudeKeyIDOf(key))
 		if s == nil {
 			return SideSource{}
 		}
@@ -133,19 +137,57 @@ func (m *State) SideSource(key string, maxTail int) SideSource {
 			return SideSource{}
 		}
 		return SideSource{Tail: TranscriptTail(filepath.Join(dir, s.SessionID, "subagents", "agent-"+workerID+".jsonl"), maxTail)}
-	case strings.HasPrefix(key, "codex:"):
-		name := strings.TrimPrefix(key, "codex:")
+	case programs.IsCodexKey(key):
+		name := programs.CodexKeyIDOf(key)
 		for _, p := range m.agents.CodexPanes {
 			if p.Name == name {
 				id, path := CodexThread(codexHome(home), p.Path)
 				return SideSource{Fork: id, Tail: TranscriptTail(path, maxTail), Dir: p.Path, Pane: p.PaneID, Folder: p.Path, ListedPane: p.PaneID}
 			}
 		}
+	default:
+		k, name, ok := programs.OfKey(key)
+		if !ok || !k.Known() {
+			break
+		}
+		for _, p := range m.panesOf(k) {
+			if p.Name != name {
+				continue
+			}
+			if !k.Learns(programs.ConversationOwnFolder) {
+				return SideSource{Folder: p.Path, ListedPane: p.PaneID}
+			}
+			return SideSource{Dir: p.Path, Pane: p.PaneID, Folder: p.Path, ListedPane: p.PaneID}
+		}
 	}
 	return SideSource{}
 }
 
 // ---- finding the files (read only) ----
+
+func claudeSessionDirs(home, cwd string) []string {
+	if home == "" || cwd == "" {
+		return nil
+	}
+	real := cwd
+	if resolved, err := filepath.EvalSymlinks(cwd); err == nil {
+		real = resolved
+	}
+	var out []string
+	for _, root := range claudecode.ProjectsDirs(home) {
+		out = append(out, filepath.Join(root, crew.Slug(real)))
+	}
+	return out
+}
+
+func sessionDirHolding(dirs []string, id string) string {
+	for _, d := range dirs {
+		if _, err := os.Stat(filepath.Join(d, id+".jsonl")); err == nil {
+			return d
+		}
+	}
+	return dirs[0]
+}
 
 // claudeSessionDir is Claude Code's folder for the sessions of a working
 // folder: <home>/.claude/projects/<slug>. It is "" when the home or the folder
@@ -159,23 +201,11 @@ func claudeSessionDir(home, cwd string) string {
 	if resolved, err := filepath.EvalSymlinks(cwd); err == nil {
 		real = resolved
 	}
-	return filepath.Join(home, ".claude", "projects", crew.Slug(real))
+	return filepath.Join(claudecode.ConfigDir(home), "projects", crew.Slug(real))
 }
 
 // codexHome is where Codex keeps its threads: $CODEX_HOME, else <home>/.codex.
-func codexHome(home string) string {
-	if h := os.Getenv("CODEX_HOME"); h != "" {
-		return h
-	}
-	if home == "" {
-		return ""
-	}
-	return filepath.Join(home, ".codex")
-}
-
-// maxCodexFiles is how many of the newest Codex thread files CodexThread looks
-// at; the agent being asked about is a recent one.
-const maxCodexFiles = 60
+func codexHome(home string) string { return codexcli.Home(home) }
 
 // CodexThread finds the newest interactive Codex thread started in dir: its id
 // and file. Codex lists no thread for a tmux pane, so the folder it runs in is
@@ -185,87 +215,26 @@ const maxCodexFiles = 60
 // another thread. With none left, nothing is guessed. It only reads the first
 // line of the newest few files.
 func CodexThread(codexHome, dir string) (id, path string) {
-	return codexThreadWhere(codexHome, dir, threadMeta.interactive)
+	return codexThreadWhere(codexHome, dir, codexcli.Thread.Interactive)
 }
 
 // CodexResumeThread is CodexThread for resuming a paused Codex agent: the
 // agent may itself be a fork (an agent branch), so a fork of another thread
 // counts, as long as it is an interactive terminal thread of that folder.
 func CodexResumeThread(codexHome, dir string) (id, path string) {
-	return codexThreadWhere(codexHome, dir, threadMeta.terminal)
+	return codexThreadWhere(codexHome, dir, codexcli.Thread.Terminal)
 }
 
-func codexThreadWhere(codexHome, dir string, ok func(threadMeta) bool) (id, path string) {
+func codexThreadWhere(codexHome, dir string, ok func(codexcli.Thread) bool) (id, path string) {
 	if codexHome == "" || dir == "" {
 		return "", ""
 	}
-	var files []string
-	_ = filepath.WalkDir(filepath.Join(codexHome, "sessions"), func(p string, d os.DirEntry, err error) error {
-		if err == nil && !d.IsDir() && strings.HasPrefix(d.Name(), "rollout-") && strings.HasSuffix(d.Name(), ".jsonl") {
-			files = append(files, p)
-		}
-		return nil
-	})
-	// The names start with the start time, so a reverse sort is newest first.
-	sort.Slice(files, func(i, j int) bool { return filepath.Base(files[i]) > filepath.Base(files[j]) })
-	if len(files) > maxCodexFiles {
-		files = files[:maxCodexFiles]
-	}
-	for _, p := range files {
-		if meta := codexMeta(p); ok(meta) && SameFolder(meta.Cwd, dir) {
-			return meta.ID, p
+	for _, t := range codexcli.Newest(codexHome) {
+		if ok(t) && SameFolder(t.Cwd, dir) {
+			return t.ID, t.Path
 		}
 	}
 	return "", ""
-}
-
-// threadMeta is the part of a thread file's first line that tells whose thread
-// it is.
-type threadMeta struct {
-	ID           string          `json:"id"`
-	Cwd          string          `json:"cwd"`
-	Originator   string          `json:"originator"`
-	Source       json.RawMessage `json:"source"`
-	ForkedFromID string          `json:"forked_from_id"`
-	ParentThread string          `json:"parent_thread_id"`
-}
-
-// interactive reports whether the thread is an interactive agent's own: started
-// by the Codex terminal program (not codex exec, not the desktop app), with a
-// plain source (a sub-agent's is an object), and neither a fork nor a child.
-func (t threadMeta) interactive() bool {
-	var plainSource string
-	return t.ID != "" && t.Originator == "codex-tui" &&
-		json.Unmarshal(t.Source, &plainSource) == nil &&
-		t.ForkedFromID == "" && t.ParentThread == ""
-}
-
-// terminal reports whether the thread was started by the Codex terminal
-// program with a plain source, forks and all.
-func (t threadMeta) terminal() bool {
-	var plainSource string
-	return t.ID != "" && t.Originator == "codex-tui" && json.Unmarshal(t.Source, &plainSource) == nil
-}
-
-// codexMeta reads the first line of a thread file.
-func codexMeta(path string) threadMeta {
-	f, err := os.Open(path)
-	if err != nil {
-		return threadMeta{}
-	}
-	defer f.Close()
-	line, err := bufio.NewReaderSize(io.LimitReader(f, 256<<10), 64<<10).ReadBytes('\n')
-	if err != nil && len(line) == 0 {
-		return threadMeta{}
-	}
-	var rec struct {
-		Type    string     `json:"type"`
-		Payload threadMeta `json:"payload"`
-	}
-	if json.Unmarshal(line, &rec) != nil || rec.Type != "session_meta" {
-		return threadMeta{}
-	}
-	return rec.Payload
 }
 
 // ---- the transcript tail ----

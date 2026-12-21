@@ -1,6 +1,8 @@
 package app
 
 import (
+	"time"
+
 	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/tracking"
 	"github.com/michaelnkr808/arbor/internal/tree"
@@ -11,14 +13,77 @@ import (
 
 // trackState is the Index and what it was built from.
 type trackState struct {
-	ix     *tracking.Index // nil once anything the rule reads may have changed (trackStale)
-	server string          // the tmux server of this run's first poll: a record of an earlier build is not bound across a change
+	ix      *tracking.Index // nil once anything the rule reads may have changed (trackStale)
+	server  string          // the tmux server of this run's first poll: a record of an earlier build is not bound across a change
+	changed map[string]changedRecord
+}
+
+type changedRecord struct {
+	at   time.Time
+	word string
+}
+
+func (m *Model) noteChanged(projectID string, st, fresh *tree.TreeState, base map[string]bool) {
+	changed := map[string]string{}
+	for id, n := range st.Nodes {
+		if !n.Type.IsAgent() {
+			continue
+		}
+		if word := changedElsewhere(n, fresh.Nodes[id], base[id]); word != "" {
+			changed[id] = word
+		}
+	}
+	if len(changed) == 0 {
+		return
+	}
+	ix := m.trackIndex()
+	for _, sg := range m.agents.Sightings() {
+		if project, node, ok := ix.Record(sg.Source, sg.ListID); ok && project == projectID && changed[node] != "" {
+			if m.track.changed == nil {
+				m.track.changed = map[string]changedRecord{}
+			}
+			m.track.changed[sg.ListID] = changedRecord{at: time.Now(), word: changed[node]}
+		}
+	}
+	m.trackStale()
+}
+
+func changedElsewhere(o, f *tree.Node, saved bool) string {
+	switch {
+	case f == nil && saved:
+		return "was removed in another Arbor window"
+	case f == nil || !tracking.LiveClaim(o) || tracking.LiveClaim(f):
+		return ""
+	case f.EndedByYou && f.Status == tree.StatusKilled:
+		return "was deleted in another Arbor window"
+	case f.Status == tree.StatusFolded:
+		return "was folded in another Arbor window"
+	case f.Paused || f.StoppedByRestart:
+		return "is not running the way this row shows it any more (another Arbor window saved that)"
+	}
+	return ""
+}
+
+func (m *Model) keptChanged(polledAt time.Time) {
+	if len(m.track.changed) == 0 {
+		return
+	}
+	listed := map[string]bool{}
+	for _, sg := range m.agents.Sightings() {
+		listed[sg.ListID] = true
+	}
+	for id, noted := range m.track.changed {
+		if !listed[id] || polledAt.After(noted.at) {
+			delete(m.track.changed, id)
+		}
+	}
 }
 
 // trackStale drops the Index, so the next lookup builds it again from the
 // records and listings as they are then. Called whenever either may have
-// changed: each message Update handles (a poll's answer, the end of a start
-// or a stop), and each save of a record (a key's write within one message).
+// changed: each message Update handles that may read or change the tree (a
+// poll's answer, the end of a start or a stop; not a treeFreeMsg), and each
+// save of a record (a key's write within one message).
 func (m *Model) trackStale() { m.track.ix = nil }
 
 // trackBaseline notes the tmux server the records were loaded under: the
@@ -36,7 +101,7 @@ func (m *Model) trackFacts() []tracking.RecordFacts {
 	var out []tracking.RecordFacts
 	for _, s := range m.usableStores() {
 		for _, n := range s.tree.State().Nodes {
-			if n.Type == tree.NodeAgent && n.AgentRuntime != tree.RuntimeCodex {
+			if tracking.BindsByProcess(n) {
 				out = append(out, tracking.FactsOf(s.proj.ID, n, changed))
 			}
 		}
@@ -70,6 +135,36 @@ func (m *Model) trackedNode(projectID, id string) *tree.Node {
 		return nil
 	}
 	return n
+}
+
+// holdingRecord is the record of project projectID that holds the listed
+// process listID (its claude, or its pane's process) although the rule binds
+// the listing to no record: Arbor stopped or replaced that process for the
+// record (a pause, :close, :restart, here or in another window) and the list
+// still shows it. nil when no record of that project, or more than one,
+// holds it. It reads only the Index's answers (Bound, Held).
+func (m *Model) holdingRecord(projectID, listID string) *tree.Node {
+	s := m.stores[projectID]
+	if s == nil || s.bad != nil || listID == "" {
+		return nil
+	}
+	ix := m.trackIndex()
+	if _, bound := ix.Bound(listID); bound || !ix.Held(listID, projectID, "") {
+		return nil
+	}
+	// Held is true for every record but the one holder: that one is the
+	// record for which it is false.
+	var hit *tree.Node
+	for _, n := range s.tree.State().Nodes {
+		if n.Type != tree.NodeAgent || ix.Held(listID, projectID, n.ID) {
+			continue
+		}
+		if hit != nil {
+			return nil
+		}
+		hit = n
+	}
+	return hit
 }
 
 // repairMisfiled moves a record an earlier build filed under the wrong

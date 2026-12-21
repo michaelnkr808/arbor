@@ -1,0 +1,23 @@
+package agentsview
+
+import "github.com/michaelnkr808/arbor/internal/tmuxdesk"
+
+func GrokScreen(screen string) (CodexState, string) {
+	model := tmuxdesk.GrokModel(screen)
+	switch tmuxdesk.GrokNotIdle(screen) {
+	case tmuxdesk.GrokAsksWhy:
+		return CodexNeedsYou, model
+	case tmuxdesk.GrokWorkingWhy:
+		return CodexWorking, model
+	case "", tmuxdesk.GrokDraftWhy, tmuxdesk.GrokMenuWhy, tmuxdesk.GrokUnfocusedWhy:
+		return CodexIdle, model
+	}
+	return CodexStarting, ""
+}
+
+func GrokAsks(screen string) string {
+	if tmuxdesk.GrokNotIdle(screen) != tmuxdesk.GrokAsksWhy {
+		return ""
+	}
+	return tmuxdesk.GrokQuestion
+}

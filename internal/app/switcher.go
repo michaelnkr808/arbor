@@ -21,6 +21,8 @@ import (
 // "open": the page switches nothing, and every project behaves the same.
 
 // switcher is the state of the Projects page while it is open.
+func (s *switcher) QuestionOpen() bool { return s != nil && s.mode == ui.SwitchConfirm }
+
 type switcher struct {
 	projects []workspace.Project // in display order
 	cursor   int

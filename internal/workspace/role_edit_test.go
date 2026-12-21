@@ -149,9 +149,9 @@ func TestSetRoleFieldRefusesBrokenResultsAndWritesNothing(t *testing.T) {
 		{"sec.md", "name", "other", "already used by other.md"},
 		{"sec.md", "name", "two\nlines", "plain text on one line"},
 		{"sec.md", "name", "x\nkind: agent", "plain text on one line"},
-		{"sec.md", "colour", "red", "not a role setting"},
+		{"sec.md", "colour", "red", "not an identity setting"},
 		{"withfile.md", "model", "opus", "prompt_file missing.md was not found"},
-		{"../sec.md", "model", "opus", "not a role file name"},
+		{"../sec.md", "model", "opus", "not an identity file name"},
 		{"nosuch.md", "model", "opus", "could not find"},
 	}
 	before := readFile(t, w.RolePath("sec.md"))

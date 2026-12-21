@@ -35,6 +35,9 @@ type Figure struct {
 	// assistant message ends in a question and nothing came after it in the
 	// transcript tail. Claude only. Whether the agent is idle is for the caller.
 	Asked bool
+	Model string
+	Spent Spent
+	Last  string
 }
 
 // Cold reports whether the prompt cache has probably gone cold by now.

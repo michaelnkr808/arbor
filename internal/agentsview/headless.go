@@ -12,6 +12,7 @@ import (
 	"github.com/michaelnkr808/arbor/internal/claudecode"
 	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/llm"
+	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
 	"github.com/michaelnkr808/arbor/internal/tracking"
 	"github.com/michaelnkr808/arbor/internal/tree"
@@ -44,6 +45,11 @@ type HeadlessConfig struct {
 	Claude     *claudecode.Client
 	// Desk must be read-only (tmuxdesk.Desk.ReadOnly); NewHeadless sets it.
 	Desk *tmuxdesk.Desk
+	// Trees are the saved trees of every project to read, Project's among
+	// them (arbor list: the TUI knows every project's records, and an agent's
+	// name, project and origin need the record wherever it is filed). Nil
+	// keeps the one Tree, as arbor report has always read.
+	Trees []ProjectTree
 }
 
 // Headless runs the Agents poll with no screen and no side effects.
@@ -55,6 +61,10 @@ type Headless struct {
 	// report`) while Poll runs, and from two at once. The State is not built
 	// for that, so Close never touches it: it flips this flag and cancels the
 	// context (which is safe from anywhere).
+	// tmuxOK says the latest poll could ask tmux (no server running is an
+	// answer; tmux missing or failing is not). Only Poll writes it.
+	tmuxOK bool
+
 	closed    atomic.Bool
 	closeOnce sync.Once
 	cancel    func()
@@ -79,6 +89,8 @@ type HeadlessRow struct {
 	// agent Arbor did not start: its process), "" otherwise. A remote viewer
 	// keeps the agent's label by it (machines.Row.Ident).
 	Ident string
+	// Listing is what `arbor list` reads besides the row (headless_list.go).
+	Listing Listing
 }
 
 // NewHeadless makes a headless poll on the Arbor home ws, which it only
@@ -91,7 +103,7 @@ func NewHeadless(ws *workspace.Workspace, c HeadlessConfig) *Headless {
 	if c.Desk != nil {
 		c.Desk.ReadOnly = true
 	}
-	h := &headlessHost{ws: ws, project: c.Project, tree: t, userHome: c.UserHome, every: c.PollEvery, quiet: c.QuietAfter}
+	h := &headlessHost{ws: ws, project: c.Project, tree: t, trees: c.Trees, userHome: c.UserHome, every: c.PollEvery, quiet: c.QuietAfter}
 	st := &State{readOnly: true}
 	st.host = h // no listeners: registerAgentListeners is never called
 	h.st = st
@@ -117,6 +129,7 @@ func (h *Headless) Poll() bool {
 		h.st.agents.Polling = false
 		return false
 	}
+	h.tmuxOK = msg.Tmux.Ok
 	_ = h.st.handlePoll(msg) // the next tick, the preview and the trust probe: dropped unrun
 	h.st.agents.TickPending = false
 	h.readToday()
@@ -133,6 +146,10 @@ func (h *Headless) readToday() {
 		hs.Today, _ = ws.ReadHistory(day)
 	}
 }
+
+// TmuxOK reports whether the latest poll could ask tmux. When it could not,
+// every listed session looks like one outside tmux, which is false.
+func (h *Headless) TmuxOK() bool { return h.tmuxOK }
 
 // PollDelay is the pause between two polls, as the TUI waits it.
 func (h *Headless) PollDelay() time.Duration { return h.st.PollDelay() }
@@ -157,23 +174,23 @@ func (h *Headless) Rows() []HeadlessRow {
 	st := h.st
 	st.syncLabels()
 	rows := st.treeRows()
-	names := map[string]string{}
-	for _, r := range rows {
-		if r.Head {
-			names[r.ProjectID] = headingName(r)
-		}
+	names := projectNames(rows)
+	facts := st.readWhoFacts()
+	var rec recordReader // nil reads no record (a nil *headlessHost would not be a nil interface)
+	if h.host != nil {
+		rec = h.host
 	}
 	out := make([]HeadlessRow, 0, len(rows))
 	for _, r := range rows {
 		if r.Label == "" {
 			r.Label = st.LabelOf(r.Key)
 		}
-		hr := HeadlessRow{Row: r, ProjectName: names[r.ProjectID], Pane: st.paneOf(r)}
+		hr := st.listedRow(rec, facts, names, r)
 		if id := r.ident(); id != r.Key {
 			hr.Ident = id
 		}
 		if isAgentRow(r) {
-			if r.Runtime == runtimeClaude {
+			if programs.IsClaudeKey(r.Key) {
 				if c, ok := st.CatchUpOf(r.Key); ok {
 					hr.Catch, hr.CatchAge = c.Text, c.Age
 				}
@@ -217,7 +234,7 @@ func (m *State) paneOf(r Row) string {
 	case r.Worker || r.WorkersGroup || r.FinishedGroup:
 		id := r.LeadID
 		if id == "" {
-			id = strings.TrimPrefix(r.LeadKey, "claude:")
+			id = programs.ClaudeKeyIDOf(r.LeadKey)
 		}
 		if m.tmuxNameOf(id) == "" {
 			return ""
@@ -228,7 +245,7 @@ func (m *State) paneOf(r Row) string {
 			return ""
 		}
 		return a.TmuxPanes[r.Session.ID]
-	case strings.HasPrefix(r.Key, "codex:"):
+	case programs.IsCodexKey(r.Key):
 		for _, p := range a.CodexPanes {
 			if p.Name == r.TmuxName {
 				return p.PaneID
@@ -244,6 +261,7 @@ type headlessHost struct {
 	ws       *workspace.Workspace
 	project  workspace.Project
 	tree     *tree.Manager
+	trees    []ProjectTree // every project's tree when set (HeadlessConfig.Trees); else just tree
 	userHome string
 	every    time.Duration
 	quiet    time.Duration
@@ -292,20 +310,42 @@ func (h *headlessHost) ClaudeNodeFor(id string) *tree.Node {
 	if h.st == nil {
 		return nil // no listing: no process to bind
 	}
+	if project, n := h.recordOf(id); project == h.project.ID {
+		return n
+	}
+	return nil
+}
+
+// recordOf is the record the listed session id is bound to, in whichever
+// project's tree it is (the one tracking rule across every tree read), and
+// that project's id; nil for none.
+func (h *headlessHost) recordOf(id string) (string, *tree.Node) {
+	if h.st == nil {
+		return "", nil // no listing: no process to bind
+	}
 	if polls := h.st.Inner().Polls; h.ix == nil || h.ixPoll != polls {
 		var facts []tracking.RecordFacts
-		for _, n := range ui.AllNodes(h.tree) {
-			if n.Type == tree.NodeAgent && n.AgentRuntime != tree.RuntimeCodex {
-				facts = append(facts, tracking.FactsOf(h.project.ID, n, false))
+		for _, p := range h.ProjectTrees() {
+			for _, n := range ui.AllNodes(p.Tree) {
+				if tracking.BindsByProcess(n) {
+					facts = append(facts, tracking.FactsOf(p.ID, n, false))
+				}
 			}
 		}
 		h.ix, h.ixPoll = tracking.Build(facts, h.st.Sightings(), h.st.TrackPS()), polls
 	}
-	_, node, ok := h.ix.Record(tracking.Local, id)
-	if n := h.tree.Get(node); ok && n != nil && n.Status != tree.StatusKilled {
-		return n
+	project, node, ok := h.ix.Record(tracking.Local, id)
+	if !ok {
+		return "", nil
 	}
-	return nil
+	for _, p := range h.ProjectTrees() {
+		if p.ID == project {
+			if n := p.Tree.Get(node); n != nil && n.Status != tree.StatusKilled {
+				return project, n
+			}
+		}
+	}
+	return "", nil
 }
 
 func (h *headlessHost) Persist()            {} // read-only: the session file is never written
@@ -314,13 +354,16 @@ func (h *headlessHost) SyncNodes(time.Time) {}
 // ProjectTrees is the one tree the report was given (the other projects'
 // records are not read: the report lists agents, it keeps no records).
 func (h *headlessHost) ProjectTrees() []ProjectTree {
+	if len(h.trees) > 0 {
+		return h.trees
+	}
 	return []ProjectTree{{ID: h.project.ID, Name: h.project.Name, Tree: h.tree}}
 }
 func (h *headlessHost) ClaudeNodeIn(projectID, id string) *tree.Node {
-	if projectID != h.project.ID {
-		return nil
+	if project, n := h.recordOf(id); project == projectID {
+		return n
 	}
-	return h.ClaudeNodeFor(id)
+	return nil
 }
 
 // InProject refuses: the report changes no tree.

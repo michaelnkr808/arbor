@@ -47,6 +47,9 @@ type PreviewMsg struct {
 	// Gen is the answer generation when the read began (answer.go); a read
 	// that began before an answer was sent is dropped.
 	Gen int
+
+	asked  bool
+	keySeq int
 }
 
 // selectedTmuxName is the tmux session of the selected row in the Agents view,
@@ -128,6 +131,11 @@ func (m *State) fetchPreviewIfNew() tea.Cmd {
 // A failed capture clears the preview, so the pane falls back to the plain
 // details.
 func (m *State) handlePreview(msg PreviewMsg) tea.Cmd {
+	m.takePreview(msg)
+	return m.afterPreview(msg)
+}
+
+func (m *State) takePreview(msg PreviewMsg) {
 	p := &m.agents.Preview
 	p.Busy = false
 	defer func() { // answer mode ends when what it was opened for is gone
@@ -141,14 +149,13 @@ func (m *State) handlePreview(msg PreviewMsg) tea.Cmd {
 		}
 	}()
 	if msg.Gen != m.agents.Answer.Gen {
-		return nil // an answer went out after this read began: its screen is old
+		return // an answer went out after this read began: its screen is old
 	}
 	if msg.Err != nil || msg.Name != m.selectedTmuxName() || msg.Pane != m.probeTarget().PaneID {
 		p.Name, p.Text, p.Pane, p.Prompt = "", "", "", tmuxdesk.Prompt{}
-		return nil
+		return
 	}
 	p.Name, p.Text, p.Pane, p.Prompt = msg.Name, msg.Text, msg.Pane, msg.Prompt
-	return nil
 }
 
 // cleanScreen makes captured text safe to draw: control characters and

@@ -1,0 +1,20 @@
+ arbor › Search                                                                                                         
+╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ › lantern design                                                                                                     │
+│ Looking… back to 3 days ago · 3 places so far                                                                        │
+│                                                                                                                      │
+│  garden · planner  4 minutes ago · you                                                                               │
+│    why did we pick the lantern design last week?                                                                     │
+│▎ garden · builder  2 hours ago · the agent                                                                           │
+│▎   …we picked the lantern design because it draws fast and the old one flickered on narrow windows, which the owner …│
+│  kiln · lead  3 days ago · another agent                                                                             │
+│    lantern design notes are in the brief                                                                             │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ Esc closes  ↵ agent  j k move  / words

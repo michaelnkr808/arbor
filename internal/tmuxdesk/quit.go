@@ -1,0 +1,306 @@
+package tmuxdesk
+
+import (
+	"context"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/michaelnkr808/arbor/internal/programs"
+)
+
+const (
+	quitShowWait  = 3 * time.Second
+	quitEndWait   = 6 * time.Second
+	quitRetryWait = 2 * time.Second
+)
+
+type QuitTry struct {
+	Entered bool
+	Quit    bool
+	Why     string
+}
+
+func (d *Desk) QuitStarted(ctx context.Context, name, pane string, pid int, q programs.Quit) (StopOutcome, QuitTry, error) {
+	try := d.tryQuit(ctx, name, pane, pid, q)
+	out, err := d.StopStarted(ctx, name, pane, pid)
+	return out, try, err
+}
+
+func (d *Desk) tryQuit(ctx context.Context, name, pane string, pid int, q programs.Quit) QuitTry {
+	notTyped := func(why string) QuitTry { return QuitTry{Why: "Arbor did not type " + q.Typed + ": " + why} }
+	switch {
+	case q.Typed == "":
+		return QuitTry{}
+	case q.NotYet != "":
+		return notTyped(q.NotYet)
+	case !q.Set():
+		return notTyped("it can't tell when it is safe to type into it")
+	case !ValidName(name) || !paneIDRe.MatchString(pane) || pid <= 0:
+		return notTyped("it has no record of its pane")
+	}
+	tries := 1
+	if programs.ByID(q.ID).IsMuse() {
+		tries = 2
+	}
+	var try QuitTry
+	for n := range tries {
+		if n > 0 && !sleepCtx(ctx, d.quitRetryWait()) {
+			break
+		}
+		var done bool
+		if try, done = d.quitOnce(ctx, name, pane, pid, q); done {
+			return try
+		}
+	}
+	return try
+}
+
+func (d *Desk) quitRetryWait() time.Duration {
+	if d.quitRetry > 0 {
+		return d.quitRetry
+	}
+	return quitRetryWait
+}
+
+func (d *Desk) quitOnce(ctx context.Context, name, pane string, pid int, q programs.Quit) (QuitTry, bool) {
+	notTyped := func(why string) (QuitTry, bool) {
+		return QuitTry{Why: "Arbor did not type " + q.Typed + ": " + why}, true
+	}
+	if why := d.quitPane(ctx, name, pane, pid); why != "" {
+		return notTyped(why)
+	}
+	why, ok := d.quitCheck(ctx, pane, q)
+	if !ok {
+		return notTyped("it could not read its screen")
+	}
+	if why != "" {
+		return notTyped(why)
+	}
+	if d.sendChecked(ctx, name, pane, pid, "-l", q.Typed) != nil {
+		return notTyped("tmux did not take the keys")
+	}
+	if d.waitPicked(ctx, pane, q) {
+		if d.sendChecked(ctx, name, pane, pid, "Enter") != nil {
+			return QuitTry{Why: "Arbor typed " + q.Typed + " but tmux did not take its Enter"}, true
+		}
+		return QuitTry{Entered: true, Quit: d.waitQuit(ctx, pane, pid)}, true
+	}
+	back := make([]string, len([]rune(q.Typed)))
+	for i := range back {
+		back[i] = "BSpace"
+	}
+	_ = d.sendChecked(ctx, name, pane, pid, back...)
+	return QuitTry{Why: "Arbor took back the " + q.Typed + " it typed, as its list of commands did not have it picked"}, false
+}
+
+func (d *Desk) quitPane(ctx context.Context, name, pane string, pid int) string {
+	out, err := d.tmux(ctx, d.Timeout, "list-panes", "-a", "-F", "#{session_name}\t#{pane_id}\t#{pane_pid}\t#{pane_dead}\t#{pane_in_mode}")
+	if err != nil {
+		return "tmux did not list its pane"
+	}
+	for _, line := range strings.Split(out, "\n") {
+		f := strings.Split(line, "\t")
+		if len(f) != 5 || f[1] != pane {
+			continue
+		}
+		switch {
+		case f[3] != "0":
+			return "its program has already ended"
+		case f[0] != name:
+			return "its pane is shown outside its own session"
+		case f[2] != strconv.Itoa(pid):
+			return "it can't confirm its program is what runs in its pane"
+		case f[4] != "0":
+			return "its pane is in copy mode"
+		}
+		return ""
+	}
+	return "its pane is gone"
+}
+
+func (d *Desk) quitCheck(ctx context.Context, pane string, q programs.Quit) (string, bool) {
+	if programs.ByID(q.ID).IsOpenCode() {
+		look, ok := d.quitLook(ctx, pane)
+		if !ok {
+			return "", false
+		}
+		return openCodeQuitReady(look), true
+	}
+	screen, ok := d.quitScreen(ctx, pane)
+	if !ok {
+		return "", false
+	}
+	if programs.ByID(q.ID).IsMuse() {
+		return museQuitReady(screen), true
+	}
+	return quitReady(screen, q), true
+}
+
+func (d *Desk) quitLook(ctx context.Context, pane string) (openCodeLook, bool) {
+	out, err := d.tmux(ctx, d.Timeout, "capture-pane", "-p", "-e", "-t", pane, ";", "display-message", "-p", "-t", pane, openCodeCursorFormat())
+	if err != nil {
+		return openCodeLook{}, false
+	}
+	return readOpenCodeLook(out), true
+}
+
+func (d *Desk) quitShowsPicked(ctx context.Context, pane string, q programs.Quit) bool {
+	if q.PickedByColour && programs.ByID(q.ID).IsOpenCode() {
+		look, ok := d.quitLook(ctx, pane)
+		return ok && openCodeQuitPicked(look, q.Typed, q.Shows)
+	}
+	screen, ok := d.quitScreen(ctx, pane)
+	if ok && programs.ByID(q.ID).IsMuse() {
+		return museQuitPicked(screen, q.Typed, q.Shows)
+	}
+	return ok && quitPicked(screen, q)
+}
+
+func quitReady(screen string, q programs.Quit) string {
+	if programs.ByID(q.ID).IsGrok() {
+		return grokQuitReady(screen)
+	}
+	if !programs.ByID(q.ID).IsAntigravity() {
+		return "it can't tell when it is safe to type into it"
+	}
+	switch r, _ := AntigravityReadiness(screen); r {
+	case Ready:
+	case NotReadyAsking:
+		return "it is asking a question"
+	case NotReadyWorking:
+		return "it is working"
+	default:
+		return "its input box is not on screen"
+	}
+	if rows, _, _ := antigravityBox(cleanLines(screen)); antigravityTyped(rows) != "" {
+		return "something is already typed in its input box"
+	}
+	return ""
+}
+
+func quitPicked(screen string, q programs.Quit) bool {
+	if q.Picked == "" {
+		return false
+	}
+	for _, line := range cleanLines(screen) {
+		rest, ok := strings.CutPrefix(strings.TrimSpace(line), q.Picked+q.Typed)
+		if ok && strings.HasPrefix(rest, " ") && strings.HasPrefix(strings.TrimSpace(rest), q.Shows) {
+			return true
+		}
+	}
+	return false
+}
+
+func quitCond(name string, pid int) string {
+	return fmt.Sprintf("#{&&:#{&&:#{==:%s,%d},#{==:#{session_name},%s}},#{==:#{pane_in_mode},0}}", livePIDFormat, pid, name)
+}
+
+func (d *Desk) sendChecked(ctx context.Context, name, pane string, pid int, keys ...string) error {
+	_, err := d.tmux(ctx, d.Timeout, "if-shell", "-F", "-t", pane, quitCond(name, pid), tmuxCommand(append([]string{"send-keys", "-t", pane}, keys...)))
+	return err
+}
+
+func (d *Desk) quitScreen(ctx context.Context, pane string) (string, bool) {
+	out, err := d.tmux(ctx, d.Timeout, "capture-pane", "-p", "-t", pane)
+	return out, err == nil
+}
+
+func (d *Desk) waitPicked(ctx context.Context, pane string, q programs.Quit) bool {
+	wait := d.quitShow
+	if wait == 0 {
+		wait = quitShowWait
+	}
+	deadline := time.Now().Add(wait)
+	for sleepCtx(ctx, d.quitEvery()) {
+		if d.quitShowsPicked(ctx, pane, q) {
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+	}
+	return false
+}
+
+func (d *Desk) quitEvery() time.Duration {
+	if d.PollEvery > 0 {
+		return d.PollEvery
+	}
+	return 100 * time.Millisecond
+}
+
+func (d *Desk) waitQuit(ctx context.Context, pane string, pid int) bool {
+	wait := d.quitEnd
+	if wait == 0 {
+		wait = quitEndWait
+	}
+	deadline := time.Now().Add(wait)
+	for sleepCtx(ctx, d.quitEvery()) {
+		out, err := d.tmux(ctx, d.Timeout, "list-panes", "-a", "-F", "#{pane_id}\t#{pane_pid}\t#{pane_dead}")
+		if err != nil && noServer(err) {
+			return true
+		}
+		if err == nil {
+			found := false
+			for _, line := range strings.Split(out, "\n") {
+				f := strings.Split(line, "\t")
+				if len(f) == 3 && f[0] == pane {
+					found = true
+					if f[2] == "1" || f[1] != strconv.Itoa(pid) {
+						return true
+					}
+				}
+			}
+			if !found {
+				return true
+			}
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+	}
+	return false
+}
+
+func (d *Desk) QuitBlocked(ctx context.Context, name, pane string, pid int, q programs.Quit) string {
+	k := programs.ByID(q.ID)
+	if k.IsGrok() {
+		return d.grokQuitBlocked(ctx, name, pane, pid)
+	}
+	if !k.IsOpenCode() && !k.IsMuse() {
+		return ""
+	}
+	if why := d.quitPane(ctx, name, pane, pid); why != "" {
+		return why
+	}
+	if k.IsMuse() {
+		screen, ok := d.quitScreen(ctx, pane)
+		if !ok {
+			return "Arbor could not read Muse Code's screen"
+		}
+		return museQuitReady(screen)
+	}
+	look, ok := d.quitLook(ctx, pane)
+	if !ok {
+		return OpenCodeUnreadWhy
+	}
+	return openCodeStopWords(openCodeQuitReady(look))
+}
+
+func openCodeStopWords(why string) string {
+	switch why {
+	case "":
+		return ""
+	case "it is asking a question":
+		return OpenCodeAsksWhy
+	case "it is working":
+		return why
+	case openCodeTyped:
+		return OpenCodeDraftWhy
+	case openCodeOver, openCodeNotAtTop:
+		return OpenCodeDialogWhy
+	}
+	return OpenCodeUnreadWhy + " (" + why + ")"
+}

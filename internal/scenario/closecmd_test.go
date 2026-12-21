@@ -1,32 +1,10 @@
 package scenario
 
 import (
-	"os"
 	"strings"
 	"testing"
 	"time"
 )
-
-// A new user's machine has no /close command: :close refuses in one
-// sentence, types nothing and leaves the agent in its own conversation.
-func TestCloseRefusedWithoutACloseCommand(t *testing.T) {
-	d, pane := open(t)
-	d.NoCloseCommand()
-	name, old := ready(d, pane)
-	selectRow(d, pane, name)
-	command(d, pane, "close")
-	d.WaitText(pane, "has no /close command")
-	if s := d.Screen(pane); strings.Contains(s, "Close "+name+"?") {
-		t.Errorf(":close asked its question without a /close command:\n%s", s)
-	}
-	if data, _ := os.ReadFile(transcriptOf(d, old)); strings.Contains(string(data), "/close") {
-		t.Errorf("/close was typed into the agent:\n%s", data)
-	}
-	if a, _, ok := agentIn(d, name); !ok || a.PID != old.PID || a.SessionID != old.SessionID {
-		t.Errorf("the agent did not stay as it was: %+v (was %+v)", a, old)
-	}
-	noCopies(d, name)
-}
 
 // ":close NAME" and ":restart NAME" act on the agent named, wherever the
 // cursor is (":close xa" asked "Close wa?", the cursor's
@@ -82,12 +60,12 @@ func TestCloseRefusalOfAFreshAgentWrapsOnANarrowScreen(t *testing.T) {
 	waitNewConversation(d, name, old)
 	d.WaitText(pane, "Closed "+name)
 	d.Tmux("resize-window", "-t", pane, "-x", "80", "-y", "24")
-	for try := 0; ; try++ {
+	for start := time.Now(); ; {
 		command(d, pane, "close")
 		if s := d.WaitText(pane, "Not closed"); strings.Contains(s, "transcript") {
 			break
 		}
-		if try == 15 {
+		if time.Since(start) > Timeout {
 			t.Fatalf(":close never gave the fresh agent's reason\n%s", d.Dump())
 		}
 		time.Sleep(time.Second) // right after the close Arbor may not have matched the new process yet
@@ -107,8 +85,7 @@ func TestCloseByNameInAFoldedProject(t *testing.T) {
 	d, pane := open(t)
 	name, old := ready(d, pane)
 	selectRow(d, pane, name)
-	d.Keys(pane, "z")
-	d.Keys(pane, "c")
+	typeByHand(d, pane, "zc", slowGap)
 	d.WaitScreen(pane, "the project folded", func(s string) bool { return rowOf(s, name) == "" })
 	command(d, pane, "close "+name)
 	s := d.WaitText(pane, "Not closed")
@@ -117,5 +94,16 @@ func TestCloseByNameInAFoldedProject(t *testing.T) {
 	}
 	if a, _, ok := agentIn(d, name); !ok || a.PID != old.PID {
 		t.Errorf("the agent did not stay as it was: %+v", a)
+	}
+}
+
+func TestFoldChordInOneReadIsNotTaken(t *testing.T) {
+	d, pane := open(t)
+	name, _ := ready(d, pane)
+	selectRow(d, pane, name)
+	d.Burst(pane, "z", "c")
+	d.WaitText(pane, "2 keys arrived at once and none was taken")
+	if s := d.Screen(pane); rowOf(s, name) == "" {
+		t.Errorf("the project folded from z c in one read:\n%s", s)
 	}
 }

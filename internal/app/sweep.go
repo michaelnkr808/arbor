@@ -78,7 +78,7 @@ type sweepMsg struct {
 // but can't be read makes the result incomplete: the automatic pass then
 // closes nothing.
 func readSweepKnown(home string) tmuxdesk.SweepKnown {
-	k := tmuxdesk.SweepKnown{Agents: map[string][]tmuxdesk.KnownAgent{}, Complete: true}
+	k := tmuxdesk.SweepKnown{Agents: map[string][]tmuxdesk.KnownAgent{}, Held: map[string]string{}, Complete: true}
 	entries, err := os.ReadDir(filepath.Join(home, "projects"))
 	if err != nil {
 		k.Complete = errors.Is(err, fs.ErrNotExist)
@@ -123,9 +123,23 @@ func addSweepKnown(k *tmuxdesk.SweepKnown, n *tree.Node) {
 	if !tmuxdesk.ValidName(name) {
 		return
 	}
+	if !madeByArbor(n) {
+		if (n.Paused || n.StoppedByRestart) && !n.EndedByYou && n.Status != tree.StatusKilled && n.Status != tree.StatusFolded && k.Held != nil {
+			k.Held[name] = common.CleanLine(n.Title, 40)
+			if k.Held[name] == "" {
+				k.Held[name] = name
+			}
+		}
+		return
+	}
 	for _, d := range dirs {
 		k.Agents[name] = append(k.Agents[name], tmuxdesk.KnownAgent{Dir: d, PID: n.Process.TmuxPID})
 	}
+}
+
+func madeByArbor(n *tree.Node) bool {
+	p := n.Process
+	return !n.Outside && p.TmuxPane != "" && (p.AgentPID > 1 || p.TmuxPID > 1 && p.ClaudeStart != "")
 }
 
 // sweepDesk is the desk the sweep works on; nil when there is none or it may

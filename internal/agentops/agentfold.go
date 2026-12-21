@@ -17,6 +17,8 @@ import (
 	"github.com/michaelnkr808/arbor/internal/gitwork"
 	"github.com/michaelnkr808/arbor/internal/keys"
 	"github.com/michaelnkr808/arbor/internal/llm"
+	"github.com/michaelnkr808/arbor/internal/llm/opencodep"
+	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
 	"github.com/michaelnkr808/arbor/internal/tracking"
 	"github.com/michaelnkr808/arbor/internal/tree"
@@ -154,6 +156,9 @@ type agentFold struct {
 	// commits of its own (else they were merged by hand).
 	HandMerged bool
 	NoOwn      bool
+	// pause is a pause's commit and stop once its y started them
+	// (ship.go pauseRun): FinishPause ends it on the way out.
+	pause *pauseJob
 }
 
 // The messages of a fold. Each carries the child's node id, so an answer for a
@@ -306,6 +311,9 @@ func (m *State) planFold(child *tree.Node) (foldPlan, string) { return m.planFol
 // planFoldOpts is planFold; finishing is true when the code is merged already
 // (foldfinish.go), so the busy-parent guard, which protects a merge, is skipped.
 func (m *State) planFoldOpts(child *tree.Node, finishing bool) (foldPlan, string) {
+	if why := foldKindRefusal(child); why != "" {
+		return foldPlan{}, why
+	}
 	ws := m.host.Workspace()
 	info, ok := child.BranchInfo()
 	proj := m.host.Project()
@@ -383,8 +391,23 @@ func (m *State) planFoldOpts(child *tree.Node, finishing bool) (foldPlan, string
 
 // ---- u: commit, look, then the summary ----
 
+// foldKindRefusal is why u can't fold or clean up an agent of this program
+// at all (the record's own word, asked of the programs table's Fold), "" when
+// it may. It comes before any question,
+// and nothing on disk is touched.
+func foldKindRefusal(n *tree.Node) string {
+	if n == nil {
+		return ""
+	}
+	return programs.ByRuntime(n.AgentRuntime).Rule(programs.Fold).Reason
+}
+
 // startAgentFold is u on an agent node with a worktree.
 func (m *State) startAgentFold(child *tree.Node) tea.Cmd {
+	if why := foldKindRefusal(child); why != "" {
+		m.host.SetNotice(why)
+		return nil
+	}
 	if m.fold != nil {
 		m.host.SetNotice("A fold is already open")
 		return nil
@@ -626,7 +649,11 @@ func mergeProblem(p foldPlan, f *foldFacts) string {
 func (m *State) startFoldSummary() tea.Cmd {
 	f := m.fold
 	src := m.host.SideSource(f.Plan.ChildKey, maxSideTail)
-	p, fork, why, err := m.foldSummaryProvider(f.Plan.Runtime, src)
+	agentModel := ""
+	if programs.ByRuntime(f.Plan.Runtime).IsOpenCode() {
+		src.Fork, agentModel = m.openCodeSession(f.Plan.ChildID)
+	}
+	p, fork, why, err := m.foldSummaryProvider(f.Plan.Runtime, src, agentModel)
 	f.NoFork = why
 	if err != nil {
 		return m.foldNoSummary(err.Error(), "Not folded: "+f.Plan.ChildName+": "+err.Error())
@@ -652,8 +679,11 @@ func (m *State) startFoldSummary() tea.Cmd {
 			tail = m.tailFallback(req, src.Tail)
 		}
 		req.ForkFrom = src.Fork
-		if f.Plan.Runtime == tree.RuntimeCodex {
+		if programs.ByRuntime(f.Plan.Runtime).IsCodex() {
 			req.Dir = f.Plan.Worktree // codex exec -C, so the fork's thread is not recorded under Arbor's folder
+		}
+		if programs.ByRuntime(f.Plan.Runtime).IsOpenCode() {
+			req.Dir = f.Plan.Worktree
 		}
 	case src.Tail != "":
 		withTail(&req, src.Tail)
@@ -671,9 +701,10 @@ func (m *State) startFoldSummary() tea.Cmd {
 	ctx, cancel := context.WithCancel(context.Background())
 	prev := f.Cancel
 	f.Cancel = func() { cancel(); prev() }
+	openCode := programs.ByRuntime(f.Plan.Runtime).IsOpenCode()
 	return func() tea.Msg {
 		text, err := collect(ctx, p, req)
-		if err == nil || !fork || ctx.Err() != nil {
+		if err == nil || !fork || ctx.Err() != nil || openCode {
 			return foldSummaryMsg{NodeID: id, Project: project, Text: text, Err: err}
 		}
 		forkErr := err
@@ -736,16 +767,22 @@ func collect(ctx context.Context, p llm.Provider, req llm.Request) (string, erro
 }
 
 // foldSummaryProvider is the provider for the summary: the program the child
-// runs on (Claude Code or Codex), with the Fold role's model when the role is
+// runs on (Claude Code, Codex or OpenCode), with the Fold role's model when the role is
 // on that program, so it can fork the child's session; fork is true then.
 // Without a session to fork, or when that program can't run, it is the Fold
 // role's (or the current) provider working from the transcript's end.
-func (m *State) foldSummaryProvider(runtime string, src SideSource) (p llm.Provider, fork bool, why string, err error) {
+func (m *State) foldSummaryProvider(runtime string, src SideSource, agentModel string) (p llm.Provider, fork bool, why string, err error) {
 	want := keys.ClaudeCode
-	if runtime == tree.RuntimeCodex {
+	k := programs.ByRuntime(runtime)
+	switch {
+	case k.IsCodex():
 		want = keys.Codex
+	case k.IsOpenCode():
+		want = programs.IDOpenCode
 	}
 	switch why = m.host.BackendNotReady(want); {
+	case !k.IsClaudeCode() && !k.IsCodex() && !k.IsOpenCode():
+		why = "Arbor can't copy a " + k.Name + " session" // never forked as Claude's (an Antigravity agent reaches here by P; planOwn refuses the other programs first)
 	case src.Fork == "":
 		why = "no session of it was found to copy"
 	case why != "":
@@ -756,6 +793,9 @@ func (m *State) foldSummaryProvider(runtime string, src SideSource) (p llm.Provi
 			if small := m.host.SummaryModel(); small != "" { // a summary needs no big model
 				model = small
 			}
+		}
+		if k.IsOpenCode() {
+			model, effort = agentModel, ""
 		}
 		if role, ok := m.foldRole(); ok && role.Backend == want {
 			model, effort = firstNonEmpty(role.Model, model), firstNonEmpty(role.Effort, effort)
@@ -768,6 +808,18 @@ func (m *State) foldSummaryProvider(runtime string, src SideSource) (p llm.Provi
 	}
 	p, err = m.foldProvider(func() (llm.Provider, error) { return m.ProviderFor(m.host.SummaryModel()) })
 	return p, false, why, err
+}
+
+func (m *State) openCodeSession(id string) (session, model string) {
+	n := m.host.Tree().Get(id)
+	if n == nil {
+		return "", ""
+	}
+	session, why := m.conversationOf(n)
+	if why != "" {
+		session = ""
+	}
+	return session, n.AgentModel
 }
 
 // foldRole is the Fold role when there is a usable headless one.
@@ -1074,6 +1126,18 @@ func (m *State) AgentFoldKey(msg tea.KeyMsg) tea.Cmd {
 		m.closeFold()
 		m.host.SetNotice("Not folded; nothing was merged and " + name + " keeps running")
 		return nil
+	}
+	if key == "y" || key == "p" {
+		// The tree is the file as saved now: the app takes the project's lock
+		// and takes in what another window saved before every key (app
+		// updateOpen: lockOpen, refreshTree; keysIn for another project's
+		// question). So a record another window rewrote meanwhile to a program
+		// u may not work on is refused here, before anything is merged or removed.
+		if why := foldKindRefusal(m.host.Tree().Get(f.Plan.ChildID)); why != "" {
+			m.closeFold()
+			m.host.SetNotice(why)
+			return nil
+		}
 	}
 	if f.Phase == foldAsking && key == "y" {
 		if f.HandMerged {
@@ -1579,6 +1643,8 @@ func summaryFailReason(err error) string {
 	switch {
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return "it was stopped before it finished"
+	case errors.As(err, new(*opencodep.ReportedError)):
+		return strings.TrimRight(common.CleanLine(raw, 400), ".")
 	case strings.HasPrefix(raw, "Arbor can't"), strings.HasPrefix(raw, "the transcript summary can't run"):
 		return common.CleanLine(raw, 160)
 	case has("not logged in", "/login", "signed in", "no_credential", "authentication"):

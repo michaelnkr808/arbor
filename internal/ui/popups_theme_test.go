@@ -18,8 +18,8 @@ func popupCases(w, h int) map[string]string {
 		"Start an agent": RenderAgentPicker(AgentPicker{Choices: []PickerChoice{
 			{Name: "Claude Code (plain)"},
 			{Name: "Lead", Skip: true, Detail: "prompt ~/lead.md"}}, Cursor: 1, Folder: "~/proj", Perms: true}, w, h),
-		"Review with which role?": RenderReviewPicker(ReviewPicker{Rows: []ReviewPickerRow{
-			{Name: "Reviewer", Detail: "codex"}, {Name: "Broken", Bad: true}}, Cursor: 1,
+		"Review with which identity?": RenderReviewPicker(ReviewPicker{Rows: []ReviewPickerRow{
+			{Name: "Reviewer", Backend: "codex", Model: "default"}, {Name: "Broken", Bad: true}}, Cursor: 1,
 			Target: "feature against main", Reason: "needs codex"}, w, h),
 	}
 }

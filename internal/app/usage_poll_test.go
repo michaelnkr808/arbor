@@ -15,6 +15,7 @@ func TestUsageFigureFollowsTheSavedFileOnThePoll(t *testing.T) {
 	sc := oneScene(t, 160, 45)
 	m := sc.m
 	m.usage = nil
+	m.keys.Settings.UsagePins = []string{"claudecode"}
 	far := time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC)
 	t0 := time.Unix(1_700_000_000, 0)
 	save := func(used float64, seen time.Time) {
@@ -33,7 +34,7 @@ func TestUsageFigureFollowsTheSavedFileOnThePoll(t *testing.T) {
 		}
 		return f[len(f)-1]
 	}
-	if got := forms(); got != "" {
+	if got := forms(); got != "–" {
 		t.Fatalf("a figure before anything was saved: %q", got)
 	}
 

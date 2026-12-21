@@ -1,0 +1,18 @@
+  Muse Code 1.4.28
+
+❯ please work on this
+
+◆ echo: please work on this
+
+◆ Worked for 1m 24s · 8:02 PM · 17/Dec
+
+◆ Recap: echo: The user stepped away and is coming back. Return exactly two plain-text lines. The first line is Title:
+         followed by a title of at most 4 words describing the current main task. The second line is Recap: followed by
+         a recap under 40 words in 1-2 plain sentences with no markdown. Lead the recap with the overall goal and
+         current task, then the one next action. Skip root-cause narrative, fix internals, secondary to-dos, and em-dash
+         tangents.
+
+── Voice input (⌥ + v to start) ────────────────────────────────────────────────────────────────────────────────────────
+❯ Type @ to search and insert workspace file paths
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  echo · ~/work5 · Launch overrides

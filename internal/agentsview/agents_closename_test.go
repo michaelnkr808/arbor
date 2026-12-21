@@ -158,7 +158,7 @@ func TestCodexResumeGetsNoName(t *testing.T) {
 	writeLines(t, filepath.Join(home, "rollout-2026-11-11T09-00-00-aaa.jsonl"),
 		metaLine("aaa", r.alpha.Path, `"originator":"codex-tui","source":"cli"`))
 	t.Setenv("CODEX_HOME", "")
-	if _, err := r.s.ResumeAgent(context.Background(), tree.RuntimeCodex, "", r.alpha.Path, "web-reviewer", false); err != nil {
+	if _, err := r.s.ResumeAgent(context.Background(), tree.RuntimeCodex, "aaa", r.alpha.Path, "web-reviewer", false); err != nil {
 		t.Fatal(err)
 	}
 	if o := (*calls)[0]; o.NameAsSession || slices.Contains(o.Args, "--name") || o.Program != tmuxdesk.ProgramCodex {

@@ -1,9 +1,11 @@
 package agentsview
 
 import (
+	"slices"
+	"time"
+
 	"github.com/michaelnkr808/arbor/internal/claudecode"
 	"github.com/michaelnkr808/arbor/internal/tracking"
-	"github.com/michaelnkr808/arbor/internal/tree"
 )
 
 // This file is what the poll hands to internal/tracking: each listed Claude
@@ -41,7 +43,7 @@ func (m *State) Sightings() []tracking.Sighting {
 	for _, s := range a.Sessions { // one with no pid too: it is matched by its list key only (tracking.Index)
 		start := r.starts[s.ID]
 		sg := tracking.Sighting{Source: tracking.Local, ListID: s.ID, Conv: s.SessionID, Proc: tracking.Proc{PID: s.PID, Start: start},
-			Interactive: s.Kind == "" || s.Kind == claudecode.KindInteractive, Cwd: s.Cwd}
+			StartedAt: r.exactAt(s.PID, start), Interactive: s.Kind == "" || s.Kind == claudecode.KindInteractive, Cwd: s.Cwd}
 		if pane := a.TmuxPanes[s.ID]; pane != "" {
 			first := tracking.Proc{PID: a.PanePIDs[s.ID]}
 			if first.PID == s.PID || first.PID <= 1 {
@@ -55,6 +57,65 @@ func (m *State) Sightings() []tracking.Sighting {
 		out = append(out, sg)
 	}
 	return out
+}
+
+func (r *restoreState) exactAt(pid int, start string) time.Time {
+	if e, ok := r.exact[pid]; ok && start != "" && e.Printed == start {
+		return e.At
+	}
+	return time.Time{}
+}
+
+func exactGaps(sessions []claudecode.Session, starts map[string]string, exact map[int]claudecode.ExactStart, why string) []string {
+	if why != "" {
+		return []string{why}
+	}
+	if exact == nil {
+		return nil
+	}
+	var gaps []string
+	add := func(gap string) {
+		if !slices.Contains(gaps, gap) {
+			gaps = append(gaps, gap)
+		}
+	}
+	for _, s := range sessions {
+		start := starts[s.ID]
+		if s.PID <= 1 || start == "" {
+			continue
+		}
+		switch e, ok := exact[s.PID]; {
+		case !ok:
+			add("a listed claude's /proc/<pid>/stat could not be read")
+		case e.Printed != start:
+			add("ps prints a listed claude's start otherwise than /proc gives it")
+		}
+	}
+	return gaps
+}
+
+func (m *State) noteExactGaps(gaps []string) {
+	a := &m.agents
+	for _, gap := range gaps {
+		if a.exactNoted[gap] {
+			continue
+		}
+		if a.exactNoted == nil {
+			a.exactNoted = map[string]bool{}
+		}
+		a.exactNoted[gap] = true
+		m.host.LogEvent("Start times: " + gap + "; a start through a wrapper is judged by ps's start, which on Linux can be up to two seconds early")
+	}
+}
+
+func sessionPIDs(sessions []claudecode.Session) []int {
+	var pids []int
+	for _, s := range sessions {
+		if s.PID > 1 {
+			pids = append(pids, s.PID)
+		}
+	}
+	return pids
 }
 
 // TrackPS answers a pid's start time from the last poll's ps reads: the
@@ -94,7 +155,7 @@ func (m *State) trackIndex() *tracking.Index {
 	var facts []tracking.RecordFacts
 	for _, p := range m.host.ProjectTrees() {
 		for _, n := range p.Tree.State().Nodes {
-			if n.Type == tree.NodeAgent && n.AgentRuntime != tree.RuntimeCodex {
+			if tracking.BindsByProcess(n) {
 				facts = append(facts, tracking.FactsOf(p.ID, n, false))
 			}
 		}

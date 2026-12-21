@@ -1,6 +1,8 @@
 package app
 
 import (
+	"path/filepath"
+
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/michaelnkr808/arbor/internal/common"
@@ -27,6 +29,11 @@ type reviewFields struct {
 	// log lines (the run, the PR post) are filed under it, not under the
 	// window's own project. "" for the window's own.
 	reviewProject string
+	// codexModels is the list read from Codex's own catalog (nil until it
+	// arrives or when the read failed); codexModelsClaimed is set when the
+	// read was started, which happens once per run.
+	codexModels        []string
+	codexModelsClaimed bool
 }
 
 // reviewHost is the review's Host: one-line methods over the Model.
@@ -52,6 +59,20 @@ func (h reviewHost) PaneSize() (int, int) {
 	return rightW, paneH
 }
 
+func (h reviewHost) CodexModels() []string { return h.m.codexModels }
+
+func (h reviewHost) ClaimCodexModels() bool {
+	if h.m.codexModelsClaimed {
+		return false
+	}
+	h.m.codexModelsClaimed = true
+	return true
+}
+
+func (h reviewHost) SetCodexModels(names []string) { h.m.codexModels = names }
+
+func (h reviewHost) ReleaseCodexModels() { h.m.codexModelsClaimed = false }
+
 func (h reviewHost) NextID() int {
 	h.m.reviewRuns++
 	return h.m.reviewRuns
@@ -70,7 +91,7 @@ func (m *Model) beginReview() tea.Cmd {
 	if m.review != nil || m.view != common.ViewAgents {
 		return nil
 	}
-	dir, problem := m.reviewFolder()
+	dir, base, problem := m.reviewFolder()
 	if problem != "" {
 		m.notice = problem
 		return nil
@@ -80,29 +101,47 @@ func (m *Model) beginReview() tea.Cmd {
 		m.reviewProject = row.ProjectID // its lines go under the agent's project
 	}
 	m.notice = "Looking at the branch..."
-	return review.TargetCmd(dir)
+	return review.TargetCmdBase(dir, base)
 }
 
-// reviewFolder is the folder R would review, or the reason there is none.
-func (m *Model) reviewFolder() (string, string) {
+// reviewFolder is the folder R would review and the base Arbor recorded for it
+// ("" when it recorded none), or the reason there is no folder.
+func (m *Model) reviewFolder() (string, string, string) {
 	row, ok := m.agents.SelectedRow()
+	cur, _ := m.agents.CursorRow()
 	switch {
 	case !ok:
-		return "", "Select a worker worktree or a tmux agent first"
+		return "", "", "Select a worker worktree or a tmux agent first"
 	case row.Worktree != "":
-		return row.Worktree, ""
+		return row.Worktree, "", ""
 	case row.Session != nil && row.TmuxName != "":
 		if dir := m.agents.WorktreeFor(*row.Session, m.claudeNodeFor(row.Session.ID)); dir != "" {
-			return dir, ""
+			return dir, "", ""
 		}
-		return "", "That agent isn't in a worktree. R on a Tree node reviews the project's branch"
+		return m.ownWorktree(cur.Key)
 	case row.PaneDir != "":
 		if review.IsLinkedWorktree(row.PaneDir) {
-			return row.PaneDir, ""
+			if dir, base, _ := m.ownWorktree(cur.Key); filepath.Clean(dir) == filepath.Clean(row.PaneDir) {
+				return row.PaneDir, base, ""
+			}
+			return row.PaneDir, "", ""
 		}
-		return "", "That agent isn't in a worktree. R on a Tree node reviews the project's branch"
+		return "", "", notInAWorktree
 	}
-	return "", ":review reviews a worker worktree or a tmux agent that has a worktree"
+	return "", "", ":review reviews a worker worktree or a tmux agent that has a worktree"
+}
+
+const notInAWorktree = "That agent isn't in a worktree. :review works on a worker worktree row (:worktrees shows them) or on an agent that works in a worktree"
+
+// ownWorktree is the worktree Arbor made for the agent with this row key (the
+// one the c picker makes, under Arbor's home) and the base it recorded, or the
+// refusal when the agent has none or its folder is gone.
+func (m *Model) ownWorktree(key string) (string, string, string) {
+	info, ok := m.agents.BranchOf(key)
+	if !ok || info.Worktree == "" || !review.IsLinkedWorktree(info.Worktree) {
+		return "", "", notInAWorktree
+	}
+	return info.Worktree, info.Base, ""
 }
 
 // ---- the shell's switches ----
@@ -149,6 +188,10 @@ func (m *Model) reviewKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
 	if !m.reviewHasKeys() {
 		return m, nil, false
 	}
+	if msg.String() == ":" {
+		m.openLine(common.LineCommand)
+		return m, nil, true
+	}
 	cmd, closed := m.review.HandleKey(m.reviewHost(), msg)
 	if closed {
 		m.review = nil
@@ -175,8 +218,13 @@ func (m *Model) reviewUpdate(msg tea.Msg) (tea.Cmd, bool) {
 		var cmd tea.Cmd
 		m.review, cmd = review.HandleTarget(h, m.review, msg)
 		return cmd, true
+	case review.ModelsMsg:
+		review.HandleModels(h, m.review, msg)
+		return nil, true
 	case review.DoneMsg:
 		return m.review.HandleDone(h, msg), true
+	case review.ProgressMsg:
+		return m.review.HandleProgress(msg), true
 	case review.PRMsg:
 		m.review.HandlePR(h, msg)
 		return nil, true

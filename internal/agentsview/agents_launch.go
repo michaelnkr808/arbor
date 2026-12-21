@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -58,16 +57,13 @@ func ParseLaunch(argv []string) (RestartLaunch, string) {
 	var l RestartLaunch
 	var env, extra []string
 	settings := 0
-	at := -1
-	for i := 0; i < len(argv) && i < 2; i++ { // claude itself, or node running it
-		if b := filepath.Base(argv[i]); b == "claude" || b == "cli.js" || b == "claude-code" {
-			at = i
-		}
-	}
+	at := tmuxdesk.ClaudeAt(argv)
 	if at < 0 {
 		return l, "can't read how it was started"
 	}
-	args := argv[at+1:]
+	// Arbor's own --mcp-config is not the owner's: the new start gets the
+	// file that is current then (tmuxdesk mcp.go), never the old one again.
+	args := tmuxdesk.WithoutArborMCP(argv[at+1:])
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		name, val, hasVal := a, "", false
@@ -93,7 +89,10 @@ func ParseLaunch(argv []string) (RestartLaunch, string) {
 			l.Args = append(l.Args, "--verbose")
 		case "--continue", "-c":
 			// dropped: the new start resumes by id
-		case "--resume", "-r":
+		case "--resume", "-r", "--session-id":
+			// dropped: which conversation a restart continues is Arbor's to
+			// say (--session-id is the id :close gave a new conversation,
+			// never carried into another start)
 			if !hasVal && i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
 				i++
 			}
@@ -258,7 +257,7 @@ func settingsEnv(v string) ([]string, string) {
 // extra flags (JoinFlags form): those words are taken out first, so Arbor's
 // own check sees only what Arbor passes. They are taken out only where Arbor
 // puts them (tmuxdesk claudeFlags): last, after every flag of Arbor's own,
-// or last before "--resume ID". The same words anywhere else (an earlier
+// or last before "--resume ID" or "--session-id ID". The same words anywhere else (an earlier
 // --append-system-prompt-file, say) stay and are checked as always. When the
 // run is not there the list is parsed as it is, and a flag Arbor can't pass on
 // refuses. The environment settings at the start of the text (NAME=value
@@ -272,9 +271,9 @@ func ParseLaunchWithout(argv []string, flags string) (RestartLaunch, string) {
 		if err == nil && len(words) > 0 {
 			end := len(argv)
 			switch {
-			case end >= 2 && argv[end-2] == "--resume":
+			case end >= 2 && (argv[end-2] == "--resume" || argv[end-2] == "--session-id"):
 				end -= 2
-			case end >= 1 && strings.HasPrefix(argv[end-1], "--resume="):
+			case end >= 1 && (strings.HasPrefix(argv[end-1], "--resume=") || strings.HasPrefix(argv[end-1], "--session-id=")):
 				end--
 			}
 			if at := end - len(words); at >= 0 && slices.Equal(argv[at:end], words) {
@@ -394,13 +393,21 @@ func waitNameFree(ctx context.Context, name string, list func(context.Context) (
 func (m *State) ResumeKeeping(ctx context.Context, id, dir, name string, l RestartLaunch) (tmuxdesk.Started, error) {
 	id, err := m.resumeSession(tree.RuntimeClaude, id, dir)
 	if err != nil {
-		return tmuxdesk.Started{}, err
+		return tmuxdesk.Started{}, tmuxdesk.NothingStarted(err)
 	}
 	if why := m.tmuxRefusalFor(tmuxdesk.ProgramClaude); why != "" {
-		return tmuxdesk.Started{}, fmt.Errorf("%s", why)
+		return tmuxdesk.Started{}, tmuxdesk.NothingStarted(fmt.Errorf("%s", why))
 	}
 	opts := launchOptions(id, dir, name, l)
-	opts.Name = m.nameFreer()(opts.Name, true) // its own name, unless another record holds it too (agent-tracking.md, "Names a record keeps")
+	m.keepRecordedMode(&opts, id, dir)
+	project := m.projectOfDir(dir)
+	if project == "" {
+		project = m.roles.projectOfSession(opts.Name, id)
+	}
+	opts.ProjectID = project
+	asked, self := m.ownRecord(project, opts.Name)
+	opts.Name = m.nameFreerAsked()(opts.Name, asked, startOwnerOf(project, self)) // its own name, unless another record holds it too (agent-tracking.md, "Names a record keeps")
+	m.givenNamesAgain(&opts, asked, self)
 	if m.desk != nil {
 		list := func(ctx context.Context) ([]string, error) {
 			sessions, err := m.desk.Sessions(ctx)
@@ -417,10 +424,12 @@ func (m *State) ResumeKeeping(ctx context.Context, id, dir, name string, l Resta
 	// When the old process was started from a shell in its pane, that shell is
 	// still there once it ended: a provable leftover, which is reused rather
 	// than the agent starting as name-2 (tmuxdesk.Desk.RestoreRecorded).
-	st, _, err := m.startAgain()(ctx, m.briefed(opts, ""), 0)
+	briefedOpts, left := m.briefed(opts, "")
+	st, _, err := m.startAgain()(ctx, briefedOpts, 0)
 	if err != nil {
 		return tmuxdesk.Started{}, fmt.Errorf("the agent did not start: %w", err)
 	}
+	m.holdRulesLeft(st.Pane, st.PID, left)
 	m.carryPositions(opts.Dir, opts.Name, st.Name) // it may have had to start as name-2
 	return st, nil
 }

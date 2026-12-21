@@ -591,7 +591,7 @@ var guardAllowed = func() map[string]bool {
 	return m
 }()
 
-var guardVimAllowed = map[string]bool{"G": true, "g": true, "ctrl+d": true, "ctrl+u": true, "h": true, "l": true,
+var guardVimAllowed = map[string]bool{"G": true, "g": true, "ctrl+d": true, "ctrl+u": true, "ctrl+f": true, "ctrl+b": true, "{": true, "}": true, "h": true, "l": true,
 	"/": true, "n": true, "N": true, "0": true, "1": true, "2": true, "3": true, "4": true, "5": true, "6": true, "7": true, "8": true, "9": true}
 
 // guardSideCalls are the pane-swap calls an allowed key may make on a remote
@@ -723,7 +723,7 @@ func TestNoLocalActionForARemoteRow(t *testing.T) {
 		refusedKeys := 0
 		for _, key := range everyTableKey() {
 			for _, target := range remoteTargets {
-				if allowed(key) {
+				if allowed(key) || target == alphaRow && (key == "r" || key == "A" || key == "c") {
 					continue // checked one by one below, each on a fresh scene
 				}
 				tmux, side, wrote, quit := g.pressOn(t, target, key)
@@ -742,6 +742,30 @@ func TestNoLocalActionForARemoteRow(t *testing.T) {
 		}
 		if refusedKeys < 20 {
 			t.Fatalf("vim %v: only %d key presses were refused; the key table looks empty", vim, refusedKeys)
+		}
+		for _, key := range []string{"r", "A", "c"} {
+			g := newGuardScene(t, vim)
+			stub := stubAct(t, func(machines.ActRequest) (machines.ActResult, error) {
+				return machines.ActResult{Version: machines.ActVersion, Said: "alpha is not asking a numbered question"}, nil
+			})
+			tmux, side, wrote, quit := g.pressOn(t, alphaRow, key)
+			where := fmt.Sprintf("vim %v, %q on %s", vim, key, alphaRow)
+			if len(tmux) > 0 || touchesLocal(tmux, side) || wrote || quit {
+				t.Errorf("%s: tmux %q, pane swap %q, home written %v, quit %v", where, tmux, side, wrote, quit)
+			}
+			for _, c := range side {
+				if strings.HasPrefix(c, "toggle") {
+					t.Errorf("%s: a show was asked for: %q", where, c)
+				}
+			}
+			if g.m.notice == refusal {
+				t.Errorf("%s: refused, want it sent to studio", where)
+			}
+			for _, c := range stub.sent() {
+				if c.machine.Name != "studio" || c.req.ID != "claude:a" || c.req.Pane != "%400" {
+					t.Errorf("%s: a request for another agent: %+v", where, c)
+				}
+			}
 		}
 		keys := []string{}
 		for key := range guardAllowed {
@@ -1148,9 +1172,10 @@ func TestShownRemoteAgentThatEnds(t *testing.T) {
 }
 
 // The guard fails closed: a key that is in no list is refused on a remote
-// row, whatever it is (keys outside the key table too); "c" and the bare
-// digits stay refused; an agent letter goes through (it shows this
-// computer's agent with that letter, and reads no row).
+// row, whatever it is (keys outside the key table too); the bare digits stay
+// refused, and "c" stays refused on a machine's own heading; an agent letter
+// goes through (it shows this computer's agent with that letter, and reads no
+// row).
 func TestGuardFailsClosedOutsideTheKeyTable(t *testing.T) {
 	g := newGuardScene(t, false)
 	for _, k := range []tea.KeyMsg{
@@ -1159,6 +1184,9 @@ func TestGuardFailsClosedOutsideTheKeyTable(t *testing.T) {
 		{Type: tea.KeyRunes, Runes: []rune("x"), Alt: true},
 	} {
 		for _, target := range remoteTargets {
+			if k.String() == "c" && target == alphaRow {
+				continue
+			}
 			g.m.agents.SetCursorKey(target)
 			before, sideBefore, home := len(g.tmuxCalls(t)), len(g.side.calls), homeState(t, g.home)
 			g.m.notice = ""

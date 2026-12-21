@@ -7,6 +7,7 @@ import (
 
 	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/ui"
+	"github.com/michaelnkr808/arbor/internal/workspace"
 )
 
 // The :team panel (agentsview/agents_team.go has the idea): a project's team
@@ -22,7 +23,7 @@ func (m *Model) teamOf(projectID string) *ui.OneTeam {
 	if !ok {
 		return nil
 	}
-	return &ui.OneTeam{Project: info.Project, Text: info.Text, Age: info.Age, Exists: info.Exists, Off: info.Off, Owned: info.Owned}
+	return &ui.OneTeam{Project: info.Project, Text: workspace.TeamPanelBody(info.Text), Age: info.Age, Exists: info.Exists, Off: info.Off, Owned: info.Owned}
 }
 
 // teamCommand is the :team word: no argument opens the panel; "refresh"
@@ -35,6 +36,10 @@ func (m *Model) teamCommand(arg string) tea.Cmd {
 	case "":
 		return m.openOverlay(ovTeam)
 	case "refresh":
+		if hider, back := m.listRowHider(); hider != "" {
+			m.notice = hiddenRow(":team refresh", "project", hider, back)
+			return nil
+		}
 		id, why := m.briefProjectID("team file")
 		if id == "" {
 			m.notice = why

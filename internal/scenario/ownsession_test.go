@@ -39,7 +39,10 @@ func TestAgentInAnotherWindowOfArborsSession(t *testing.T) {
 		t.Fatalf("Arbor's window holds %v, want Arbor and %s\n%s", got, agent, d.Dump())
 	}
 	d.Keys(arbor, "r")
-	d.WaitText(arbor, "type in it directly")
+	d.WaitScreen(arbor, "type in it directly", func(s string) bool {
+		return strings.Contains(strings.Join(strings.Fields(bottomLines(s)), " "), "type in it directly")
+	})
+	leaveRDidNothing(d, arbor) // that r did nothing: Esc ends its state and does nothing else
 
 	// Put back: the agent goes back to its own window of Arbor's session, and
 	// Arbor's pane is untouched.

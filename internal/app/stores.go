@@ -2,7 +2,9 @@ package app
 
 import (
 	"errors"
+	"os"
 	"sort"
+	"strconv"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -81,6 +83,8 @@ func (m *Model) newStore(p workspace.Project, t *tree.Manager, savePath string, 
 		s.disk = diskMark{ids: treeIDs(t)} // read from the file: every node of it was saved
 	}
 	s.engine.Start(storeHost{treeHost{m}, s})
+	s.engine.ProgramMissing = m.agents.ProgramMissing
+	s.engine.StartAgainRefusal = m.agents.StartAgainRefusal
 	return s
 }
 
@@ -108,6 +112,117 @@ func (m *Model) loadStores() {
 			m.stores[p.ID] = m.loadStore(p)
 		}
 	}
+	m.dropStartCopies()
+}
+
+func (m *Model) dropStartCopies() {
+	deleted := 0
+	for _, s := range m.usableStores() {
+		lock, err := m.ws.LockProject(s.proj.ID, 0)
+		if err != nil {
+			continue
+		}
+		if s == m.projectStore {
+			m.refreshTree()
+		} else {
+			m.refreshOther(s)
+		}
+		removed, err := tracking.DropStartCopies(s.tree, s.proj.ID, m.ws.Home(), m.ws.RestoreClaimed, func(text string) error { return m.logEventIn(s.proj.Name, text) })
+		if err != nil {
+			_ = m.logEventIn(s.proj.Name, "Duplicate agent records were left as they are: "+err.Error())
+		}
+		forgotten := m.dropDeleted(s)
+		settled := m.settleReports(s)
+		if removed > 0 || forgotten > 0 || settled {
+			m.trackStale()
+			if err := tree.Save(s.savePath, s.tree.State()); err != nil {
+				if removed > 0 {
+					_ = m.logEventIn(s.proj.Name, "The duplicate agent records just named are still there: the session file could not be saved ("+err.Error()+")")
+				}
+				if forgotten > 0 {
+					_ = m.logEventIn(s.proj.Name, "The records of deleted agents just named are still there: the session file could not be saved ("+err.Error()+")")
+				}
+				s.disk = diskMark{ids: s.disk.ids}
+				if s == m.projectStore {
+					m.refreshTree()
+				} else {
+					m.refreshOther(s)
+				}
+			} else {
+				markWritten(s)
+				deleted += forgotten
+			}
+		}
+		lock.Release()
+	}
+	m.pruneTurnReports()
+	switch {
+	case deleted == 1:
+		m.notice = "Removed the leftover record of 1 agent deleted with d; a copy is in " + tracking.RemovedRecordsFile + " in Arbor's home"
+	case deleted > 1:
+		m.notice = "Removed the leftover records of " + strconv.Itoa(deleted) + " agents deleted with d; a copy of each is in " + tracking.RemovedRecordsFile + " in Arbor's home"
+	}
+}
+
+// settleReports leaves every record of s that may still use its report
+// (reportInUse) whose report's file is gone with no report (a start again
+// that ran removes the old file, so a record still naming it was never told
+// of the new one: Arbor quit before its answer). It reports whether a record
+// changed.
+func (m *Model) settleReports(s *projectStore) bool {
+	changed := false
+	for _, n := range s.tree.State().Nodes {
+		if reportInUse(n) && !m.ws.HasTurnReport(n.ReportAs) {
+			n.ReportAs, n.ResumeReported, changed = "", false, true
+			name := n.Process.TmuxSession
+			if name == "" {
+				name = n.Title
+			}
+			_ = m.logEventIn(s.proj.Name, "Agent "+common.Quoted(name)+agentops.LostReportWords)
+		}
+	}
+	return changed
+}
+
+// turnReportGrace is how old a report file no record names must be before it
+// is removed: a start writes its file before its record learns the name.
+const turnReportGrace = time.Hour
+
+// pruneTurnReports removes the report files no record of any project uses
+// (workspace.PruneTurnReports): one a record still names is kept unless the
+// record is folded or deleted. With any project's records unreadable it
+// removes nothing.
+func (m *Model) pruneTurnReports() {
+	keep := map[string]bool{}
+	for _, s := range m.stores {
+		if s.bad != nil || s.tree == nil {
+			return
+		}
+		for _, n := range s.tree.State().Nodes {
+			if reportInUse(n) {
+				keep[n.ReportAs] = true
+			}
+		}
+	}
+	m.ws.PruneTurnReports(keep, time.Now().Add(-turnReportGrace))
+}
+
+// reportInUse reports whether record n names a report it may still use: one
+// folded or ended by the person is never started again from it.
+func reportInUse(n *tree.Node) bool {
+	return n.ReportAs != "" && n.Status != tree.StatusFolded && !n.EndedByYou
+}
+
+func (m *Model) dropDeleted(s *projectStore) int {
+	saved, err := os.ReadFile(s.savePath)
+	if err != nil {
+		return 0
+	}
+	n, err := tracking.DropDeleted(s.tree, saved, s.proj.ID, m.ws.Home(), m.ws.RestoreClaimed, func(text string) error { return m.logEventIn(s.proj.Name, text) })
+	if err != nil {
+		_ = m.logEventIn(s.proj.Name, "The records of deleted agents were left as they are: "+err.Error())
+	}
+	return n
 }
 
 // listStores brings the stores in line with the project list a poll read: a
@@ -152,7 +267,7 @@ func (m *Model) storeBusy(id string) bool {
 	if s := m.stores[id]; s != nil && s.book.Busy() {
 		return true
 	}
-	return m.tv.Holds(id) || m.closing.phase != closeNone && m.closing.projectID == id
+	return m.tv.Holds(id) || m.closeInProject(id)
 }
 
 // otherStores are the stores of the projects that are not open, by name.
@@ -428,7 +543,9 @@ func (m *Model) refreshOther(s *projectStore) {
 	if err != nil || fresh == nil {
 		return // unchanged, or unreadable for now: the last tree read stays
 	}
-	gone := mergeFresh(s.tree.State(), fresh, s.disk.ids)
+	m.noteChanged(s.proj.ID, s.tree.State(), fresh, s.disk.ids)
+	gone, continued := mergeFresh(s.tree.State(), fresh, s.disk.ids)
+	m.trackStale()
 	s.disk = mark
 	if len(gone) == 0 {
 		return
@@ -436,8 +553,10 @@ func (m *Model) refreshOther(s *projectStore) {
 	if gone[s.cursor] {
 		s.cursor = ""
 	}
+	put := s.book.KeepSeen(continued) // an agent another window started again (afterReload)
 	s.engine.ForgetNodes(gone)
 	m.forgetGone(s, gone)
+	put()
 }
 
 // forgetGone closes what a flow of the keys keeps about nodes of s that are
@@ -447,9 +566,7 @@ func (m *Model) refreshOther(s *projectStore) {
 func (m *Model) forgetGone(s *projectStore, gone map[string]bool) {
 	closed := ""
 	m.keysLook(s.proj.ID, func() { closed = m.tv.ForgetNodes(gone) })
-	if m.closing.node != "" && m.closing.projectID == s.proj.ID && gone[m.closing.node] {
-		m.closing.node = ""
-	}
+	m.closeForgetGone(s.proj.ID, gone)
 	if p := m.agents.Prompt(); m.agents.PromptOpen() && m.agents.BranchProject() == s.proj.ID && gone[p.ParentID] {
 		m.closeClaudePrompt()
 		closed = "the branch question"
@@ -468,6 +585,7 @@ func (m *Model) forgetGone(s *projectStore, gone map[string]bool) {
 func (m *Model) syncAll(polledAt time.Time) {
 	m.trackBaseline()
 	m.trackStale()
+	m.keptChanged(polledAt)
 	m.repairMisfiled() // before the sync: the record is then matched in its own project (tracking.go)
 	m.syncEntries = map[string][]agentops.AgentEntry{}
 	for id, es := range m.agents.TreeEntriesByProject() {
@@ -547,7 +665,12 @@ func (m *Model) projectEngines() []*agentops.State {
 func (m *Model) projectTrees() []agentsview.ProjectTree {
 	var out []agentsview.ProjectTree
 	for _, s := range m.usableStores() {
-		out = append(out, agentsview.ProjectTree{ID: s.proj.ID, Name: s.proj.Name, Tree: s.tree, Held: m.heldWhyOf(s.proj.ID) != ""})
+		held := m.heldWhyOf(s.proj.ID) != ""
+		p := agentsview.ProjectTree{ID: s.proj.ID, Name: s.proj.Name, Tree: s.tree, Held: held}
+		if !held {
+			p.Undecided = agentops.UndecidedNodes(&s.book, s.tree, agentsview.MissesToRemove)
+		}
+		out = append(out, p)
 	}
 	return out
 }
@@ -619,6 +742,8 @@ func msgProject(msg tea.Msg) string {
 	case closeStoppedMsg:
 		return msg.project
 	case closeStartedMsg:
+		return msg.project
+	case closeWatchedMsg:
 		return msg.project
 	}
 	return agentops.MsgProject(msg)

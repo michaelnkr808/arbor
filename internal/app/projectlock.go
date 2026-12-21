@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -133,6 +134,12 @@ func treeFreeMsg(msg tea.Msg) bool {
 		return true
 	case spinner.TickMsg, themeTickMsg, waitTickMsg, oneSettleMsg, tea.WindowSizeMsg, tea.MouseMsg:
 		return true
+	case logoLookMsg, logoSentMsg:
+		return true
+	case setupMovesMsg: // a pass over arbor setup's moves: notes a start in this window's journal, changes no tree (setupmoves.go)
+		return true
+	case ownCmdMsg: // a person's own command ended: a notice and a log line, no tree (owncmds.go)
+		return true
 	}
 	return isInputMsg(msg)
 }
@@ -145,7 +152,7 @@ func treeFreeMsg(msg tea.Msg) bool {
 // action already did, so it waits for the lock instead.
 func heldHandles(msg tea.Msg) bool {
 	switch msg.(type) {
-	case tea.KeyMsg, agentsview.ClaudePollMsg, agentsview.ClaudeTickMsg,
+	case tea.KeyMsg, agentsview.ClaudePollMsg, agentsview.ClaudeTickMsg, agentsview.PollWaitMsg,
 		agentsview.PreviewMsg, agentsview.DiffMsg:
 		return true
 	}
@@ -279,13 +286,15 @@ func (m *Model) waitingChanges() int {
 // recordsChange reports whether a message records in the tree something an
 // action already did: every answer of the agentops engine (a fold, ship, pause,
 // stop, delete, restart or restore), a start's answer, and the steps of
-// :close, the autopilot and the tmux sweep.
+// :close, the autopilot and the tmux sweep. The watches of a new
+// conversation (closeWatchedMsg, agentops.OnlyTells) record nothing: they
+// only tell.
 func recordsChange(msg tea.Msg) bool {
 	switch msg.(type) {
 	case agentsview.AgentStartedMsg, closeStoppedMsg, closeStartedMsg, autopilotMsg, sweepMsg:
 		return true
 	}
-	return reflect.TypeOf(msg).PkgPath() == reflect.TypeOf(agentops.State{}).PkgPath()
+	return reflect.TypeOf(msg).PkgPath() == reflect.TypeOf(agentops.State{}).PkgPath() && !agentops.OnlyTells(msg)
 }
 
 // heldWhy says in plain words why the project can't be changed now.
@@ -308,6 +317,7 @@ func (m *Model) heldRefuse(what string) {
 // Enter and the agents' letters show an agent.
 var heldKeys = map[string]bool{
 	"up": true, "down": true, "j": true, "k": true, "g": true, "G": true, "ctrl+d": true, "ctrl+u": true,
+	"ctrl+f": true, "ctrl+b": true, "{": true, "}": true,
 	"pgup": true, "pgdown": true, "home": true, "end": true, "shift+up": true, "shift+down": true,
 	"enter": true, "esc": true, "?": true, ":": true, "/": true, "n": true, "N": true,
 	nextUpKey: true, flipKey: true, "z": true, "tab": true, "q": true,
@@ -324,10 +334,12 @@ func (m *Model) heldKeyRefused(msg tea.KeyMsg) bool {
 	}
 	key := msg.String()
 	switch {
-	case m.switcherOpen(), m.helpOpen, m.line.open(), m.agents.FoldPrefixPending():
-		return false // picking a project, the key list, a typed line, z's second key
+	case m.switcherOpen(), m.helpOpen, m.line.open(), m.agents.FoldPrefixPending(), m.motion.chordEnd(key):
+		return false // picking a project, the key list, a typed line, the second key of z or g
 	case m.agents.LabelWaiting() != "" && ui.IsLabelKey(key):
 		return false // the second letter of a label
+	case m.one.overlay == ovSearch && (m.search.typing || searchReadKeys[key]):
+		return false
 	case (m.one.overlay == ovHome || m.one.overlay == ovGuide) && homeReadKeys[key]:
 		// Home's and the Guide's own moving and reading keys; a place Enter
 		// opens is refused there if it would change anything (home.go). Any
@@ -350,6 +362,7 @@ func (m *Model) heldKeyRefused(msg tea.KeyMsg) bool {
 		return false
 	}
 	m.heldRefuse(key)
+	m.motion.clear()
 	return true
 }
 
@@ -375,14 +388,14 @@ func (m *Model) keysElsewhere(key string) bool {
 // a panel, a picker, the reply box, a review, Settings or the inbox.
 func (m *Model) heldBusy() bool {
 	return m.oneOverlayOpen() || m.agentPickerOpen() || m.reviewHasKeys() || m.inboxShowing() ||
-		m.agents.ReplyOpen() || m.claudePromptOpen() || m.agents.AnswerModeOn() ||
+		m.agents.ReplyOpen() || m.claudePromptOpen() || m.agents.AnswerModeOn() || m.agents.ProjectAskOn() ||
 		m.tv.ConfirmOpen() || m.tv.StopPending() || m.tv.RestorePending() ||
-		m.closing.phase == closeConfirm || m.view == common.ViewSettings
+		m.closeAsking() || m.view == common.ViewSettings
 }
 
 // heldWords are the palette words that run while the project is held
 // elsewhere (the command choke point, runPalette).
-var heldWords = map[string]bool{"project": true, "quit": true, "home": true, "guide": true}
+var heldWords = map[string]bool{"project": true, "quit": true, "home": true, "guide": true, "search": true}
 
 // closeElsewhere reports whether the palette word is :close on an agent row of
 // another project: it works in that project, under that project's own lock,
@@ -533,8 +546,10 @@ func (m *Model) saveOnQuit() error {
 func (m *Model) takeFresh(fresh *tree.TreeState) {
 	cursorKey := agentops.NodeAgentKey(m.tree.Get(m.cursorID))
 	chain := m.cursorChain()
-	gone := mergeFresh(m.tree.State(), fresh, m.disk.ids)
-	m.afterReload(gone, cursorKey, chain)
+	m.noteChanged(m.project.ID, m.tree.State(), fresh, m.disk.ids)
+	gone, continued := mergeFresh(m.tree.State(), fresh, m.disk.ids)
+	m.trackStale()
+	m.afterReload(gone, continued, cursorKey, chain)
 }
 
 // cursorChain is the cursor's node and its ancestors, nearest first.
@@ -564,7 +579,11 @@ func (m *Model) cursorChain() []string {
 // :close forgets a node that is gone (its steps then say it did nothing to
 // record), the branch question closes when its parent is gone, and the tmux
 // names the agents hold are read again (agentsview RefreshNameClaims).
-func (m *Model) afterReload(gone map[string]bool, cursorKey string, chain []string) {
+//
+// continued are the gone nodes that are the same agent started again as a
+// new conversation (continues): what this run saw of them is kept
+// (agentops.Book.KeepSeen).
+func (m *Model) afterReload(gone, continued map[string]bool, cursorKey string, chain []string) {
 	if n := m.tree.Get(m.cursorID); n == nil || gone[m.cursorID] || cursorKey != "" && agentops.NodeAgentKey(n) != cursorKey {
 		m.cursorID = m.tree.State().RootID
 		found := false
@@ -586,10 +605,10 @@ func (m *Model) afterReload(gone map[string]bool, cursorKey string, chain []stri
 		}
 	}
 	if len(gone) > 0 {
+		put := m.projectStore.book.KeepSeen(continued)
 		closed := m.tv.ForgetNodes(gone) // the engine of the keys works on the open project here
-		if m.closing.node != "" && m.closing.projectID == m.project.ID && gone[m.closing.node] {
-			m.closing.node = ""
-		}
+		put()
+		m.closeForgetGone(m.project.ID, gone)
 		if p := m.agents.Prompt(); m.agents.PromptOpen() && gone[p.ParentID] && (m.agents.BranchProject() == "" || m.agents.BranchProject() == m.project.ID) {
 			m.closeClaudePrompt()
 			closed = "the branch question"
@@ -616,13 +635,13 @@ func (m *Model) afterReload(gone map[string]bool, cursorKey string, chain []stri
 //     window saved the very same agent (then that node is the one, with the
 //     state this window saw).
 //   - Each node's children keep this window's order, with the new ones after.
-func mergeFresh(st, fresh *tree.TreeState, base map[string]bool) map[string]bool {
+func mergeFresh(st, fresh *tree.TreeState, base map[string]bool) (gone, continued map[string]bool) {
 	old := st.Nodes
 	oldKids := map[string][]string{}
 	for id, n := range old {
 		oldKids[id] = append([]string(nil), n.ChildrenIDs...)
 	}
-	gone := map[string]bool{}
+	gone, continued = map[string]bool{}, map[string]bool{}
 	nodes := make(map[string]*tree.Node, len(fresh.Nodes))
 	carried := map[string]bool{}
 	byKey := map[string]string{} // a saved agent's row key -> its id
@@ -634,6 +653,9 @@ func mergeFresh(st, fresh *tree.TreeState, base map[string]bool) map[string]bool
 		if o == nil || !sameNode(o, f) {
 			if o != nil {
 				gone[id] = true
+				if continues(o, f) {
+					continued[id] = true
+				}
 			}
 			nodes[id] = f
 			continue
@@ -674,6 +696,7 @@ func mergeFresh(st, fresh *tree.TreeState, base map[string]bool) map[string]bool
 			twin := byKey[k] // another window saved this very agent
 			if !carried[twin] {
 				carryLive(nodes[twin], o)
+				tracking.CarryReplaced(nodes[twin], o)
 				carried[twin] = true
 			}
 			moved[o.ID], gone[o.ID] = twin, true
@@ -739,7 +762,7 @@ func mergeFresh(st, fresh *tree.TreeState, base map[string]bool) map[string]bool
 			st.ActiveNodeID = fresh.RootID
 		}
 	}
-	return gone
+	return gone, continued
 }
 
 // sameNode reports whether a node of this window and a node of the file with
@@ -756,6 +779,14 @@ func mergeFresh(st, fresh *tree.TreeState, base map[string]bool) map[string]bool
 // When none holds (say another window restarted it, so all three changed),
 // it counts as another node: this window's questions about it close, which is
 // safe, and nothing is carried over to an agent it is not.
+// continues reports whether the file's agent node f is the agent o of this
+// window started again as a new conversation (a :close, or a fresh start of
+// a restore, in another window): the conversation o knew is among f's
+// earlier ones.
+func continues(o, f *tree.Node) bool {
+	return o.Type == tree.NodeAgent && f.Type == tree.NodeAgent && o.ResumeID != "" && slices.Contains(f.PrevResumeIDs, o.ResumeID)
+}
+
 func sameNode(o, f *tree.Node) bool {
 	if o.Type != f.Type {
 		return false
@@ -763,7 +794,7 @@ func sameNode(o, f *tree.Node) bool {
 	if o.Type != tree.NodeAgent {
 		return true
 	}
-	byName := strings.HasPrefix(o.ClaudeID, "tmux:") || o.AgentRuntime == tree.RuntimeCodex
+	byName := strings.HasPrefix(o.ClaudeID, "tmux:") || !tracking.BindsByProcess(o) // an id that is a tmux name (or of no program Arbor follows) names no one agent
 	return o.ClaudeID != "" && o.ClaudeID == f.ClaudeID && !byName ||
 		o.ResumeID != "" && o.ResumeID == f.ResumeID ||
 		o.Process.TmuxSession != "" && o.Process.TmuxSession == f.Process.TmuxSession && o.Process.TmuxPane == f.Process.TmuxPane && o.Process.TmuxPID == f.Process.TmuxPID
@@ -771,12 +802,13 @@ func sameNode(o, f *tree.Node) bool {
 
 // carryLive gives a node read from the file what this window knows of it and
 // never saves: the state the poll saw, the row key (only while the id is the
-// same; another id gets its own key), the outside agent's branch and the
+// same, or while the file's record is the very start this window still knows
+// by its starting row; another id gets its own key), the outside agent's branch and the
 // parent-merge look. A live agent keeps the status the poll gave it; an ended
 // or folded one (or one another window ended) keeps the file's.
 func carryLive(dst, src *tree.Node) {
 	dst.ClaudeState = src.ClaudeState
-	if dst.ClaudeID == src.ClaudeID {
+	if dst.ClaudeID == src.ClaudeID || tracking.StartingKeyStays(src, dst) {
 		dst.LiveKey = src.LiveKey
 	}
 	dst.OutsideBranch, dst.MergedByParent, dst.MergeSeq = src.OutsideBranch, src.MergedByParent, src.MergeSeq

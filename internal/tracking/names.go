@@ -107,10 +107,10 @@ type NameHolder struct{ Project, Node string }
 // runs, is paused, or was stopped by a restart and waits for R. An ended,
 // folded or deleted record holds none. A record that may come back keeps its
 // name: no new agent may start under it, in any project (case "name kept by a restart row" in agent-tracking.md).
-func HoldsName(n *tree.Node) bool {
-	return n != nil && n.Type == tree.NodeAgent && n.Process.TmuxSession != "" && !n.EndedByYou &&
-		n.Status != tree.StatusKilled && n.Status != tree.StatusFolded
-}
+//
+// The rule itself is tree.RecordHoldsName, so asking for a specialist
+// (arbor specialist request), the owner's y and this start read a record alike.
+func HoldsName(n *tree.Node) bool { return tree.RecordHoldsName(n) }
 
 // NameBook is which records hold which tmux names, by name.
 type NameBook map[string][]NameHolder
@@ -153,21 +153,27 @@ func (b NameBook) Free(name string, self NameHolder) bool {
 	return true
 }
 
-// FreeAgain is Free for a start again whose record the start does not know
-// (a :close or :restart in place, a restore, a w resume): the name is free
-// while at most one record holds it, the agent's own.
+// FreeAgain is Free for a start again whose project the start does not know:
+// the name is free while at most one record holds it, the agent's own.
 func (b NameBook) FreeAgain(name string) bool { return len(b[name]) <= 1 }
 
 // FreeName is the name a start takes: name itself when free says so, else
-// the first name-N (on the plain name) that is. Names stay as asked when
-// none of the first thousand is free.
-func FreeName(name string, free func(string) bool) string {
+// the first base-N that is. base is the name the agent was asked to start
+// under (asked, tree.Node.AskedName) when name is that name with Arbor's own
+// clash suffixes (tmuxdesk.ClashPlainName), else name itself: a name is never
+// cut by its shape, so "arb-97" held by a record gives "arb-97-2", never
+// "arb-2", and a start again of "web-2" asked as "web" gives "web-3", never
+// "web-2-2". Names stay as asked when none of the first thousand is free.
+func FreeName(name, asked string, free func(string) bool) string {
 	if name == "" || free(name) {
 		return name
 	}
-	plain := tmuxdesk.PlainName(name)
+	base := name
+	if p := tmuxdesk.ClashPlainName(name, asked); p != "" {
+		base = p
+	}
 	for i := 2; i < 1000; i++ {
-		if cand := plain + "-" + strconv.Itoa(i); free(cand) {
+		if cand := base + "-" + strconv.Itoa(i); free(cand) {
 			return cand
 		}
 	}

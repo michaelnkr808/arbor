@@ -23,7 +23,7 @@ func TestCodexRowsRoundTrip(t *testing.T) {
 	if RowCodexChecks.Title() != "Codex checks per day" || RowCodexAuto.Title() != "Codex auto review" || RowCodexRead.Title() != "Codex decisions-log read" {
 		t.Error("the row titles")
 	}
-	if s.SettingValue(RowCodexChecks) != "6" || s.SettingValue(RowCodexAuto) != "on" || s.SettingValue(RowCodexRead) != "on" {
+	if s.SettingValue(RowCodexChecks) != "6" || s.SettingValue(RowCodexAuto) != "off" || s.SettingValue(RowCodexRead) != "on" {
 		t.Errorf("defaults %q %q %q", s.SettingValue(RowCodexChecks), s.SettingValue(RowCodexAuto), s.SettingValue(RowCodexRead))
 	}
 	var seen []string
@@ -49,6 +49,7 @@ func TestCodexRowsRoundTrip(t *testing.T) {
 		t.Errorf("off did not round trip: %d", back.CodexChecksPerDay())
 	}
 	s.changeSetting(h, RowCodexAuto, false)
+	s.changeSetting(h, RowCodexAuto, false)
 	s.changeSetting(h, RowCodexRead, false)
 	back, _ = keys.LoadSettings(s.SettingsPath)
 	if back.CodexAutoReview() || back.CodexRead() || s.SettingValue(RowCodexAuto) != "off" || s.SettingValue(RowCodexRead) != "off" {
@@ -60,7 +61,7 @@ func TestCodexRowsRoundTrip(t *testing.T) {
 		t.Errorf("one switch changed the other: %+v", back)
 	}
 	// An old settings file, with none of the rows, loads as the defaults.
-	if d := keys.DefaultSettings(); d.CodexChecksPerDay() != 6 || !d.CodexAutoReview() || !d.CodexRead() {
+	if d := keys.DefaultSettings(); d.CodexChecksPerDay() != 6 || d.CodexAutoReview() || !d.CodexRead() {
 		t.Errorf("defaults %+v", d)
 	}
 }

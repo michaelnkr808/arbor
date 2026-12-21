@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/michaelnkr808/arbor/internal/machines"
+	"github.com/michaelnkr808/arbor/internal/procgroup"
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
 	"github.com/michaelnkr808/arbor/internal/workspace"
 )
@@ -33,6 +34,7 @@ func newReportRig(t *testing.T) *reportRig { return newReportRigNamed(t, "standi
 // newReportRigNamed is newReportRig with the stand-in's tmux session name.
 func newReportRigNamed(t *testing.T, name string) *reportRig {
 	t.Helper()
+	procgroup.ReopenForTest()
 	realTmux, err := exec.LookPath("tmux")
 	if err != nil {
 		t.Skip("tmux is not installed")

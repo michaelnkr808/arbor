@@ -55,7 +55,7 @@ func TestAnAgentInAnotherWindowOfArborsSessionGetsAReply(t *testing.T) {
 	cmd, _ = r.key("enter")
 	r.run(t, cmd)
 	got := r.typed()
-	if len(got) != 2 || !strings.Contains(got[0], " -- hello ; paste-buffer") || got[1] != "send-keys -t %7 Enter" {
+	if len(got) != 2 || !strings.Contains(got[0], " -- hello ; if-shell ") || !strings.Contains(got[0], "paste-buffer -p -d -b ") || got[1] != "send-keys -t %7 Enter" {
 		t.Errorf("typed %q (notice %q)", got, r.h.notice)
 	}
 }

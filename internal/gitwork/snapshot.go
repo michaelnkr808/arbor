@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -263,7 +264,12 @@ func (s *session) tempIndex(ctx context.Context) (string, func(), error) {
 	}
 	cleanup := func() { _ = os.RemoveAll(dir) }
 	dst := filepath.Join(dir, "index")
-	if data, err := os.ReadFile(src); err == nil {
+	data, err := os.ReadFile(src)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		cleanup()
+		return "", nil, fmt.Errorf("could not read the index: %w", err)
+	}
+	if err == nil {
 		if err := os.WriteFile(dst, data, 0o600); err != nil {
 			cleanup()
 			return "", nil, fmt.Errorf("could not copy the index: %w", err)

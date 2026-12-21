@@ -5,6 +5,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/michaelnkr808/arbor/internal/programs"
 )
 
 // setOrigin rewrites the @arbor-origin mark of a pane ("" removes it).
@@ -33,26 +35,26 @@ func TestCheckTargetShownPaneWithItsMarkPasses(t *testing.T) {
 	if got := sc.srv.model.win(sc.srv.model.Panes[sc.srv.model.paneIdx(sc.claude)].Win).Session; got != "desk" {
 		t.Fatalf("shown pane is in session %q, want Arbor's desk", got)
 	}
-	if err := sc.d.checkTarget(context.Background(), sc.claudeTarget(), ProgramClaude); err != nil {
+	if err := sc.d.checkTarget(context.Background(), sc.claudeTarget(), programs.ByProgram(ProgramClaude)); err != nil {
 		t.Fatalf("checkTarget on the shown agent: %v", err)
 	}
 	// Codex too.
 	mustToggle(t, sc, sc.codexTarget(), ProgramCodex, Switched)
-	if err := sc.d.checkTarget(context.Background(), sc.codexTarget(), ProgramCodex); err != nil {
+	if err := sc.d.checkTarget(context.Background(), sc.codexTarget(), programs.ByProgram(ProgramCodex)); err != nil {
 		t.Fatalf("checkTarget on the shown Codex agent: %v", err)
 	}
 	// The other checks still hold for a shown pane: a gone agent process.
 	mustToggle(t, sc, sc.claudeTarget(), ProgramClaude, Switched)
 	gone := sc.claudeTarget()
 	gone.PID = 999
-	if err := sc.d.checkTarget(context.Background(), gone, ProgramClaude); !errors.Is(err, ErrNotAgent) {
+	if err := sc.d.checkTarget(context.Background(), gone, programs.ByProgram(ProgramClaude)); !errors.Is(err, ErrNotAgent) {
 		t.Fatalf("shown pane, gone agent: err = %v, want ErrNotAgent", err)
 	}
 	// And Arbor's own pane as the target is still refused. (Arbor is its
 	// pane, not its session: another pane of its session is an agent like any
 	// other, TestSidebarShowsAPaneFromAnotherWindowOfArborsSession.)
 	own := Target{PaneID: sc.arbor, Session: "desk", PID: 101}
-	if err := sc.d.checkTarget(context.Background(), own, ProgramClaude); err == nil {
+	if err := sc.d.checkTarget(context.Background(), own, programs.ByProgram(ProgramClaude)); err == nil {
 		t.Fatal("Arbor's own pane as the target passed")
 	}
 }
@@ -72,11 +74,11 @@ func TestCheckTargetShownPaneBadMarkRefused(t *testing.T) {
 			sc.start(sc.arbor)
 			mustToggle(t, sc, sc.claudeTarget(), ProgramClaude, Shown)
 			sc.setOrigin(t, sc.claude, good.String())
-			if err := sc.d.checkTarget(context.Background(), sc.claudeTarget(), ProgramClaude); err != nil {
+			if err := sc.d.checkTarget(context.Background(), sc.claudeTarget(), programs.ByProgram(ProgramClaude)); err != nil {
 				t.Fatalf("with a good mark: %v", err)
 			}
 			sc.setOrigin(t, sc.claude, mark)
-			if err := sc.d.checkTarget(context.Background(), sc.claudeTarget(), ProgramClaude); !errors.Is(err, ErrNotAgent) {
+			if err := sc.d.checkTarget(context.Background(), sc.claudeTarget(), programs.ByProgram(ProgramClaude)); !errors.Is(err, ErrNotAgent) {
 				t.Fatalf("err = %v, want ErrNotAgent", err)
 			}
 		})
@@ -93,7 +95,7 @@ func TestCheckTargetMarkedPaneInThirdSessionRefused(t *testing.T) {
 	p.Opts = map[string]string{originOption: mk.String()}
 	sc.srv.model.win(p.Win).Session = "third"
 	sc.start(sc.arbor)
-	if err := sc.d.checkTarget(context.Background(), sc.claudeTarget(), ProgramClaude); !errors.Is(err, ErrNotAgent) {
+	if err := sc.d.checkTarget(context.Background(), sc.claudeTarget(), programs.ByProgram(ProgramClaude)); !errors.Is(err, ErrNotAgent) {
 		t.Fatalf("err = %v, want ErrNotAgent", err)
 	}
 	// Nor does the mark help when Arbor is not in tmux at all.
@@ -101,7 +103,7 @@ func TestCheckTargetMarkedPaneInThirdSessionRefused(t *testing.T) {
 	sc.srv.model.win(sc.srv.model.Panes[sc.srv.model.paneIdx(sc.claude)].Win).Session = "desk"
 	sc.srv.save()
 	d := sc.srv.deskFor("", sc.procs)
-	if err := d.checkTarget(context.Background(), sc.claudeTarget(), ProgramClaude); !errors.Is(err, ErrNotAgent) {
+	if err := d.checkTarget(context.Background(), sc.claudeTarget(), programs.ByProgram(ProgramClaude)); !errors.Is(err, ErrNotAgent) {
 		t.Fatalf("outside tmux: err = %v, want ErrNotAgent", err)
 	}
 }

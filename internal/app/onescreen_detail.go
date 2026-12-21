@@ -1,30 +1,87 @@
 package app
 
 import (
+	"strings"
+
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/michaelnkr808/arbor/internal/agentsview"
 	"github.com/michaelnkr808/arbor/internal/common"
+	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/ui"
 	"github.com/michaelnkr808/arbor/internal/workspace"
 )
+
+func limitedNote(k programs.Kind, identity string) string {
+	note := k.Article() + " " + k.Name + " agent. "
+	if identity != "" {
+		note = k.Article() + " " + k.Name + " agent, started as the identity " + identity + ". "
+	}
+	return strings.TrimSpace(note + k.SupportNote() + ". " + k.StartNote)
+}
+
+func modelOnly(row agentsview.Row) *ui.OneDetail {
+	if row.ShownModel == "" {
+		return nil
+	}
+	return &ui.OneDetail{Name: row.Name, Model: row.ShownModel}
+}
 
 // oneDetail is the right pane's catch-up of the agent under the cursor: only for
 // a Claude agent row that has a recap or a handoff, and only while no agent is
 // shown beside Arbor. Otherwise nil, and the welcome stays. It reuses what the
 // poll already read; nothing new is read here.
 func (m *Model) oneDetail() *ui.OneDetail {
+	d := m.oneDetailRaw()
+	row, ok := m.agents.CursorRow()
+	if !ok || m.agents.IsShown() || row.Remote != nil || !oneIsAgent(row) || row.NodeID != "" {
+		if ok && d != nil {
+			d.Program = oneProgramOf(row).ID
+		}
+		return d
+	}
+	if lines := m.agents.MCPLinesOf(row); len(lines) > 0 {
+		if d == nil {
+			d = &ui.OneDetail{Model: row.ShownModel}
+		}
+		d.MCP = lines
+	}
+	if d != nil {
+		d.Program = oneProgramOf(row).ID
+	}
+	return d
+}
+
+func (m *Model) oneDetailRaw() *ui.OneDetail {
 	if m.agents.IsShown() {
 		return nil
 	}
 	row, ok := m.agents.CursorRow()
-	if !ok || row.Remote != nil || !oneIsAgent(row) || row.Runtime != "claude" {
+	if ok && row.Remote == nil && oneIsAgent(row) && row.NodeID == "" && programs.ByRuntime(row.Runtime).IsOpenCode() {
+		k := programs.ByRuntime(row.Runtime)
+		note := "An " + k.Name + " agent: " + k.Warning + "."
+		if row.NeedsYou() {
+			note += " It is asking for a permission or an answer; answer it in its pane."
+		}
+		return &ui.OneDetail{Name: row.Name, Model: row.ShownModel, Usage: m.agents.UsageOf(row.Key), Note: note}
+	}
+	if ok && row.Remote == nil && oneIsAgent(row) && row.NodeID == "" && programs.ByRuntime(row.Runtime).Limited() {
+		note := limitedNote(programs.ByRuntime(row.Runtime), m.agents.IdentityOf(row))
+		if row.NeedsYou() && row.Asks != "" {
+			note += " It asks \"" + row.Asks + "\". Answer it in its pane."
+		}
+		return &ui.OneDetail{Name: row.Name, Model: row.ShownModel, Usage: m.agents.UsageOf(row.Key), Note: note}
+	}
+	if !ok || row.Remote != nil || !oneIsAgent(row) {
 		return nil
+	}
+	if !programs.IsClaudeKey(row.Key) {
+		return modelOnly(row)
 	}
 	c, ok := m.agents.CatchDetailOf(row.Key)
 	flags := m.agents.ExtraFlagsOf(row)
 	if !ok && flags == "" {
-		return nil
+		return modelOnly(row)
 	}
 	conv := func(ls []agentsview.CatchLine) []ui.OneDetailLine {
 		var out []ui.OneDetailLine
@@ -33,7 +90,7 @@ func (m *Model) oneDetail() *ui.OneDetail {
 		}
 		return out
 	}
-	return &ui.OneDetail{Name: row.Name, ExtraFlags: flags, Recap: c.Recap, RecapAge: c.RecapAge, Stale: c.Stale, In: conv(c.In), Out: conv(c.Out)}
+	return &ui.OneDetail{Name: row.Name, Model: row.ShownModel, ExtraFlags: flags, Recap: c.Recap, RecapAge: c.RecapAge, Stale: c.Stale, In: conv(c.In), Out: conv(c.Out)}
 }
 
 // oneWaiting is the question the agent under the cursor waits on (a

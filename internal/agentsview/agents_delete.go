@@ -5,6 +5,7 @@ import (
 
 	"github.com/michaelnkr808/arbor/internal/claudecode"
 	"github.com/michaelnkr808/arbor/internal/common"
+	"github.com/michaelnkr808/arbor/internal/programs"
 )
 
 // This file is the Agents view's half of d (delete an agent).
@@ -61,6 +62,9 @@ func (m *State) DeleteTarget() (DeleteAim, Row) {
 
 // deleteRefusal is the plain reason d does nothing on this row, or "".
 func (m *State) deleteRefusal(row Row) string {
+	if why := m.CursorJumped("d"); why != "" {
+		return why
+	}
 	switch {
 	case row.Head:
 		return "Move onto an agent first; this is a project heading"
@@ -72,6 +76,8 @@ func (m *State) deleteRefusal(row Row) string {
 		return "A worker belongs to its lead and Arbor can't end it on its own; it ends when the lead is done with it"
 	case row.Worktree != "":
 		return "That is a worker's leftover folder; Arbor never removes worktrees"
+	case IsStartingRow(row) || IsEndedRow(row) || IsLookingRow(row):
+		return m.StartingWhy(row, "d")
 	}
 	if row.Session != nil {
 		if n := m.liveWorkers(row.Session.ID); n > 0 {
@@ -119,6 +125,11 @@ func (m *State) RowDeleted(project, nodeID, key, sessionID string) {
 	for _, s := range m.agents.Sessions {
 		if s.ID != sessionID {
 			kept = append(kept, s)
+		} else if s.PID > 1 {
+			if m.agents.leftPanes == nil {
+				m.agents.leftPanes = map[string]int{}
+			}
+			m.agents.leftPanes[s.ID] = s.PID
 		}
 	}
 	m.agents.Sessions = kept
@@ -161,6 +172,71 @@ func (m *State) moveCursorOff(key string) {
 	if j >= 0 {
 		m.agents.Cursor, m.agents.CursorKey = j, rows[j].Key
 	}
+}
+
+func (m *State) withoutLeftPanes(msg ClaudePollMsg) ([]claudecode.Session, map[string]bool) {
+	a := &m.agents
+	if msg.Err != nil {
+		return msg.Sessions, nil
+	}
+	clean := msg.Tmux.Ok && (!msg.Tmux.ServerRead || msg.Tmux.Server != "")
+	placed := map[string]int{}
+	if clean {
+		for _, s := range a.Sessions {
+			if s.PID > 1 && a.TmuxNames[s.ID] != "" {
+				placed[s.ID] = s.PID
+			}
+		}
+	}
+	named := map[string]bool{}
+	var out []claudecode.Session
+	var left map[string]bool
+	for _, s := range msg.Sessions {
+		named[s.ID] = true
+		unplaced := msg.Tmux.Names[s.ID] == ""
+		pid, kept := a.leftPanes[s.ID]
+		switch {
+		case kept && pid == s.PID && (!clean || unplaced):
+		case kept && clean:
+			delete(a.leftPanes, s.ID)
+			out = append(out, s)
+			continue
+		case !kept && clean && unplaced && s.PID > 1 && placed[s.ID] == s.PID:
+			if a.leftPanes == nil {
+				a.leftPanes = map[string]int{}
+			}
+			a.leftPanes[s.ID] = s.PID
+		default:
+			out = append(out, s)
+			continue
+		}
+		if left == nil {
+			left = map[string]bool{}
+		}
+		left[s.ID] = true
+	}
+	if clean {
+		for id := range a.leftPanes {
+			if !named[id] {
+				delete(a.leftPanes, id)
+			}
+		}
+	}
+	return out, left
+}
+
+func withoutLeftEvents(events []common.AgentEvent, left map[string]bool) []common.AgentEvent {
+	if len(left) == 0 {
+		return events
+	}
+	var out []common.AgentEvent
+	for _, ev := range events {
+		if id, ok := programs.ClaudeKeyID(ev.Key); ok && left[id] {
+			continue
+		}
+		out = append(out, ev)
+	}
+	return out
 }
 
 // withoutDeleted drops, from a poll's list, the sessions the owner deleted

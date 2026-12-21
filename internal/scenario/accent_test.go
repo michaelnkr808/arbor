@@ -43,7 +43,6 @@ func TestAccentOnTheThemeTab(t *testing.T) {
 	d.Keys(pane, ",")
 	d.WaitScreen(pane, "Settings", func(s string) bool { return strings.Contains(s, "‹ General ›") })
 	toThemeTab(d, pane)
-	d.Keys(pane, "j")
 	d.WaitScreen(pane, "the Accent row", func(s string) bool { return strings.Contains(s, "Accent: green") })
 	if !strings.Contains(saved(), `"accent": "green"`) {
 		t.Errorf("settings.json lacks the accent:\n%s", saved())

@@ -2,8 +2,9 @@ name: check
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
-    branches: [main]
+    branches: [main, 'ci/**']
 
 permissions:
   contents: read
@@ -17,6 +18,7 @@ concurrency:
 # checks: "unit" and "scenarios".
 jobs:
   unit:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -35,8 +37,9 @@ jobs:
       - run: scripts/check.sh --only unit
 
   scenarios:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7

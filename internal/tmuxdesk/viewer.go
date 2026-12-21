@@ -118,7 +118,7 @@ func (d *Desk) StartViewer(ctx context.Context, spec ViewerSpec) (Viewer, error)
 	}
 	ctx, cancel := context.WithTimeout(ctx, d.StartTimeout)
 	defer cancel()
-	name, err := d.freeName(ctx, viewerName)
+	name, err := d.freeName(ctx, viewerName, nil, "")
 	if err != nil {
 		return Viewer{}, err
 	}
@@ -167,11 +167,12 @@ func (d *Desk) closeUnstarted(ctx context.Context, v Viewer) {
 	if !ValidName(v.Session) || !paneIDPattern.MatchString(v.Pane) || v.PID <= 0 {
 		return
 	}
-	out, err := d.tmux(ctx, d.Timeout, "display-message", "-p", "-t", v.Pane, "#{pane_id}\t#{session_name}\t#{pane_pid}")
-	if err != nil || strings.TrimRight(out, "\n") != v.Pane+"\t"+v.Session+"\t"+strconv.Itoa(v.PID) {
+	out, err := d.tmux(ctx, d.Timeout, "display-message", "-p", "-t", v.Pane, "#{pane_id}\t#{session_name}\t"+livePIDFormat+"\t#{pane_dead}")
+	f := strings.Split(strings.TrimRight(out, "\n"), "\t")
+	if err != nil || len(f) < 3 || f[0] != v.Pane || f[1] != v.Session || !samePaneProcess(f[2], field(f, 3), v.PID) {
 		return
 	}
-	d.tmux(ctx, d.Timeout, "if-shell", "-F", "-t", v.Pane, fmt.Sprintf("#{==:#{pane_pid},%d}", v.PID), "kill-pane -t "+v.Pane)
+	d.tmux(ctx, d.Timeout, "if-shell", "-F", "-t", v.Pane, paneProcessCond(v.PID), "kill-pane -t "+v.Pane)
 }
 
 // checkViewer is the viewer's own check before it is shown (the agent checks
@@ -182,15 +183,15 @@ func (d *Desk) checkViewer(ctx context.Context, v Viewer) error {
 		return fmt.Errorf("%w: Arbor has no record of opening it", ErrNotViewer)
 	}
 	out, err := d.tmux(ctx, d.Timeout, "display-message", "-p", "-t", v.Pane,
-		"#{pane_id}\t#{session_name}\t#{pane_pid}\t#{"+ViewerOption+"}")
+		"#{pane_id}\t#{session_name}\t"+livePIDFormat+"\t#{"+ViewerOption+"}\t#{pane_dead}")
 	if err != nil {
 		return err
 	}
-	f := strings.SplitN(strings.TrimRight(out, "\n"), "\t", 4)
+	f := strings.Split(strings.TrimRight(out, "\n"), "\t")
 	switch {
-	case len(f) != 4 || f[0] != v.Pane:
+	case len(f) < 4 || f[0] != v.Pane:
 		return fmt.Errorf("%w: its pane is gone", ErrNotViewer)
-	case f[2] != strconv.Itoa(v.PID):
+	case !samePaneProcess(f[2], field(f, 4), v.PID):
 		return fmt.Errorf("%w: pane %s now runs another process", ErrNotViewer, v.Pane)
 	case f[1] != v.Session:
 		return fmt.Errorf("%w: its pane is in another session", ErrNotViewer)
@@ -215,7 +216,7 @@ func (d *Desk) ViewerState(ctx context.Context, v Viewer) (ViewerState, error) {
 		return ViewerState{Gone: true}, nil
 	}
 	out, err := d.tmux(ctx, d.Timeout, "display-message", "-p", "-t", v.Pane,
-		"#{pane_id}\t#{pane_pid}\t#{pane_dead}\t#{pane_dead_status}")
+		"#{pane_id}\t"+livePIDFormat+"\t#{pane_dead}\t#{pane_dead_status}")
 	if err != nil {
 		if noServer(err) {
 			return ViewerState{Gone: true}, nil
@@ -223,7 +224,7 @@ func (d *Desk) ViewerState(ctx context.Context, v Viewer) (ViewerState, error) {
 		return ViewerState{}, err
 	}
 	f := strings.Split(strings.TrimRight(out, "\n"), "\t")
-	if len(f) != 4 || f[0] != v.Pane || f[1] != strconv.Itoa(v.PID) {
+	if len(f) != 4 || f[0] != v.Pane || !samePaneProcess(f[1], f[2], v.PID) {
 		return ViewerState{Gone: true}, nil
 	}
 	if f[2] != "1" {
@@ -247,7 +248,7 @@ func (d *Desk) CloseViewer(ctx context.Context, v Viewer) (closed bool, err erro
 	if !v.valid() {
 		return false, fmt.Errorf("%w: Arbor has no record of opening it (session, pane, process and tag)", ErrNotViewer)
 	}
-	out, err := d.tmux(ctx, d.Timeout, "list-panes", "-a", "-F", "#{session_name}\t#{pane_id}\t#{pane_pid}\t#{"+ViewerOption+"}")
+	out, err := d.tmux(ctx, d.Timeout, "list-panes", "-a", "-F", "#{session_name}\t#{pane_id}\t"+livePIDFormat+"\t#{"+ViewerOption+"}\t#{pane_dead}")
 	if err != nil {
 		if noServer(err) {
 			return false, nil
@@ -255,12 +256,12 @@ func (d *Desk) CloseViewer(ctx context.Context, v Viewer) (closed bool, err erro
 		return false, err
 	}
 	for _, line := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
-		f := strings.SplitN(line, "\t", 4)
-		if len(f) != 4 || f[1] != v.Pane {
+		f := strings.Split(line, "\t")
+		if len(f) < 4 || f[1] != v.Pane {
 			continue
 		}
 		switch {
-		case f[2] != strconv.Itoa(v.PID):
+		case !samePaneProcess(f[2], field(f, 4), v.PID):
 			// Pane ids are not reused while a server runs; another process
 			// means a new server reused the id. Not ours.
 			return false, fmt.Errorf("%w: pane %s now runs another process", ErrNotViewer, v.Pane)
@@ -273,7 +274,7 @@ func (d *Desk) CloseViewer(ctx context.Context, v Viewer) (closed bool, err erro
 		// that changed after the listing is not closed. The session, pane and
 		// pid were validated above, and the tag is only tested for being set,
 		// so nothing from it reaches the format.
-		cond := fmt.Sprintf("#{&&:#{==:#{pane_pid},%d},#{&&:#{==:#{session_name},%s},#{%s}}}", v.PID, v.Session, ViewerOption)
+		cond := fmt.Sprintf("#{&&:%s,#{&&:#{==:#{session_name},%s},#{%s}}}", paneProcessCond(v.PID), v.Session, ViewerOption)
 		if _, err := d.tmux(ctx, d.Timeout, "if-shell", "-F", "-t", v.Pane, cond, "kill-pane -t "+v.Pane); err != nil {
 			return false, err
 		}
@@ -306,7 +307,7 @@ func (s *Sidebar) CleanViewers(ctx context.Context) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out, err := d.tmux(ctx, d.Timeout, "list-panes", "-a", "-F",
-		"#{pane_id}\t#{pane_pid}\t#{pane_dead}\t#{pane_current_command}\t#{"+originOption+"}\t#{"+ViewerOption+"}")
+		"#{pane_id}\t"+livePIDFormat+"\t#{pane_dead}\t#{pane_current_command}\t#{"+originOption+"}\t#{"+ViewerOption+"}")
 	if err != nil {
 		if noServer(err) {
 			return 0, nil
@@ -322,11 +323,14 @@ func (s *Sidebar) CleanViewers(ctx context.Context) (int, error) {
 			continue
 		}
 		owner, _, _, ok := parseViewerTag(f[5])
-		pid, err := strconv.Atoi(f[1])
-		if !ok || err != nil || pid <= 0 {
+		dead := f[2] == "1"
+		pid := 0
+		if !dead {
+			pid, err = strconv.Atoi(f[1])
+		}
+		if !ok || err != nil || (!dead && pid <= 0) {
 			continue
 		}
-		dead := f[2] == "1"
 		if !dead && filepath.Base(strings.TrimPrefix(strings.TrimSpace(f[3]), "-")) != "ssh" {
 			continue
 		}
@@ -341,7 +345,7 @@ func (s *Sidebar) CleanViewers(ctx context.Context) (int, error) {
 			}
 		}
 		// Checked again inside tmux: the same process, and the tag set.
-		cond := fmt.Sprintf("#{&&:#{==:#{pane_pid},%d},#{%s}}", pid, ViewerOption)
+		cond := fmt.Sprintf("#{&&:%s,#{%s}}", paneProcessCond(pid), ViewerOption)
 		if _, err := d.tmux(ctx, d.Timeout, "if-shell", "-F", "-t", f[0], cond, "kill-pane -t "+f[0]); err != nil {
 			if firstErr == nil {
 				firstErr = err

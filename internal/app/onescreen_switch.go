@@ -22,11 +22,15 @@ import (
 // the owner gave by hand and the setting is on, it does what W does.
 func (m *Model) afterAnswer(msg tea.Msg) {
 	name, ok := agentsview.AnswerSent(msg)
-	if !ok || !m.keys.Settings.NextAfterAnswer || m.ownerBusy() {
+	if !ok || !m.keys.Settings.NextAfterAnswer || m.ownerBusy() || m.agents.AnswerAllPending() {
+		return // with an offer to answer the others coming, the cursor moves once it is settled (agentsview AnswerAllSettledMsg)
+	}
+	said := m.notice                                                  // "Replied to X": kept in front of where the cursor went
+	m.agents.NextUpAfterAnswer(name, agentsview.AlsoAnswered(msg)...) // and never on an agent answering them all just answered
+	if ran, ok := msg.(agentsview.AnswerAllSettledMsg); ok && ran.Ran {
+		m.notice = said // "Answered 2 of 3; skipped: ...", and nothing else
 		return
 	}
-	said := m.notice // "Replied to X": kept in front of where the cursor went
-	m.agents.NextUpAfterAnswer(name)
 	if said != "" && m.notice != said {
 		m.notice = said + " · " + m.notice
 	}

@@ -48,11 +48,7 @@ func TestAnEnvSettingBeatsTheOwnersSettingsAndSurvivesEveryStart(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	d.Press(pane, "c", "the start picker", func(s string) bool { return strings.Contains(s, "Start an agent") })
-	d.Press(pane, "j", "the More line", func(s string) bool { return strings.Contains(s, "More") })
-	d.Keys(pane, "Enter")
-	d.WaitText(pane, "Command", "claude")
-	d.Keys(pane, "j", "j", "j", "j", "j")
+	openCommandLine(d, pane)
 	d.Press(pane, "Enter", "the extra flags box", func(s string) bool { return strings.Contains(s, "Extra flags for claude") })
 	d.Type(pane, envTyped)
 	d.Keys(pane, "Enter")
@@ -101,7 +97,7 @@ func TestAnEnvSettingBeatsTheOwnersSettingsAndSurvivesEveryStart(t *testing.T) {
 	reboot(d)
 	pane = d.StartArbor("main")
 	toList(d, pane)
-	waitRow(d, pane, name, "restart")
+	waitRow(d, pane, name, "stopped")
 	d.Keys(pane, "R")
 	confirm(d, pane, "y/n")
 	old = waitSameConversation(d, name, old)

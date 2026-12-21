@@ -167,13 +167,18 @@ func (rv *State) HandlePR(h Host, msg PRMsg) {
 	h.Notice(rv.Note)
 }
 
-// post posts the findings as a comment after the user said y. The text goes
+// post posts the findings as a comment after the user said y, in a fenced
+// block so an @name in them notifies nobody. The text goes
 // through a temp file (gh pr comment --body-file), never the command line.
 func (rv *State) post(h Host, number int) tea.Cmd {
 	if rv.Posting || rv.Posted != 0 || number <= 0 {
 		return nil
 	}
-	body := "**Review: " + common.CleanLine(rv.Role.Name, 60) + "**\n\n" + ui.SafeText(rv.Findings) + "\n"
+	title := common.CleanLine(rv.Role.Name, 60)
+	if rv.Model != "" {
+		title += " (" + rv.label(", ") + ")"
+	}
+	body := "**Review: " + title + "**\n\n" + Fenced(CapFindings(ui.SafeText(strings.TrimSpace(rv.Findings))))
 	file, err := os.CreateTemp("", "arbor-review-*.md")
 	if err != nil {
 		rv.Note = "Could not make a temp file: " + err.Error()
@@ -257,7 +262,7 @@ func (rv *State) editFindings(h Host) tea.Cmd {
 	rv.TmpFile = file.Name()
 	cmd := common.EditorCommand(h.EditorSetting(), rv.TmpFile)
 	rv.LastEdit = cmd
-	return tea.ExecProcess(cmd, func(err error) tea.Msg { return EditedMsg{Err: err} })
+	return ui.ExecProcess(cmd, func(err error) tea.Msg { return EditedMsg{Err: err} })
 }
 
 // HandleEdited removes the temp file after the editor closes. rv may be nil.

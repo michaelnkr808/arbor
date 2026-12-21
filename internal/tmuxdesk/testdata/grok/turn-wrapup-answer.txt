@@ -1,0 +1,38 @@
+  main /p/t/work/grokproj                                                                     14k / 256k │ [Dashboard]
+
+
+     ❯ Reply with exactly three lines and nothing else: "Memory: none", then "Git: none", then "Open         6:46 PM
+       loops: none".
+
+
+     ◆ Thought for 0.5s
+
+     Memory: none                                                                                            6:46 PM
+     Git: none
+     Open loops: none
+
+     Worked for 2.3s
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+  │ ❯                                                                                                                │
+  ╰───────────────────────────────────────────────────────────────────────────────────────── Grok 4.7 · auto-review ─╯
+
+  Shift+Tab:mode  │  Ctrl+x:shortcuts                                                                        [unified]

@@ -1,0 +1,38 @@
+  main /p/t/work/grokproj                                                                       0 / 256k │ [Dashboard]
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                ╭─────────────────────────────────────────────────────────────────────────────────────╮
+                │line number 1 of a longer message                                                    │
+                │line number 2 of a longer message                                                    │
+                │line number 3 of a longer message                                                    │
+                │… (8 more lines)                                                                     │
+                │line number 12 of a longer message                                                   │
+                │line number 13 of a longer message                                                   │
+                │line number 14 of a longer message                                                   │
+                ╰─ paste again or double-click to expand ─────────────────────────────────────────────╯
+
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+  │ ❯ [Pasted: 14 lines]                                                                                             │
+  ╰───────────────────────────────────────────────────────────────────────────────────────── Grok 4.7 · auto-review ─╯
+
+  Enter:send  │  Opt+Enter:newline  │  Shift+Tab:mode  │  Ctrl+x:shortcuts                                   [unified]

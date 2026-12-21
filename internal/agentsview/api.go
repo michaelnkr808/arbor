@@ -35,9 +35,10 @@ func (m *State) StartPolling() tea.Cmd { return m.StartClaude() }
 // they stay together here.
 func (m *State) AfterUpdate() tea.Cmd {
 	m.syncRoles()
+	m.RefreshNameClaims()
 	m.syncTeamSetting() // a start reads it from its goroutine (agents_team.go)
 	m.showRoleNote()
-	return tea.Batch(m.FlushNotify(), m.FlushHistory())
+	return tea.Batch(m.FlushNotify(), m.FlushHistory(), m.FlushHooks())
 }
 
 // AfterKey is what the view adds after every key press: the key may have moved
@@ -52,19 +53,48 @@ func (m *State) AfterKey() tea.Cmd {
 func (m *State) Update(msg tea.Msg) (tea.Cmd, bool) {
 	switch msg := msg.(type) {
 	// Answers from the claude program (polls, outputs).
-	case ClaudePollMsg, ClaudeTickMsg,
+	case ClaudePollMsg, ClaudeTickMsg, PollWaitMsg,
 		AgentStartedMsg, PromptSentMsg, PreviewMsg, TrustProbeMsg:
-		return m.handleClaudeMsg(msg), true
+		cmd := m.handleClaudeMsg(msg)
+		if _, poll := msg.(ClaudePollMsg); poll {
+			m.notesTidy() // notes whose record is gone go; a moved record takes its own (diff_notes.go)
+		}
+		return cmd, true
 	case branchSizeMsg: // an agent branch's size check is done (agents_branch.go)
 		return m.handleBranchSize(msg), true
 	case branchSnapshotMsg: // an agent branch's snapshot is done (agents_branch.go)
 		return m.handleBranchSnapshot(msg), true
 	case DiffMsg: // a diff read for the right pane is done (agents_diff.go)
 		return m.handleDiff(msg), true
+	case listedModelsMsg:
+		m.handleListedModels(msg)
+		return nil, true
 	case whereReadyMsg: // the base branch for the where question was found
+		if cmd, remote := m.remoteWhereReady(msg); remote {
+			return cmd, true
+		}
 		return m.handleWhereReady(msg), true
-	case AnswerDoneMsg, ReplyProbeMsg, ReplyDoneMsg: // answering an agent (answer.go)
-		return m.handleAnswerMsg(msg), true
+	case remoteStartReadyMsg:
+		return m.handleRemoteStartReady(msg), true
+	case AnswerDoneMsg, ReplyProbeMsg, ReplyDoneMsg, ReplyWaitingMsg, AnswerAllScanMsg, AnswerAllDoneMsg: // answering an agent (answer.go, answer_all.go)
+		cmd := m.handleAnswerMsg(msg)
+		m.notesAfterReply(msg) // the notes of a diff, when they were the reply (diff_notes_send.go)
+		return cmd, true
+	case mailDropsMsg:
+		return m.handleMailDrops(msg), true
+	case mailDropsPosted:
+		return m.handleMailDropsPosted(msg), true
+	case mailDropPosted:
+		return m.handleMailDropPosted(msg), true
+	case heldMsg: // a held message was read, held, dropped or sent (held.go)
+		if cmd, notes := m.notesHeldResult(msg); notes { // the notes of a diff being held (diff_notes_send.go)
+			return cmd, true
+		}
+		return m.handleHeld(msg), true
+	case notesReadMsg: // the look before the notes of a diff are sent (diff_notes_send.go)
+		return m.handleNotesRead(msg), true
+	case turnUndoMsg: // an undo of a turn was planned or done (turns_undo.go)
+		return m.handleTurnUndo(msg), true
 	case TeamDescribedMsg: // the model described an agent for the team file (agents_team.go)
 		m.handleTeamDescribed(msg)
 		return nil, true
@@ -78,6 +108,9 @@ func (m *State) Update(msg tea.Msg) (tea.Cmd, bool) {
 		return nil, true
 	case HistoryDoneMsg: // a finished agent was written to the history (agents_history.go)
 		m.HandleHistoryDone(msg)
+		return nil, true
+	case HookDoneMsg: // an event hook ended (hooks.go)
+		m.handleHookDone(msg)
 		return nil, true
 	case viewerTickMsg: // the watch on an open viewer (agents_viewer.go)
 		return m.handleViewerTick(), true
@@ -151,6 +184,13 @@ type RowInfo struct {
 	PaneDir  string // the folder a Codex pane works in
 }
 
+// BranchOf is the worktree, branch and base Arbor recorded for the agent with
+// this row key, when it has a worktree of its own.
+func (m *State) BranchOf(key string) (tree.BranchInfo, bool) {
+	n, info := m.branchNodeFor(key)
+	return info, n != nil
+}
+
 // SelectedRow is the row under the Agents cursor.
 func (m *State) SelectedRow() (RowInfo, bool) {
 	row, ok := m.CursorRow()
@@ -218,6 +258,10 @@ func (m *State) Prompt() *Prompt { return &m.agents.Prompt }
 
 // PromptOpen reports whether a question has the keyboard.
 func (m *State) PromptOpen() bool { return m.agents.Prompt.Stage != StageNone }
+
+func (m *State) QuestionOpen() bool {
+	return m.agents.Prompt.Stage != StageNone && m.agents.Prompt.Stage.IsQuestion() || m.AnswerAllOn() || m.agents.Notes.askDrop
+}
 
 // ClosePrompt puts the question away.
 func (m *State) ClosePrompt() {

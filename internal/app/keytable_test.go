@@ -23,11 +23,13 @@ type handlerFunc struct{ file, fn string }
 
 // viewHandlers are, per key-table view, the functions that switch on keys.
 var viewHandlers = map[string][]handlerFunc{
-	ui.KeyAgents: {{"../agentsview/agents.go", "handleAgentsKey"}, {"../agentsview/answer.go", "answerKey"}},
-	ui.KeyOne:    {{"onescreen_keys.go", "oneScreenKey"}},
-	ui.KeyInbox:  {{"inbox.go", "inboxKey"}},
-	ui.KeyHome:   {{"home.go", "homePanelKey"}},
-	ui.KeyGuide:  {{"home.go", "guidePanelKey"}},
+	ui.KeyAgents:    {{"../agentsview/agents.go", "handleAgentsKey"}, {"../agentsview/answer.go", "answerKey"}},
+	ui.KeyOne:       {{"onescreen_keys.go", "oneScreenKey"}},
+	ui.KeyInbox:     {{"inbox.go", "inboxKey"}},
+	ui.KeyHome:      {{"home.go", "homePanelKey"}},
+	ui.KeyGuide:     {{"home.go", "guidePanelKey"}},
+	ui.KeyDiffNotes: {{"../agentsview/diff_notes.go", "notesKey"}},
+	ui.KeyPipeline:  {{"pipeline.go", "pipelineKey"}},
 }
 
 // globalHandlers are the functions for keys that work in every view.

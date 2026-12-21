@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+
+	"github.com/michaelnkr808/arbor/internal/testkit"
 )
 
 // Under the race detector every start of the test program costs about a
@@ -23,7 +25,9 @@ var (
 // TestMain removes the folder of the built fake once the tests are over. (It
 // exists only in race builds; other builds use the test program itself.)
 func TestMain(m *testing.M) {
+	unhide := testkit.HideFromPath("claude", "codex", "opencode", "grok", "agy", "muse")
 	code := m.Run()
+	unhide()
 	if fakeBuildPath != "" {
 		os.RemoveAll(filepath.Dir(fakeBuildPath))
 	}

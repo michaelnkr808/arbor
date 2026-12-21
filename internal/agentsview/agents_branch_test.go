@@ -14,6 +14,7 @@ import (
 
 	"github.com/michaelnkr808/arbor/internal/claudecode"
 	"github.com/michaelnkr808/arbor/internal/gitwork"
+	"github.com/michaelnkr808/arbor/internal/testkit"
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
 	"github.com/michaelnkr808/arbor/internal/tokens"
 	"github.com/michaelnkr808/arbor/internal/tree"
@@ -201,7 +202,7 @@ func TestAgentBranchOrderForkArgsAndNesting(t *testing.T) {
 			}
 			k := kids[0]
 			info, ok := k.BranchInfo()
-			if k.Type != tree.NodeAgent || k.BranchKind != tree.BranchAgent || !ok || !k.Kept || k.LiveKey != "tmux:"+o.Name ||
+			if k.Type != tree.NodeAgent || k.BranchKind != tree.BranchAgent || !ok || !k.Kept || k.LiveKey != map[string]string{tree.RuntimeClaude: "tmux:", tree.RuntimeCodex: "codex:"}[runtime]+o.Name ||
 				info.Fork != "snap123" || info.Base != "main" || info.Parent != r.parent.ID || info.Branch != "arbor/"+o.Name || k.AgentRuntime != runtime ||
 				info.Session != o.Name || info.Pane != "%7" || info.PID != 4242 {
 				t.Errorf("child = %+v info %+v", k, info)
@@ -330,6 +331,9 @@ func TestWhereChoiceDefaultsToWorktreeInARepo(t *testing.T) {
 	}
 	if r.opts[0].Dir != "/home/worktrees/p1/agent1" || r.opts[0].Fork != nil {
 		t.Errorf("opts = %+v", r.opts[0])
+	}
+	if !r.opts[0].NameAsSession {
+		t.Error("a fresh c start in a new worktree is not named after its tmux session (--name)")
 	}
 	top := r.h.tree.Children(tree.RootID)
 	var made *tree.Node
@@ -464,5 +468,41 @@ func TestWorktreeAndBranchStartsTagTheirSessionWithTheProject(t *testing.T) {
 	argv := func(int) ([]string, error) { return []string{"/x/claude", "--resume", "c1", "--name", "z5"}, nil }
 	if !launchedForAgent(n, argv, 9, r.alpha.ID) || launchedForAgent(n, argv, 9, "") {
 		t.Error("launchedForAgent: a relaunch with no prompt file is recognised by its session's tag only")
+	}
+}
+
+func TestAStartTmuxMayHaveDoneKeepsTheWorktree(t *testing.T) {
+	fake := testkit.InstallFake(t.TempDir(), "tmux", testkit.FakeTmuxScript())
+	t.Setenv("FAKE_TMUX_LOG", filepath.Join(t.TempDir(), "tmux.log"))
+	t.Setenv("FAKE_TMUX_SLOW_NEW", "5")
+	for _, fork := range []bool{false, true} {
+		r := newBranchRig(t, tree.RuntimeClaude)
+		if out, err := exec.Command("git", "-C", r.alpha.Path, "init", "-q", "-b", "main").CombinedOutput(); err != nil {
+			t.Skipf("git init: %v %s", err, out)
+		}
+		d := tmuxdesk.New()
+		d.TmuxBin, d.ClaudeBin, d.StartTimeout = fake, "/usr/bin/true", 300*time.Millisecond
+		var err error
+		r.s.SetBranchOps(r.g, func(ctx context.Context, o tmuxdesk.StartOptions) (tmuxdesk.Started, error) {
+			r.g.calls = append(r.g.calls, "start")
+			var st tmuxdesk.Started
+			o.Dir = t.TempDir()
+			st, err = d.StartRecorded(ctx, o)
+			return st, err
+		})
+		if fork {
+			r.branch(t, "go")
+		} else {
+			ready := r.s.askWhere(AgentChoice{Kind: ChoicePlain}, "agent1")()
+			start, _ := r.s.Update(ready)
+			r.run(t, start)
+		}
+		calls := strings.Join(r.g.calls, ",")
+		if !tmuxdesk.StartMayHaveRun(err) || strings.Contains(calls, "remove") || strings.Contains(calls, "delete") {
+			t.Errorf("fork %v: err %v calls %q", fork, err, calls)
+		}
+		if !strings.Contains(r.h.notice, "may have started") || !strings.Contains(r.h.notice, "/home/worktrees/p1/") || !strings.Contains(r.h.notice, "branch arbor/") {
+			t.Errorf("fork %v: notice %q", fork, r.h.notice)
+		}
 	}
 }

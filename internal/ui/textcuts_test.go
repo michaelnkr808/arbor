@@ -26,6 +26,28 @@ func TestWordCutStopsAtAWord(t *testing.T) {
 	}
 }
 
+func TestPathCutKeepsTheLastFolder(t *testing.T) {
+	p := "/private/tmp/claude-501/s/694928181647/t38-webapp"
+	for w := 12; w <= len(p); w++ {
+		got := PathCut(p, w)
+		if ansi.StringWidth(got) > w {
+			t.Fatalf("width %d: %q is %d wide", w, got, ansi.StringWidth(got))
+		}
+		if !strings.HasSuffix(got, "t38-webapp") {
+			t.Fatalf("width %d: last folder lost: %q", w, got)
+		}
+	}
+	if got := PathCut(p, 20); !strings.HasPrefix(got, "…/") {
+		t.Errorf("got %q", got)
+	}
+	if got := PathCut("/a/b/c", 20); got != "/a/b/c" {
+		t.Errorf("a path that fits was changed: %q", got)
+	}
+	if got := PathCut("/a/very-long-folder-name", 8); ansi.StringWidth(got) > 8 || !strings.HasSuffix(got, "name") {
+		t.Errorf("got %q", got)
+	}
+}
+
 // A branch name is cut after a whole segment, keeping its start and its end.
 func TestSegmentCutKeepsWholeSegments(t *testing.T) {
 	name := "add-a-file-child-txt-containing-hello"

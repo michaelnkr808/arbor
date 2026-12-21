@@ -431,7 +431,7 @@ func TestTeamSettingOffAddsNothing(t *testing.T) {
 		t.Errorf("%d model calls with the setting off", r.model.calls())
 	}
 	r.s.AfterUpdate()
-	if got := r.s.briefed(tmuxdesk.StartOptions{Name: "plain", Dir: r.alpha.Path}, r.alpha.ID); got.PromptFile != "" {
+	if got := optsOf(r.s.briefed(tmuxdesk.StartOptions{Name: "plain", Dir: r.alpha.Path}, r.alpha.ID)); got.PromptFile != "" {
 		t.Errorf("a prompt file with the setting off: %q", got.PromptFile)
 	}
 	if _, why := r.s.TeamEditFile(r.alpha.ID); !strings.Contains(why, "off") {
@@ -447,7 +447,7 @@ func TestTeamSettingOffAddsNothing(t *testing.T) {
 func TestTeamLinesInThePromptOnceAfterARestart(t *testing.T) {
 	r := newTeamRig(t)
 	r.s.AfterUpdate() // reads the setting, as every update does
-	got := r.s.briefed(tmuxdesk.StartOptions{Name: "plain", Dir: r.alpha.Path}, r.alpha.ID)
+	got := optsOf(r.s.briefed(tmuxdesk.StartOptions{Name: "plain", Dir: r.alpha.Path}, r.alpha.ID))
 	if got.PromptFile == "" {
 		t.Fatal("no prompt file for an agent in a project")
 	}
@@ -460,7 +460,7 @@ func TestTeamLinesInThePromptOnceAfterARestart(t *testing.T) {
 		t.Errorf("the file the prompt names does not exist: %v", err)
 	}
 	// a restart (resume or restore) hands the composed file back
-	again := r.s.briefed(tmuxdesk.StartOptions{Name: "plain", Dir: r.alpha.Path, PromptFile: got.PromptFile}, "")
+	again := optsOf(r.s.briefed(tmuxdesk.StartOptions{Name: "plain", Dir: r.alpha.Path, PromptFile: got.PromptFile}, ""))
 	if text := readText(t, again.PromptFile); text != first {
 		t.Errorf("after a restart:\n%s\nwant\n%s", text, first)
 	}
@@ -468,11 +468,11 @@ func TestTeamLinesInThePromptOnceAfterARestart(t *testing.T) {
 	if err := r.h.ws.SetProjectLead(r.alpha.ID, "boss"); err != nil {
 		t.Fatal(err)
 	}
-	lead := readText(t, r.s.briefed(tmuxdesk.StartOptions{Name: "plain", Dir: r.alpha.Path, PromptFile: got.PromptFile}, r.alpha.ID).PromptFile)
+	lead := readText(t, optsOf(r.s.briefed(tmuxdesk.StartOptions{Name: "plain", Dir: r.alpha.Path, PromptFile: got.PromptFile}, r.alpha.ID)).PromptFile)
 	if strings.Count(lead, "Other agents may work") != 1 || strings.Index(lead, "kept by the project lead") > strings.Index(lead, "Other agents may work") {
 		t.Errorf("with a lead:\n%s", lead)
 	}
-	if got := r.s.briefed(tmuxdesk.StartOptions{Name: "plain", Dir: r.alpha.Path, Program: tmuxdesk.ProgramCodex}, r.alpha.ID); got.PromptFile != "" {
+	if got := optsOf(r.s.briefed(tmuxdesk.StartOptions{Name: "plain", Dir: r.alpha.Path, Program: tmuxdesk.ProgramCodex}, r.alpha.ID)); got.PromptFile != "" {
 		t.Error("a Codex agent got a prompt file")
 	}
 }

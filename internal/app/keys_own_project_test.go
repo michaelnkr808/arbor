@@ -182,9 +182,10 @@ func outsideInB(t *testing.T, e *deskEnv) {
 	e.poll(t)
 }
 
-// outsideNode is b's record of out-agent (nil when none). It is kept in
-// memory only: a stopped agent Arbor did not start has no list id until it
-// runs again, and such a node is never written to a session file.
+// outsideNode is b's record of out-agent (nil when none), read from the tree
+// in memory. A stopped agent Arbor did not start has no list id until it runs
+// again, so its node is written to a session file only once it is paused and
+// kept.
 func outsideNode(t *testing.T, e *deskEnv) *tree.Node {
 	t.Helper()
 	for _, n := range e.m.stores[e.b.ID].tree.State().Nodes {
@@ -296,8 +297,8 @@ func TestCloseOnAnAgentOfAnotherProjectRunsThere(t *testing.T) {
 			return nil
 		}
 	}
-	closeStart = func(*Model) func(context.Context, string, string, bool) (tmuxdesk.Started, error) {
-		return func(_ context.Context, _, name string, _ bool) (tmuxdesk.Started, error) {
+	closeStart = func(*Model) func(context.Context, string, string, bool, string) (tmuxdesk.Started, error) {
+		return func(_ context.Context, _, name string, _ bool, _ string) (tmuxdesk.Started, error) {
 			return tmuxdesk.Started{Name: name, Pane: "%401", PID: 501}, nil
 		}
 	}

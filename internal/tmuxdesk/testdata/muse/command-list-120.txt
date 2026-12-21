@@ -1,0 +1,14 @@
+  Muse Code 1.4.28
+
+── Voice input (⌥ + v to start) ────────────────────────────────────────────────────────────────────────────────────────
+❯ /
+  /bug                                         Report a bug to the team
+  /clear                                       Clear terminal and start a fresh session
+  /compact                                     Summarize the conversation to free up context; add text to guide it
+  /copy                                        Copy a response, code block, table, or ran command to the clipboard
+  /cron                                        List or delete scheduled cron jobs
+  /deep-research                               Research a question across sources with cross-checking and citations
+  /effort                                      Set the model's effort level
+  ↓ 43 more
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  echo · ~/work2 · Auto-review

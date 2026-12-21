@@ -24,13 +24,6 @@ func (m *State) PointIfListed(key string) bool {
 	return m.agents.CursorKey == key
 }
 
-// ScreenReadFor reports whether the screen the list reads a numbered prompt
-// from (for A) is the one of the agent with this row key.
-func (m *State) ScreenReadFor(key string) bool {
-	row, ok := m.CursorRow()
-	return ok && row.Key == key && row.TmuxName != "" && m.agents.Preview.Name == row.TmuxName
-}
-
 // PointAtAgent puts the Agents cursor on the row with this key the way W
 // does: the row's project is unfolded first, so the cursor can rest on it. It
 // reports whether the cursor is on that row now (false when no row has the

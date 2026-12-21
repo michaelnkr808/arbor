@@ -2,8 +2,11 @@ package agentops
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"maps"
 	"reflect"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -60,15 +63,16 @@ type fakeHost struct {
 	reviewBranch  string
 	reviewRunning bool
 
-	resumeErrByName map[string]error      // ResumeAgent fails for these names
-	outsideStopErrs map[int]error         // OutsideStop fails for these pids
-	launches        map[int]RestartLaunch // LaunchOf answers by pid
-	bgCommands      map[int][]string      // BackgroundCommands answers by pid
-	bgWhy           map[int]string        // BackgroundCommands can't tell for these pids
-	launchWhy       map[int]string        // pids whose argument list can\'t be read
-	keeps           []keepCall            // ResumeKeeping calls
-	ownSession      string                // the tmux session Arbor runs in
-	restartRows     []RestartRow          // what :restart is offered (restartall_test.go)
+	resumeErrByName     map[string]error // ResumeAgent fails for these names
+	resumeSessionByName map[string]string
+	outsideStopErrs     map[int]error         // OutsideStop fails for these pids
+	launches            map[int]RestartLaunch // LaunchOf answers by pid
+	bgCommands          map[int][]string      // BackgroundCommands answers by pid
+	bgWhy               map[int]string        // BackgroundCommands can't tell for these pids
+	launchWhy           map[int]string        // pids whose argument list can\'t be read
+	keeps               []keepCall            // ResumeKeeping calls
+	ownSession          string                // the tmux session Arbor runs in
+	restartRows         []RestartRow          // what :restart is offered (restartall_test.go)
 
 	// What a fold opens with (sidechat_test.go).
 	sources    map[string]SideSource // what SideSource answers, by row key
@@ -120,6 +124,11 @@ type fakeHost struct {
 	restoreWhy    string                   // what RestoreRefusal answers
 	server        string                   // TmuxServer: the server the last poll saw ("" none)
 	serverUnknown bool                     // TmuxServer: tmux could not be asked
+	psNow         map[int]string
+	psNowAsked    map[int]bool
+	panesNow      []TmuxPane
+	panesErr      error
+	nowReads      int
 
 	// Records a restart left stale (restore.go, repairStale).
 	live     map[string]LiveProcess // what RestartedProcessOf answers, by node id
@@ -138,6 +147,19 @@ type fakeHost struct {
 	// claimedElsewhere are the conversations another window is restoring
 	// (ClaimRestore refuses them).
 	claimedElsewhere map[string]bool
+	// conversationRuns answers ConversationCheck: why a conversation can't be
+	// resumed now, by id.
+	conversationRuns map[string]string
+	claimsOut        int            // claims taken and not given back yet
+	claimsHeld       map[string]int // the claims this host holds now, by key
+	// home, when set, is the Arbor home the start claims are taken in, as a
+	// real window takes them (two hosts on one home are two windows).
+	home *workspace.Workspace
+	// duringStart, when set, runs inside every start in tmux (ResumeAgent,
+	// ResumePaused, ResumeKeeping, RestoreAgent), as the start runs: what a
+	// poll in that moment sees.
+	duringStart func()
+	endsAtOnce  bool // a started process is gone at the second look (Identifier)
 }
 
 func (h *fakeHost) Book() *Book { return &h.book }
@@ -178,6 +200,32 @@ func (h *fakeHost) ProcessGone(pid int, start string) (bool, bool) {
 
 func (h *fakeHost) RestoreRefusal() string { return h.restoreWhy }
 
+func (h *fakeHost) ProcessReader() func([]int) (map[int]string, map[int]bool) {
+	running, only := maps.Clone(h.psNow), maps.Clone(h.psNowAsked)
+	return func(pids []int) (map[int]string, map[int]bool) {
+		h.nowReads++
+		starts, asked := map[int]string{}, map[int]bool{}
+		for _, pid := range pids {
+			if only != nil && !only[pid] {
+				continue
+			}
+			asked[pid] = true
+			if s, ok := running[pid]; ok {
+				starts[pid] = s
+			}
+		}
+		return starts, asked
+	}
+}
+
+func (h *fakeHost) PaneReader() func(context.Context) ([]TmuxPane, error) {
+	panes, err := slices.Clone(h.panesNow), h.panesErr
+	return func(context.Context) ([]TmuxPane, error) {
+		h.nowReads++
+		return panes, err
+	}
+}
+
 // RestartedProcessOf answers from live, by node id (repairStale).
 func (h *fakeHost) RestartedProcessOf(n *tree.Node) (LiveProcess, bool) {
 	h.liveAsks = append(h.liveAsks, n.ID)
@@ -204,7 +252,7 @@ func (h *fakeHost) TrackedNode(id string) *tree.Node {
 func (h *fakeHost) TrackIndex() *tracking.Index {
 	var facts []tracking.RecordFacts
 	for _, n := range h.tree.State().Nodes {
-		if n.Type == tree.NodeAgent && n.AgentRuntime != tree.RuntimeCodex {
+		if tracking.BindsByProcess(n) { // the production rule's membership
 			facts = append(facts, tracking.FactsOf(h.Project().ID, n, false))
 		}
 	}
@@ -283,12 +331,22 @@ func (h *fakeHost) TrackIndex() *tracking.Index {
 
 // Identifier answers from the made-up processes that run.
 func (h *fakeHost) Identifier() func(context.Context, int) (string, string) {
-	running, server := h.running, h.server
-	return func(_ context.Context, pid int) (string, string) { return running[pid], server }
+	running, server, ends := h.running, h.server, h.endsAtOnce
+	looks := map[int]int{}
+	return func(_ context.Context, pid int) (string, string) {
+		looks[pid]++
+		if ends && looks[pid] > 1 {
+			return "", server
+		}
+		return running[pid], server
+	}
 }
 
 func (h *fakeHost) RestoreAgent(_ context.Context, spec RestoreSpec) (RestoreResult, error) {
 	h.restores = append(h.restores, spec)
+	if h.duringStart != nil {
+		h.duringStart()
+	}
 	if err := h.restoreErrBy[spec.Name]; err != nil {
 		return RestoreResult{}, err
 	}
@@ -319,11 +377,17 @@ func (h *fakeHost) StartNote(session string) string { return h.startNotes[sessio
 
 func (h *fakeHost) ResumeAgent(_ context.Context, runtime, id, dir, name string, skip bool) (string, string, int, error) {
 	h.resumes = append(h.resumes, resumeCall{runtime, id, dir, name, skip})
+	if h.duringStart != nil {
+		h.duringStart()
+	}
 	if err := h.resumeErrByName[name]; err != nil {
 		return "", "", 0, err
 	}
 	if h.resumeErr != nil {
 		return "", "", 0, h.resumeErr
+	}
+	if s := h.resumeSessionByName[name]; s != "" {
+		return s, "%77", 7777, nil
 	}
 	return name, "%77", 7777, nil
 }
@@ -448,11 +512,51 @@ func (h *fakeHost) LogEvent(text string) error {
 
 func (h *fakeHost) LogSeen(text string) { h.events = append(h.events, text) }
 
+func (h *fakeHost) ConversationCheck() func(id, dir string) string {
+	runs := h.conversationRuns
+	return func(id, _ string) string { return runs[id] }
+}
+
 func (h *fakeHost) ClaimRestore(conv string) (func(), error) {
 	if h.claimedElsewhere[conv] {
 		return nil, ErrRestoringElsewhere
 	}
-	return func() {}, nil
+	var lock *workspace.Lock
+	if h.home != nil {
+		var err error
+		if lock, err = h.home.LockRestore(conv); errors.Is(err, workspace.ErrLocked) {
+			return nil, ErrRestoringElsewhere
+		} else if err != nil {
+			return nil, err
+		}
+	}
+	if h.claimsHeld == nil {
+		h.claimsHeld = map[string]int{}
+	}
+	h.claimsOut++
+	h.claimsHeld[conv]++
+	given := false
+	return func() {
+		if !given {
+			given = true
+			h.claimsOut--
+			if h.claimsHeld[conv]--; h.claimsHeld[conv] == 0 {
+				delete(h.claimsHeld, conv)
+			}
+			lock.Release()
+		}
+	}, nil
+}
+
+// StartClaimed is the shared look. With no home it answers only for other
+// windows (claimedElsewhere): this window's own claims are found in its
+// Book, and a test can tell that check is there. With a home it is the
+// real look, which sees this window's claims too.
+func (h *fakeHost) StartClaimed(key string) bool {
+	if h.home != nil {
+		return h.home.RestoreClaimed(key)
+	}
+	return h.claimedElsewhere[key]
 }
 
 func (h *fakeHost) CursorNode() *tree.Node       { return h.tree.Get(h.cursor) }
@@ -608,6 +712,9 @@ func (h *fakeHost) LaunchOf(pid int, _ string) (RestartLaunch, string) {
 
 func (h *fakeHost) ResumeKeeping(_ context.Context, id, dir, name string, l RestartLaunch) (string, string, int, error) {
 	h.keeps = append(h.keeps, keepCall{id, dir, name, l.Model})
+	if h.duringStart != nil {
+		h.duringStart()
+	}
 	if err := h.resumeErrByName[name]; err != nil {
 		return "", "", 0, err
 	}

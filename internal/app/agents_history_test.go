@@ -117,6 +117,25 @@ func TestHistoryRecordHasEveryField(t *testing.T) {
 	}
 }
 
+// An agent whose session fails gets one record that says it failed (not
+// "vanished"), and its leaving the list afterwards adds nothing.
+func TestHistoryRecordsAFailureAsFailed(t *testing.T) {
+	e := newDeskEnv(t)
+	e.hostInTmux("arbor-live-one", 400, 500)
+	e.listing(interactive("i0000001", "x", e.a.Path, 500, "working", "busy"))
+	e.poll(t)
+	e.listing(interactive("i0000001", "x", e.a.Path, 500, "failed", "idle"))
+	settle(e.m, e.poll(t))
+	e.listing()
+	for range agentsview.MissesToRemove + 1 {
+		settle(e.m, e.poll(t))
+	}
+	recs := todaysRecords(t, e)
+	if len(recs) != 1 || recs[0].HowItEnded != workspace.EndedFailed {
+		t.Errorf("records = %+v, want one that failed", recs)
+	}
+}
+
 func TestHistoryNoScreenTextOrReason(t *testing.T) {
 	e := newDeskEnv(t)
 	e.hostInTmux("arbor-live-one", 400, 500)

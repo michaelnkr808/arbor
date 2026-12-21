@@ -2,7 +2,10 @@ package gitwork
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 )
@@ -39,7 +42,28 @@ func (s *session) withNewFiles(ctx context.Context, fn func(env []string) error)
 		return err
 	}
 	defer cleanup()
-	env := []string{"GIT_INDEX_FILE=" + idx}
+	objects, err := s.text(ctx, "rev-parse", "--git-path", "objects")
+	if err != nil {
+		return err
+	}
+	if !filepath.IsAbs(objects) {
+		objects = filepath.Join(s.dir, objects)
+	}
+	if strings.ContainsAny(objects, "\"\\\n\r") {
+		return errors.New("the repository's path has characters git cannot take in an object path list")
+	}
+	if strings.Contains(objects, string(filepath.ListSeparator)) {
+		objects = "\"" + objects + "\""
+	}
+	scratch := filepath.Join(filepath.Dir(idx), "objects")
+	if err := os.MkdirAll(scratch, 0o700); err != nil {
+		return fmt.Errorf("could not create a temporary object folder: %w", err)
+	}
+	env := []string{
+		"GIT_INDEX_FILE=" + idx,
+		"GIT_OBJECT_DIRECTORY=" + scratch,
+		"GIT_ALTERNATE_OBJECT_DIRECTORIES=" + objects,
+	}
 	if _, err := s.must(ctx, env, "add", "-A", "-N"); err != nil {
 		return err
 	}

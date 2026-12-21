@@ -117,3 +117,33 @@ func TestAPollWritesWhatTheRuleLearned(t *testing.T) {
 		t.Errorf("a replaced process no poll lists is still noted: %d %q", n.Process.ReplacedPID, n.Process.ReplacedStart)
 	}
 }
+
+// The app's index builder (trackFacts) leaves a record of a program Arbor
+// does not know out, even one holding the very process a Claude listing
+// shows: the listing gets no record. The same record with Claude's word
+// binds it, so the rig reaches the binding.
+func TestTheAppsIndexLeavesAnUnknownRecordOut(t *testing.T) {
+	for _, word := range []string{"zzz", "opencode", "", tree.RuntimeClaude} {
+		s := newFoldScene(t, false, false, true)
+		rec, err := s.m.tree.AddAgentNode(tree.RootID, "fa", tree.NodeAgent, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec.ClaudeID, rec.AgentRuntime, rec.Kept, rec.ResumeID = "term-conv", word, true, "conv"
+		tracking.WriteProcess(rec, tracking.Written{Pane: tracking.Pane{Server: "srv1", Session: "fa", ID: "%3", First: tracking.Proc{PID: 300, Start: "S300"}}, At: time.Now()})
+		in := s.m.agents.Inner()
+		id := "term-conv"
+		in.Sessions = append(in.Sessions, claudecode.Session{ID: id, SessionID: "conv", PID: 300, State: claudecode.StateIdle})
+		in.TmuxNames = map[string]string{id: "fa"}
+		in.TmuxPanes = map[string]string{id: "%3"}
+		in.PanePIDs = map[string]int{id: 300}
+		s.m.agents.SetPollFacts(map[string]string{id: "S300"}, "srv1")
+		s.m.trackStale()
+
+		_, node, ok := s.m.trackIndex().Record(tracking.Local, id)
+		claude := word == "" || word == tree.RuntimeClaude
+		if bound := ok && node == rec.ID; bound != claude {
+			t.Errorf("word %q: the index binds the listing to the record: %v", word, bound)
+		}
+	}
+}

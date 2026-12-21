@@ -12,17 +12,25 @@ import (
 
 // ReviewPickerRow is one review role in the picker.
 type ReviewPickerRow struct {
-	Name   string // the role's name
-	Detail string // a short faint note, such as "codex"
-	Bad    bool   // the role's backend can't run a review: drawn with a red mark
+	Name    string // the role's name
+	Backend string // a short faint note, such as "codex", or "claude → codex" after a provider switch
+	// BackendLong is the same in the providers' plain names ("Claude Code →
+	// Codex"), used when the row has room for it; "" when there is none.
+	BackendLong string
+	Model       string // the model this review would run on, "default" for none
+	CanLeft     bool   // a model to the left (h)
+	CanRight    bool   // a model to the right (l)
+	Note        string // dim words after a changed model, such as "(usually sonnet)"
+	Bad         bool   // the role's backend can't run a review: drawn with a red mark
 }
 
 // ReviewPicker is everything the picker overlay needs.
 type ReviewPicker struct {
 	Rows   []ReviewPickerRow
 	Cursor int
-	Target string // what will be reviewed, such as "feature-x against main"
-	Reason string // why the selected role can't run, "" when it can
+	Target string   // what will be reviewed, such as "feature-x against main"
+	Reason string   // why the selected role can't run, "" when it can
+	Info   []string // dim plain lines about the selected row, none for nothing to say
 }
 
 // RenderReviewPicker draws the picker centered in a width x height window,
@@ -42,8 +50,14 @@ func RenderReviewPicker(p ReviewPicker, width, height int) string {
 	if p.Reason != "" {
 		lines = append(lines, popLine("", innerW), popLine(ThemeOn(ThemeKilled).Render(OneLine(p.Reason)), innerW))
 	}
-	lines = append(lines, popLine("", innerW), ThemeHint(innerW, Hints("↵ review", "j/k move", "Esc close")))
-	return popupPlace("Review with which role?", lines, innerW, width, height)
+	if len(p.Info) > 0 {
+		lines = append(lines, popLine("", innerW))
+		for _, info := range p.Info {
+			lines = append(lines, popLine(ThemeOn(ThemeDim).Render(OneLine(info)), innerW))
+		}
+	}
+	lines = append(lines, popLine("", innerW), ThemeHint(innerW, Hints("↵ review", "j/k identity", "h/l model", "Tab provider", "Esc close")))
+	return popupPlace("Review with which identity?", lines, innerW, width, height)
 }
 
 // reviewPickerLine is "name  detail"; a role that can't run has a red mark.
@@ -52,10 +66,39 @@ func reviewPickerLine(r ReviewPickerRow, selected bool, innerW int) string {
 	if r.Bad {
 		mark = " ✗"
 	}
-	text := ansi.Truncate(OneLine(r.Name)+mark, max(1, innerW-1), "…")
-	if r.Detail != "" {
-		text = ansi.Truncate(text+"  "+OneLine(r.Detail), max(1, innerW-1), "…")
+	text := OneLine(r.Name) + mark
+	backend := OneLine(r.Backend)
+	if r.BackendLong != "" && selected {
+		// the plain names, when the whole selected row (with its arrows) still fits
+		long := text + "  " + OneLine(r.BackendLong) + "  ◂ " + OneLine(r.Model) + " ▸"
+		if r.Note != "" {
+			long += "  " + OneLine(r.Note)
+		}
+		if ansi.StringWidth(long) <= innerW-1 {
+			backend = OneLine(r.BackendLong)
+		}
 	}
+	if backend != "" {
+		text += "  " + backend
+	}
+	if r.Model != "" {
+		model := OneLine(r.Model)
+		if selected { // arrows show which way the model can be stepped
+			left, right := " ", " "
+			if r.CanLeft {
+				left = "◂"
+			}
+			if r.CanRight {
+				right = "▸"
+			}
+			model = left + " " + model + " " + right
+		}
+		text += "  " + model
+	}
+	if r.Note != "" && selected {
+		text += "  " + OneLine(r.Note)
+	}
+	text = ansi.Truncate(text, max(1, innerW-1), "…")
 	if r.Bad {
 		return popRow(innerW, selected, popSpan{text, ThemeKilled})
 	}
@@ -65,6 +108,7 @@ func reviewPickerLine(r ReviewPickerRow, selected bool, innerW int) string {
 // ReviewPane is what the right pane shows during and after a review.
 type ReviewPane struct {
 	Role     string
+	Model    string // the model the review ran on, "" for none to show
 	Branch   string
 	Base     string
 	Running  string // "Reviewing with X…" while the review runs, "" once done
@@ -94,11 +138,19 @@ func ReviewBodyLines(findings string, width int) []string {
 	return WrapText(strings.ReplaceAll(SafeText(findings), "\t", "    "), width)
 }
 
+// modelSuffix is " · opus" after the role in the pane's title, "" for none.
+func modelSuffix(model string) string {
+	if strings.TrimSpace(model) == "" {
+		return ""
+	}
+	return " · " + OneLine(model)
+}
+
 // RenderReviewPane draws the header, the findings from p.Scroll on, and a
 // footer with the note and the keys. The caller keeps Scroll in range.
 func RenderReviewPane(p ReviewPane, width, height int) string {
 	out := []string{
-		HeadingStyle.Render(ansi.Truncate("Review: "+OneLine(p.Role), width, "…")),
+		HeadingStyle.Render(ansi.Truncate("Review: "+OneLine(p.Role)+modelSuffix(p.Model), width, "…")),
 		ansi.Truncate(DimStyle.Render("Branch:  ")+OneLine(p.Branch), width, "…"),
 		ansi.Truncate(DimStyle.Render("Base:    ")+OneLine(p.Base), width, "…"),
 		"",

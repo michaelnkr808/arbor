@@ -28,7 +28,7 @@ import (
 const themePollEvery = time.Second
 
 // themeTickMsg is the once-a-second check.
-type themeTickMsg struct{}
+type themeTickMsg struct{ same bool }
 
 // themeState is the follower's memory.
 type themeState struct {
@@ -39,6 +39,7 @@ type themeState struct {
 	size    int64
 	pushed  ui.Palette // the palette the tmux borders were last given
 	pushOK  bool       // pushed holds one
+	logos   logoState
 }
 
 // borderCmd gives the shown agent's tmux border the colours of the palette in
@@ -56,8 +57,9 @@ func (m *Model) borderCmd() tea.Cmd {
 	return cmd
 }
 
-func themeTick() tea.Cmd {
-	return tea.Tick(themePollEvery, func(time.Time) tea.Msg { return themeTickMsg{} })
+func (m *Model) themeLook() tea.Cmd {
+	path, t := ui.KittyThemePath(), m.theme
+	return tea.Tick(themePollEvery, func(time.Time) tea.Msg { return themeTickMsg{same: themeUnchanged(path, t)} })
 }
 
 // wantsKittyTheme is the saved Theme setting.
@@ -71,6 +73,9 @@ func (m *Model) wantsKittyTheme() bool {
 func (m *Model) themeSync() tea.Cmd {
 	t := &m.theme
 	ui.SetAccent(m.keys.Settings.AccentColour()) // wins over the palette, whichever one it is
+	ui.SetProgramLetters(m.keys.Settings.ProgramLetters())
+	ui.SetProgramLogos(m.theme.logos.ready && m.keys.Settings.ProgramLogos())
+	resume := m.logoResume()
 	want := m.wantsKittyTheme()
 	switch {
 	case want && !t.kitty:
@@ -84,9 +89,9 @@ func (m *Model) themeSync() tea.Cmd {
 	}
 	if want && !t.polling {
 		t.polling = true
-		return tea.Batch(themeTick(), m.borderCmd())
+		return tea.Batch(m.themeLook(), m.borderCmd(), resume)
 	}
-	return m.borderCmd()
+	return tea.Batch(m.borderCmd(), resume)
 }
 
 // themeTick is one check of the file. It repaints only when the file changed
@@ -99,7 +104,7 @@ func (m *Model) themeTick() tea.Cmd {
 		return nil
 	}
 	m.themeReload(false)
-	return tea.Batch(themeTick(), m.borderCmd())
+	return tea.Batch(m.themeLook(), m.borderCmd())
 }
 
 // themeReload reads the theme file and applies it. With force it does so even

@@ -175,10 +175,10 @@ func TestListNestsSpecialistsUnderTheLead(t *testing.T) {
 		"    ↳ |" + workersKey("claude:spec1"),
 		"    ↳ |worker:spec1:w1",
 		"  |claude:spec2",
+		"|claude:aplain",
 		"|claude:crew",
 		"  ↳ |" + workersKey("claude:crew"),
 		"  ↳ |worker:crew:w2",
-		"|claude:aplain",
 		"|claude:zed",
 	}
 	if len(got) != len(want) {
@@ -303,7 +303,7 @@ func TestVariantLeadRestartWithoutARecordGetsTheLeadPromptOnce(t *testing.T) {
 	if got := readText(t, first); strings.Count(got, "LEAD PROMPT WORDS") != 1 {
 		t.Fatalf("start:\n%s", got)
 	}
-	again := r.s.briefed(tmuxdesk.StartOptions{Program: tmuxdesk.ProgramClaude, Name: "plan", PromptFile: first, Resume: "x", Dir: r.alpha.Path}, "")
+	again := optsOf(r.s.briefed(tmuxdesk.StartOptions{Program: tmuxdesk.ProgramClaude, Name: "plan", PromptFile: first, Resume: "x", Dir: r.alpha.Path}, ""))
 	if got := readText(t, again.PromptFile); strings.Count(got, "LEAD PROMPT WORDS") != 1 || !strings.Contains(got, "More.") {
 		t.Errorf("restart:\n%s", got)
 	}
@@ -311,7 +311,7 @@ func TestVariantLeadRestartWithoutARecordGetsTheLeadPromptOnce(t *testing.T) {
 	if err := ws.SwapProjectLead(r.alpha.ID, "boss", "plan"); err != nil {
 		t.Fatal(err)
 	}
-	spec := r.s.briefed(tmuxdesk.StartOptions{Program: tmuxdesk.ProgramClaude, Name: "plan", PromptFile: again.PromptFile, Resume: "x", Dir: r.alpha.Path}, "")
+	spec := optsOf(r.s.briefed(tmuxdesk.StartOptions{Program: tmuxdesk.ProgramClaude, Name: "plan", PromptFile: again.PromptFile, Resume: "x", Dir: r.alpha.Path}, ""))
 	if got := readText(t, spec.PromptFile); strings.Contains(got, "LEAD PROMPT WORDS") || !strings.HasPrefix(got, "More.\n\nYou are a specialist in") {
 		t.Errorf("demoted lead:\n%s", got)
 	}

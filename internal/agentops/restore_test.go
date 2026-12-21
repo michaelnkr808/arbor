@@ -1,6 +1,7 @@
 package agentops
 
 import (
+	"context"
 	"errors"
 	tea "github.com/charmbracelet/bubbletea"
 	"path/filepath"
@@ -361,13 +362,111 @@ func TestARestoreStartedFreshSaysSoAndLogsOnce(t *testing.T) {
 	}
 }
 
+// A conversation with no transcript starts fresh under a NEW id the restore
+// makes (never the one given before): the record takes the new id as its
+// conversation (and as the id Arbor gave) at once, the empty one set aside.
+func TestARestoreStartedFreshRecordsItsNewID(t *testing.T) {
+	st, h, n := restartedRig(t)
+	syncTimes(st, 3)
+	was := WatchFreshStart
+	t.Cleanup(func() { WatchFreshStart = was })
+	WatchFreshStart = func(context.Context, func(context.Context, int) (string, string), int, string) error {
+		return nil
+	}
+	n.ResumeID, n.GivenID = "conv-a", "conv-a"
+	const fresh = "0f8fad5b-d9cb-469f-a165-70867728950e"
+	h.restoreRes = &RestoreResult{Pane: tracking.Pane{Session: "keen", ID: "%9", First: tracking.Proc{PID: 9}}, Fresh: true, NewID: fresh}
+	h.cursor = n.ID
+	drain(t, st, st.PauseOrResume())
+	if len(h.restores) != 1 || len(h.restores[0].FreshID) != 36 || h.restores[0].FreshID == "conv-a" {
+		t.Fatalf("restores %+v", h.restores)
+	}
+	if n.StoppedByRestart || n.ResumeID != fresh || n.GivenID != fresh || !slices.Contains(n.PrevResumeIDs, "conv-a") {
+		t.Errorf("the record after w: resume %q given %q prev %q stopped %v", n.ResumeID, n.GivenID, n.PrevResumeIDs, n.StoppedByRestart)
+	}
+}
+
+// A fresh start whose claude ends right after it started (a person's /exit
+// looks the same as a claude that could not start) keeps its record: the
+// watch never changes it, so it stays on the new conversation. The notice
+// says only that it ended, and names w once the polls made its row a
+// stopped row; no cause is guessed.
+func TestARestoreWhoseNewConversationEndsAtOnceKeepsTheRecord(t *testing.T) {
+	st, h, n := restartedRig(t)
+	syncTimes(st, 3)
+	n.ResumeID = "conv-a"
+	const fresh = "0f8fad5b-d9cb-469f-a165-70867728950e"
+	h.restoreRes = &RestoreResult{Pane: tracking.Pane{Session: "keen", ID: "%9", First: tracking.Proc{PID: 9}}, Fresh: true, NewID: fresh}
+	h.cursor = n.ID
+	drain(t, st, st.PauseOrResume()) // the stand-in pid 9 is gone (TestMain's ProcessGone)
+	if n.StoppedByRestart || n.ResumeID != fresh || n.GivenID != fresh || !slices.Contains(n.PrevResumeIDs, "conv-a") {
+		t.Errorf("the watch changed the record: resume %q given %q prev %q stopped %v", n.ResumeID, n.GivenID, n.PrevResumeIDs, n.StoppedByRestart)
+	}
+	if h.notice != "Restored keen, but its new conversation ended right after it started" {
+		t.Errorf("notice %q", h.notice)
+	}
+	// The polls find it gone: never seen running this run, it is a stopped
+	// row on the new conversation, and the notice names w.
+	syncTimes(st, 3)
+	if !n.StoppedByRestart || n.ResumeID != fresh {
+		t.Fatalf("after the polls: stopped %v resume %q", n.StoppedByRestart, n.ResumeID)
+	}
+	drain(t, st, st.handleRestoreWatched(restoreWatchedMsg{NodeID: n.ID, Name: "keen", PID: 9, NewID: fresh, Err: errors.New("it ended right after it started")}))
+	if h.notice != "Restored keen, but its new conversation ended right after it started; its row stays: w on it starts it again" {
+		t.Errorf("notice %q", h.notice)
+	}
+	// A later look whose row is still undecided (the wait ran out) does not
+	// set the same line again.
+	h.notice = "something since"
+	n.StoppedByRestart = false
+	drain(t, st, st.handleRestoreWatched(restoreWatchedMsg{NodeID: n.ID, Name: "keen", PID: 9, NewID: fresh, Err: errors.New("it ended right after it started"), Waited: EndedRowWait}))
+	if h.notice != "something since" {
+		t.Errorf("the line was set again: %q", h.notice)
+	}
+	// Restored again meanwhile: the record is another start's, nothing is said.
+	h.notice = "kept"
+	n.StoppedByRestart, n.Process.TmuxPID = false, 10
+	drain(t, st, st.handleRestoreWatched(restoreWatchedMsg{NodeID: n.ID, Name: "keen", PID: 9, NewID: fresh, Err: errors.New("it ended right after it started")}))
+	if h.notice != "kept" {
+		t.Errorf("notice %q", h.notice)
+	}
+}
+
+// An R of several counts an agent whose new conversation ended right after
+// it started as restored and names it; the round's summary waits for that
+// answer, so it is not lost under the last agent's line.
+func TestRCountsAFreshStartThatEndedAtOnce(t *testing.T) {
+	was := WatchFreshStart
+	t.Cleanup(func() { WatchFreshStart = was })
+	WatchFreshStart = func(_ context.Context, _ func(context.Context, int) (string, string), pid int, _ string) error {
+		if pid == 7 {
+			return errors.New("it ended right after it started")
+		}
+		return nil
+	}
+	st, h, _ := restartedRig(t)
+	syncTimes(st, 3)
+	o := ownAgent(t, h, "qs", "term-qs", t.TempDir())
+	o.ResumeID, o.StoppedByRestart = "conv-qs", true
+	const fresh = "0f8fad5b-d9cb-469f-a165-70867728950e"
+	h.restoreResBy = map[string]RestoreResult{"qs": {Pane: tracking.Pane{Session: "qs", ID: "%7", First: tracking.Proc{PID: 7}}, Fresh: true, NewID: fresh}}
+	drain(t, st, st.BeginRestoreAll())
+	drain(t, st, st.RestoreKey(keyOf("y")))
+	if want := "Restored 2 agents (1 started fresh: nothing to continue). Ended right after it started: qs."; h.notice != want {
+		t.Errorf("notice %q, want %q", h.notice, want)
+	}
+	if o.ResumeID != fresh || o.StoppedByRestart {
+		t.Errorf("qs's record: resume %q stopped %v", o.ResumeID, o.StoppedByRestart)
+	}
+}
+
 // A restored node is written to the session file before the list shows the
 // agent again: an agent node with no id is not saved, and Arbor may switch
 // projects before the next poll. An agent that lived as name-2 and came back
 // under its plain name is not told it "runs as" something else.
 func TestARestoredAgentIsSavedBeforeTheListShowsIt(t *testing.T) {
 	st, h, n := restartedRig(t)
-	n.Process.TmuxSession = "keen-2"
+	n.Process.TmuxSession, n.AskedName = "keen-2", "keen" // asked as keen, given keen-2 by a clash
 	syncTimes(st, 3)
 	h.restoreRes = &RestoreResult{Pane: tracking.Pane{Session: "keen", ID: "%9", First: tracking.Proc{PID: 9}}, Reused: true}
 	h.cursor = n.ID
@@ -551,11 +650,31 @@ func TestRSummaryCountsEveryAgentOfARefusedLine(t *testing.T) {
 	round := &restoreRound{left: 3}
 	noop := func() tea.Msg { return nil }
 	st.restoreNotice([]tea.Cmd{noop, noop, noop}, []string{"bob, bwt of pB: Another Arbor window is changing pB"}, 2, round)
-	st.roundDone(restoreItem{Name: "a", Round: round}, "", true)
-	st.roundDone(restoreItem{Name: "b", Round: round}, "", false)
-	st.roundDone(restoreItem{Name: "c", Round: round}, "", false)
+	st.roundDone(restoreItem{Name: "a", Round: round}, "", true, false)
+	st.roundDone(restoreItem{Name: "b", Round: round}, "", false, false)
+	st.roundDone(restoreItem{Name: "c", Round: round}, "", false, false)
 	want := "Restored 3 of 5 agents (1 started fresh: nothing to continue). Not restored: bob, bwt of pB: Another Arbor window is changing pB"
 	if h.notice != want {
 		t.Errorf("notice %q, want %q", h.notice, want)
+	}
+}
+
+// The watch of a restore's new conversation records nothing (OnlyTells): the
+// app does not count it as a change waiting for the project's lock.
+func TestARestoreWatchOnlyTells(t *testing.T) {
+	if !OnlyTells(restoreWatchedMsg{}) || OnlyTells(restoreDoneMsg{}) {
+		t.Errorf("OnlyTells: watch %v, done %v", OnlyTells(restoreWatchedMsg{}), OnlyTells(restoreDoneMsg{}))
+	}
+}
+
+// KeepSeen holds what the run saw of a node through a forget of it.
+func TestKeepSeenHoldsWhatTheRunSawThroughAForget(t *testing.T) {
+	var b Book
+	b.seenAlive, b.seenServer = map[string]bool{"a": true, "b": true}, map[string]string{"a": "s1", "b": "s1"}
+	put := b.KeepSeen(map[string]bool{"a": true})
+	b.forget(map[string]bool{"a": true, "b": true})
+	put()
+	if !b.seenAlive["a"] || b.seenServer["a"] != "s1" || b.seenAlive["b"] {
+		t.Errorf("seen %v servers %v", b.seenAlive, b.seenServer)
 	}
 }

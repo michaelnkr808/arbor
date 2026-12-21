@@ -9,6 +9,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/michaelnkr808/arbor/internal/common"
+	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/ui"
 	"github.com/michaelnkr808/arbor/internal/workspace"
 )
@@ -83,6 +84,8 @@ func (m *State) filingRefusal(row Row, ok bool) string {
 		return "Select an agent first, then press m to file it under another project"
 	case row.ProjectID == RecentKey:
 		return "That agent has finished"
+	case row.NodeID != "" && !rowKind(row).Known():
+		return rowKind(row).Rule(programs.Pause).Reason
 	case row.Worker || row.WorkersGroup || row.FinishedGroup || row.TmuxName == "" && row.Session == nil:
 		return "m files an agent that runs in tmux; this row is not one"
 	case row.TmuxName == "":
@@ -231,6 +234,12 @@ func (m *State) refile() {
 	a.Groups = groups
 	if a.autoCodex != nil {
 		a.CodexPanes = m.filedCodex(a.autoCodex)
+	}
+	if a.autoOpenCode != nil {
+		a.OpenCodePanes = m.filedCodex(a.autoOpenCode)
+	}
+	if a.autoBasic != nil {
+		a.BasicPanes = m.filedCodex(a.autoBasic)
 	}
 }
 

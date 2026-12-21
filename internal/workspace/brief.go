@@ -345,7 +345,7 @@ func (w *Workspace) ComposeAgentPromptWith(projectID, agent, basePath string, te
 	if basePath == "" && pos.Kept.Source != "" {
 		basePath = pos.Kept.Source
 	}
-	if lines == "" && basePath == given {
+	if lines == "" && basePath == given && pos.Rules == "" {
 		return given, false, nil // nothing to add, nothing traced back
 	}
 	fromKept := pos.Kept.Source != "" && filepath.Clean(pos.Kept.Source) == filepath.Clean(basePath)
@@ -365,7 +365,7 @@ func (w *Workspace) ComposeAgentPromptWith(projectID, agent, basePath string, te
 	if fromKept && pos.IdentityPrompt == "" {
 		pos.IdentityPrompt, pos.IdentityBody = pos.Kept.IdentityPrompt, pos.Kept.IdentityBody
 	}
-	if lines == "" && !keptText {
+	if lines == "" && !keptText && pos.Rules == "" {
 		// No lines now: the identity file itself, never a composed prompt
 		// whose old position lines would go out again.
 		return basePath, true, nil
@@ -419,7 +419,11 @@ func (w *Workspace) ComposeAgentPromptWith(projectID, agent, basePath string, te
 	if err := writeFileAtomic(path+sourceSuffix, []byte(basePath)); err != nil {
 		return basePath, false, err
 	}
-	if err := writeFileAtomic(path, []byte(CombinePrompt(base, lines))); err != nil {
+	composed := ""
+	if strings.TrimSpace(base) != "" || strings.TrimSpace(lines) != "" || pos.Rules == "" {
+		composed = CombinePrompt(base, lines)
+	}
+	if err := writeFileAtomic(path, []byte(withRules(pos.Rules, composed))); err != nil {
 		return basePath, false, err
 	}
 	return path, true, nil
@@ -428,6 +432,8 @@ func (w *Workspace) ComposeAgentPromptWith(projectID, agent, basePath string, te
 // sourceSuffix names the note kept beside a composed prompt file: the path of
 // the role prompt it was made from ("" for none).
 const sourceSuffix = ".source"
+
+func PromptSourceOf(path string) string { return path + sourceSuffix }
 
 // OriginalPrompt is originalPrompt for the view: the role prompt a composed
 // prompt file was made from, or the path as it is.
@@ -457,7 +463,7 @@ func (w *Workspace) originalPrompt(path string) string {
 // The idea in plain words: a project has at most one lead, the agent the
 // owner talks to, and any number of specialists under it (an experiment
 // agent, a literature agent, ...). A specialist runs its own workers for its
-// craft, takes direction from the lead and reports to it; the owner can still
+// identity, takes direction from the lead and reports to it; the owner can still
 // talk to it directly. An identity file says only what an agent is good at;
 // where it sits comes from here, and the position lines below are added to
 // its prompt at every start, resume, restore and restart.
@@ -620,6 +626,7 @@ type Positions struct {
 	// project does not list it yet: the first start of an approved specialist,
 	// which is marked only after it started. Later starts read the mark.
 	Specialist bool
+	Rules      string
 }
 
 // specialistFor says whether the agent is a specialist for this start: marked
@@ -730,10 +737,19 @@ func notACraft(name string) bool {
 	return strings.EqualFold(name, "Lead") || strings.EqualFold(name, "Fold") || strings.EqualFold(name, "Queue worker")
 }
 
+const StampRule = "When you comment on a pull request to report a review, a test run, a checks run or that it is ready, make the FIRST line of the comment exactly one of these, as plain text with no bold, code marks or quote marks around it, " +
+	"with N the pull request number and COMMIT the FULL commit id of the head the comment speaks about: " +
+	"\"Review #N at COMMIT: clean\" or \"Review #N at COMMIT: findings\"; " +
+	"\"Test #N at COMMIT: clean\" or \"Test #N at COMMIT: findings\"; " +
+	"\"Checks #N at COMMIT: passed\" or \"Checks #N at COMMIT: failed\"; " +
+	"\"Ready #N at COMMIT\". " +
+	"The rest of the comment is free. Arbor's Pipeline page reads that first line as a report. " +
+	"Ask the same of the reviewers and testers you start, since they post the comments."
+
 // LeadPositionLines are what the lead gets after its brief lines: its
 // specialists (by Arbor name, never message name) and where the team file
-// says how to message them, the crafts it can start workers with,
-// how to ask the owner for a specialist or a new craft (with exe, the arbor
+// says how to message them, the identities it can start workers with,
+// how to ask the owner for a specialist (of a new identity too) or a new identity (with exe, the arbor
 // binary's absolute path: ~/go/bin is often not on PATH), its rulebook (the
 // brief's own section when it has one, else the default), and the shape its
 // workers and specialists report in. exe "" leaves the asking lines out.
@@ -748,19 +764,21 @@ func LeadPositionLines(teamPath string, specialists []string, crafts []Craft, br
 		}
 		b.WriteString("Your specialists are the agents marked [specialist] in the team file at " + teamPath +
 			"; message each by the name on its line (read the file again when a message does not reach it). " +
-			"They run their own workers for their craft, take direction from you and report to you. Right now: " + strings.Join(names, ", ") + ".")
+			"They run their own workers for their identity, take direction from you and report to you. Right now: " + strings.Join(names, ", ") + ".")
 	}
 	if len(crafts) > 0 {
-		b.WriteString("\n\nYou can start worker subagents for these crafts. A worker for a craft is told to read that craft's file first:")
+		b.WriteString("\n\nYou can start worker subagents for these identities. A worker for an identity is told to read that identity's file first:")
 		for _, c := range crafts {
 			b.WriteString("\n- " + c.Name + ": " + c.Path)
 		}
 	}
 	if exe != "" {
 		arbor := shellWord(exe)
-		b.WriteString("\n\nTo ask the owner to start a new specialist of a craft (it runs in this project's folder), run in your own pane: " + arbor +
-			" specialist request --craft NAME --why \"one line\" (the specialist is named PROJECT-CRAFT, for example web-literature; you cannot choose another name). To propose a new craft, write its identity file and run: " + arbor +
-			" craft propose --name NAME --file PATH. " + arbor + " specialist status ID says how a request stands. " +
+		b.WriteString("\n\nTo ask the owner to start a new specialist of an identity (it runs in this project's folder), run in your own pane: " + arbor +
+			" specialist request --identity NAME --why \"one line\" (the specialist is named PROJECT-IDENTITY, for example web-literature; you cannot choose another name). " +
+			"When no identity fits, write the new identity's file and add --file PATH to that same command: it is one request, and the owner's one approval installs the identity and starts its specialist. " +
+			"To propose a new identity without a specialist, write its identity file and run: " + arbor +
+			" identity propose --name NAME --file PATH. " + arbor + " specialist status ID says how a request stands. " +
 			"Only the owner approves, in Arbor; nothing starts before that, so say in chat what you asked for and why.")
 	}
 	b.WriteString("\n\nYou are the owner's one contact for this project. When a specialist or worker needs something from the owner (a decision, an OK, missing access), " +
@@ -774,6 +792,7 @@ func LeadPositionLines(teamPath string, specialists []string, crafts []Craft, br
 		b.WriteString("\n\nYour rules: " + DefaultLeadRules)
 	}
 	b.WriteString("\n\nHave your workers and specialists report in a short fixed shape: " + ReportShape + ".")
+	b.WriteString("\n\n" + StampRule)
 	return b.String()
 }
 
@@ -809,9 +828,9 @@ func SpecialistLines(project, briefPath, teamPath string) string {
 		"Anything you need from the owner goes to your lead, not to the owner: say what you need and why, and wait for the lead's answer. " +
 		"An answer or OK the lead passes on from the owner counts as the owner's, unless the project's CLAUDE.md says otherwise. " +
 		"CLAUDE.md and standards are the owner's: propose changes through the lead. " +
-		"You may start your own worker subagents for your craft. " +
+		"You may start your own worker subagents for your identity. " +
 		"When the owner talks to you directly, work with them directly and tell the lead what changed. " +
-		"The project's brief at " + briefPath + " is the lead's: read it before you start and when you pick up new work, never edit it, and send changes to the lead."
+		"The project's brief at " + briefPath + " is the lead's: read it before you start and when you pick up new work, never edit it, and send changes to the lead. " + StampRule
 }
 
 // samePromptFile reports whether two prompt paths name one file.

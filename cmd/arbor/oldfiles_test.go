@@ -91,7 +91,7 @@ func TestStartIgnoresAnOldQueuesFilesRoleAndSettingsKeys(t *testing.T) {
 	}
 	// The word is gone from the palette, and the key list and Settings open.
 	model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{','}})
-	if view := model.View(); !strings.Contains(view, "Hard stop") || strings.Contains(strings.ToLower(view), "queue") {
+	if view := model.View(); !strings.Contains(view, "Weekly usage cap") || strings.Contains(strings.ToLower(view), "queue") {
 		t.Errorf("Settings after an old queue:\n%s", view)
 	}
 

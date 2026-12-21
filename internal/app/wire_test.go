@@ -149,7 +149,7 @@ func TestPickerStartsACodexRoleWithItsFlagsAndTypesThePromptAfterStart(t *testin
 		t.Errorf("enter call = %q, want %q", sent[1], want)
 	}
 	e.m.agents.HandlePromptSent(done)
-	if !strings.Contains(e.m.notice, "Sent the role prompt to cx-one") {
+	if !strings.Contains(e.m.notice, "Sent the identity prompt to cx-one") {
 		t.Errorf("notice = %q", e.m.notice)
 	}
 }
@@ -175,7 +175,7 @@ func TestThePromptIsNotTypedOverAnotherScreen(t *testing.T) {
 		t.Errorf("typed %d times into a screen that was not the input line", n)
 	}
 	e.m.agents.HandlePromptSent(done)
-	if want := "Codex is showing a prompt; show it with Enter to answer it, then paste the role prompt yourself"; e.m.notice != want {
+	if want := "Codex is showing a prompt; show it with Enter to answer it, then paste the identity prompt yourself"; e.m.notice != want {
 		t.Errorf("notice = %q, want %q", e.m.notice, want)
 	}
 }

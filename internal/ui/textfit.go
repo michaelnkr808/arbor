@@ -108,6 +108,37 @@ func SegmentCut(name string, width int) string {
 	return strings.Join(parts[:head], "") + "…" + strings.Join(parts[tail:], "")
 }
 
+// PathCut shortens a folder path to at most width columns by dropping folders
+// from the start, so the last folder name (the part that tells two projects
+// apart) always stays: "…/s/t38-webapp". A last folder name that is itself too
+// wide loses its own start.
+func PathCut(path string, width int) string {
+	path = OneLine(path)
+	if ansi.StringWidth(path) <= width {
+		return path
+	}
+	if width <= 1 {
+		return ansi.Truncate(path, max(width, 0), "")
+	}
+	parts := strings.Split(path, "/")
+	tail := ""
+	for i := len(parts) - 1; i >= 0; i-- {
+		next := parts[i]
+		if tail != "" {
+			next = parts[i] + "/" + tail
+		}
+		if ansi.StringWidth("…/"+next) > width {
+			break
+		}
+		tail = next
+	}
+	if tail != "" {
+		return "…/" + tail
+	}
+	last := parts[len(parts)-1]
+	return "…" + ansi.TruncateLeft(last, ansi.StringWidth(last)-(width-1), "")
+}
+
 // WrapNote splits a notice that is too wide for the bottom line into at most
 // maxLines lines, wrapped at spaces. A notice that fits is one line. Only when
 // even that many lines are not enough is the last one cut, at a word with "…".

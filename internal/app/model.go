@@ -18,6 +18,7 @@ import (
 	"github.com/michaelnkr808/arbor/internal/autopilot"
 	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/keys"
+	"github.com/michaelnkr808/arbor/internal/settingsview"
 	"github.com/michaelnkr808/arbor/internal/tree"
 	"github.com/michaelnkr808/arbor/internal/ui"
 	"github.com/michaelnkr808/arbor/internal/workspace"
@@ -82,6 +83,16 @@ type Model struct {
 	spinner    spinner.Model
 	saveNotice string // last save error; stays until a save succeeds
 
+	frame                  string
+	frameFresh, frameReuse bool
+	frameDraws             int
+	spinTicking            bool
+	lastClickAt            time.Time
+	lastClickLayout        string
+	lastClickActed         bool
+	homeSpots              []ui.HomeSpot
+	homeKeysRow            int
+
 	// Projects and views (see projects.go and views.go). New sets ws, the
 	// Arbor home, and it is never nil after that.
 	ws         *workspace.Workspace
@@ -92,9 +103,10 @@ type Model struct {
 	helpScroll int               // its first line, when the list is longer than the window
 	// sessionOverride is true when started with -session; switching is off.
 	sessionOverride bool
-	// startNotice holds notes from startup. It stays until the user has pressed
-	// a key.
+	// startNotice holds notes from startup. It stays until the bottom line has
+	// shown it and the user has pressed a key.
 	startNotice string
+	startShown  bool
 	view        common.ViewKind // which view the left pane shows
 
 	logNotice string // last log write error; stays until a write succeeds
@@ -107,12 +119,30 @@ type Model struct {
 	// replyWait holds what is typed while r looks at the agent's screen,
 	// for the reply box (keyburst.go).
 	replyWait replyWaitState
+	// replyHeld drops what is typed right behind an r that was refused at
+	// once (keyburst.go).
+	replyHeld replyHeldState
+	// notesAlso is what was said while keys are held after a diff went away,
+	// kept in front of the hold's line (notesHoldLine).
+	notesAlso  string
+	notesShown string // the line notesHoldLine last put there
+	gate       answerGateState
+	keyClock   func() time.Time // the clock of replyHeld; nil is the real one (tests set it)
 	// burstGroup holds the key messages of one read while it is counted
 	// (keyburst.go).
 	burstGroup burstGroupState
+	lineHeld   lineHeldState
+	pasteEsc   pasteEscState
 	// letterHold turns on the hold of a lone letter (keyburst.go loneHeld).
 	// Init sets it: only the real program reads keys from a terminal.
 	letterHold bool
+
+	nameWarnShown bool
+	floatRows     int
+	nameSuggested bool
+
+	keyPasted  bool
+	pasteUntil time.Time
 	// askWait holds the keys typed while Enter reads a request's details
 	// (keyburst.go).
 	askWait askWaitState
@@ -123,14 +153,31 @@ type Model struct {
 	one oneState
 
 	sweep sweepState // the tmux sweep: the automatic pass and the :sweep panel (sweep.go)
+	// setupMoves carries out arbor setup's pending moves (setupmoves.go).
+	setupMoves setupMovesState
 	// autopilot is :autopilot: one agent owns the work while the owner is away (autopilot.go).
 	autopilot autopilotState
 	// closing is :close on an agent (close.go), leadKeep the leads' stale
 	// brief nudge and flags (leadkeep.go), and leadSendFn the checked typing
 	// path tests put in place of the desk's (leadSend).
-	closing    closeState
-	leadKeep   leadKeepState
-	leadSendFn func(ctx context.Context, t autopilot.Target, text string) error
+	closing  closeState
+	closeAll *closeBatch // :close on a project's heading (close_project.go)
+	pauseAll *pauseBatch // w on a project's heading (pause_project.go)
+	// pauseQuitWarn says which agent's pause record could not be saved as
+	// Arbor quit (pauseShutdown), "" when none.
+	pauseQuitWarn string
+	// startQuitWarn says which w resume could not be finished and recorded
+	// on the way out (resume_quit.go); kept like pauseQuitWarn.
+	startQuitWarn  string
+	startsShutDown bool         // startsShutdown ran: a second Shutdown does not wait again
+	quitAsk        bool         // q asks first while closes are under way (close_quit.go)
+	quitForPause   bool         // that question was asked about a project's pause (pause_project.go)
+	quitForNotes   bool         // that question was asked about unsent diff notes only (close_quit.go)
+	quitRun        *pauseBatch  // that run (a pause or a bring-back), for its words once it is over too
+	claimKeeper    *closeKeeper // renews this window's close claims (close_keeper.go)
+	leadKeep       leadKeepState
+	leadUndriven   string
+	leadSendFn     func(ctx context.Context, t autopilot.Target, text string) error
 	// outside is Codex as the outside check: the auto review of the pull
 	// requests the autopilot opens, and the daily read of the
 	// leads' decisions logs (outsidecheck.go).
@@ -140,14 +187,19 @@ type Model struct {
 	home homePanelState
 
 	// One struct of fields per view group, each declared in its own file.
-	homeFields                  // host_home.go: the usage figures
-	agentsFields                // host_agents.go: the Agents view, desk, notify, history
-	wait           waitingState // waiting.go: the status note and the jump request
-	treeFields                  // host_tree.go: the agentops engine (folds, ship, pause, restart, delete, restore)
-	settingsFields              // host_settings.go: the settings and the Settings page
-	reviewFields                // host_review.go: the review action
-	machinesFields              // host_machines.go: the other computers' agents
-	inboxFields                 // inbox.go: the inbox, the second main view
+	homeFields                   // host_home.go: the usage figures
+	agentsFields                 // host_agents.go: the Agents view, desk, notify, history
+	wait           waitingState  // waiting.go: the status note and the jump request
+	treeFields                   // host_tree.go: the agentops engine (folds, ship, pause, restart, delete, restore)
+	settingsFields               // host_settings.go: the settings and the Settings page
+	reviewFields                 // host_review.go: the review action
+	machinesFields               // host_machines.go: the other computers' agents
+	inboxFields                  // inbox.go: the inbox, the second main view
+	pipe           pipelineState // pipeline.go: the Pipeline page
+	search         searchState
+	own            ownCmdState // owncmds.go: the person's own palette commands
+
+	remoteActFields
 }
 
 // Home is where a model runs: the Arbor home, the open project in it, and
@@ -179,13 +231,12 @@ func New(m *tree.Manager, savePath string, home Home, settings keys.Settings, se
 // SaveErr returns the error from saving on quit, if there was one.
 func (m *Model) SaveErr() error { return m.saveErr }
 
-// Init runs once at startup. The command it returns starts the spinner's
-// timer; each tick arrives later as a spinner.TickMsg in Update.
+// Init runs once at startup.
 func (m *Model) Init() tea.Cmd {
 	m.letterHold = true // keys come from a terminal read from now on (keyburst.go loneHeld)
-	// tea.Batch runs several commands side by side. The second one is the
+	// tea.Batch runs several commands side by side. The first one is the
 	// first poll of Claude Code's session list (nil when claude is off).
-	return tea.Batch(m.spinner.Tick, m.agentsStart(), m.settingsStart(), m.themeSync(), m.waitStart())
+	return tea.Batch(m.agentsStart(), m.settingsStart(), m.themeSync(), m.waitStart(), m.spinnerSync(), m.logoStart())
 }
 
 // Update is the heart of a Bubbletea program: it receives one message (tea.Msg)
@@ -199,13 +250,79 @@ func (m *Model) Init() tea.Cmd {
 // lock a key or a poll is handled as "held elsewhere" (it changes nothing),
 // and any other message waits and comes back.
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	m.trackStale() // the records or the listing may change now (tracking.go)
+	if cmd, quiet := m.quietUpdate(msg); quiet {
+		m.frameReuse = m.frameFresh
+		return m, cmd
+	}
+	m.frameFresh, m.frameReuse = false, false
+	model, cmd := m.updateAll(msg)
+	if m.replyHeld.on { // "r did nothing" stays on the bottom line while it lasts (keyburst.go)
+		m.notice = m.replyHeldNotice()
+	} else {
+		m.notesHoldLine()
+	}
+	m.frameFresh = false
+	return model, tea.Batch(cmd, m.replyHeldTick(), m.spinnerSync(), m.logoSizeKick(msg))
+}
+
+// notesHoldLine keeps the hold's line on the bottom line while keys are held
+// after a diff that had them went away (agentsview/diff_notes.go), said until
+// Esc. Something else said meanwhile (an agent finished, an offer was
+// dropped) is not covered: it is kept in front of a short form of the hold's
+// line until something else is said.
+func (m *Model) notesHoldLine() {
+	hold := m.agents.NotesHoldNotice()
+	if hold == "" {
+		m.notesAlso, m.notesShown = "", ""
+		return
+	}
+	switch now := m.notice; {
+	case now == m.notesShown || now == "" || strings.HasPrefix(now, m.agents.NotesHoldWhy()):
+		// nothing new said: what this put there, or the hold's own line
+	default:
+		m.notesAlso = now
+	}
+	m.notice = hold
+	if m.notesAlso != "" {
+		m.notice = m.notesAlso + " · " + notesHeldShort
+	}
+	m.notesShown = m.notice
+}
+
+// notesHeldShort is the hold's line after another message.
+const notesHeldShort = "Keys held; Esc to use the list"
+
+// updateAll is Update before the "r did nothing" state's line and tick.
+func (m *Model) updateAll(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if !treeFreeMsg(msg) {
+		m.trackStale() // the records or the listing may change now (tracking.go)
+	}
 	switch msg := msg.(type) {
 	case burstFlushMsg: // the read a burst came in has ended: count it, then run it (keyburst.go)
 		return m.burstFlush(msg)
+	case lineHeldFlushMsg:
+		return m.lineHeldFlush(msg)
+	case replyHeldTickMsg: // nothing typed after an r that did nothing: the state ends (keyburst.go)
+		m.replyHeldSilent(msg)
+		return m, nil
 	case tea.KeyMsg:
+		m.one.arrivals++
+		if m.settingsPageShowing() && m.keys != nil && m.keys.State != nil && m.keys.PasteTail(msg) {
+			m.notice = settingsview.PasteTailNotice
+			return m, nil
+		}
+		m.notePasted(msg)
 		if m.askWaitTakes(msg) { // typed while a request's details are read (keyburst.go)
 			return m, nil
+		}
+		if m.replyHeldTakes(msg) { // typed after an r that did nothing (keyburst.go)
+			return m, nil
+		}
+		if m.pasteEscTakes(msg) {
+			return m, nil
+		}
+		if taken, cmd := m.lineHeldTakes(msg); taken {
+			return m, cmd
 		}
 		if taken, cmd := m.burstGroupTakes(msg); taken { // part of a burst's read (keyburst.go)
 			return m, cmd
@@ -213,8 +330,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.updateKey(msg)
 	}
 	model, cmd := m.updateMsg(msg)
+	m.endAnswerModeIfMoved()
+	m.gateTrack(false)
 	m.askWaitAfter(msg)
-	return model, tea.Batch(cmd, m.replyWaitAfter())
+	return model, tea.Batch(cmd, m.replyWaitAfter(), m.pauseAllAfter(msg)) // a project's pause goes on once one ends (pause_project.go)
 }
 
 // updateMsg is Update for one message (a burst of keys comes here one key at
@@ -240,6 +359,9 @@ func (m *Model) updateMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	model, cmd := m.updateOpen(msg, retry)
 	m.syncOthers() // a poll's sync of the other projects, now that the open one's lock is given back
+	if poll, ok := msg.(agentsview.ClaudePollMsg); ok && !poll.ClaudeUnknown && m.keys.State != nil && m.keys.NotReady[keys.ClaudeCode] != "" {
+		m.keys.RefreshReady()
+	}
 	switch msg.(type) {
 	case agentsview.ClaudePollMsg, agentops.RestoreWaitMsg:
 		// An R pressed before Arbor could tell which agents a restart stopped
@@ -312,17 +434,29 @@ func (m *Model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if _, ok := msg.(waitTickMsg); ok { // the look for a jump request (waiting.go)
 		return m, m.waitTick()
 	}
+	if msg, ok := msg.(logoLookMsg); ok {
+		cmd := m.logoLooked(msg)
+		return m, tea.Batch(cmd, m.themeSync())
+	}
+	if msg, ok := msg.(keysLookMsg); ok {
+		return m, m.keysLooked(msg)
+	}
+	if msg, ok := msg.(logoSentMsg); ok {
+		m.logoSentDone(msg)
+		return m, m.themeSync()
+	}
 	before := m.onePanelID()
 	if _, ok := msg.(tea.KeyMsg); ok {
 		m.oneKeyArrived() // onescreen_panel.go
 	}
 	model, cmd := m.update(msg)
 	m.agentsAfterPoll(msg)
-	m.afterAnswer(msg) // the Settings row "After an answer, go to the next agent that needs you" (onescreen_switch.go)
+	m.afterAnswer(msg)            // the Settings row "After an answer, go to the next agent that needs you" (onescreen_switch.go)
+	dropped := m.answerAllGuard() // an offer to answer them all never waits under something else (answerall.go)
 	m.waitingAfter(msg)
 	m.oneSync()                 // forget what was drawn once a panel closes, widen or restore Arbor's pane (onescreen_panel.go)
 	m.oneNoteCause(msg, before) // did the user bring up what is open now? (onescreen_panel.go)
-	return model, tea.Batch(cmd, m.oneAdopt(), m.agentsAfterUpdate(), m.settingsAfterUpdate(), m.homeAfterUpdate(), m.themeSync())
+	return model, tea.Batch(cmd, dropped, m.oneAdopt(), m.agentsAfterUpdate(), m.settingsAfterUpdate(), m.homeAfterUpdate(), m.themeSync(), m.keysWatchKick())
 }
 
 // update handles one message; see Update.
@@ -338,6 +472,10 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case oneSettleMsg: // the moment Arbor trusts its own size over tmux's signal is over (onescreen_panel.go)
 		return m, m.oneSettle(msg)
+	case remoteActDoneMsg:
+		return m, m.remoteActDone(msg)
+	case remoteCloseMsg:
+		return m, m.remoteCloseRun(msg)
 	case tea.WindowSizeMsg:
 		if ignore, cmd := m.oneSizeMsgIgnored(msg); ignore {
 			return m, cmd
@@ -363,9 +501,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case spinner.TickMsg:
-		var cmd tea.Cmd
-		m.spinner, cmd = m.spinner.Update(msg)
-		return m, cmd
+		return m, m.spinnerTick(msg)
 	case tea.KeyMsg:
 		model, cmd := m.handleKey(msg)
 		// The key may have moved to another Claude session; read its output.
@@ -373,17 +509,25 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return model, tea.Batch(cmd, m.agentsAfterKey(), m.treeAfterKey(), m.settingsAfterKey())
 	case tea.MouseMsg:
 		// Mouse events stop here. They must never reach the text input or
-		// change focus; the only thing they do is scroll the right pane.
-		m.handleMouse(msg)
-		return m, nil
+		// change focus: the wheel scrolls the right pane, and a click comes
+		// back as the key it stands for (mouse.go).
+		return m, m.handleMouse(msg)
 	case usageProbeMsg: // a :usage turn ended (usage_probe.go)
 		m.handleUsageProbe(msg)
 		return m, nil
+	case ownCmdMsg: // a person's own command ended (owncmds.go)
+		return m, m.handleOwnCmd(msg)
 	case sweepMsg: // a tmux sweep job ended (sweep.go)
 		m.handleSweep(msg)
 		return m, nil
+	case setupMovesMsg: // a pass over arbor setup's pending moves ended (setupmoves.go)
+		m.handleSetupMoves(msg)
+		return m, nil
 	case autopilotMsg: // an autopilot round, start or off ended (autopilot.go)
 		return m, m.handleAutopilot(msg)
+	case mcpSignInOpenedMsg:
+		m.notice = msg.notice
+		return m, nil
 	default:
 		// Every view owns the messages it started (a stream chunk, a poll
 		// answer, a review result); the host_*.go files route them.
@@ -423,6 +567,12 @@ func (m *Model) updateViewMsg(msg tea.Msg) (tea.Cmd, bool) {
 	if cmd, ok := m.inboxUpdate(msg); ok { // a pull request or flags read ended (inbox.go)
 		return cmd, true
 	}
+	if cmd, ok := m.pipelineUpdate(msg); ok { // a read of the Pipeline page's branches ended (pipeline.go)
+		return cmd, true
+	}
+	if cmd, ok := m.searchUpdate(msg); ok {
+		return cmd, true
+	}
 	if msg, ok := msg.(outsideReadMsg); ok { // a decisions-log read ended (outsidecheck.go)
 		m.handleOutsideRead(msg)
 		return nil, true
@@ -435,14 +585,68 @@ func (m *Model) updateViewMsg(msg tea.Msg) (tea.Cmd, bool) {
 
 // View draws the screen: the one screen with the status bar underneath.
 func (m *Model) View() string {
-	return ui.ThemeBase(m.viewRaw(), m.width)
+	if m.frameReuse {
+		m.frameReuse = false
+		return m.frame
+	}
+	m.nameWarnShown = false
+	m.fitPromptWidth()
+	out := ui.ThemeBase(m.viewRaw(), m.width)
+	m.nameWarnShown = m.nameQuestionOpen() && m.agents.NameQuestionWarning() != "" && ui.NamePromptFits(m.nameQuestionView(), m.width, m.height)
+	m.gateDrawn()
+	out = ui.DrawLogos(out)
+	m.frame, m.frameFresh = out, true
+	m.frameDraws++
+	return out
+}
+
+func (m *Model) fitPromptWidth() {
+	if !m.agents.PromptOpen() || m.agents.Prompt().Stage.IsQuestion() {
+		return
+	}
+	p := m.agents.Prompt()
+	in := &p.Input
+	field := max(1, m.width-len([]rune(in.Prompt))-4)
+	if p.Stage == agentsview.StageAgentName {
+		in.Prompt = m.agents.AgentNameLabel()
+		field = ui.NamePromptFieldWidth(m.width, in.Prompt)
+	}
+	if w := field; w != in.Width {
+		in.Width = w
+		in.SetCursor(in.Position())
+	}
+}
+
+func lastRows(screen string, n int) string {
+	lines := strings.Split(screen, "\n")
+	return strings.Join(lines[max(0, len(lines)-n):], "\n")
+}
+
+func onWindow(screen string, width, height int) string {
+	lines := strings.Split(screen, "\n")
+	if height > 0 && len(lines) > height {
+		lines = lines[len(lines)-height:]
+	}
+	for i, l := range lines {
+		lines[i] = ansi.Truncate(l, max(0, width), "")
+	}
+	return strings.Join(lines, "\n")
+}
+
+func nameWarningIn(drawn, warning string) bool {
+	squash := func(s string) string { return strings.Join(strings.Fields(ansi.Strip(s)), "") }
+	return warning != "" && strings.Contains(squash(drawn), squash(warning))
 }
 
 // viewRaw is View before the theme's safety net (ui.ThemeBase) goes over it.
 func (m *Model) viewRaw() string {
 	screen := m.draw()
 	if m.line.open() && len(m.line.tab.Matches) > 0 {
-		return listAboveLastLine(screen, m.line.tab.Matches, m.width)
+		rows := m.line.tab.Matches
+		if m.line.dropped {
+			rows = append(append([]string{}, rows...), lineDroppedRow)
+		}
+		return listAboveLastLine(screen, rows, m.width)
 	}
 	if m.line.open() && m.line.kind == common.LineCommand {
 		// the palette: the commands that fit what is typed (palette.go)
@@ -479,13 +683,20 @@ func (m *Model) draw() string {
 		return m.pageDraw()
 	}
 	if screen, ok := m.agentsOverlay(); ok {
+		if m.agents.PickerCameBack() {
+			m.oneMarkDrawn()
+		}
 		return screen
 	}
 	if screen, ok := m.reviewOverlay(); ok {
 		return screen
 	}
 	if m.oneShowing() || m.oneOverlayView() { // the one screen replaces the Agents view's two panes (onescreen.go)
-		return m.oneDraw()
+		screen := m.oneDraw()
+		if m.oneShowing() {
+			m.agents.CursorShown() // the list and its cursor mark are on the screen now
+		}
+		return screen
 	}
 	return ""
 }
@@ -499,7 +710,7 @@ const nodePromptMinHeight = 8
 // second row, so its y/n is never cut off). Both are "" when nothing is asked.
 func (m *Model) nodePrompt() (first, rest string) {
 	prompt := m.statusPrompt()
-	if p := m.agentsPromptView(); p != "" {
+	if p := m.agentsPromptView(); p != "" && !m.line.open() {
 		prompt = p
 	}
 	if prompt != "" && m.notice != "" {
@@ -565,11 +776,15 @@ func (m *Model) cursorRow() int {
 // quit stops all work, saves the session and tells
 // Bubbletea to exit.
 func (m *Model) quit() (tea.Model, tea.Cmd) {
-	m.agentsQuit()    // end the polling loop; the Claude sessions keep running
-	m.autopilotQuit() // give back the autopilot's runner lock; the run stays on disk
+	release := m.closeQuit() // closes under way stop; their claims go back before the quit (close_quit.go)
+	m.agentsQuit()           // end the polling loop; the Claude sessions keep running
+	m.autopilotQuit()        // give back the autopilot's runner lock; the run stays on disk
 	m.machinesQuit()
 	m.reviewQuit()
 	m.treeQuit()
+	if release != nil {
+		return m, tea.Sequence(release, tea.Quit)
+	}
 	return m, tea.Quit
 }
 

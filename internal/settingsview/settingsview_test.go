@@ -22,7 +22,35 @@ type fakeWS struct {
 	roles    []workspace.Role
 	problems []workspace.RoleProblem
 	notify   workspace.NotifyConfig
+	hooks    workspace.HookConfig
 	dir      string
+	// home is an Arbor home for the MCP list and the projects, "" for none
+	// (an empty list): the real workspace functions, in a temporary folder.
+	home string
+	// onChange is called on each ChangeMCP: the tab's one write path.
+	onChange func()
+}
+
+func (w *fakeWS) LoadMCP() workspace.MCPConfig {
+	if w.home == "" {
+		return workspace.MCPConfig{}
+	}
+	return workspace.Open(w.home).LoadMCP()
+}
+func (w *fakeWS) ChangeMCP(change func(doc *workspace.MCPDoc) error) error {
+	if w.home == "" {
+		return errors.New("the fake has no Arbor home")
+	}
+	if w.onChange != nil {
+		w.onChange()
+	}
+	return workspace.Open(w.home).ChangeMCP(change)
+}
+func (w *fakeWS) ListProjects() ([]workspace.Project, error) {
+	if w.home == "" {
+		return nil, nil
+	}
+	return workspace.Open(w.home).ListProjects()
 }
 
 func (w *fakeWS) LoadRoles() ([]workspace.Role, []workspace.RoleProblem, error) {
@@ -59,6 +87,7 @@ func (w *fakeWS) RenameRole(file, newFile, newName string) error {
 	return errors.New("the fake does not rename roles")
 }
 func (w *fakeWS) LoadNotify() (workspace.NotifyConfig, error) { return w.notify, nil }
+func (w *fakeWS) LoadHooks() workspace.HookConfig             { return w.hooks }
 func (w *fakeWS) SaveNotify(c workspace.NotifyConfig) error   { w.notify = c; return nil }
 func (w *fakeWS) UpdateNotify(change func(*workspace.NotifyConfig)) (workspace.NotifyConfig, error) {
 	change(&w.notify)
@@ -82,18 +111,20 @@ type fakeHost struct {
 	notices      []string
 	views        []common.ViewKind
 	reloaded     int
+	hookLast     map[string]string
 	resets       int
 	agentFolders []claudeagents.Folder
 }
 
-func (h *fakeHost) Workspace() Workspace       { return h.ws }
-func (h *fakeHost) UserHome() string           { return "/home/test" }
-func (h *fakeHost) Notice(t string)            { h.notice = t }
-func (h *fakeHost) AddNotice(t string)         { h.notices = append(h.notices, t) }
-func (h *fakeHost) Layout() (int, int)         { return 60, 20 }
-func (h *fakeHost) ShowView(v common.ViewKind) { h.views = append(h.views, v) }
-func (h *fakeHost) ResetMotion()               { h.resets++ }
-func (h *fakeHost) ReloadNotifyConfig()        { h.reloaded++ }
+func (h *fakeHost) Workspace() Workspace             { return h.ws }
+func (h *fakeHost) UserHome() string                 { return "/home/test" }
+func (h *fakeHost) Notice(t string)                  { h.notice = t }
+func (h *fakeHost) AddNotice(t string)               { h.notices = append(h.notices, t) }
+func (h *fakeHost) Layout() (int, int)               { return 60, 20 }
+func (h *fakeHost) ShowView(v common.ViewKind)       { h.views = append(h.views, v) }
+func (h *fakeHost) ResetMotion()                     { h.resets++ }
+func (h *fakeHost) ReloadNotifyConfig()              { h.reloaded++ }
+func (h *fakeHost) HookLastWords() map[string]string { return h.hookLast }
 
 func press(s string) tea.KeyMsg {
 	switch s {
@@ -148,7 +179,7 @@ func TestTabsSwitchAndWrapAndKeepTheirCursors(t *testing.T) {
 	}
 	s.Enter(h)
 	s.HandleKey(h, press("["))
-	if s.Tab() != TabTheme {
+	if s.Tab() != TabMCP {
 		t.Errorf("[ on the first tab should wrap to the last, got %v", s.Tab())
 	}
 	s.HandleKey(h, press("tab"))
@@ -417,7 +448,7 @@ func TestCheckRolesNamesBadFilesAndNewRoleNameIsChecked(t *testing.T) {
 	h := &fakeHost{ws: &fakeWS{problems: []workspace.RoleProblem{{File: "x.md", Reason: "r"}}, dir: t.TempDir()}}
 	s := newState(t, h, nil)
 	CheckRoles(h)
-	if len(h.notices) != 1 || !strings.Contains(h.notices[0], "1 role file(s) can't be used") {
+	if len(h.notices) != 1 || !strings.Contains(h.notices[0], "1 identity file(s) can't be used") {
 		t.Errorf("notices = %v", h.notices)
 	}
 	// A name with no letters or digits is refused and nothing is created.
@@ -433,6 +464,7 @@ func TestNotificationsTabTogglesAndUnmutes(t *testing.T) {
 	h := &fakeHost{ws: ws}
 	s := newState(t, h, nil)
 	s.Enter(h)
+	s.HandleKey(h, press("["))
 	s.HandleKey(h, press("["))
 	s.HandleKey(h, press("["))
 	if s.Tab() != TabNotify {
@@ -453,6 +485,62 @@ func TestNotificationsTabTogglesAndUnmutes(t *testing.T) {
 	s.HandleKey(h, press("d"))
 	if len(ws.notify.Muted) != 0 || h.reloaded != 2 || !strings.HasPrefix(h.notice, "Unmuted") {
 		t.Errorf("muted = %v, reloaded = %d, notice = %q", ws.notify.Muted, h.reloaded, h.notice)
+	}
+}
+
+// The hooks are shown on the Notifications tab, read only: the file's path,
+// each event's program (not its arguments) with its last result, and each
+// problem, an unknown event word included.
+func TestNotificationsTabShowsTheHooksReadOnly(t *testing.T) {
+	ws := &fakeWS{notify: workspace.DefaultNotifyConfig()}
+	ws.notify.Muted = []string{"agent-1"}
+	ws.hooks = workspace.HookConfig{Path: "/h/hooks.json", Exists: true,
+		Hooks:    map[string][]string{"needs_you": {"/bin/ping-me", "--secret-arg"}},
+		Problems: []string{`hooks.json names an event Arbor does not know: "quiet"`}}
+	h := &fakeHost{ws: ws, hookLast: map[string]string{"needs_you": "failed at 14:03: exit status 1"}}
+	s := newState(t, h, nil)
+	s.Enter(h)
+	s.HandleKey(h, press("["))
+	s.HandleKey(h, press("["))
+	s.HandleKey(h, press("["))
+	if s.Tab() != TabNotify {
+		t.Fatalf("tab = %v", s.Tab())
+	}
+	var texts []string
+	for _, r := range s.notifyRows() {
+		texts = append(texts, r.Text)
+	}
+	all := strings.Join(texts, "\n")
+	for _, want := range []string{"Hooks file: /h/hooks.json", "Hook needs_you: /bin/ping-me (failed at 14:03: exit status 1)", `Hook problem: hooks.json names an event Arbor does not know: "quiet"`} {
+		if !strings.Contains(all, want) {
+			t.Errorf("rows lack %q:\n%s", want, all)
+		}
+	}
+	if strings.Contains(all, "--secret-arg") {
+		t.Error("a hook's arguments are shown")
+	}
+	if s.notifyCount() != notifyFixedRows+1+3 {
+		t.Errorf("count = %d", s.notifyCount())
+	}
+	// Every hooks row is read only: no key changes anything.
+	for i := notifyFixedRows + 1; i < s.notifyCount(); i++ {
+		*s.Cursor() = i
+		for _, k := range []string{"enter", " ", "d"} {
+			s.HandleKey(h, press(k))
+			if !strings.Contains(h.notice, "Arbor only reads it") || len(ws.notify.Muted) != 1 || h.reloaded != 0 {
+				t.Errorf("row %d key %q: notice %q, muted %v", i, k, h.notice, ws.notify.Muted)
+			}
+		}
+		if d := s.notifyDetail(); d.Keys != "read only: edit hooks.json by hand" {
+			t.Errorf("row %d detail = %+v", i, d)
+		}
+	}
+	// No hooks.json: one row saying so.
+	ws.hooks = workspace.HookConfig{Path: "/h/hooks.json"}
+	s.reloadNotifyTab(h)
+	rows := s.notifyRows()
+	if last := rows[len(rows)-1].Text; last != "Hooks: none (no hooks.json)" {
+		t.Errorf("last row = %q", last)
 	}
 }
 

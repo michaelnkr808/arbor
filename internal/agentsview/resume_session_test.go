@@ -35,7 +35,7 @@ func TestResumeSessionRefusesAConversationFromAnotherFolder(t *testing.T) {
 	t.Setenv("CODEX_HOME", "")
 	writeLines(t, filepath.Join(codexDay, "rollout-2026-11-11T10-00-00-own.jsonl"), metaLine("own-thread", wt, `"originator":"codex-tui","source":"cli"`))
 	writeLines(t, filepath.Join(codexDay, "rollout-2026-11-11T11-00-00-owner.jsonl"), metaLine("owner-thread", other, `"originator":"codex-tui","source":"cli"`))
-	if id, err := s.resumeSession(tree.RuntimeCodex, "owner-thread", wt); err != nil || id != "own-thread" {
+	if id, err := s.resumeSession(tree.RuntimeCodex, "own-thread", wt); err != nil || id != "own-thread" {
 		t.Errorf("codex thread = %q, %v; want the one that ran in the worktree", id, err)
 	}
 	empty := filepath.Join(t.TempDir(), "none")

@@ -17,9 +17,14 @@ func TestRequestItemsSayWhoAsksForWhat(t *testing.T) {
 	if spec.Short != "Literature specialist lit, from boss's pane" || spec.Line != "related work" || !strings.Contains(spec.Detail, "skips permission prompts") {
 		t.Errorf("specialist lines %+v", spec)
 	}
+	both := RequestItem(workspace.RequestSnapshot{Hash: "h3", Facts: "model sonnet", Request: workspace.Request{ID: "r3", Kind: workspace.RequestNewSpecialist, Lead: "boss", Craft: "Stats", Name: "web-stats", Why: "numbers", Created: now, State: workspace.RequestWaiting}}, now)
+	if both.Title != "new specialist web-stats with a new identity Stats, from boss's pane: numbers" || both.Short != "new specialist web-stats with a new identity Stats, from boss's pane" ||
+		both.Line != "numbers" || both.Detail != "model sonnet" || both.RequestKind != string(workspace.RequestNewSpecialist) || both.Hash != "h3" {
+		t.Errorf("new specialist item %+v", both)
+	}
 	craft := RequestItem(workspace.RequestSnapshot{Facts: "model sonnet", Request: workspace.Request{ID: "r2", Kind: workspace.RequestCraft, Lead: "boss", Craft: "Stats", Created: now, State: workspace.RequestWaiting}}, now)
-	if craft.Title != "new craft Stats, from boss's pane" || craft.Line != "model sonnet" || craft.RequestKind != string(workspace.RequestCraft) {
-		t.Errorf("craft item %+v", craft)
+	if craft.Title != "new identity Stats, from boss's pane" || craft.Line != "model sonnet" || craft.RequestKind != string(workspace.RequestCraft) {
+		t.Errorf("identity item %+v", craft)
 	}
 }
 

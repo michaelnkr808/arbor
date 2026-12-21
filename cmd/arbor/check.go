@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/michaelnkr808/arbor/internal/codexcli"
@@ -103,7 +105,9 @@ func runCheck(args []string, stdout, stderr io.Writer, ops checkOps) int {
 		return 1
 	}
 	env := checkEnv(ops, outsidecheck.ConfigFrom(settings))
-	ctx, cancel := context.WithTimeout(context.Background(), checkTimeout)
+	sigCtx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	defer stop()
+	ctx, cancel := context.WithTimeout(sigCtx, checkTimeout)
 	defer cancel()
 	res, err := env.CheckPR(ctx, ops.Dir, number)
 	if err != nil {

@@ -1,0 +1,24 @@
+ • New session                   +
+
+  ┃
+  ┃  Answer with one word: ping
+  ┃
+
+     You've used today's free messages. They reset at 1:38 PM.
+     Upgrade to OpenCode Go → /connect · Switch model → /models
+
+     Build · DeepSeek V4.1 Flash 1214 Free · 240ms
+
+
+
+
+
+
+
+  ┃
+  ┃  Answer with one word: ping
+  ┃
+  ┃  Build · DeepSeek V4.1 Flash 1214 Free OpenCode
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  /…/proj-a1…/work:arbor/work-agent  shift+tab agents  ctrl+p commands
+

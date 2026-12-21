@@ -1,0 +1,44 @@
+ ▐▛███▛█   Claude Code v2.1.337
+▝▜██████▀  Haiku 5.5 · Claude Test
+ ▝▝   ▝▝   /tmp/proj
+
+⚠ Code Mode (experimental) is on · this session can be resumed only with Code Mode on
+
+❯ Use the AskUserQuestion tool exactly once with multiSelect set to true to ask me which colors I
+  like, with the options Red, Blue and Green. Do not do anything else.
+
+⏺ Working…
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+←  ☐ Colors  ✔ Submit  →
+
+Which colors do you like?
+
+❯ 1. [ ] Red
+         The color red
+  2. [ ] Blue
+         The color blue
+  3. [ ] Green
+         The color green
+  4. [ ] Type something
+     Submit
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  5. Chat about this
+
+Enter to select · ↑/↓ to navigate · Esc to cancel

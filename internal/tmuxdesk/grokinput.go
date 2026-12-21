@@ -1,0 +1,306 @@
+package tmuxdesk
+
+import (
+	"context"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/charmbracelet/x/ansi"
+)
+
+const (
+	grokPrompt       = "❯"
+	grokBoxTop       = "╭"
+	grokBoxTopEnd    = "╮"
+	grokBoxSide      = "│"
+	grokBoxBottom    = "╰"
+	grokBoxBottomEnd = "╯"
+	grokModelSep     = " · "
+	grokStop         = "[stop]"
+	grokWaiting      = "◎"
+	grokWaitingWords = "send a message to interrupt"
+	grokTrustAsk     = "Do you trust the contents of this directory?"
+	grokFocusHint    = "Space:prompt"
+	grokQueueHint    = "Enter:queue"
+	grokNewline      = ":newline"
+	grokStandInWords = "[Pasted: "
+	grokStandInLines = 4
+	GrokAsksWhy      = "Grok Build is asking a question"
+	GrokQuestion     = grokTrustAsk
+	GrokWorkingWhy   = "Grok Build is working"
+	GrokDraftWhy     = "it has a draft in its box"
+	GrokUnreadWhy    = "Arbor can't read Grok Build's screen as idle at an empty box"
+	GrokMenuWhy      = "a list is open over Grok Build's box"
+	GrokUnfocusedWhy = "Grok Build's box is not focused"
+	GrokNotIdleWhy   = "it can't read Grok Build's screen as idle"
+	grokWorkedFor    = "Worked for "
+)
+
+var grokEmptyIdleHints = []string{"Shift+Tab:mode", "Ctrl+x:shortcuts"}
+
+var grokIdleHints = []string{"Shift+Tab:mode", "Ctrl+x:shortcuts", "Enter:send"}
+
+var grokHint = regexp.MustCompile(`^[A-Za-z][A-Za-z+]*:[a-z]`)
+
+type grokBox struct {
+	rows        []string
+	top, bottom int
+	model       string
+}
+
+func grokFooterHints(line string) []string {
+	var hints []string
+	for _, part := range strings.Split(line, grokBoxSide) {
+		if f := strings.Fields(part); len(f) > 0 && grokHint.MatchString(f[0]) {
+			hints = append(hints, f[0])
+		}
+	}
+	return hints
+}
+
+func grokBoxRow(line string, col int) (string, bool) {
+	if indentOf(line) != col {
+		return "", false
+	}
+	inner, ok := strings.CutPrefix(strings.TrimSpace(line), grokBoxSide)
+	if !ok {
+		return "", false
+	}
+	inner, ok = strings.CutSuffix(inner, grokBoxSide)
+	return inner, ok
+}
+
+func grokEdge(line, start, end string) bool {
+	t := strings.TrimSpace(line)
+	return strings.HasPrefix(t, start) && strings.HasSuffix(t, end) && utf8.RuneCountInString(t) >= 8
+}
+
+func readGrokBox(lines []string) (grokBox, bool) {
+	n := len(lines)
+	if n < 4 || !grokEdge(lines[n-2], grokBoxBottom, grokBoxBottomEnd) {
+		return grokBox{}, false
+	}
+	col := indentOf(lines[n-2])
+	b := grokBox{bottom: n - 2, top: -1}
+	for i := n - 3; i >= 0; i-- {
+		if indentOf(lines[i]) == col && grokEdge(lines[i], grokBoxTop, grokBoxTopEnd) {
+			b.top = i
+			break
+		}
+		row, ok := grokBoxRow(lines[i], col)
+		if !ok {
+			return grokBox{}, false
+		}
+		b.rows = append([]string{row}, b.rows...)
+	}
+	if b.top < 0 || len(b.rows) == 0 {
+		return grokBox{}, false
+	}
+	first := strings.TrimSpace(b.rows[0])
+	if first != grokPrompt && !strings.HasPrefix(first, grokPrompt+" ") {
+		return grokBox{}, false
+	}
+	b.rows[0] = strings.TrimPrefix(first, grokPrompt)
+	label := strings.Trim(strings.TrimSpace(lines[n-2]), grokBoxBottom+grokBoxBottomEnd+"─ ")
+	b.model, _, _ = strings.Cut(label, grokModelSep)
+	return b, true
+}
+
+func (b grokBox) typed() string {
+	parts := make([]string, len(b.rows))
+	for i, r := range b.rows {
+		parts[i] = strings.TrimSpace(r)
+	}
+	return strings.TrimSpace(strings.Join(parts, " "))
+}
+
+func grokAsks(lines []string) bool {
+	return slices.ContainsFunc(lines, func(l string) bool { return strings.TrimSpace(l) == grokTrustAsk })
+}
+
+func grokWorking(lines []string) bool {
+	if len(lines) > 0 && slices.Contains(grokFooterHints(lines[len(lines)-1]), grokQueueHint) {
+		return true
+	}
+	return slices.ContainsFunc(lines, func(l string) bool {
+		t := strings.TrimSpace(l)
+		return strings.HasSuffix(t, grokStop) || strings.HasPrefix(t, grokWaiting) && strings.Contains(t, grokWaitingWords)
+	})
+}
+
+func grokRule(line string) bool {
+	t := strings.TrimRight(strings.TrimSpace(line), "0123456789/─")
+	return t == "" && strings.Contains(line, "────────")
+}
+
+func grokAtBox(lines []string) (grokBox, NotReady, string) {
+	switch {
+	case grokAsks(lines):
+		return grokBox{}, NotReadyAsking, GrokAsksWhy
+	case grokWorking(lines):
+		return grokBox{}, NotReadyWorking, GrokWorkingWhy
+	}
+	box, ok := readGrokBox(lines)
+	if !ok {
+		return grokBox{}, NotReadyNoInput, GrokUnreadWhy
+	}
+	for _, hint := range grokFooterHints(lines[len(lines)-1]) {
+		switch {
+		case hint == grokFocusHint:
+			return grokBox{}, NotReadyNoInput, GrokUnfocusedWhy
+		case !slices.Contains(grokIdleHints, hint) && !strings.HasSuffix(hint, grokNewline):
+			return grokBox{}, NotReadyNoInput, GrokUnreadWhy
+		}
+	}
+	if box.top > 0 && grokRule(lines[box.top-1]) {
+		return grokBox{}, NotReadyMenu, GrokMenuWhy
+	}
+	return box, Ready, ""
+}
+
+func GrokReadiness(screen string) (NotReady, string) {
+	_, r, why := grokAtBox(cleanLines(screen))
+	if r == NotReadyWorking {
+		return r, WorkingWhy + WorkingAdvice
+	}
+	return r, why
+}
+
+func GrokNotIdle(screen string) string {
+	box, r, why := grokAtBox(cleanLines(screen))
+	switch {
+	case r == Ready && box.typed() != "":
+		return GrokDraftWhy
+	case r == NotReadyAsking, r == NotReadyWorking, r == NotReadyMenu, why == GrokUnfocusedWhy:
+		return why
+	case r != Ready:
+		return GrokUnreadWhy
+	}
+	return ""
+}
+
+func GrokIdleAtEmptyBox(screen string) bool { return GrokNotIdle(screen) == "" }
+
+func GrokModel(screen string) string {
+	box, _ := readGrokBox(cleanLines(screen))
+	return box.model
+}
+
+func grokStillAtBox(screen string) bool {
+	_, r, _ := grokAtBox(cleanLines(screen))
+	return r == Ready
+}
+
+func grokStandIn(text string) string {
+	n := strings.Count(text, "\n") + 1
+	if n < grokStandInLines {
+		return ""
+	}
+	return grokStandInWords + strconv.Itoa(n) + " lines]"
+}
+
+func grokPasted(screen, text string) bool {
+	box, r, _ := grokAtBox(cleanLines(screen))
+	if r != Ready {
+		return false
+	}
+	got := noSpace(box.typed())
+	if got == "" {
+		return false
+	}
+	if s := grokStandIn(text); s != "" {
+		return got == noSpace(s)
+	}
+	return got == noSpace(text)
+}
+
+func GrokReplyProblem(text string) string {
+	cleaned, _ := CleanMessage(text)
+	return grokTextProblem(cleaned)
+}
+
+func grokTextProblem(text string) string {
+	words := strings.Fields(text)
+	switch {
+	case strings.HasPrefix(strings.TrimSpace(text), "&"):
+		return "starts with &, which Grok Build would send to a cloud agent; reply from the agent itself"
+	case len(words) > 0 && strings.HasPrefix(words[len(words)-1], "@"):
+		return "ends in a word that starts with @, which opens Grok Build's list of files over its box; add a word after it, or send it from its pane"
+	}
+	return ""
+}
+
+func grokQuitReady(screen string) string {
+	switch box, r, why := grokAtBox(cleanLines(screen)); {
+	case r == NotReadyAsking:
+		return "it is asking a question"
+	case r == NotReadyWorking:
+		return "it is working"
+	case r == NotReadyNoInput && why == GrokUnreadWhy:
+		return "its input box is not on screen"
+	case r != Ready:
+		return why
+	case box.typed() != "":
+		return "something is already typed in its input box"
+	case !grokSeenIdle(screen, box):
+		return GrokNotIdleWhy
+	}
+	return ""
+}
+
+func (d *Desk) grokQuitBlocked(ctx context.Context, name, pane string, pid int) string {
+	if why := d.quitPane(ctx, name, pane, pid); why != "" {
+		return why
+	}
+	screen, ok := d.quitScreen(ctx, pane)
+	why := grokQuitReady(screen)
+	if !ok || why == GrokNotIdleWhy {
+		return "Arbor can't read Grok Build's screen as idle"
+	}
+	return why
+}
+
+func grokSeenIdle(screen string, box grokBox) bool {
+	lines := cleanLines(screen)
+	if len(lines) == 0 || box.model == "" || len(box.rows) != 1 || box.bottom >= len(lines) || !strings.Contains(lines[box.bottom], grokModelSep) {
+		return false
+	}
+	hints := grokFooterHints(lines[len(lines)-1])
+	if !slices.Contains(hints, grokEmptyIdleHints[0]) {
+		return false
+	}
+	for _, h := range hints {
+		if !slices.Contains(grokEmptyIdleHints, h) {
+			return false
+		}
+	}
+	return true
+}
+
+func GrokInputText(styled string) (string, bool) {
+	b, ok := readGrokBox(cleanLines(ansi.Strip(styled)))
+	if !ok {
+		return "", false
+	}
+	return b.typed(), true
+}
+
+func GrokAnswer(screen string) string {
+	lines := cleanLines(screen)
+	b, ok := readGrokBox(lines)
+	if !ok {
+		return ""
+	}
+	above := lines[:b.top]
+	for len(above) > 0 {
+		last := strings.TrimSpace(above[len(above)-1])
+		if last != "" && !strings.HasPrefix(last, grokWorkedFor) {
+			break
+		}
+		above = above[:len(above)-1]
+	}
+	return strings.Join(above, "\n")
+}

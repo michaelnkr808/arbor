@@ -26,7 +26,7 @@ func savedForm(state *TreeState) *TreeState {
 			return nil
 		}
 		visited[id] = true
-		if node.Type.IsLive() || (node.Type == NodeAgent && node.ClaudeID == "") {
+		if node.Type.IsLive() || (node.Type == NodeAgent && node.ClaudeID == "" && !(node.Paused && node.Kept)) {
 			var up []string
 			for _, childID := range node.ChildrenIDs {
 				up = append(up, keep(childID, parent)...)
@@ -58,12 +58,12 @@ func savedForm(state *TreeState) *TreeState {
 				ClaudeID:    node.ClaudeID, ClaudeName: node.ClaudeName, ClaudeWorktree: node.ClaudeWorktree,
 				AgentRuntime: node.AgentRuntime, Kept: node.Kept,
 				BranchKind: agentBranchKind(node), WorktreePath: node.WorktreePath, WorktreeBranch: node.WorktreeBranch,
-				BaseBranch: node.BaseBranch, ForkPoint: node.ForkPoint, ParentAgentID: node.ParentAgentID, Paused: node.Paused, ResumeID: node.ResumeID, ClaudeTitle: node.ClaudeTitle, PrevResumeIDs: append([]string(nil), node.PrevResumeIDs...),
+				BaseBranch: node.BaseBranch, ForkPoint: node.ForkPoint, ParentAgentID: node.ParentAgentID, Paused: node.Paused, ResumeID: node.ResumeID, ResumeSince: node.ResumeSince, ResumeReported: node.ResumeReported, ReportAs: node.ReportAs, ReportOwn: node.ReportOwn, ReportUnread: node.ReportUnread, ClaudeTitle: node.ClaudeTitle, PrevResumeIDs: append([]string(nil), node.PrevResumeIDs...), GivenID: node.GivenID,
 				Summary: summary, MergedNote: node.MergedNote,
 				MergeAsked: node.MergeAsked, MergeAskSummary: node.MergeAskSummary,
 				Outside: node.Outside, ClaudeCwd: node.ClaudeCwd,
 				AgentModel: node.AgentModel, SkipPermissions: node.SkipPermissions,
-				AgentRole: node.AgentRole, AgentEffort: node.AgentEffort, AgentPermission: node.AgentPermission, AgentFlags: node.AgentFlags, AgentName: node.AgentName,
+				AgentRole: node.AgentRole, AgentEffort: node.AgentEffort, AgentPermission: node.AgentPermission, AgentFlags: node.AgentFlags, AgentName: node.AgentName, AskedName: node.AskedName,
 				EndedByYou: node.EndedByYou, StoppedByRestart: node.StoppedByRestart,
 				// The process the tracking rule binds by (internal/tracking).
 				Process: node.Process.saved(),

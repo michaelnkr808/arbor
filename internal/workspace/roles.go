@@ -9,6 +9,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/michaelnkr808/arbor/internal/programs"
 )
 
 // This file is roles. The idea in plain words: a role is a job (lead an
@@ -41,22 +43,28 @@ var RoleKinds = []RoleKind{RoleAgent, RoleHeadless, RoleReview}
 
 // The backends a role may name.
 const (
-	BackendClaudeCode = "claudecode"
-	BackendCodex      = "codex"
+	BackendClaudeCode  = "claudecode"
+	BackendCodex       = "codex"
+	BackendGrok        = programs.IDGrok
+	BackendAntigravity = programs.IDAntigravity
+	BackendMuse        = programs.IDMuse
+	BackendOpenCode    = programs.IDOpenCode
 )
 
 // Backends lists every known backend, in the order the Settings page shows them.
 var Backends = []string{BackendClaudeCode, BackendCodex}
 
-// Capabilities says what a backend can do: run a long-lived agent, run
-// headless turns, review a diff. This table is the one place that knows; an
-// unknown backend can do nothing.
+func RoleBackends() []string {
+	return append(slices.Clone(Backends), BackendOpenCode, BackendGrok, BackendAntigravity, BackendMuse)
+}
+
+// Capabilities says what a backend can do: run a long-lived agent from an
+// identity, run headless turns, review a diff. The programs table
+// (internal/programs) is the one place that knows; an unknown backend can do
+// nothing.
 func Capabilities(backend string) (agent, headless, review bool) {
-	switch backend {
-	case BackendClaudeCode, BackendCodex:
-		return true, true, true
-	}
-	return false, false, false
+	k := programs.ByID(backend)
+	return k.Allows(programs.StartIdentity), k.Allows(programs.Headless), k.Allows(programs.ReviewManual)
 }
 
 // CanDo reports whether the backend can do jobs of this kind.
@@ -141,7 +149,7 @@ func (w *Workspace) LoadRoles() ([]Role, []RoleProblem, error) {
 		return nil, nil, nil
 	}
 	if err != nil {
-		return nil, nil, fmt.Errorf("read roles folder: %w", err)
+		return nil, nil, fmt.Errorf("read identities folder: %w", err)
 	}
 	var roles []Role
 	var problems []RoleProblem
@@ -233,7 +241,7 @@ func (w *Workspace) resolveRolePrompt(r *Role) error {
 	}
 	path := filepath.Join(w.RolesDir(), r.PromptFile)
 	if info, err := os.Stat(path); err != nil || info.IsDir() {
-		return fmt.Errorf("prompt_file %s was not found next to the roles (looked for %s)", r.PromptFile, path)
+		return fmt.Errorf("prompt_file %s was not found next to the identities (looked for %s)", r.PromptFile, path)
 	}
 	r.PromptFile = path
 	return nil
@@ -411,9 +419,11 @@ func (r Role) validate(seen map[string]bool) error {
 	}
 	switch {
 	case r.Backend == "":
-		return fmt.Errorf("backend is required (%s)", strings.Join(Backends, ", "))
-	case !slices.Contains(Backends, r.Backend):
-		return fmt.Errorf("backend %q is not one of %s", r.Backend, strings.Join(Backends, ", "))
+		return fmt.Errorf("backend is required (%s)", strings.Join(RoleBackends(), ", "))
+	case !slices.Contains(RoleBackends(), r.Backend):
+		return fmt.Errorf("backend %q is not one of %s", r.Backend, strings.Join(RoleBackends(), ", "))
+	case r.Kind != RoleAgent && !slices.Contains(Backends, r.Backend) && !CanDo(r.Backend, r.Kind):
+		return fmt.Errorf("backend %s only runs agents (kind: agent)", r.Backend)
 	}
 	if seen["permission"] {
 		if err := checkPermission(r.Permission); err != nil {
@@ -437,7 +447,7 @@ func (r Role) validate(seen map[string]bool) error {
 }
 
 // exampleRoles are the built-in roles, written once each. Lead and Worker
-// are the starter crafts a new Arbor home gets: written for anyone (no
+// are the starter identities a new Arbor home gets: written for anyone (no
 // person's names, paths or services). The Lead role's prompt is its body,
 // or the owner's lead prompt file when one is there (see WriteRoleExamples).
 var exampleRoles = map[string]string{
@@ -618,7 +628,7 @@ func (r Role) PlaceholderLeft() bool {
 // PlaceholderRefusal is the plain message shown when a role is started with a
 // placeholder line still in its prompt. The role's name is already cleaned.
 func PlaceholderRefusal(shortName string) string {
-	return shortName + ": edit the role's prompt first (Settings, Identities, e)"
+	return shortName + ": edit the identity's prompt first (Settings, Identities, e)"
 }
 
 // RoleTemplate is the text of a new role of the given kind, ready to edit.

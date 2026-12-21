@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"fmt"
 	"strings"
 	"time"
 
@@ -241,17 +240,6 @@ func msgText(msg tea.Msg) (string, bool) {
 		return string(k.Runes), true
 	}
 	return "", false
-}
-
-// isDA1Answer is whether msg is bubbletea's reading of a DA1 answer
-// ("ESC [ ? ... c"): an unknown CSI sequence, a type bubbletea does not
-// export, so it is told by its printed form "?CSI[63 ... 99]?".
-func isDA1Answer(msg tea.Msg) bool {
-	if fmt.Sprintf("%T", msg) != "tea.unknownCSISequenceMsg" {
-		return false
-	}
-	s := fmt.Sprint(msg)
-	return strings.HasPrefix(s, "?CSI[63 ") && strings.HasSuffix(s, " 99]?")
 }
 
 // answerShape says whether s is the start of an answer Arbor can still be

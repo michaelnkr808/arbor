@@ -105,14 +105,14 @@ func startPlainPicking(t *testing.T, model, effort string) string {
 }
 
 func TestPickerStartsOnSonnetByDefault(t *testing.T) {
-	if args := startPlainPicking(t, "", ""); !strings.HasSuffix(args, "--model sonnet") || strings.Contains(args, "--effort") {
-		t.Errorf("tmux call = %s, want it to end with --model sonnet and have no --effort", args)
+	if args := startPlainPicking(t, "", ""); !strings.HasSuffix(args, "--model sonnet --name plain-one") || strings.Contains(args, "--effort") {
+		t.Errorf("tmux call = %s, want it to end with --model sonnet --name plain-one and have no --effort", args)
 	}
 }
 
 func TestPickerModelPopupChangesTheModelOfTheStart(t *testing.T) {
 	for _, model := range []string{"opus", "fable", "haiku", "sonnet"} {
-		if args := startPlainPicking(t, model, ""); !strings.HasSuffix(args, "--model "+model) {
+		if args := startPlainPicking(t, model, ""); !strings.HasSuffix(args, "--model "+model+" --name plain-one") {
 			t.Errorf("%s: %s", model, args)
 		}
 	}
@@ -214,7 +214,7 @@ func TestOtherModelAsksForANameAndChecksIt(t *testing.T) {
 	if mn := menuView(e.m); mn == nil || mn.Typing {
 		t.Fatalf("Esc did not go back to the list: %+v", mn)
 	}
-	if got := e.m.agents.PickerView().Choices[2].Name; got != "Model: sonnet" {
+	if got := e.m.agents.PickerView().Choices[3].Name; got != "Model: sonnet" {
 		t.Errorf("the model changed: %q", got)
 	}
 	press(e.m, "enter") // other… again; the name is trimmed
@@ -223,10 +223,10 @@ func TestOtherModelAsksForANameAndChecksIt(t *testing.T) {
 	if menuView(e.m) != nil {
 		t.Fatalf("a good name left the pop-up open: %+v", menuView(e.m))
 	}
-	if got := e.m.agents.PickerView().Choices[2].Name; got != "Model: claude-opus-4-1" {
+	if got := e.m.agents.PickerView().Choices[3].Name; got != "Model: claude-opus-4-1" {
 		t.Errorf("model line = %q", got)
 	}
-	if args := startFromDefaultRow(t, e, "plain-one"); !strings.HasSuffix(args, "--model claude-opus-4-1") {
+	if args := startFromDefaultRow(t, e, "plain-one"); !strings.HasSuffix(args, "--model claude-opus-4-1 --name plain-one") {
 		t.Errorf("tmux call = %s", args)
 	}
 }
@@ -285,7 +285,7 @@ func TestPickingAnIdentityFillsTheLinesAndSaysWhereTheyCameFrom(t *testing.T) {
 		}
 	}
 	check("Model", "Model: sonnet", "")
-	check("Effort", "Effort: default", "Claude only")
+	check("Effort", "Effort: default", "Claude Code's own")
 	menuPick(t, e.m, "Identity", "Lead")
 	check("Model", "Model: opus", "from Lead")
 	check("Effort", "Effort: high", "from Lead")
@@ -295,7 +295,7 @@ func TestPickingAnIdentityFillsTheLinesAndSaysWhereTheyCameFrom(t *testing.T) {
 	// A role that names nothing leaves the Settings values and says nothing.
 	menuPick(t, e.m, "Identity", "Plainrole")
 	check("Model", "Model: sonnet", "")
-	check("Effort", "Effort: default", "Claude only")
+	check("Effort", "Effort: default", "Claude Code's own")
 	if got := defaultRow(e.m); got != "Plainrole · sonnet · new worktree" {
 		t.Errorf("default row = %q", got)
 	}
@@ -415,7 +415,7 @@ func TestAgentEffortSettingStartsThePickerAndRolesKeepTheirOwn(t *testing.T) {
 	if got := defaultRow(e.m); got != "Claude Code · sonnet · max · new worktree" {
 		t.Errorf("default row = %q", got)
 	}
-	if got := e.m.agents.PickerView().Choices[3].Name; got != "Effort: max" {
+	if got := e.m.agents.PickerView().Choices[4].Name; got != "Effort: max" {
 		t.Errorf("effort line = %q", got)
 	}
 	if args := startFromDefaultRow(t, e, "plain-one"); !strings.HasSuffix(args, "--effort max") {
@@ -453,7 +453,7 @@ func TestThePickerEffortNeverReachesACodexAgent(t *testing.T) {
 		pickerLine(t, e.m, l)
 		press(e.m, "enter")
 		press(e.m, "enter")
-		if mn := menuView(e.m); mn == nil || !strings.Contains(mn.Note, "Codex role") {
+		if mn := menuView(e.m); mn == nil || !strings.Contains(mn.Note, "Codex identity") {
 			t.Fatalf("%s pop-up for a Codex role: %+v", l, mn)
 		}
 		press(e.m, "esc")

@@ -32,7 +32,7 @@ type Project struct {
 	// not a session id, so it survives a restart and a resume.
 	Lead string `json:"lead,omitempty"`
 	// Specialists are the names of the agents that sit under the lead (see
-	// brief.go): each runs its own workers for its craft, takes direction
+	// brief.go): each runs its own workers for its identity, takes direction
 	// from the lead and reports to it. Names, like Lead, so they survive a
 	// restart. They only count while the project has a lead.
 	Specialists []string `json:"specialists,omitempty"`
@@ -98,43 +98,57 @@ func (w *Workspace) ListProjects() ([]Project, error) {
 // that copy fails, the error is returned and the project stays listed; the next
 // AddProject for the folder tries again.
 func (w *Workspace) AddProject(dir string) (Project, error) {
-	p, err := w.addToList(dir)
+	p, _, err := w.AddProjectNew(dir)
 	if err != nil {
 		return Project{}, err
-	}
-	// The import reads a user file, so it runs without holding the lock.
-	if err := w.importSession(p); err != nil {
-		return Project{}, fmt.Errorf("project %q was added, but its old session could not be imported: %w", p.Name, err)
 	}
 	return p, nil
 }
 
-// addToList finds or creates the stored project for a folder.
-func (w *Workspace) addToList(dir string) (Project, error) {
+// AddProjectNew is AddProject that also says whether this call created the
+// project (false: the folder was listed already, perhaps by another window a
+// moment ago). created is decided under projects.lock, so it is exact. When
+// the old session's import fails, the project is still returned with the
+// error, since it is listed.
+func (w *Workspace) AddProjectNew(dir string) (p Project, created bool, err error) {
+	p, created, err = w.addToList(dir)
+	if err != nil {
+		return Project{}, false, err
+	}
+	// The import reads a user file, so it runs without holding the lock.
+	if err := w.importSession(p); err != nil {
+		return p, created, fmt.Errorf("project %q was added, but its old session could not be imported: %w", p.Name, err)
+	}
+	return p, created, nil
+}
+
+// addToList finds or creates the stored project for a folder; created says
+// it was made by this call.
+func (w *Workspace) addToList(dir string) (Project, bool, error) {
 	path, err := CanonicalPath(dir)
 	if err != nil {
-		return Project{}, err
+		return Project{}, false, err
 	}
 	info, err := os.Stat(path)
 	if err != nil {
-		return Project{}, err
+		return Project{}, false, err
 	}
 	if !info.IsDir() {
-		return Project{}, fmt.Errorf("%s is not a folder", path)
+		return Project{}, false, fmt.Errorf("%s is not a folder", path)
 	}
 	lock, err := w.lockHomeFile(projectsLock, errProjectsBusy)
 	if err != nil {
-		return Project{}, err
+		return Project{}, false, err
 	}
 	defer lock.Release()
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	stored, err := w.loadProjects()
 	if err != nil {
-		return Project{}, err
+		return Project{}, false, err
 	}
 	if p, ok := findByFolder(stored, path, info); ok {
-		return p, nil
+		return p, false, nil
 	}
 	p := Project{
 		ID:    uniqueID(stored, path),
@@ -142,7 +156,7 @@ func (w *Workspace) addToList(dir string) (Project, error) {
 		Path:  path,
 		Added: w.now(),
 	}
-	return p, w.saveProjects(append(stored, p))
+	return p, true, w.saveProjects(append(stored, p))
 }
 
 // findByFolder returns the stored project for a folder. Paths that are equal
@@ -431,6 +445,19 @@ func (w *Workspace) lockHomeFile(name string, busy error) (*Lock, error) {
 	}
 	return flockFor(filepath.Join(w.home, name), homeLockWait, busy)
 }
+
+// setupLock is the file lock around "arbor setup"'s own state (setup.json in
+// Arbor's home): an apply and an undo, or two applies, never interleave.
+const setupLock = "setup.lock"
+
+// ErrSetupBusy means another "arbor setup" (or "arbor setup --undo") holds
+// the setup lock.
+var ErrSetupBusy = errors.New("another arbor setup (or arbor setup --undo) is running now; try again once it is done")
+
+// LockSetup takes the setup lock in Arbor's home (the kind of file lock
+// projects.lock is), waiting up to homeLockWait; ErrSetupBusy when another
+// setup still holds it. It creates Arbor's home when there is none.
+func (w *Workspace) LockSetup() (*Lock, error) { return w.lockHomeFile(setupLock, ErrSetupBusy) }
 
 // loadProjects reads projects.json. A missing file means no projects yet.
 func (w *Workspace) loadProjects() ([]Project, error) {

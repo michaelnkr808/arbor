@@ -9,6 +9,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/michaelnkr808/arbor/internal/common"
+	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
 	"github.com/michaelnkr808/arbor/internal/workspace"
 )
@@ -28,7 +29,7 @@ type SpecialistStart struct {
 }
 
 // StartSpecialist starts an approved specialist in its project's folder (not
-// a new worktree) as its craft, with the craft's model, effort and permission
+// a new worktree) as its identity, with the identity's model, effort and permission
 // (the start c makes for an identity, ^F in the project folder). The result
 // comes back as AgentStartedMsg with SpecialistRequest set; HandleAgentStarted
 // then marks it a specialist of the project and records the outcome. The
@@ -56,6 +57,9 @@ func (m *State) StartSpecialist(s SpecialistStart) (tea.Cmd, string) {
 	}
 	c := AgentChoice{Kind: choiceRole, Role: role, Target: target}
 	opts, problem := m.AgentOptions(c, s.Name)
+	if k := programs.ByProgram(opts.Program); problem == "" && k.IsOpenCode() {
+		problem = common.CleanLine(role.Name, 24) + " is an OpenCode identity, and " + k.Warning + ": only you start one, from the picker (c)"
+	}
 	if problem == "" {
 		problem = m.tmuxRefusalFor(opts.Program)
 	}
@@ -77,24 +81,17 @@ func (m *State) StartSpecialist(s SpecialistStart) (tea.Cmd, string) {
 }
 
 // AgentNameUse is a check, safe to run in a command, of whether an agent
-// called name exists now: a row on the list (any project) or a tmux session.
+// called name runs now: a tmux session has that name. It is the "live" half of
+// workspace.NameTaken, the one rule for a taken name. What can be brought back
+// under a name (a paused or stopped record) is read from the saved trees there,
+// and a finished agent's Recent card holds nothing, so no row of the list is
+// looked at.
 func (m *State) AgentNameUse() func(name string) (bool, error) {
-	var listed []string
-	for _, r := range m.agentRowsWith(false) {
-		if r.Remote == nil && r.Key != "" && !r.Head && !r.Header {
-			listed = append(listed, r.TmuxName, r.Name)
-		}
-	}
 	desk, ctx := m.desk, m.agents.Ctx
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	return func(name string) (bool, error) {
-		for _, n := range listed {
-			if n != "" && workspace.SameAgentName(n, name) {
-				return true, nil
-			}
-		}
 		if desk == nil {
 			return false, nil
 		}
@@ -110,6 +107,98 @@ func (m *State) AgentNameUse() func(name string) (bool, error) {
 			}
 		}
 		return false, nil
+	}
+}
+
+// ownedAgent is one listed agent that Arbor started: the names it shows, and
+// the project its start record or marks name next to the project of its
+// folder (a linked worktree counts as its repository).
+type ownedAgent struct {
+	names   []string
+	project string // tracking.ProjectOf: the project it belongs to
+	folder  string // the project of the folder it runs in
+}
+
+// ownedBy reports whether one of the listed agents Arbor started is called
+// name and belongs to the project, in the project's folder or a worktree.
+func ownedBy(listed []ownedAgent, projectID, name string) bool {
+	for _, o := range listed {
+		if o.project != projectID || o.folder != projectID {
+			continue
+		}
+		for _, n := range o.names {
+			if n != "" && workspace.SameAgentName(n, name) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// paneStartedHere reports whether a pane of the tmux session called name
+// carries the @arbor-project mark of the project (Arbor set it when it started
+// the session), was started in a folder of that project (folderProject names
+// a folder's project, "" for none), and is a live pane: its process is in the
+// process table (alive), so a dead pane left in a session counts for nothing.
+func paneStartedHere(owners map[int]tmuxdesk.PaneOwner, projectID, name string, folderProject func(dir string) string, alive func(pid int) bool) bool {
+	for pid, o := range owners {
+		if alive(pid) && o.Project == projectID && o.StartPath != "" && workspace.SameAgentName(o.Session, name) && folderProject(o.StartPath) == projectID {
+			return true
+		}
+	}
+	return false
+}
+
+// AgentStartedHere is a check, safe to run in a command, of whether the
+// agent called name that runs is the one Arbor started for that project: it
+// runs in the project's folder (or one of its worktrees), and either Arbor's
+// own record of the start (the journal, the marks, the record it is bound to)
+// or the @arbor-project mark of its tmux session says Arbor started it in
+// that project. An agent of the name anywhere else, or one Arbor did not
+// start, is not it. It is what a lost start needs before the owner's y
+// records the agent as the project's specialist (workspace.BeginApprove).
+func (m *State) AgentStartedHere() func(projectID, name string) (bool, error) {
+	var listed []ownedAgent
+	f := m.readWhoFacts()
+	for _, s := range m.agents.Sessions {
+		if f.ix.Stopped(s.ID) {
+			continue
+		}
+		w := m.whoOf(f, s)
+		if !w.startedByArbor() {
+			continue
+		}
+		o := ownedAgent{project: w.project, folder: m.agents.autoGroups[s.ID].ProjectID}
+		o.names = append(o.names, m.tmuxNameOf(s.ID), m.nameOf(w, s))
+		listed = append(listed, o)
+	}
+	desk, ctx, ws := m.desk, m.agents.Ctx, m.host.Workspace()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return func(projectID, name string) (bool, error) {
+		if ownedBy(listed, projectID, name) {
+			return true, nil
+		}
+		if desk == nil {
+			return false, nil
+		}
+		c, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		owners, err := desk.PaneOwnerInfo(c)
+		if err != nil {
+			return false, err
+		}
+		parents, err := desk.ParentTable(c)
+		if err != nil {
+			return false, err
+		}
+		return paneStartedHere(owners, projectID, name, func(dir string) string {
+			if p, ok, err := projectForDir(ws, dir); err == nil && ok {
+				return p.ID
+			}
+			return ""
+		}, func(pid int) bool { _, ok := parents[pid]; return ok }), nil
 	}
 }
 
@@ -153,8 +242,8 @@ func (m *State) finishSpecialist(msg AgentStartedMsg) tea.Cmd {
 	project := common.CleanLine(m.projectNameOf(msg.ProjectID), 30)
 	return func() tea.Msg {
 		if msg.Err != nil {
-			_ = ws.AbandonApprove(msg.SpecialistRequest, msg.SpecialistAttempt, "the start failed: "+msg.Err.Error())
-			return SpecialistMarkedMsg{ProjectID: msg.ProjectID, Name: msg.Name}
+			r, _ := ws.AbandonApprove(msg.SpecialistRequest, msg.SpecialistAttempt, "the start failed: "+msg.Err.Error())
+			return SpecialistMarkedMsg{ProjectID: msg.ProjectID, Name: msg.Name, Note: InstalledNotStarted(r, msg.Err.Error())}
 		}
 		note := "Started " + common.CleanLine(msg.Name, common.MaxTitleRunes) + " as a specialist of " + project
 		var problems []string
@@ -171,8 +260,21 @@ func (m *State) finishSpecialist(msg AgentStartedMsg) tea.Cmd {
 		if len(problems) > 0 {
 			note += ", but " + strings.Join(problems, "; ")
 		}
+		note = workspace.WithRulesLeft(note, common.CleanLine(msg.Name, common.MaxTitleRunes), msg.RulesLeft)
 		return SpecialistMarkedMsg{ProjectID: msg.ProjectID, Name: msg.Name, Note: note}
 	}
+}
+
+// InstalledNotStarted is the notice for a new specialist whose identity went
+// into roles/ while the specialist did not start: both facts, and how the
+// lead asks again. It is "" for any other request.
+func InstalledNotStarted(r workspace.Request, why string) string {
+	if r.Kind != workspace.RequestNewSpecialist || r.State != workspace.RequestInstalled || r.Installed == "" {
+		return ""
+	}
+	return "Installed the identity " + common.CleanLine(r.Craft, 30) + " as roles/" + common.CleanLine(r.Installed, 40) +
+		", but " + common.CleanLine(r.Name, common.MaxTitleRunes) + " did not start: " + common.CleanLine(why, 100) +
+		". The identity stays; the lead can ask again without --file"
 }
 
 // SpecialistRow is one specialist on the list, for the retirement flags.

@@ -1,0 +1,18 @@
+Arbor · pipeline · 11 Dec 2026 10:42
+
+lantern · GitHub read 2m ago
+                                               working  review  fix  test  check  your word  merged today
+  ○ search                                        ◉────────◦─────◦─────◦─────◦────────◦────────────◦
+  · #14 tidy the font sizes                       ◦────────◉─────◦─────◦─────◦────────◦────────────◦  32m
+  ● #12 add the basket page                       ◦────────◦─────◉─────◦─────◦────────◦────────────◦  †1h
+  · #15 count visits per day                      ◦────────◦─────◦─────◦─────◦────────◉────────────◦  R2 T0 12m
+  · #11 show the opening hours                    ◦────────◦─────◦─────◦─────◦────────◦────────────◉  1h
+  ◆ login-form                                    ◉────────◦─────◦─────◦─────◦────────◦────────────◦
+
+orchard · this project has no GitHub remote
+                                               working  review  fix  test  check  your word  merged today
+  ● seed-list                                     ◉────────◦─────◦─────◦─────◦────────◦────────────◦
+
+◉ the step it is in  ◦ a step it is not in   ● an agent works  ○ idle  ◆ asks you  · nobody on it
+R5 T4 = 5 commits reviewed, 4 tested   † reported, not seen   ≈ a guess   age: since the last commit or GitHub update
+made with Arbor

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/michaelnkr808/arbor/internal/common"
@@ -99,5 +100,70 @@ func TestSwitcherAddFolderTab(t *testing.T) {
 	}
 	if !strings.Contains(ansi.Strip(e.m.View()), "one2/") {
 		t.Error("the switcher does not draw the matches")
+	}
+}
+
+func TestTabNeverMakesTheLineLongerThanItsLimit(t *testing.T) {
+	prefix := "project add ~/"
+	for _, tc := range []struct {
+		total int
+		fits  bool
+	}{{maxLineRunes, true}, {maxLineRunes + 1, false}} {
+		e := newDeskEnv(t)
+		dir := realDir(t)
+		e.m.userHome = dir
+		name := strings.Repeat("a", tc.total-len(prefix)-1)
+		if err := os.Mkdir(filepath.Join(dir, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		press(e.m, ":")
+		typeText(e.m, prefix+"a")
+		press(e.m, "tab")
+		if tc.fits {
+			if want := prefix + name + "/"; e.m.line.text != want || len([]rune(e.m.line.text)) != maxLineRunes {
+				t.Errorf("a completion that makes %d characters: line has %d", tc.total, len([]rune(e.m.line.text)))
+			}
+			continue
+		}
+		if e.m.line.text != prefix+"a" {
+			t.Errorf("Tab put %d characters on the line", len([]rune(e.m.line.text)))
+		}
+		if !strings.Contains(e.m.notice, "Not completed") || !strings.Contains(ansi.Strip(e.m.View()), "Not completed") {
+			t.Errorf("no notice: %q", e.m.notice)
+		}
+		if e.m.line.dropped {
+			t.Error("nothing was dropped, but the line is marked")
+		}
+		if err := os.Mkdir(filepath.Join(dir, "b"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		press(e.m, "backspace")
+		typeText(e.m, "b")
+		press(e.m, "tab")
+		if e.m.line.text != prefix+"b/" {
+			t.Errorf("a short completion after the refusal: %q", e.m.line.text)
+		}
+	}
+}
+
+func TestTabListKeepsTheRowThatSaysEnterRunsNothing(t *testing.T) {
+	e := newDeskEnv(t)
+	dir := makeFolders(t, "alpha", "alpine")
+	press(e.m, ":")
+	typeText(e.m, "project add "+dir+"/al")
+	send(e.m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(strings.Repeat("x", maxLineRunes+1)), Paste: true})
+	if !e.m.line.dropped {
+		t.Fatal("the paste was not marked dropped")
+	}
+	press(e.m, "tab")
+	press(e.m, "tab")
+	if len(e.m.line.tab.Matches) != 2 {
+		t.Fatalf("matches = %v", e.m.line.tab.Matches)
+	}
+	view := ansi.Strip(e.m.View())
+	for _, want := range []string{"alpha/", "alpine/", "Enter runs nothing"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("%q is not on screen:\n%s", want, view)
+		}
 	}
 }

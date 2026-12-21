@@ -67,6 +67,8 @@ func (m *State) SetLaunchReader(f func(pid int) ([]string, error)) { m.agents.la
 // wherever a State has no reader of its own (SetStandInPS).
 var standInPS claudecode.ProcStartFunc
 
+var standInExact func(pids []int) (map[int]claudecode.ExactStart, string)
+
 // SetStandInPS makes every State without its own reader (SetOutsideOps) ask
 // ps for process start times, nil for the real ps. For another package's
 // tests, whose made-up processes the real ps can't see; set once, before any
@@ -85,9 +87,16 @@ func (m *State) cardOps() (string, claudecode.ProcStartFunc) {
 		return o.cardsDir, ps
 	}
 	if home := m.host.UserHome(); home != "" {
-		return filepath.Join(home, ".claude", "sessions"), ps
+		return filepath.Join(claudecode.ConfigDir(home), "sessions"), ps
 	}
 	return "", ps
+}
+
+func (m *State) StartedGone() func(pid int) bool {
+	if _, ps := m.cardOps(); ps != nil {
+		return nil
+	}
+	return claudecode.PIDGone
 }
 
 // ---- the poll's part ----
@@ -239,6 +248,7 @@ type recognisedAgent struct {
 	Launch    RestartLaunch // how it was launched (model, permission, skip, effort, the prompt file)
 	Role      string        // the identity its prompt was composed from, "" when that can't be told
 	Flags     string        // the owner's extra flags, from its session's @arbor-flags option ("" for none)
+	Asked     string
 }
 
 // effort is the --effort it was launched with, "".
@@ -277,29 +287,44 @@ func recogniseOwn(in recogniseInput, outside map[string]OutsideSession, allCards
 	if len(outside) == 0 || in.ws == nil || !tm.Ok {
 		return nil
 	}
-	ps := in.ps
-	if ps == nil {
-		ps = claudecode.PSStart
-	}
 	argv := in.argv
 	if argv == nil {
 		argv = readArgv
 	}
-	out := map[string]recognisedAgent{}
+	type launched struct {
+		id  string
+		o   OutsideSession
+		rec recognisedAgent
+	}
+	var all []launched
+	var pids []int
 	for id, o := range outside {
-		rec, why := recogniseOne(in, id, o, allCards, tm, projects, ps, argv)
+		rec, why := recogniseLaunch(in, id, o, allCards, tm, projects, argv)
 		if why != "" {
 			continue
 		}
-		out[id] = rec
+		all = append(all, launched{id, o, rec})
+		pids = append(pids, o.PID)
+	}
+	ps := in.ps
+	if ps == nil && len(pids) > 0 {
+		ps = claudecode.FromTable(claudecode.PSStarts(pids))
+	}
+	out := map[string]recognisedAgent{}
+	for _, l := range all {
+		if rec, why := recogniseCard(in, l.o, l.rec, ps); why == "" {
+			out[l.id] = rec
+		}
 	}
 	return out
 }
 
-// recogniseOne reads the marks of one session (what tracking.Marks holds,
-// each as the poll found it), or why they can't be read (then it has none).
-func recogniseOne(in recogniseInput, id string, o OutsideSession, allCards map[int]claudecode.Card, tm tmuxResult, projects map[string]workspace.Project,
-	ps claudecode.ProcStartFunc, argv func(int) ([]string, error)) (recognisedAgent, string) {
+// recogniseLaunch reads the marks of one session that its launch holds (what
+// tracking.Marks holds, each as the poll found it), or why they can't be read
+// (then it has none). recogniseCard then checks the process is still the one
+// the poll resolved; the poll asks ps about every session at once in between.
+func recogniseLaunch(in recogniseInput, id string, o OutsideSession, allCards map[int]claudecode.Card, tm tmuxResult, projects map[string]workspace.Project,
+	argv func(int) ([]string, error)) (recognisedAgent, string) {
 	var none recognisedAgent
 	if projects == nil {
 		return none, "the project list could not be read"
@@ -314,7 +339,7 @@ func recogniseOne(in recogniseInput, id string, o OutsideSession, allCards map[i
 	case tm.Own != "" && o.TmuxSession == tm.Own:
 		return none, "it runs in Arbor's own tmux session"
 	}
-	rec := recognisedAgent{PID: o.PID, ProcStart: o.ProcStart, Session: o.TmuxSession, Pane: o.Pane, Cwd: o.Cwd, Flags: tm.Flags[id]}
+	rec := recognisedAgent{PID: o.PID, ProcStart: o.ProcStart, Session: o.TmuxSession, Pane: o.Pane, Cwd: o.Cwd, Flags: tm.Flags[id], Asked: tm.Asked[id]}
 	// Only a process in a terminal counts: a background claude -p of a task
 	// the agent runs shares its conversation and is no second agent (case "busy agent
 	// not recognised" in agent-tracking.md).
@@ -352,9 +377,17 @@ func recogniseOne(in recogniseInput, id string, o OutsideSession, allCards map[i
 	_, known := projects[project]
 	rec.Marks.Project, rec.Marks.KnownProject, rec.ProjectID = project, known, project
 	if promptInProject(in.ws.Home(), project, launch.PromptFile) {
-		rec.Marks.PromptForSession = ownPrompt(in.ws, project, o.TmuxSession, launch.PromptFile) != ""
+		rec.Marks.PromptForSession = ownPrompt(in.ws, project, o.TmuxSession, rec.Asked, launch.PromptFile) != ""
 	}
 	rec.Launch = launch
+	return rec, ""
+}
+
+// recogniseCard is the rest of the marks, read after the launch: the process is
+// still the one the poll resolved, and which identity its prompt names.
+func recogniseCard(in recogniseInput, o OutsideSession, rec recognisedAgent, ps claudecode.ProcStartFunc) (recognisedAgent, string) {
+	var none recognisedAgent
+	project := rec.ProjectID
 	// Read after the launch: the process is still the one the poll resolved.
 	// Whether it is busy or idle says nothing about whose it is, so it is not
 	// read (case "busy agent not recognised" in agent-tracking.md: an agent busy with a background task at every poll
@@ -370,7 +403,7 @@ func recogniseOne(in recogniseInput, id string, o OutsideSession, allCards map[i
 		return none, "its card changed during the check"
 	}
 	if rec.Marks.PromptForSession {
-		role, sure := roleOfPrompt(in.ws, project, o.TmuxSession, launch.PromptFile)
+		role, sure := roleOfPrompt(in.ws, project, o.TmuxSession, rec.Asked, rec.Launch.PromptFile)
 		if !sure {
 			// Which identity it was started with can't be told: a :close
 			// would bring it back as plain Claude, so the marks prove nothing.
@@ -441,7 +474,7 @@ func promptFlags(args []string) int {
 // may run it under such a name while it composes the plain one
 // (backToPlainName): so the session's plain name counts too. A session renamed
 // by hand no longer matches, and stays outside.
-func ownPrompt(ws *workspace.Workspace, projectID, session, file string) (named string) {
+func ownPrompt(ws *workspace.Workspace, projectID, session, asked, file string) (named string) {
 	clean := filepath.Clean(file)
 	if session == "" {
 		return ""
@@ -449,7 +482,7 @@ func ownPrompt(ws *workspace.Workspace, projectID, session, file string) (named 
 	if clean == filepath.Clean(ws.BriefPromptPath(projectID, session)) {
 		return session
 	}
-	if plain := tmuxdesk.PlainName(session); plain != session && clean == filepath.Clean(ws.BriefPromptPath(projectID, plain)) {
+	if plain := tmuxdesk.PlainNameAsked(session, asked); plain != session && clean == filepath.Clean(ws.BriefPromptPath(projectID, plain)) {
 		return plain
 	}
 	return ""
@@ -495,7 +528,7 @@ func promptInProject(home, projectID, file string) bool {
 // single role's copy, a role list that can't be read, a team file that can't
 // be read or remembers another identity. A :close would otherwise bring the
 // agent back as plain Claude without saying so, so such an agent stays outside.
-func roleOfPrompt(ws *workspace.Workspace, projectID, name, promptFile string) (role string, sure bool) {
+func roleOfPrompt(ws *workspace.Workspace, projectID, name, asked, promptFile string) (role string, sure bool) {
 	original := ws.OriginalPrompt(promptFile)
 	if original != "" && filepath.Clean(original) != filepath.Clean(promptFile) {
 		roles, _, err := ws.LoadRoles()
@@ -518,7 +551,7 @@ func roleOfPrompt(ws *workspace.Workspace, projectID, name, promptFile string) (
 	if err != nil {
 		return "", false
 	}
-	for _, key := range []string{name, tmuxdesk.PlainName(name)} {
+	for _, key := range []string{name, tmuxdesk.PlainNameAsked(name, asked)} {
 		if note, ok := notes[key]; ok && note.Role != "" && note.Role != role {
 			return "", false // the team file remembers another identity (or one where the prompt has none)
 		}
@@ -648,7 +681,15 @@ func (m *State) conversationRunning(sid string) int {
 	if ps == nil {
 		ps = claudecode.PSStart
 	}
-	return liveCardFor(dir, sid, 0, ps)
+	if pid := liveCardFor(dir, sid, 0, ps); pid != 0 {
+		return pid
+	}
+	if home := m.host.UserHome(); home != "" && !m.agents.outside.set {
+		if other := filepath.Join(home, ".claude", "sessions"); filepath.Clean(other) != filepath.Clean(dir) {
+			return liveCardFor(other, sid, 0, ps)
+		}
+	}
+	return 0
 }
 
 // OutsideStopRefusal is why w must not ask to stop this adopted agent now, or ""

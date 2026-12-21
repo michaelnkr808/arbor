@@ -1,0 +1,4 @@
+ alpha
+   └ a ○ solo zzz · unknown program                  paused
+   └ b ○ boss                                        paused
+   └ c ○ encoder-with-a-long-name zzz · unknown p… ◆ paused

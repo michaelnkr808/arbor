@@ -1,6 +1,8 @@
 package agentsview
 
-import "github.com/michaelnkr808/arbor/internal/tree"
+import (
+	"github.com/michaelnkr808/arbor/internal/programs"
+)
 
 // This file is what :restart reads from the Agents view (agentops/restartall.go
 // decides and acts).
@@ -11,6 +13,17 @@ import "github.com/michaelnkr808/arbor/internal/tree"
 // live here, so this one function hands them over as plain rows. It decides
 // nothing and changes nothing.
 
+// recordWord is a runtime word as a new record saves it: a known program's
+// own word ("" is Claude Code's "claude"), and any other word as given, so a
+// record of a program Arbor does not know never carries Claude's. A word
+// shown or handed out goes through programs.Shown instead.
+func recordWord(saved string) string {
+	if k := programs.ByRuntime(saved); k.Known() {
+		return k.Runtime
+	}
+	return saved
+}
+
 // RestartRow is one listed agent (or one row that stands for an agent) with the
 // facts :restart needs.
 type RestartRow struct {
@@ -20,6 +33,10 @@ type RestartRow struct {
 	Project   string
 	Runtime   string // tree.RuntimeClaude or tree.RuntimeCodex
 	Worker    bool   // a crew worker (it belongs to its lead)
+	// LeadKey is a worker's lead's row key, "" for any other row: :restart
+	// leaves out the workers of a lead it does not list (agentops
+	// planRestartAll).
+	LeadKey string
 	// State is the agent's state word ("idle", "working", "needs-you", ...);
 	// for a row with no process it is that row's own word ("paused", "starting").
 	State string
@@ -51,6 +68,7 @@ type RestartRow struct {
 	PID       int
 	ProcStart string
 	Outside   bool // an agent Arbor did not start (found running in tmux)
+	NotIdle   string
 }
 
 // OwnTmuxSession is the tmux session Arbor itself runs in, "" outside tmux or
@@ -76,14 +94,20 @@ func (m *State) RestartRows() []RestartRow {
 		if r.Header || r.FinishedGroup || r.WorkersGroup || r.ProjectID == RecentKey || r.Key == "" {
 			continue
 		}
-		e := RestartRow{Key: r.Key, Name: r.Name, ProjectID: r.ProjectID, Project: names[r.ProjectID], Runtime: tree.RuntimeClaude, TmuxName: r.TmuxName}
+		e := RestartRow{Key: r.Key, Name: r.Name, ProjectID: r.ProjectID, Project: names[r.ProjectID], Runtime: programs.Shown(r.Runtime), TmuxName: r.TmuxName}
 		switch {
 		case r.NodeID != "": // paused, or stopped by a restart
-			e.NodeRow, e.State = true, r.State
+			e.NodeRow, e.State, e.Runtime = true, r.State, programs.Shown(r.RecordRuntime) // its own word, cleaned
 		case r.Worker:
-			e.Worker, e.State = true, treeState(r)
-		case r.Runtime == runtimeCodex:
-			e.Runtime, e.State = tree.RuntimeCodex, treeState(r)
+			e.Worker, e.State, e.LeadKey = true, treeState(r), r.LeadKey
+		case programs.ByRuntime(r.Runtime).Learns(programs.ConversationOwnFolder), programs.ByRuntime(r.Runtime).Learns(programs.ConversationNamed):
+			k := programs.ByRuntime(r.Runtime)
+			e.State, e.ListID, e.Cwd = treeState(r), r.TmuxName, r.PaneDir
+			for _, p := range m.panesOf(k) {
+				if p.Name == r.TmuxName {
+					e.Pane, e.NotIdle = p.PaneID, p.NotIdle
+				}
+			}
 		case r.Session != nil:
 			s := *r.Session
 			if r.Dim && r.TmuxName == "" {
@@ -99,7 +123,12 @@ func (m *State) RestartRows() []RestartRow {
 			e.Startup = r.TmuxName != "" && m.OnStartupPrompt(r.TmuxName)
 			e.LiveWorkers = m.liveWorkers(s.ID)
 			e.CrewUnreadable = m.agents.Crews[s.ID].Err != nil
-		case r.TmuxName != "": // started in tmux, not listed by Claude Code yet
+		case IsStartingRow(r): // started in tmux, not listed by Claude Code yet: :restart says so (StartingWords)
+			e.State = StartingState
+			if r.StartLate {
+				e.State = StartLateState
+			}
+		case r.TmuxName != "": // on the trust or Code Mode question
 			e.State, e.Startup = r.State, r.Warn
 		default:
 			continue

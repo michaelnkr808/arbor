@@ -13,11 +13,42 @@ installed, only the bell rings. An event is one of:
 - an agent starts needing you ("<agent> needs you");
 - an agent in a tmux session finishes, stops, or disappears after being seen
   ("<agent> finished");
+- an agent in a tmux session ends with an error ("<agent> failed"); it is
+  not also reported as finished when it stops or disappears afterwards;
 - a Codex agent in tmux starts asking you to approve a command ("<agent> needs
   you"), or goes from working to idle ("<agent> finished": its answer is on
   screen), or its session disappears after being seen. Codex has no "done"
   state, so idle after working is the nearest thing; a long pause between two
   steps could in rare cases look like a finish;
+- an OpenCode agent in tmux starts asking for a permission or an answer
+  ("<agent> needs you"), goes from working to idle and is still idle at the
+  next poll ("<agent> finished"; the second look keeps a short pause between
+  two steps from counting), or its session disappears after being seen
+  ("<agent> finished"). A screen Arbor can't read for up to three polls in a
+  row keeps what it showed before, so a question that comes back after such
+  a gap is not announced again, while one answered (working or idle seen in
+  between) and then asked anew is. Arbor reads the session the pane shows:
+  if you switch OpenCode to another session in that pane while the first one
+  works, Arbor can say "finished" for the first one and misses a question
+  from the hidden session until you switch back. After a shell command is
+  moved to the background inside OpenCode (ctrl+b) the session is idle, so
+  Arbor says "finished" while that shell still runs, and may say it again
+  when the shell ends and OpenCode wakes the session. A screen Arbor can't
+  read for more than three polls in a row can lose a finish: Arbor then says
+  nothing rather than guess;
+- an Antigravity agent in tmux starts asking a permission question ("Run this
+  command?") or the folder-trust question ("<agent> needs you"), goes from
+  working to idle and is still idle at the next poll ("<agent> finished"), or
+  its session disappears after being seen. It is read from its screen the same
+  way as OpenCode's, and a question already on its screen when Arbor first
+  sees the agent stays quiet like every other program's. Arbor never types the
+  answer: on a question the inbox offers Tab and Enter, not r or A, and you
+  answer in its pane; on one that finished, r replies as it does to a Codex
+  agent;
+- a Grok Build agent in tmux starts asking its folder-trust question ("<agent>
+  needs you"), goes from working to idle and is still idle at the next poll
+  ("<agent> finished"), or its session disappears after being seen, read from
+  its screen the same way as Antigravity's. Arbor never answers its question;
 - a working agent in tmux goes quiet (see Quiet agents in [Agents](agents.md):
   "<agent> has been quiet for 20 min");
 - a worker from a Claude Code lead starts waiting for your approval
@@ -42,6 +73,6 @@ folder:
 
 To turn notifications off completely, set `"enabled": false` in that file
 (a missing file or a missing `enabled` means on); `"quiet_notices": false`
-turns off only the quiet notices. Both switches are also on Settings, Notifications. (An old `"handoff_notices"` key is ignored and kept when Arbor saves the file.) Arbor re-reads the file each time it is about to notify, so no
+turns off only the quiet notices. Both switches are also on Settings, Notifications. To run a program of your own on these events (a status bar, a phone push), see [Event hooks](hooks.md). (An old `"handoff_notices"` key is ignored and kept when Arbor saves the file.) Arbor re-reads the file each time it is about to notify, so no
 restart is needed.
 

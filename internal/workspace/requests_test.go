@@ -8,7 +8,7 @@ import (
 )
 
 // The requests a lead makes to the owner (requests.go): the answers and their
-// refusals, a craft's install, and the specialists' activity stamps.
+// refusals, an identity's install, and the specialists' activity stamps.
 
 const testCraft = "---\nname: Stats\nkind: agent\nbackend: claudecode\n---\nYou check the statistics.\n"
 
@@ -44,7 +44,7 @@ func TestAnswersRefuseAnExpiredRequestOrADemotedLead(t *testing.T) {
 	}
 	old := ask()
 	later := now.Add(RequestTTL)
-	if _, err := w.BeginApprove(old.ID, w.snap(t, old.ID), later, never); err == nil || !strings.Contains(err.Error(), "expired") {
+	if _, err := w.BeginApprove(old.ID, w.snap(t, old.ID), later, never, ownsAll); err == nil || !strings.Contains(err.Error(), "expired") {
 		t.Errorf("approve of an expired request: %v", err)
 	}
 	if _, err := w.DeclineRequest(old.ID, later); err == nil || !strings.Contains(err.Error(), "expired") {
@@ -56,7 +56,7 @@ func TestAnswersRefuseAnExpiredRequestOrADemotedLead(t *testing.T) {
 	if err := w.SetProjectLead(p.ID, "newboss"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := w.BeginApprove(fresh.ID, w.snap(t, fresh.ID), now, never); err == nil || !strings.Contains(err.Error(), "no longer the lead") {
+	if _, err := w.BeginApprove(fresh.ID, w.snap(t, fresh.ID), now, never, ownsAll); err == nil || !strings.Contains(err.Error(), "no longer the lead") {
 		t.Errorf("approve after the lead changed: %v", err)
 	}
 	if _, err := w.DeclineRequest(fresh.ID, now); err == nil || !strings.Contains(err.Error(), "no longer the lead") {
@@ -71,20 +71,20 @@ func TestAnswersRefuseAnExpiredRequestOrADemotedLead(t *testing.T) {
 	if err := w.SetProjectLead(p.ID, "boss"); err != nil {
 		t.Fatal(err)
 	}
-	res, err := w.BeginApprove(fresh.ID, w.snap(t, fresh.ID), now, never)
+	res, err := w.BeginApprove(fresh.ID, w.snap(t, fresh.ID), now, never, ownsAll)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := w.BeginApprove(fresh.ID, w.snap(t, fresh.ID), now, never); err == nil {
+	if _, err := w.BeginApprove(fresh.ID, w.snap(t, fresh.ID), now, never, ownsAll); err == nil {
 		t.Error("a request was approved twice")
 	}
-	if err := w.AbandonApprove(fresh.ID, "another attempt", "no"); err != nil {
+	if _, err := w.AbandonApprove(fresh.ID, "another attempt", "no"); err != nil {
 		t.Fatal(err)
 	}
 	if r, _, _ := w.ReadRequest(fresh.ID); r.State != RequestApproving {
 		t.Errorf("another attempt's failure changed it: %+v", r)
 	}
-	if err := w.AbandonApprove(fresh.ID, res.Attempt, "tmux said no"); err != nil {
+	if _, err := w.AbandonApprove(fresh.ID, res.Attempt, "tmux said no"); err != nil {
 		t.Fatal(err)
 	}
 	if r, _, _ := w.ReadRequest(fresh.ID); r.State != RequestWaiting || r.Note != "tmux said no" {
@@ -113,7 +113,7 @@ func TestInstallCraftPutsItIntoRolesAndRefusesANameClash(t *testing.T) {
 	}
 	roles, _, _ := w.LoadRoles()
 	if _, ok := FindRole(roles, "Stats"); !ok {
-		t.Error("the installed craft does not load")
+		t.Error("the installed identity does not load")
 	}
 
 	// A name that appeared in roles/ after the proposal: refused, nothing written.
@@ -148,18 +148,21 @@ func TestInstallCraftPutsItIntoRolesAndRefusesANameClash(t *testing.T) {
 	if data, _ := os.ReadFile(w.RolePath("survey.md")); !strings.Contains(string(data), "The owner's own") {
 		t.Error("the owner's file was replaced")
 	}
-	// A proposed craft can't be declined after it was installed.
+	// A proposed identity can't be declined after it was installed.
 	if _, err := w.DeclineRequest(r.ID, now); err == nil {
-		t.Error("an installed craft was declined")
+		t.Error("an installed identity was declined")
 	}
 }
 
 func TestLeadLinesNameTheBinaryAndTheOwnersApproval(t *testing.T) {
 	lines := LeadPositionLines("/t/team.md", nil, nil, true, "/Users/me/go/bin/arbor")
 	for _, want := range []string{
-		"/Users/me/go/bin/arbor specialist request --craft NAME --why",
-		"the specialist is named PROJECT-CRAFT",
-		"/Users/me/go/bin/arbor craft propose --name NAME --file PATH",
+		"/Users/me/go/bin/arbor specialist request --identity NAME --why",
+		"the specialist is named PROJECT-IDENTITY",
+		"/Users/me/go/bin/arbor identity propose --name NAME --file PATH",
+		"add --file PATH to that same command",
+		"one approval installs the identity and starts its specialist",
+		"To propose a new identity without a specialist",
 		"/Users/me/go/bin/arbor specialist status ID",
 		"Only the owner approves, in Arbor",
 		"say in chat what you asked for and why",
@@ -227,7 +230,7 @@ func (w *Workspace) snap(t *testing.T, id string) string {
 
 func TestApproveRefusesWhatChangedSinceTheOwnerLooked(t *testing.T) {
 	w, p, now := requestHome(t)
-	// A craft whose draft is edited after the owner read it.
+	// An identity whose draft is edited after the owner read it.
 	r, err := w.ProposeCraft(CraftProposal{ProjectID: p.ID, Lead: "boss", Name: "Stats", Data: []byte(testCraft)}, now)
 	if err != nil {
 		t.Fatal(err)
@@ -247,7 +250,7 @@ func TestApproveRefusesWhatChangedSinceTheOwnerLooked(t *testing.T) {
 		t.Errorf("the new facts do not show the skip: %q", s.Facts)
 	}
 
-	// A specialist request whose craft is swapped in its file.
+	// A specialist request whose identity is swapped in its file.
 	if err := os.WriteFile(w.RolePath("other.md"), []byte("---\nname: Other\nkind: agent\nbackend: claudecode\nskip_permissions: true\n---\nx\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -260,16 +263,16 @@ func TestApproveRefusesWhatChangedSinceTheOwnerLooked(t *testing.T) {
 	if err := writeJSON(w.requestPath(q.ID), q); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := w.BeginApprove(q.ID, seen, now, never); err != ErrChanged {
-		t.Errorf("approve of a swapped craft: %v", err)
+	if _, err := w.BeginApprove(q.ID, seen, now, never, ownsAll); err != ErrChanged {
+		t.Errorf("approve of a swapped identity: %v", err)
 	}
-	// Its craft's own file edited (a new permission): refused too.
+	// Its identity's own file edited (a new permission): refused too.
 	q.Craft = "Literature"
 	_ = writeJSON(w.requestPath(q.ID), q)
 	seen = w.snap(t, q.ID)
 	_ = os.WriteFile(w.RolePath("literature.md"), []byte("---\nname: Literature\nkind: agent\nbackend: claudecode\npermission: plan\n---\nRead.\n"), 0o600)
-	if _, err := w.BeginApprove(q.ID, seen, now, never); err != ErrChanged {
-		t.Errorf("approve after the craft's file changed: %v", err)
+	if _, err := w.BeginApprove(q.ID, seen, now, never, ownsAll); err != ErrChanged {
+		t.Errorf("approve after the identity's file changed: %v", err)
 	}
 	if got, _, _ := w.ReadRequest(q.ID); got.State != RequestWaiting {
 		t.Errorf("a refused approve changed it: %+v", got)
@@ -284,11 +287,11 @@ func TestApproveRefusesATakenNameAndRecordsAStaleStart(t *testing.T) {
 	}
 	// 3b: an agent called lit exists by now.
 	inUse := func(n string) (bool, error) { return n == "lit", nil }
-	if _, err := w.BeginApprove(q.ID, w.snap(t, q.ID), now, inUse); err == nil || !strings.Contains(err.Error(), "name lit is taken; n declines, the lead can ask again") {
+	if _, err := w.BeginApprove(q.ID, w.snap(t, q.ID), now, inUse, ownsAll); err == nil || !strings.Contains(err.Error(), "name lit is taken; n declines, the lead can ask again") {
 		t.Errorf("approve with the name taken: %v", err)
 	}
 	// 3c: only the attempt that holds it may record the outcome.
-	res, err := w.BeginApprove(q.ID, w.snap(t, q.ID), now, never)
+	res, err := w.BeginApprove(q.ID, w.snap(t, q.ID), now, never, ownsAll)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -305,11 +308,11 @@ func TestApproveRefusesATakenNameAndRecordsAStaleStart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	res2, err := w.BeginApprove(q2.ID, w.snap(t, q2.ID), now, never)
+	res2, err := w.BeginApprove(q2.ID, w.snap(t, q2.ID), now, never, ownsAll)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := w.BeginApprove(q2.ID, w.snap(t, q2.ID), later, func(n string) (bool, error) { return n == "lit2", nil })
+	got, err := w.BeginApprove(q2.ID, w.snap(t, q2.ID), later, func(n string) (bool, error) { return n == "lit2", nil }, ownsAll)
 	if err != nil || !got.AlreadyStarted {
 		t.Fatalf("stale approve with the agent running: %+v %v", got, err)
 	}
@@ -321,10 +324,10 @@ func TestApproveRefusesATakenNameAndRecordsAStaleStart(t *testing.T) {
 	}
 	// A stale approve whose agent is not running is answerable again.
 	q3, _ := w.AskSpecialist(SpecialistAsk{ProjectID: p.ID, Lead: "boss", Craft: "Literature", Name: "lit3", Why: "x"}, now)
-	if _, err := w.BeginApprove(q3.ID, w.snap(t, q3.ID), now, never); err != nil {
+	if _, err := w.BeginApprove(q3.ID, w.snap(t, q3.ID), now, never, ownsAll); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := w.BeginApprove(q3.ID, w.snap(t, q3.ID), later, never); err != nil || got.AlreadyStarted || got.Attempt == "" {
+	if got, err := w.BeginApprove(q3.ID, w.snap(t, q3.ID), later, never, ownsAll); err != nil || got.AlreadyStarted || got.Attempt == "" {
 		t.Errorf("stale approve with no agent: %+v %v", got, err)
 	}
 }

@@ -1,8 +1,10 @@
 package scenario
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"testing"
@@ -212,8 +214,8 @@ func TestRestartDrill(t *testing.T) {
 	reboot(d)
 	pane = d.StartArbor("main")
 	toList(d, pane)
-	waitRow(d, pane, a, "restart")
-	waitRow(d, pane, b, "restart")
+	waitRow(d, pane, a, "stopped")
+	waitRow(d, pane, b, "stopped")
 	d.Keys(pane, "R")
 	confirm(d, pane, "y/n")
 	waitSameConversation(d, a, oldA)
@@ -233,8 +235,8 @@ func TestRestoreWithTwoWindows(t *testing.T) {
 	two := d.StartArbor("second")
 	toList(d, one)
 	toList(d, two)
-	waitRow(d, one, a, "restart")
-	waitRow(d, two, a, "restart")
+	waitRow(d, one, a, "stopped")
+	waitRow(d, two, a, "stopped")
 	d.Keys(one, "R")
 	d.Keys(two, "R")
 	confirm(d, one, "y/n")
@@ -296,7 +298,8 @@ func TestCloseFromAnotherWindowOfAnAgentShownInTheFirst(t *testing.T) {
 	waitNewConversation(d, name, old)
 	d.WaitText(two, "Closed "+name)
 	d.WaitScreen(one, "the list beside the welcome in the first window", func(s string) bool {
-		return strings.Contains(strings.SplitN(s, "\n", 2)[0], "╭ welcome")
+		first := strings.SplitN(s, "\n", 2)[0]
+		return strings.Contains(first, "╭ welcome") || strings.Contains(first, "╭ catch-up")
 	})
 	time.Sleep(time.Second) // a poll or two
 	s := d.Screen(one)
@@ -305,6 +308,313 @@ func TestCloseFromAnotherWindowOfAnAgentShownInTheFirst(t *testing.T) {
 	}
 	if len(d.WindowPanes(one)) != 1 {
 		t.Errorf("the first window has %d panes, want Arbor's alone\n%s", len(d.WindowPanes(one)), d.Dump())
+	}
+	noCopies(d, name)
+}
+
+// recordsOf reads the agent records of every project in the desk's Arbor
+// home that hold tmux session name (live, paused or stopped by a restart;
+// not ended).
+func recordsOf(d *Desk, name string) []map[string]any {
+	d.T.Helper()
+	files, _ := filepath.Glob(filepath.Join(d.ArborHome, "projects", "*", "session.json"))
+	var out []map[string]any
+	for _, f := range files {
+		data, err := os.ReadFile(f)
+		if err != nil {
+			continue
+		}
+		var s struct {
+			Nodes map[string]map[string]any `json:"nodes"`
+		}
+		if json.Unmarshal(data, &s) != nil {
+			continue
+		}
+		for _, n := range s.Nodes {
+			if n["tmux_session"] == name && n["status"] != "killed" {
+				out = append(out, n)
+			}
+		}
+	}
+	return out
+}
+
+// waitRecordConversation waits until name has exactly one record and it
+// says conversation conv.
+func waitRecordConversation(d *Desk, name, conv string) {
+	d.T.Helper()
+	d.Wait("one record of "+name+" in conversation "+conv, Timeout, func() bool {
+		recs := recordsOf(d, name)
+		return len(recs) == 1 && recs[0]["resume_id"] == conv
+	})
+}
+
+// :close gives the new conversation an id of Arbor's own (--session-id), so
+// the record knows it before any look at the agents lists it. A reboot right
+// after the close, before anyone spoke to the agent, still leaves its restart
+// row; R starts it fresh (there is nothing to continue) under a NEW id it
+// gives and records, never the one given before, and the record stays one
+// record, in that new conversation.
+func TestClosedAgentGetsARestartRowAfterAReboot(t *testing.T) {
+	d, pane := open(t)
+	name, old := ready(d, pane)
+	selectRow(d, pane, name)
+	closeAgent(d, pane, name)
+	fresh := waitNewConversation(d, name, old)
+	d.WaitText(pane, "Closed "+name)
+	if !strings.Contains(d.Calls(), "--session-id "+fresh.SessionID) {
+		t.Fatalf("the new conversation %s was not given its id by Arbor:\n%s", fresh.SessionID, d.Calls())
+	}
+	waitRecordConversation(d, name, fresh.SessionID)
+	reboot(d)
+	pane = d.StartArbor("main")
+	toList(d, pane)
+	waitRow(d, pane, name, "stopped")
+	d.Keys(pane, "R")
+	confirm(d, pane, "y/n")
+	again := waitNewConversation(d, name, fresh) // no transcript: fresh, under a new id
+	waitRow(d, pane, name, "idle")
+	if n := strings.Count(d.Calls(), "--session-id "+fresh.SessionID); n != 1 {
+		t.Errorf("--session-id %s given %d times, want once (the close only)\n%s", fresh.SessionID, n, d.Calls())
+	}
+	if !strings.Contains(d.Calls(), "--session-id "+again.SessionID) {
+		t.Errorf("R's fresh start was not given its id %s by Arbor:\n%s", again.SessionID, d.Calls())
+	}
+	if strings.Contains(d.Calls(), "--resume "+fresh.SessionID) {
+		t.Errorf("R tried to resume a conversation with no transcript:\n%s", d.Calls())
+	}
+	waitRecordConversation(d, name, again.SessionID)
+	noCopies(d, name)
+	d.WaitScreen(pane, "the list to show "+name+" once", func(s string) bool { return strings.Count(s, " "+name+" ") == 1 })
+}
+
+// R after a reboot of an agent never spoken to starts it fresh. A Claude Code
+// whose help does not list --session-id is not given it (Arbor reads the help
+// once per run): the agent starts as before, its id comes with the next look
+// at the agents, and the daily log says so once.
+func TestRestoreFreshWithAClaudeThatHasNoSessionIDFlag(t *testing.T) {
+	d, pane := open(t)
+	name := startAgent(d, pane)
+	waitRow(d, pane, name, "idle")
+	reboot(d)
+	d.NoSessionIDFlag()
+	pane = d.StartArbor("main")
+	toList(d, pane)
+	waitRow(d, pane, name, "stopped")
+	d.Keys(pane, "R")
+	confirm(d, pane, "y/n")
+	waitRow(d, pane, name, "idle")
+	a, _, ok := agentIn(d, name)
+	if !ok {
+		t.Fatalf("%s is not running after R:\n%s", name, d.Dump())
+	}
+	waitRecordConversation(d, name, a.SessionID)
+	if strings.Contains(d.Calls(), "--session-id") {
+		t.Errorf("a claude whose help has no --session-id was given it:\n%s", d.Calls())
+	}
+	waitDailyLog(d, "does not list --session-id")
+	noCopies(d, name)
+}
+
+// waitDailyLog waits until today's daily log holds text.
+func waitDailyLog(d *Desk, text string) {
+	d.T.Helper()
+	path := filepath.Join(d.ArborHome, "log", time.Now().Format("2006-01-02")+".md")
+	d.Wait("the daily log to say "+text, Timeout, func() bool {
+		data, _ := os.ReadFile(path)
+		return strings.Contains(string(data), text)
+	})
+}
+
+// A closed agent that was spoken to before the reboot has a transcript under
+// the id Arbor gave it: R resumes that conversation, it does not start a
+// blank one.
+func TestClosedAgentSpokenToBeforeARebootResumes(t *testing.T) {
+	d, pane := open(t)
+	name, old := ready(d, pane)
+	selectRow(d, pane, name)
+	closeAgent(d, pane, name)
+	fresh := waitNewConversation(d, name, old)
+	d.WaitText(pane, "Closed "+name)
+	waitRow(d, pane, name, "idle")
+	reply(d, pane, name, "after the close for "+name)
+	waitRecordConversation(d, name, fresh.SessionID)
+	reboot(d)
+	pane = d.StartArbor("main")
+	toList(d, pane)
+	waitRow(d, pane, name, "stopped")
+	d.Keys(pane, "R")
+	confirm(d, pane, "y/n")
+	waitSameConversation(d, name, fresh)
+	waitRow(d, pane, name, "idle")
+	if !strings.Contains(d.Calls(), "--resume "+fresh.SessionID) {
+		t.Errorf("R did not resume the conversation %s:\n%s", fresh.SessionID, d.Calls())
+	}
+	if data, _ := os.ReadFile(transcriptOf(d, fresh)); !strings.Contains(string(data), "after the close for "+name) {
+		t.Errorf("the resumed conversation lost what was said to it:\n%s", data)
+	}
+	noCopies(d, name)
+}
+
+// :close with a Claude Code whose help does not list --session-id: Arbor
+// does not give it (it read the help once, at the first start that would),
+// and the close goes as it did before Arbor gave ids: the new conversation
+// starts, and the record takes its id from the next look at the agents.
+func TestCloseWithAClaudeThatHasNoSessionIDFlag(t *testing.T) {
+	d, pane := open(t)
+	name, old := ready(d, pane)
+	d.NoSessionIDFlag()
+	selectRow(d, pane, name)
+	closeAgent(d, pane, name)
+	fresh := waitNewConversation(d, name, old)
+	d.WaitText(pane, "Closed "+name+": it starts again as a new conversation")
+	waitRecordConversation(d, name, fresh.SessionID)
+	if strings.Contains(d.Calls(), "--session-id") {
+		t.Errorf("a claude whose help has no --session-id was given it:\n%s", d.Calls())
+	}
+	if !strings.Contains(d.Calls(), "--help") {
+		t.Errorf("Arbor did not read claude's help:\n%s", d.Calls())
+	}
+	waitDailyLog(d, "does not list --session-id")
+	waitRow(d, pane, name, "idle")
+	noCopies(d, name)
+}
+
+// A person who quits the new conversation within the first second after
+// "Closed" (/exit) sees a true line, the same as for a claude that could not
+// start: it ended right after it started. Nothing claims a cause, and no row
+// is promised: the agent, seen running before the close, ends as any agent
+// one quits, one record at most and no copy.
+func TestExitRightAfterACloseSaysOnlyWhatIsTrue(t *testing.T) {
+	d, pane := open(t)
+	name, old := ready(d, pane)
+	selectRow(d, pane, name)
+	closeAgent(d, pane, name)
+	fresh := waitNewConversation(d, name, old)
+	_, p, _ := agentIn(d, name)
+	d.WaitText(pane, "Closed "+name)
+	d.Type(p.ID, "/exit")
+	d.Keys(p.ID, "Enter")
+	d.WaitText(pane, "Closed "+name+", but its new conversation ended right after it started")
+	if !strings.Contains(d.Calls(), "--session-id "+fresh.SessionID) {
+		t.Fatalf("the new conversation %s was not given its id by Arbor:\n%s", fresh.SessionID, d.Calls())
+	}
+	d.Wait(name+"'s row to go", Timeout, func() bool { return len(recordsOf(d, name)) == 0 })
+	if s := d.Screen(pane); strings.Contains(s, "its row stays") || strings.Contains(s, "did not start") {
+		t.Errorf("the notice claims more than is true:\n%s", s)
+	}
+	if _, _, ok := agentIn(d, name); ok {
+		t.Errorf("%s runs again after its /exit:\n%s", name, d.Dump())
+	}
+}
+
+// The same /exit right after "Closed" with a second Arbor window open ends
+// the agent the same way: the other window saw it running before the close
+// as this one did, so it does not take the new conversation's quick end for
+// a restart's. No window shows a restart row, and no record is left stopped.
+func TestExitRightAfterACloseEndsAlikeWithTwoWindows(t *testing.T) {
+	d, pane := open(t)
+	name, old := ready(d, pane)
+	two := d.StartArborWindow("main")
+	toList(d, two)
+	waitRow(d, two, name, "idle")
+	selectRow(d, pane, name)
+	closeAgent(d, pane, name)
+	waitNewConversation(d, name, old)
+	_, p, _ := agentIn(d, name)
+	d.WaitText(pane, "Closed "+name)
+	d.Type(p.ID, "/exit")
+	d.Keys(p.ID, "Enter")
+	d.WaitText(pane, "Closed "+name+", but its new conversation ended right after it started")
+	d.Wait(name+"'s record to end", Timeout, func() bool { return len(recordsOf(d, name)) == 0 })
+	// Long enough for both windows' polls to decide it (about 6 s did it).
+	deadline := time.Now().Add(12 * time.Second)
+	for time.Now().Before(deadline) {
+		if recs := recordsOf(d, name); len(recs) != 0 {
+			t.Fatalf("a record of %s came back: %v\n%s", name, recs, d.Dump())
+		}
+		for _, w := range []string{pane, two} {
+			if s := d.Screen(w); strings.Contains(s, "its row stays") || rowSays(s, name, "stopped") {
+				t.Fatalf("a window shows %s as a restart row:\n%s", name, d.Dump())
+			}
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
+	// Recent lists it at most once (the folded line counts its agents).
+	for _, w := range []string{pane, two} {
+		if m := regexp.MustCompile(`recent · [a-z]+ · ([0-9]+)`).FindStringSubmatch(d.Screen(w)); m != nil && m[1] != "1" {
+			t.Errorf("Recent: %v\n%s", m, d.Screen(w))
+		}
+	}
+}
+
+// rowSays reports whether a list line of the screen names name and ends in
+// state.
+func rowSays(screen, name, state string) bool {
+	for _, l := range strings.Split(screen, "\n") {
+		if strings.Contains(l, " "+name+" ") && strings.HasSuffix(strings.TrimRight(strings.TrimRight(l, " "), "│ "), state) {
+			return true
+		}
+	}
+	return false
+}
+
+// A closed agent never spoken to, its new conversation started with the id
+// Arbor gave it: Arbor quit and opened again knows the running agent as its
+// own (the id last on its command line is Arbor's), listed once, idle.
+func TestClosedAgentIsArborsOwnAfterAQuitAndReopen(t *testing.T) {
+	d, pane := open(t)
+	name, old := ready(d, pane)
+	selectRow(d, pane, name)
+	closeAgent(d, pane, name)
+	fresh := waitNewConversation(d, name, old)
+	d.WaitText(pane, "Closed "+name)
+	waitRecordConversation(d, name, fresh.SessionID)
+	d.Keys(pane, "q")
+	d.Wait("Arbor to quit", Timeout, func() bool { return !d.HasSession("main") })
+	pane = d.StartArbor("main")
+	toList(d, pane)
+	waitRow(d, pane, name, "idle")
+	if a, _, ok := agentIn(d, name); !ok || a.PID != fresh.PID {
+		t.Errorf("the agent did not keep running through the quit: %+v", a)
+	}
+	d.WaitScreen(pane, "the list to show "+name+" once", func(s string) bool { return strings.Count(s, " "+name+" ") == 1 })
+	waitRecordConversation(d, name, fresh.SessionID)
+	noCopies(d, name)
+}
+
+// q once the close's new claude runs (the close may still say it starts the
+// agent again as a new conversation): Arbor opened again has one record of the agent,
+// on the new conversation, and one row; no paused row whose w would start a
+// second copy on the old conversation.
+func TestQuitWhileTheCloseStartsTheNewConversation(t *testing.T) {
+	d, pane := open(t)
+	name, old := ready(d, pane)
+	selectRow(d, pane, name)
+	closeAgent(d, pane, name)
+	// The new claude runs: its start has returned, and Arbor may still be
+	// looking at it.
+	fresh := waitNewConversation(d, name, old)
+	d.Keys(pane, "q")
+	d.Wait("Arbor to quit or ask", Timeout, func() bool {
+		if !d.HasSession("main") {
+			return true
+		}
+		s := d.Screen(pane)
+		return strings.Contains(s, "Quit anyway? y/n") || strings.Contains(s, "No close is under way any more. Quit? y/n")
+	})
+	if d.HasSession("main") {
+		t.Logf("q asked: %s", d.Screen(pane))
+		d.Keys(pane, "y")
+	}
+	d.Wait("Arbor to quit", Timeout, func() bool { return !d.HasSession("main") })
+	pane = d.StartArbor("main")
+	toList(d, pane)
+	waitRow(d, pane, name, "idle")
+	waitRecordConversation(d, name, fresh.SessionID)
+	d.WaitScreen(pane, "the list to show "+name+" once", func(s string) bool { return strings.Count(s, " "+name+" ") == 1 })
+	if recs := recordsOf(d, name); len(recs) != 1 || recs[0]["paused"] == true {
+		t.Errorf("records of %s after the reopen: %v", name, recs)
 	}
 	noCopies(d, name)
 }

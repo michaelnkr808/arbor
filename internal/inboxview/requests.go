@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/michaelnkr808/arbor/internal/claudecode"
 	"github.com/michaelnkr808/arbor/internal/crew"
 
 	"github.com/michaelnkr808/arbor/internal/common"
@@ -16,7 +17,7 @@ import (
 // This file reads the Requests group and makes the retirement flags.
 //
 // The idea in plain words: a project's lead can ask the owner for a
-// specialist, or propose a new craft (cmd/arbor/specialist.go writes one file
+// specialist, or propose a new identity (cmd/arbor/specialist.go writes one file
 // per request, internal/workspace/requests.go). The waiting ones are listed
 // right after "needs you", and the owner answers each with y or n. A
 // specialist that has done nothing for days is a flag the owner can act on
@@ -33,7 +34,7 @@ func ReadRequests(ws *workspace.Workspace, now time.Time) (items []Item, note st
 		return nil, "the requests can't be read"
 	}
 	for _, r := range reqs {
-		if !r.Open(now) {
+		if !r.Open(now) && !r.LostStart(now) {
 			continue
 		}
 		s, err := ws.SnapshotRequest(r.ID)
@@ -50,16 +51,23 @@ func ReadRequests(ws *workspace.Workspace, now time.Time) (items []Item, note st
 }
 
 // RequestTitle is a request's words: "Literature specialist lit, from boss's
-// pane: why" or "new craft Stats, from boss's pane". The lead is the one the
+// pane: why", "new identity Stats, from boss's pane", or "new specialist
+// web-stats with a new identity Stats, from boss's pane: why". The lead is the one the
 // request names, which only says from which pane it was asked: it is not
 // proven, and the owner's y is the real gate.
 func RequestTitle(r workspace.Request) string {
 	from := ", from " + common.CleanLine(r.Lead, 30) + "'s pane"
 	switch r.Kind {
 	case workspace.RequestCraft:
-		return "new craft " + common.CleanLine(r.Craft, 40) + from
+		return "new identity " + common.CleanLine(r.Craft, 40) + from
 	case workspace.RequestSpecialist:
 		title := common.CleanLine(r.Craft, 40) + " specialist " + common.CleanLine(r.Name, 41) + from
+		if r.Why != "" {
+			title += ": " + common.CleanLine(r.Why, 200)
+		}
+		return title
+	case workspace.RequestNewSpecialist:
+		title := "new specialist " + common.CleanLine(r.Name, 41) + " with a new identity " + common.CleanLine(r.Craft, 40) + from
 		if r.Why != "" {
 			title += ": " + common.CleanLine(r.Why, 200)
 		}
@@ -69,11 +77,19 @@ func RequestTitle(r workspace.Request) string {
 }
 
 // RequestItem is one waiting request as an inbox line: its words, then what
-// its craft starts with (model, permission, whether it skips permission
+// its identity starts with (model, permission, whether it skips permission
 // prompts), so a change there shows.
 func RequestItem(s workspace.RequestSnapshot, now time.Time) Item {
 	r := s.Request
 	title := RequestTitle(r)
+	if r.LostStart(now) {
+		title = "lost track of starting " + common.CleanLine(r.Name, 41) + " (new identity " + common.CleanLine(r.Craft, 40) + " installed), from " + common.CleanLine(r.Lead, 30) + "'s pane"
+		return Item{
+			Kind: KindRequest, ID: "request:" + r.ID, RequestID: r.ID, Hash: s.Hash, RequestKind: string(r.Kind),
+			ProjectID: r.ProjectID, Project: r.Project,
+			Title: title, Short: title, Line: "y records it if it runs, else closes it · n closes it", When: r.Created,
+		}
+	}
 	facts := common.CleanLine(s.Facts, 160)
 	switch {
 	case r.StateAt(now) == workspace.RequestApproving:
@@ -82,9 +98,9 @@ func RequestItem(s workspace.RequestSnapshot, now time.Time) Item {
 		facts += " · last try: " + common.CleanLine(r.Note, 120)
 	}
 	// The main line is who asks for what (and why); the dim line under it
-	// says what the craft starts with.
+	// says what the identity starts with.
 	short, line, detail := title, "", ""
-	if i := strings.Index(title, ": "); i >= 0 && r.Kind == workspace.RequestSpecialist {
+	if i := strings.Index(title, ": "); i >= 0 && r.StartsSpecialist() {
 		short, line, detail = title[:i], title[i+2:], facts
 	} else {
 		line = facts
@@ -139,7 +155,7 @@ func transcriptTime(userHome, cwd, id string) time.Time {
 	if real, err := filepath.EvalSymlinks(dir); err == nil {
 		dir = real
 	}
-	info, err := os.Stat(filepath.Join(userHome, ".claude", "projects", crew.Slug(dir), id+".jsonl"))
+	info, err := os.Stat(claudecode.TranscriptPath(userHome, crew.Slug(dir), id))
 	if err != nil || !info.Mode().IsRegular() {
 		return time.Time{}
 	}

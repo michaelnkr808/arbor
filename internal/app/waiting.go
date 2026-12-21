@@ -31,7 +31,7 @@ const (
 )
 
 // waitTickMsg is one look for a jump request.
-type waitTickMsg struct{}
+type waitTickMsg struct{ idle bool }
 
 // waitingState is what Arbor remembers about the two notes.
 type waitingState struct {
@@ -49,7 +49,10 @@ func (m *Model) waitClock() time.Time {
 
 // waitStart starts the looks for a jump request.
 func (m *Model) waitStart() tea.Cmd {
-	return tea.Tick(waitTickEvery, func(time.Time) tea.Msg { return waitTickMsg{} })
+	home, pane, due := m.ws.Home(), m.agents.ShownPaneID(), m.wait.wroteAt.Add(waitRewriteEvery)
+	return tea.Tick(waitTickEvery, func(now time.Time) tea.Msg {
+		return waitTickMsg{idle: now.Before(due) && !waitRequestFor(home, pane) && !remoteCloseWaiting(home) && !remoteStartWaiting(home)}
+	})
 }
 
 // waitTick is one look: take a jump request if there is one, take a put-back
@@ -61,11 +64,14 @@ func (m *Model) waitTick() tea.Cmd {
 		m.waitJump()
 	}
 	putBack := m.putBackLook(now) // another computer opened the agent shown here (putback_request.go)
+	closeReq := m.remoteCloseLook(now)
+	startReq := m.remoteStartLook(now)
 	if now.Sub(m.wait.wroteAt) >= waitRewriteEvery {
 		m.waitWrite()
 		sweepPutBackRequests(m.ws.Home(), now)
+		sweepRemoteStarts(m.ws.Home(), now)
 	}
-	return tea.Batch(m.waitStart(), putBack)
+	return tea.Batch(m.waitStart(), putBack, closeReq, startReq)
 }
 
 // waitingCounts is how many local agents need you (the rows the "needs you"

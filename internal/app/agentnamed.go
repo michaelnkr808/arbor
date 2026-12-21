@@ -63,7 +63,7 @@ func pickNamed(rows []agentsview.RestartRow, name, word string) (key, why string
 	if word == "close" {
 		return "", common.Plural(len(found), "agent") + " are named " + shown + " in one project: put the cursor on the one you mean and type :close"
 	}
-	return "", common.Plural(len(found), "agent") + " are named " + shown + " in one project, and a name can't tell them apart; :restart with no name lists every idle agent before it restarts them"
+	return "", common.Plural(len(found), "agent") + " are named " + shown + " in one project, and a name can't tell them apart: give one of them another name (/rename in its pane), then :restart NAME takes it"
 }
 
 // cursorOn reports whether the list's cursor is on the row with this key.

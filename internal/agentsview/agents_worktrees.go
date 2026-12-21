@@ -8,6 +8,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/michaelnkr808/arbor/internal/common"
+	"github.com/michaelnkr808/arbor/internal/crew"
 	"github.com/michaelnkr808/arbor/internal/gitwork"
 )
 
@@ -107,6 +108,56 @@ func (m *State) worktreeReader() (worktreeStatter, error) {
 		return m.agents.wtReader, nil
 	}
 	return gitwork.New(m.host.Workspace().Home())
+}
+
+// workersOf is every worker of the leads, copied for the poll's goroutine.
+func workersOf(crews map[string]crew.Lead) []crew.Worker {
+	var out []crew.Worker
+	for _, lead := range crews {
+		out = append(out, lead.Workers...)
+	}
+	return out
+}
+
+// countedFolders says which worker folders the poll counts the changes of:
+// every one while :worktrees shows them, otherwise only those of a listed
+// worker (its row tells the count). A count nothing shows would start git for
+// nothing; :worktrees counts the folders itself when it shows them.
+func countedFolders(all bool, workers []crew.Worker) func(dir string) bool {
+	return func(dir string) bool {
+		if all {
+			return true
+		}
+		for _, w := range workers {
+			if workerClaims(w, dir) {
+				return true
+			}
+		}
+		return false
+	}
+}
+
+// keptCounts is the poll's folders, where a folder the poll did not count
+// keeps the count it had while :worktrees shows it (the poll began before
+// :worktrees was turned on, and its own read may already have landed).
+func (m *State) keptCounts(read map[string][]WorkerWorktree) map[string][]WorkerWorktree {
+	if !m.agents.ShowWorktrees {
+		return read
+	}
+	old := map[string]WorkerWorktree{}
+	for _, list := range m.agents.Worktrees {
+		for _, w := range list {
+			old[w.Dir] = w
+		}
+	}
+	for _, list := range read {
+		for i, w := range list {
+			if before, ok := old[w.Dir]; ok && w.skipped {
+				list[i].Changed, list[i].Known, list[i].skipped = before.Changed, before.Known, before.skipped
+			}
+		}
+	}
+	return read
 }
 
 // handleWorktreesRead puts the counts on the folders the rows show. The next

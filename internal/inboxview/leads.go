@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/michaelnkr808/arbor/internal/common"
+	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/workspace"
 )
 
@@ -30,6 +31,11 @@ type LeadSeen struct {
 	// lead that came back as name-2 keeps its record); "" is Name.
 	Key, Name, Plain, TmuxName, ProjectID, Project string
 	Cwd, SessionID                                 string // its folder and conversation, for the transcript's time and the context figure
+	Runtime                                        string
+	Undriven                                       bool
+	Seen                                           time.Time
+	Used                                           float64
+	HasUsed                                        bool
 }
 
 // LeadFact is what the background read found about one lead.
@@ -67,12 +73,20 @@ func ReadLeads(ws *workspace.Workspace, leads []LeadSeen, mem map[string]time.Ti
 		if at := mem[k]; at.After(f.Active) {
 			f.Active = at
 		}
-		if at := transcriptTime(userHome, l.Cwd, l.SessionID); at.After(f.Active) {
-			f.Active = at
+		claude := programs.ByRuntime(l.Runtime).IsClaudeCode()
+		if claude {
+			if at := transcriptTime(userHome, l.Cwd, l.SessionID); at.After(f.Active) {
+				f.Active = at
+			}
+		}
+		if l.Seen.After(f.Active) {
+			f.Active = l.Seen
 		}
 		f.Nudge = nudges[NudgeKey(l)]
-		if c, ok := figures[l.SessionID]; ok && l.SessionID != "" {
+		if c, ok := figures[l.SessionID]; ok && claude && l.SessionID != "" {
 			f.Context, f.HasContext, f.ContextAt = c.Used, true, c.SeenAt
+		} else if l.HasUsed {
+			f.Context, f.HasContext, f.ContextAt = l.Used, true, l.Seen
 		}
 		out = append(out, f)
 	}
@@ -130,8 +144,11 @@ func LeadFlags(facts []LeadFact, days int, now time.Time) []Item {
 			title := name + "'s brief is " + common.Plural(n, "day") + " old"
 			line := "not nudged yet (Arbor types the nudge once it is idle with an empty box)"
 			when := f.BriefMod
-			if NudgedNow(f) {
+			switch {
+			case NudgedNow(f):
 				line, when = "nudged at "+clock(f.Nudge.At, now), f.Nudge.At
+			case f.Undriven:
+				line = "Arbor can't type the nudge: it did not start this agent"
 			}
 			out = append(out, Item{
 				Kind: KindFlag, ID: id, Key: id + ":" + stamp(f.BriefMod),

@@ -78,7 +78,7 @@ func TestParseLaunchRefusesWhatTheExtraFlagsTableRefuses(t *testing.T) {
 		"print mode":                       {[]string{"claude", "--print"}, "an agent here is interactive"},
 		"a worktree":                       {[]string{"claude", "-w"}, "Arbor makes the agent's worktree itself"},
 		"a system prompt":                  {[]string{"claude", "--system-prompt=x"}, "Arbor gives each agent its prompt"},
-		"a teammate's agent flag":          {[]string{"claude", "--agent", "x"}, "Arbor decides the agent's role"},
+		"a teammate's agent flag":          {[]string{"claude", "--agent", "x"}, "Arbor decides the agent's identity"},
 		"a teammate's id, as --flag=value": {[]string{"claude", "--agent-id=a1", "--team-name=t"}, "agent team"},
 		"a teammate's team name":           {[]string{"claude", "--team-name=t"}, "agent team"},
 		"an unknown flag and a word":       {[]string{"claude", "--frobnicate", "x"}, "can't tell which"},

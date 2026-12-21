@@ -1,0 +1,22 @@
+  main /p/t/work/grokproj                               0 / 256k │ [Dashboard]
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ╭──────────────────────────────────────────────────────────────────────────╮
+  │ ❯ Build anything                                                         │
+  ╰───────────────────────────────────────────────── Grok 4.7 · auto-review ─╯
+
+  Space:prompt  │  Ctrl+e:collapse thinking  │  Ctrl+x:shortcuts     [unified]

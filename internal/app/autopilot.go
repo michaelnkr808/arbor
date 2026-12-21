@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -16,8 +18,12 @@ import (
 	"github.com/michaelnkr808/arbor/internal/agentsview"
 	"github.com/michaelnkr808/arbor/internal/autopilot"
 	"github.com/michaelnkr808/arbor/internal/claudecode"
+	"github.com/michaelnkr808/arbor/internal/codexcli"
+	"github.com/michaelnkr808/arbor/internal/codexusage"
 	"github.com/michaelnkr808/arbor/internal/common"
+	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
+	"github.com/michaelnkr808/arbor/internal/tokens"
 	"github.com/michaelnkr808/arbor/internal/tracking"
 	"github.com/michaelnkr808/arbor/internal/tree"
 	"github.com/michaelnkr808/arbor/internal/ui"
@@ -76,6 +82,9 @@ type autopilotMsg struct {
 	rep  autopilot.Report
 	st   autopilot.State
 	err  error
+	// log, with project, is a line for the project's log that the notice is
+	// too short for (the path of a file, say).
+	log, project string
 }
 
 // autopilotStore is the autopilot's file under the Arbor home.
@@ -93,6 +102,21 @@ func (m *Model) autopilotRunner() *autopilot.Runner {
 		return nil
 	}
 	deps := autopilotDeps(d, m.ws, m.agents.Pauser(), m.leadSend())
+	home := m.userHome
+	deps.OpenCodeSpend = func(_ context.Context, dir string) (map[string]float64, error) {
+		if home == "" {
+			return nil, errors.New("Arbor doesn't know your home folder")
+		}
+		conf := os.Getenv("XDG_CONFIG_HOME")
+		if conf == "" || !filepath.IsAbs(conf) {
+			conf = filepath.Join(home, ".config")
+		}
+		var configs []string
+		for _, d := range []string{filepath.Join(conf, "opencode"), dir} {
+			configs = append(configs, filepath.Join(d, "opencode.json"), filepath.Join(d, "opencode.jsonc"))
+		}
+		return tokens.OpenCodeSpend(tokens.OpenCodeDB(home), dir, configs...)
+	}
 	deps.OnPRs = m.outsideOnPRs // the run's pull requests get the outside check's review (outsidecheck.go)
 	a.runner = autopilot.NewRunner(deps)
 	return a.runner
@@ -102,7 +126,9 @@ func (m *Model) autopilotRunner() *autopilot.Runner {
 // input-line check, the pause, and the saved usage figures.
 func autopilotDeps(d *tmuxdesk.Desk, ws *workspace.Workspace, pauser agentsview.Pauser, send func(context.Context, autopilot.Target, string) error) autopilot.Deps {
 	if send == nil {
-		send = newAutopilotSender(d).Send
+		s := newAutopilotSender(d)
+		s.home = ws.Home()
+		send = s.Send
 	}
 	return autopilot.Deps{
 		Store: autopilot.Store{Home: ws.Home()},
@@ -120,7 +146,14 @@ func autopilotDeps(d *tmuxdesk.Desk, ws *workspace.Workspace, pauser agentsview.
 		},
 		Send:  send,
 		Pause: pauser.Pause,
-		Usage: ws.ClaudeUsage,
+		PauseAgent: func(ctx context.Context, t autopilot.Target) error {
+			if p, ok := pauser.(programPauser); ok && !t.Kind().IsClaudeCode() {
+				return p.PauseProgram(ctx, t.Kind().Program, t.Session, t.Pane, t.PanePID)
+			}
+			return pauser.Pause(ctx, t.Session, t.Pane, t.PanePID)
+		},
+		CodexLimits: func(ctx context.Context) (codexcli.Limits, error) { return codexusage.CodexLimits(ctx) },
+		Usage:       ws.ClaudeUsage,
 		// The usage refresh, under one limit (one claim
 		// for every Arbor window), so the hard stop sees fresh figures also
 		// when no agent Arbor started is there to report them.
@@ -137,6 +170,43 @@ func autopilotDeps(d *tmuxdesk.Desk, ws *workspace.Workspace, pauser agentsview.
 			return names
 		},
 	}
+}
+
+type programPauser interface {
+	PauseProgram(ctx context.Context, program, session, pane string, pid int) error
+}
+
+const autopilotTextsDir = "autopilot-texts"
+
+const autopilotTextsKeep = 7 * 24 * time.Hour
+
+func autopilotFileNote(path string) string {
+	return "Arbor's autopilot: this message is too long to type into Codex, so Arbor wrote it to " + path + ". Read that file now and do what it says, as if it were typed here."
+}
+
+func (s *autopilotSender) codexText(text string) (string, error) {
+	if utf8.RuneCountInString(text) <= closeCodexWrapUpMax {
+		return text, nil
+	}
+	if s.home == "" || !filepath.IsAbs(s.home) {
+		return "", fmt.Errorf("the message is %d characters, more than Arbor types into Codex at once (%d), and Arbor has no home folder to write it to", utf8.RuneCountInString(text), closeCodexWrapUpMax)
+	}
+	dir := filepath.Join(s.home, autopilotTextsDir)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	if entries, err := os.ReadDir(dir); err == nil {
+		for _, e := range entries {
+			if info, err := e.Info(); err == nil && time.Since(info.ModTime()) > autopilotTextsKeep {
+				_ = os.Remove(filepath.Join(dir, e.Name()))
+			}
+		}
+	}
+	path := filepath.Join(dir, autopilot.Fingerprint(text)+".md")
+	if err := os.WriteFile(path, []byte(text+"\n"), 0o600); err != nil {
+		return "", err
+	}
+	return autopilotFileNote(path), nil
 }
 
 // errInputNotEmpty means the agent's input box already holds text (the
@@ -169,6 +239,7 @@ var (
 // deletes anything from the box.
 type autopilotSender struct {
 	d    *tmuxdesk.Desk
+	home string
 	mu   sync.Mutex
 	left map[string]bool // pane id -> Arbor's paste was left in its box
 }
@@ -179,6 +250,19 @@ func newAutopilotSender(d *tmuxdesk.Desk) *autopilotSender {
 
 // Send types text into the target's pane, or says why it typed nothing.
 func (s *autopilotSender) Send(ctx context.Context, t autopilot.Target, text string) error {
+	switch k := t.Kind(); {
+	case k.IsCodex():
+		text, err := s.codexText(text)
+		if err != nil {
+			return err
+		}
+		return s.sendCodexUpTo(ctx, t, text, closeCodexWrapUpMax)
+	case k.IsOpenCode():
+		if why := tmuxdesk.OpenCodeReplyProblem(text); why != "" {
+			return errors.New("the message " + why)
+		}
+		return s.sendOpenCodeUpTo(ctx, t, text, tmuxdesk.MaxReplyRunes)
+	}
 	if n := utf8.RuneCountInString(text); n > tmuxdesk.MaxReplyRunes {
 		return fmt.Errorf("the message is %d characters, more than one paste may have (%d)", n, tmuxdesk.MaxReplyRunes)
 	}
@@ -215,10 +299,13 @@ func (s *autopilotSender) SendCommand(ctx context.Context, t autopilot.Target, c
 		look, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if after, cerr := s.d.CapturePaneStyled(look, t.Pane, autopilotScreenLines); cerr == nil {
-			if typed, found := autopilotInputText(after); found && typed != "" {
+			if typed, found := tmuxdesk.ClaudeInputText(after); found && typed != "" {
 				s.setLeft(t.Pane, true)
 				return errCommandLeft
 			}
+		}
+		if errors.Is(err, tmuxdesk.ErrPasteTried) {
+			return maybeSentError{cause: err}
 		}
 		return err
 	}
@@ -232,18 +319,50 @@ func (s *autopilotSender) SendCommand(ctx context.Context, t autopilot.Target, c
 // line, no question or menu on screen, nothing typed in the box, and no
 // paste of Arbor's left in it.
 func (s *autopilotSender) ready(ctx context.Context, t autopilot.Target) error {
+	return s.readyIn(ctx, t, tmuxdesk.ProgramClaude)
+}
+
+// inputBox reads an agent's input box from a styled capture: the text typed
+// in it, and whether the screen shows the box at all.
+type inputBox func(styled string) (typed string, found bool)
+
+// boxOf is how the input box of a program's agent is read, and the
+// program's name for the notices.
+func boxOf(program string) (inputBox, string) {
+	if programs.ByProgram(program).IsCodex() {
+		return tmuxdesk.CodexInputText, "Codex"
+	}
+	if k := programs.ByProgram(program); k.IsAntigravity() {
+		return tmuxdesk.AntigravityInputText, k.Name
+	}
+	if k := programs.ByProgram(program); k.IsOpenCode() {
+		return tmuxdesk.OpenCodeInputText, k.Name
+	}
+	if k := programs.ByProgram(program); k.IsGrok() {
+		return tmuxdesk.GrokInputText, k.Name
+	}
+	if k := programs.ByProgram(program); k.IsMuse() {
+		return museInputBox, k.Name
+	}
+	return tmuxdesk.ClaudeInputText, "Claude"
+}
+
+// readyIn is ready for an agent of program (tmuxdesk.ProgramClaude or
+// tmuxdesk.ProgramCodex), each read by its own input box.
+func (s *autopilotSender) readyIn(ctx context.Context, t autopilot.Target, program string) error {
 	styled, err := s.d.CapturePaneStyled(ctx, t.Pane, autopilotScreenLines)
 	if err != nil {
 		return err
 	}
-	typed, found := autopilotInputText(styled)
+	box, who := boxOf(program)
+	typed, found := box(styled)
 	switch {
 	case found && typed == "":
 		s.setLeft(t.Pane, false) // the box is empty again
 	case found && s.isLeft(t.Pane):
-		return errPasteLeft
+		return errBoxHeld
 	}
-	if ok, why := tmuxdesk.ReplyReady(ansi.Strip(styled), tmuxdesk.ProgramClaude); !ok {
+	if ok, why := tmuxdesk.ReplyReady(ansi.Strip(styled), program); !ok {
 		if why == "" {
 			why = "it is not at its input line"
 		}
@@ -251,7 +370,7 @@ func (s *autopilotSender) ready(ctx context.Context, t autopilot.Target) error {
 	}
 	switch {
 	case !found:
-		return errors.New("Claude is not showing its input line")
+		return errors.New(who + " is not showing its input line")
 	case typed != "":
 		return errInputNotEmpty
 	}
@@ -259,18 +378,66 @@ func (s *autopilotSender) ready(ctx context.Context, t autopilot.Target) error {
 }
 
 // afterTyping takes the typing's error: when the screen changed after the
-// text went in, it may sit in the box without its Enter, and that pane is
+// text went in, or the paste step failed, it may sit in the box without its Enter, and that pane is
 // remembered as blocked until the box is seen empty again.
 func (s *autopilotSender) afterTyping(ctx context.Context, t autopilot.Target, err error) error {
-	if errors.Is(err, tmuxdesk.ErrScreenChanged) {
-		if after, cerr := s.d.CapturePaneStyled(ctx, t.Pane, autopilotScreenLines); cerr == nil {
-			if typed, found := autopilotInputText(after); found && typed != "" {
-				s.setLeft(t.Pane, true)
-				return errPasteLeft
-			}
+	return s.afterTypingIn(ctx, t, err, tmuxdesk.ClaudeInputText)
+}
+
+// afterTypingIn is afterTyping for an agent whose input box box reads.
+func (s *autopilotSender) afterTypingIn(ctx context.Context, t autopilot.Target, err error, box inputBox) error {
+	tried := errors.Is(err, tmuxdesk.ErrPasteTried)
+	if !tried && !errors.Is(err, tmuxdesk.ErrScreenChanged) {
+		return err
+	}
+	if ctx.Err() != nil {
+		look, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		ctx = look
+	}
+	left := false
+	if after, cerr := s.d.CapturePaneStyled(ctx, t.Pane, autopilotScreenLines); cerr == nil {
+		if typed, found := box(after); found && typed != "" {
+			s.setLeft(t.Pane, true)
+			left = true
 		}
 	}
+	switch {
+	case tried:
+		return maybeSentError{left: left, cause: err}
+	case left:
+		return errPasteLeft
+	}
 	return err
+}
+
+// errBoxHeld is errPasteLeft as the look before typing finds it: an earlier
+// paste of Arbor's still sits in the box, and nothing was typed this time.
+var errBoxHeld error = boxHeldError{}
+
+type boxHeldError struct{}
+
+func (boxHeldError) Error() string { return errPasteLeft.Error() }
+func (boxHeldError) Unwrap() error { return errPasteLeft }
+
+type maybeSentError struct {
+	left  bool
+	cause error
+}
+
+func (e maybeSentError) Error() string {
+	if e.left {
+		return errPasteLeft.Error()
+	}
+	return autopilot.ErrMaybeSent.Error() + ": " + e.cause.Error()
+}
+
+func (e maybeSentError) Unwrap() []error {
+	out := []error{autopilot.ErrMaybeSent, e.cause}
+	if e.left {
+		out = append(out, errPasteLeft)
+	}
+	return out
 }
 
 func (s *autopilotSender) setLeft(pane string, left bool) {
@@ -289,160 +456,6 @@ func (s *autopilotSender) isLeft(pane string) bool {
 	return s.left[pane]
 }
 
-// autopilotInputText reads Claude's input box from a styled capture
-// (capture-pane -e): the text typed in it, "" when it is empty. found is false
-// when the screen shows no input line (a "❯" line with a rule line above it).
-// Claude draws its placeholder (and prompt suggestions) dimmed, with the
-// cursor as an inverse first letter, so those letters are not typed text.
-// tmux carries a style from one line to the next, so the whole capture is
-// read in order and a wrapped dim placeholder stays dim on its next row.
-func autopilotInputText(styled string) (typed string, found bool) {
-	lines := strings.Split(strings.TrimRight(styled, "\n"), "\n")
-	plain := make([]string, len(lines))
-	rows := make([][]styledCell, len(lines))
-	var sgr sgrState
-	for i, l := range lines {
-		plain[i] = strings.TrimSpace(strings.ReplaceAll(ansi.Strip(l), nbsp, " "))
-		rows[i] = sgr.cells(l)
-	}
-	at := -1
-	for i := max(1, len(lines)-14); i < len(lines); i++ {
-		if strings.HasPrefix(plain[i], "❯") && strings.HasPrefix(plain[i-1], "─") {
-			at = i
-		}
-	}
-	if at < 0 {
-		return "", false
-	}
-	var cells []styledCell
-	for i := at; i < len(lines) && (i == at || !strings.HasPrefix(plain[i], "─")); i++ {
-		row := rows[i]
-		if i == at {
-			for j, c := range row {
-				if c.r == '❯' {
-					row = row[j+1:]
-					break
-				}
-			}
-		}
-		cells = append(cells, row...)
-		cells = append(cells, styledCell{r: ' '})
-	}
-	var visible []styledCell
-	for _, c := range cells {
-		if c.r != ' ' {
-			visible = append(visible, c)
-		}
-	}
-	placeholder := len(visible) > 0
-	for i, c := range visible {
-		switch {
-		case c.dim:
-		case i == 0 && c.inverse && len(visible) > 1: // the cursor on the placeholder's first letter
-		default:
-			placeholder = false
-		}
-	}
-	if placeholder {
-		return "", true
-	}
-	var b strings.Builder
-	for _, c := range cells {
-		if !c.dim {
-			b.WriteRune(c.r)
-		}
-	}
-	return strings.Join(strings.Fields(b.String()), " "), true
-}
-
-// nbsp is the no-break space Claude draws after its prompt mark.
-var nbsp = string(rune(0xa0))
-
-// styledCell is one character of a styled capture and how it is drawn.
-type styledCell struct {
-	r            rune
-	dim, inverse bool
-}
-
-// sgrState is the drawing style while a styled capture is read, carried from
-// one line to the next as tmux does.
-type sgrState struct{ dim, inverse bool }
-
-// cells reads one line of a styled capture. SGR sequences set dim (2, off
-// with 22 or 0) and inverse (7, off with 27 or 0); the arguments of a colour
-// (38, 48 or 58 with ;5;N or ;2;R;G;B, and any colon form) are skipped, so a
-// colour number is never read as a style. Any other escape sequence is
-// skipped; a no-break space is a space.
-func (st *sgrState) cells(line string) []styledCell {
-	var out []styledCell
-	rs := []rune(line)
-	for i := 0; i < len(rs); i++ {
-		r := rs[i]
-		if r == 0x1b {
-			if i+1 < len(rs) && rs[i+1] == '[' {
-				j := i + 2
-				for j < len(rs) && (rs[j] < 0x40 || rs[j] > 0x7e) {
-					j++
-				}
-				if j < len(rs) && rs[j] == 'm' {
-					st.apply(string(rs[i+2 : j]))
-				}
-				i = j
-				continue
-			}
-			// Another escape (OSC and the like): skip to its end.
-			for i+1 < len(rs) && rs[i+1] != 0x07 && rs[i+1] != '\\' {
-				i++
-			}
-			i++
-			continue
-		}
-		if r == 0xa0 {
-			r = ' '
-		}
-		if unicode.IsControl(r) {
-			continue
-		}
-		out = append(out, styledCell{r: r, dim: st.dim, inverse: st.inverse})
-	}
-	return out
-}
-
-// apply takes in one SGR sequence's parameters.
-func (st *sgrState) apply(params string) {
-	if params == "" {
-		params = "0"
-	}
-	ps := strings.Split(params, ";")
-	for k := 0; k < len(ps); k++ {
-		p := ps[k]
-		if strings.Contains(p, ":") {
-			continue // a colon form (38:2::R:G:B, 4:3): its arguments are inside it
-		}
-		switch p {
-		case "0", "":
-			st.dim, st.inverse = false, false
-		case "2":
-			st.dim = true
-		case "22":
-			st.dim = false
-		case "7":
-			st.inverse = true
-		case "27":
-			st.inverse = false
-		case "38", "48", "58":
-			if k+1 < len(ps) {
-				switch ps[k+1] {
-				case "5":
-					k += 2
-				case "2":
-					k += 4
-				}
-			}
-		}
-	}
-}
-
 // autopilotTick runs one round after a poll that worked.
 func (m *Model) autopilotTick() tea.Cmd {
 	a := &m.autopilot
@@ -452,7 +465,7 @@ func (m *Model) autopilotTick() tea.Cmd {
 	}
 	a.busy = true
 	m.outsideSync() // the Codex rows, for the pull request reviews this round may ask for
-	agents, cfg := m.autopilotAgents(), autopilot.Config{HardCeiling: m.autopilotHard()}
+	agents, cfg := m.autopilotAgents(), autopilot.Config{HardCeiling: m.autopilotHard(), SpendCap: m.keys.settings.OpenCodeCap()}
 	return func() tea.Msg {
 		return autopilotMsg{kind: autopilotRound, rep: r.Tick(context.Background(), agents, cfg)}
 	}
@@ -471,15 +484,23 @@ func (m *Model) autopilotAgents() map[string]autopilot.Agent {
 		return out
 	}
 	last := m.agents.Inner().Last
-	for _, r := range m.agents.RestartRows() {
-		if r.Pane == "" || r.Worker || r.NodeRow || r.Runtime != tree.RuntimeClaude {
+	for _, r := range m.driveRows() {
+		k := programs.ByRuntime(r.Runtime)
+		if r.Pane == "" || r.Worker || r.NodeRow || !k.Allows(programs.Drive) {
 			continue
 		}
 		if _, dup := out[r.Pane]; dup {
 			continue
 		}
-		out[r.Pane] = autopilot.Agent{Listed: r.ListID != "", State: r.State, Last: last[r.Key], SessionID: r.SessionID,
+		ag := autopilot.Agent{Listed: r.ListID != "", State: r.State, Last: last[r.Key], SessionID: r.SessionID,
 			PID: r.PID, LiveWorkers: r.LiveWorkers}
+		if !k.IsClaudeCode() {
+			ag.PID = 0
+			if r.PID > 1 {
+				ag.Busy = programBusy(m.agents.BackgroundReader(r.PID))
+			}
+		}
+		out[r.Pane] = ag
 	}
 	return out
 }
@@ -519,6 +540,9 @@ func (m *Model) handleAutopilot(msg autopilotMsg) tea.Cmd {
 	case autopilotStarted:
 		if msg.err != nil {
 			m.notice = "Autopilot did not start: " + common.CleanLine(msg.err.Error(), 160)
+			if msg.log != "" {
+				_ = m.logLine(projectLine{msg.project, msg.log})
+			}
 			return nil
 		}
 		st := msg.st
@@ -528,7 +552,7 @@ func (m *Model) handleAutopilot(msg autopilotMsg) tea.Cmd {
 		}
 		_ = m.logLine(projectLine{st.Target.ProjectID, line + "; decisions log " + st.Log})
 		a.last.Active, a.shown = true, st
-		m.notice = "Autopilot on: Arbor types the brief into " + st.Target.Name + " as soon as it sits at its input line"
+		m.notice = "Autopilot on for " + st.Target.Name + ": Arbor types the brief into it as soon as it sits at its input line"
 		return m.autopilotTick()
 	case autopilotOffDone:
 		switch {
@@ -536,9 +560,9 @@ func (m *Model) handleAutopilot(msg autopilotMsg) tea.Cmd {
 			m.notice = "Autopilot: " + common.CleanLine(msg.err.Error(), 160)
 		case msg.st.Phase == autopilot.PhaseStopping && msg.st.Briefed.IsZero():
 			// The stop line is written once, by the window that ends the run.
-			m.notice = "Autopilot is off. If the brief was already going in, one wrap-up message follows"
+			m.notice = "Autopilot off for " + msg.st.Target.Name + ". If the brief was already going in, one wrap-up message follows"
 		case msg.st.Phase == autopilot.PhaseStopping:
-			m.notice = "Autopilot is stopping: Arbor types one wrap-up message into " + msg.st.Target.Name
+			m.notice = "Autopilot off for " + msg.st.Target.Name + ": Arbor types one wrap-up message into it"
 		default:
 			m.notice = "No autopilot is running"
 		}
@@ -640,6 +664,12 @@ func (m *Model) autopilotCommand(arg string) tea.Cmd {
 	}
 	a.pending = &autopilot.State{Target: target, ProjectID: target.ProjectID, Project: project, Goal: goal, Until: until, Log: logPath}
 	a.refusal, a.warn = m.autopilotOverHard(now), autopilotPermissionWarning(m.sweepDesk(), target.ClaudePID)
+	if k := target.Kind(); !k.IsClaudeCode() {
+		a.refusal, a.warn = "", autopilotProgramWarning(m.sweepDesk(), target)
+	}
+	if why := autopilotBriefRefusal(target, autopilot.Brief(*a.pending)); why != "" {
+		a.refusal = why
+	}
 	if m.openOverlay(ovAutopilot); m.one.overlay != ovAutopilot {
 		a.pending = nil
 	}
@@ -683,6 +713,30 @@ func autopilotPermissionWarning(d *tmuxdesk.Desk, pid int) string {
 	return ""
 }
 
+func autopilotProgramWarning(d *tmuxdesk.Desk, t autopilot.Target) string {
+	k := t.Kind()
+	if k.Warning != "" {
+		return k.Warning + "."
+	}
+	if !k.AsksByDefault {
+		return ""
+	}
+	stall := k.Name + " asks before some of its edits and commands; it may stall on those questions overnight (Arbor never answers them)."
+	if d == nil || t.PanePID <= 1 || k.SkipFlag() == "" {
+		return stall
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	args, err := d.ProcessArgs(ctx, []int{t.PanePID})
+	if err != nil {
+		return stall
+	}
+	if slices.Contains(strings.Fields(args[t.PanePID]), k.SkipFlag()) {
+		return ""
+	}
+	return stall
+}
+
 // claudePermissionMode is the permission mode a claude command line asks for:
 // --permission-mode MODE, or bypassPermissions for
 // --dangerously-skip-permissions; "" when it names none.
@@ -702,28 +756,36 @@ func claudePermissionMode(args string) string {
 }
 
 // autopilotTarget is the agent :autopilot hands the work to: the selected
-// agent when it is a running Claude agent, otherwise the lead of the project
+// agent when Arbor may drive it, otherwise the lead of the project
 // the cursor is in (cursorProject).
 // project is the name of the project it is listed in. why says, when there is
-// none, why not.
+// none, why not. An agent row of a program the kinds table says Arbor can't
+// drive, or one Arbor did not start, is refused by its reason, never replaced
+// by the lead.
 func (m *Model) autopilotTarget() (t autopilot.Target, project, why string) {
-	rows := m.agents.RestartRows()
+	rows := m.driveRows()
 	if row, ok := m.agents.CursorRow(); ok && row.Remote == nil && !row.Head && row.Key != "" {
 		for _, r := range rows {
 			if r.Key == row.Key {
 				if t, why := autopilotUsable(r, m.agents.OwnPane()); why == "" {
 					return t, m.autopilotProjectName(r), ""
 				}
+				if k := programs.ByRuntime(r.Runtime); !k.Allows(programs.Drive) {
+					return t, "", "Autopilot can't act on " + common.Quoted(r.Name) + ": " + k.Rule(programs.Drive).Reason
+				}
+				if processUnknown(r) {
+					return t, "", "Autopilot can't act on " + common.Quoted(r.Name) + ": it " + processUnknownWhy
+				}
 			}
 		}
 	}
 	proj, ok := m.cursorProject()
 	if !ok {
-		return t, "", "Select a running Claude agent, or put the cursor on a project to hand its lead the work (:project lists them)"
+		return t, "", "Select a running agent, or put the cursor on a project to hand its lead the work (:project lists them)"
 	}
 	lead := m.agents.LeadOf(proj.ID)
 	if lead == "" {
-		return t, "", "Select a running Claude agent first (" + common.CleanLine(proj.Name, 30) + " has no lead to fall back on; :lead sets one)"
+		return t, "", "Select a running agent first (" + common.CleanLine(proj.Name, 30) + " has no lead to fall back on; :lead sets one)"
 	}
 	leadWhy := ""
 	for _, r := range rows {
@@ -734,12 +796,15 @@ func (m *Model) autopilotTarget() (t autopilot.Target, project, why string) {
 		if why == "" {
 			return t, m.autopilotProjectName(r), ""
 		}
+		if k := programs.ByRuntime(r.Runtime); !k.Allows(programs.Drive) {
+			return t, "", "Autopilot can't act on the project's lead " + common.Quoted(r.Name) + ": " + k.Rule(programs.Drive).Reason
+		}
 		leadWhy = why
 	}
 	if leadWhy == "" {
 		leadWhy = common.Quoted(lead) + " is not running"
 	}
-	return t, "", "Select a running Claude agent: the project's lead " + leadWhy
+	return t, "", "Select a running agent: the project's lead " + leadWhy
 }
 
 func (m *Model) autopilotProjectName(r agentsview.RestartRow) string {
@@ -749,19 +814,117 @@ func (m *Model) autopilotProjectName(r agentsview.RestartRow) string {
 	return m.project.Name
 }
 
+func (m *Model) driveRows() []agentsview.RestartRow {
+	rows := m.agents.RestartRows()
+	for i, r := range rows {
+		if r.PID <= 1 && !r.NodeRow && !r.Worker {
+			if n := m.runningRecordOf(r); n != nil {
+				rows[i].PID = n.Process.TmuxPID
+				if r.SessionID == "" {
+					rows[i].SessionID = m.tv.RecordConversation(n)
+				}
+			}
+		}
+	}
+	return rows
+}
+
+const processUnknownWhy = "was not started by Arbor, so Arbor can't tell which process it is and never types into it on its own"
+
+func processUnknown(r agentsview.RestartRow) bool {
+	return !r.NodeRow && !r.Worker && r.Pane != "" && r.PID <= 1 && !tracking.ListsByProcess(r.Runtime)
+}
+
+func programBusy(read func() ([]string, string)) func() []string {
+	return func() []string {
+		names, why := read()
+		if why != "" {
+			return nil
+		}
+		return names
+	}
+}
+
+func (m *Model) runningRecordOf(r agentsview.RestartRow) *tree.Node {
+	if tracking.ListsByProcess(r.Runtime) {
+		return nil
+	}
+	if r.Key == "" || r.Pane == "" {
+		return nil
+	}
+	var hit *tree.Node
+	for _, p := range m.projectTrees() {
+		for _, n := range p.Tree.State().Nodes {
+			if n.Type != tree.NodeAgent || n.Status == tree.StatusKilled || n.Status == tree.StatusFolded || tracking.RecordKey(n) != r.Key {
+				continue
+			}
+			if hit != nil {
+				return nil
+			}
+			hit = n
+		}
+	}
+	if hit == nil || hit.Outside || hit.Paused || hit.EndedByYou || hit.StoppedByRestart || hit.Process.TmuxPane != r.Pane || hit.Process.TmuxPID <= 1 {
+		return nil
+	}
+	return hit
+}
+
+// resumedAndDriven reports whether a row's program is one Arbor may drive and
+// whose paused record w resumes: only those paused records get the "w resumes
+// it" hint (any other program's record is told it is not a Claude agent, as
+// before).
+func resumedAndDriven(runtime string) bool {
+	k := programs.ByRuntime(runtime)
+	return k.Allows(programs.Drive) && k.Allows(programs.Pause)
+}
+
 // autopilotUsable says whether a listed agent can be the autopilot's target:
-// a Claude agent of its own (not a worker, not paused) running in a tmux pane
+// an agent of a program the table lets Arbor drive (not a worker, not paused) running in a tmux pane
 // Arbor may type into (never Arbor's own pane; another window of Arbor's
 // session is fine), past its startup question.
 func autopilotUsable(r agentsview.RestartRow, ownPane string) (autopilot.Target, string) {
 	name := common.Quoted(r.Name)
 	switch {
-	case r.Runtime != tree.RuntimeClaude:
-		return autopilot.Target{}, name + " is not a Claude agent"
+	case r.NodeRow && resumedAndDriven(r.Runtime): // first: a paused record's row carries its own word now, and "paused" is what it was always told
+		return autopilot.Target{}, name + " is paused (w resumes it)"
+	case !programs.ByRuntime(r.Runtime).Allows(programs.Drive):
+		k := programs.ByRuntime(r.Runtime)
+		return autopilot.Target{}, name + " can't be handed to autopilot: " + k.Rule(programs.Drive).Reason
+	case processUnknown(r):
+		return autopilot.Target{}, name + " " + processUnknownWhy
+	}
+	return autopilotTargetOf(r, ownPane)
+}
+
+func autopilotTargetOf(r agentsview.RestartRow, ownPane string) (autopilot.Target, string) {
+	t, why := paneUsable(r, ownPane)
+	if k := programs.ByRuntime(r.Runtime); why == "" && !k.IsClaudeCode() {
+		t.Runtime, t.PanePID, t.ClaudePID = r.Runtime, r.PID, 0
+	}
+	return t, why
+}
+
+func autopilotBriefRefusal(t autopilot.Target, brief string) string {
+	if n := utf8.RuneCountInString(brief); n > tmuxdesk.MaxReplyRunes {
+		return fmt.Sprintf("The brief would be %d characters, more than Arbor types in one message (%d): shorten the goal. Nothing was started.", n, tmuxdesk.MaxReplyRunes)
+	}
+	if t.Kind().IsOpenCode() {
+		if why := tmuxdesk.OpenCodeReplyProblem(brief); why != "" {
+			return "OpenCode can't take this brief: it " + why + ". Change the goal. Nothing was started."
+		}
+	}
+	return ""
+}
+
+// paneUsable is the rest of autopilotUsable: the checks of the row's pane and
+// state that every checked typing into an agent makes, whatever program it
+// runs (:close types into a Codex agent too, close_codex.go closeUsable).
+func paneUsable(r agentsview.RestartRow, ownPane string) (autopilot.Target, string) {
+	name := common.Quoted(r.Name)
+	switch {
 	case r.Worker:
 		return autopilot.Target{}, name + " is a lead's worker"
-	case r.NodeRow:
-		return autopilot.Target{}, name + " is paused (w resumes it)"
 	case ownPane != "" && r.Pane == ownPane:
 		return autopilot.Target{}, name + " runs in Arbor's own tmux pane, and Arbor never types there"
 	case ownPane == "" && r.OwnHost:
@@ -775,13 +938,39 @@ func autopilotUsable(r agentsview.RestartRow, ownPane string) (autopilot.Target,
 	}
 	switch claudecode.State(r.State) {
 	case claudecode.StateWorking, claudecode.StateIdle, claudecode.StateNeedsYou:
-	case claudecode.StateDone, claudecode.StateFailed, claudecode.StateStopped, claudecode.StateUnknown:
-		return autopilot.Target{}, name + " is not running"
+	case claudecode.StateUnknown:
+		return autopilot.Target{}, name + " shows nothing Arbor can read yet, so it can't tell whether the agent is running; try again in a moment"
 	default:
 		return autopilot.Target{}, name + " is not running"
 	}
 	return autopilot.Target{Name: r.Name, Session: r.TmuxName, Pane: r.Pane, ClaudePID: r.PID, SessionID: r.SessionID, Cwd: r.Cwd,
 		ProjectID: r.ProjectID, Outside: r.Outside}, ""
+}
+
+// autopilotSpan is a length of time in words ("3 minutes"), not a point in the
+// past ("3 minutes ago").
+func autopilotSpan(d time.Duration) string { return strings.TrimSuffix(common.HumanAgo(d), " ago") }
+
+// autopilotClaimRefusal is why a start must wait for the close claims, "" when
+// it may go on. A claim that holds the agent refuses it. A claim file that
+// can't be read refuses it too, naming the file and the error, and is not
+// guessed free (as the stale-brief nudge, which is one line typed once into an
+// idle lead, does): a run types into its agent for as long as it lives, and
+// another window's close may be typing into (and then stopping) that very agent.
+//
+// why is the notice's text, short enough for 80 columns with "Autopilot did not
+// start: " before it; logText is the fuller line for the project's log, with the
+// file's path and the error.
+func autopilotClaimRefusal(ws *workspace.Workspace, t autopilot.Target, now time.Time) (why, logText string) {
+	claims, err := ws.CloseClaimsHealed(now)
+	if err != nil {
+		return "close claims unreadable (see the log)",
+			"Autopilot did not start on " + common.Quoted(t.Name) + ": " + closeUnreadText(ws.CloseClaimPath(), err) + " (another window may be closing it); check that file's permissions (or remove it) and try again"
+	}
+	if _, held := workspace.FindCloseClaim(claims, t.Session, t.Pane); held {
+		return t.Name + " is being closed (in this or another window)", ""
+	}
+	return "", ""
 }
 
 // autopilotConfirm is y on the panel: find the pane's process (the proof every
@@ -830,8 +1019,8 @@ func (m *Model) autopilotConfirm() tea.Cmd {
 			return autopilotMsg{kind: autopilotStarted, err: err}
 		}
 		defer lock.Release()
-		if ws.ClosingAgent(st.Target.Session, st.Target.Pane, time.Now()) {
-			return autopilotMsg{kind: autopilotStarted, err: errors.New(st.Target.Name + " is being closed (in this or another window)")}
+		if why, logText := autopilotClaimRefusal(ws, st.Target, time.Now()); why != "" {
+			return autopilotMsg{kind: autopilotStarted, err: errors.New(why), log: logText, project: st.Target.ProjectID}
 		}
 		saved, err := store.Start(st, now)
 		if errors.Is(err, autopilot.ErrActive) {
@@ -873,6 +1062,16 @@ func (m *Model) autopilotHints() []ui.Hint {
 	return nil
 }
 
+func (m *Model) autopilotLimitWords(t autopilot.Target) (name, stop string) {
+	switch k := t.Kind(); {
+	case k.IsCodex():
+		return "Codex's weekly plan limit", fmt.Sprintf("Codex's weekly plan limit (%d%% of the week used, then the agent is also paused)", m.autopilotHard())
+	case k.IsOpenCode():
+		return "the OpenCode spending cap", fmt.Sprintf("the OpenCode spending cap ($%.2f spent under autopilot in 24 hours, then the agent is also paused)", m.keys.settings.OpenCodeCap())
+	}
+	return "the weekly usage hard stop", fmt.Sprintf("the weekly usage hard stop (%d%%, then the agent is also paused)", m.autopilotHard())
+}
+
 // autopilotText draws the panel: the confirm, or the current run.
 func (m *Model) autopilotText(width, height int) string {
 	a := &m.autopilot
@@ -890,9 +1089,10 @@ func (m *Model) autopilotText(width, height int) string {
 	if a.pending != nil {
 		st = *a.pending
 	}
+	limitName, limitStop := m.autopilotLimitWords(st.Target)
 	until := st.UntilText()
 	if until == "" {
-		until = "no set time: until the weekly usage hard stop or :autopilot off"
+		until = "no set time: until " + limitName + " or :autopilot off"
 	}
 	if a.pending != nil {
 		out = append(out, head(" Autopilot: hand one agent the work while you are away"), "")
@@ -907,8 +1107,8 @@ func (m *Model) autopilotText(width, height int) string {
 	if a.pending != nil {
 		wrap(text, "Arbor types an ownership brief into its pane: decide everything yourself, write each decision and why in the log, open pull requests but never merge, force-push, push to main or delete data, stay inside the goal.")
 		wrap(dim, fmt.Sprintf("While it sits idle at its input line Arbor nudges it to decide and go on (after %s idle, at most every %s, %d times a run). It never types into a question on screen and never stops an agent for being idle.",
-			common.HumanAgo(autopilot.IdleFor), common.HumanAgo(autopilot.NudgeEvery), autopilot.NudgeCap))
-		wrap(dim, fmt.Sprintf("It stops at the time, at the weekly usage hard stop (%d%%, then the agent is also paused) or on :autopilot off, with one wrap-up message. It ends early when the agent says %s.", m.autopilotHard(), autopilot.DoneMarker))
+			autopilotSpan(autopilot.IdleFor), autopilotSpan(autopilot.NudgeEvery), autopilot.NudgeCap))
+		wrap(dim, fmt.Sprintf("It stops at the time, at %s or on :autopilot off, with one wrap-up message. It ends early when the agent says %s.", limitStop, autopilot.DoneMarker))
 		if a.warn != "" {
 			out = append(out, "")
 			wrap(text, "Warning: "+a.warn)

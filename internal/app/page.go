@@ -18,7 +18,7 @@ import (
 // So Home, Settings, the Guide, the key list, the usage details, Identities,
 // the project list, the brief, the team, the machines are
 // each a page of their own: a title line ("arbor ›
-// Settings"), the page, and the bottom line. The list is not drawn behind
+// Settings"), the page, and the bottom line. The Pipeline page is one too. The list is not drawn behind
 // them. The same place opened by its own key from the list is the same page;
 // Esc goes back to where it was opened from (Home or the list, home.go). The
 // inbox stays the Tab main view it was, and the small panels that answer
@@ -32,9 +32,9 @@ import (
 // pageOverlay reports whether an overlay is drawn as a page.
 func pageOverlay(ov oneOverlayKind) bool {
 	switch ov {
-	case ovHome, ovGuide, ovSettings, ovIdentities, ovUsage, ovBrief, ovTeam, ovMachines:
+	case ovHome, ovGuide, ovSettings, ovIdentities, ovUsage, ovBrief, ovTeam, ovMachines, ovPipeline, ovSearch:
 		return true
-	case ovSweep, ovAutopilot, ovRequest, ovNone:
+	case ovSweep, ovAutopilot, ovRequest, ovCloseAll, ovPauseAll, ovNone:
 		// panels beside the list
 	}
 	return false
@@ -43,7 +43,7 @@ func pageOverlay(ov oneOverlayKind) bool {
 // pageOpen reports whether a page is what shows: an overlay drawn as a page,
 // the key list or the project list.
 func (m *Model) pageOpen() bool {
-	return m.helpOpen || m.switcherOpen() || pageOverlay(m.one.overlay)
+	return m.helpOpen || m.switcherOpen() || pageOverlay(m.one.overlay) && !m.pipelineYields()
 }
 
 // pageName is the open page's name for its title line.
@@ -65,7 +65,11 @@ func (m *Model) pageName() string {
 		return "Team"
 	case ovMachines:
 		return "Machines"
-	case ovSweep, ovAutopilot, ovRequest, ovNone:
+	case ovPipeline:
+		return "Pipeline"
+	case ovSearch:
+		return "Search"
+	case ovSweep, ovAutopilot, ovRequest, ovCloseAll, ovPauseAll, ovNone:
 		// not pages
 	}
 	return ""
@@ -111,33 +115,21 @@ func (m *Model) pageDraw() string {
 		return ui.PageTitle("Keys", "", m.width) + "\n" + ui.RenderHelp(m.helpFor(), m.width, h-1) + note
 	}
 	if m.switcherOpen() {
+		if m.line.open() {
+			note, h = "\n"+m.line.view(), max(2, m.height-1)
+		}
 		m.oneMarkDrawn()
 		return ui.PageTitle("Projects", "", m.width) + "\n" + ui.RenderSwitcher(m.switcherView(), m.width, h-1) + note
 	}
-	if m.one.overlay == ovHome { // Home names its own keys under its rule; a notice or a question takes their place
-		v := m.homeView()
-		// The notice wraps inside Home's block and starts at its left edge,
-		// like the menu above it (not at the window's edge).
-		full := m.width
-		m.width = ui.HomeFootWidth(full)
-		foot := ui.HomeFoot(strings.Split(m.oneBottom(m.oneNeedsCount()), "\n"), full)
-		m.width = full
-		asking := m.statusPrompt() != "" || m.agentsPromptView() != "" || m.pendingKeys() != ""
-		if m.homeHintOnly() || !asking { // a question or a pending key takes the keys' row; a notice sits above it
-			esc := "the list"
-			if m.inbox.Open {
-				esc = "the inbox"
-			}
-			hint := ui.HomeHint(full, esc, v.NeedsYou)
-			if m.homeHintOnly() {
-				foot = []string{hint}
-			} else {
-				foot = append(foot, hint)
-			}
-		}
-		v.Foot = foot
+	if m.one.overlay == ovHome {
+		v, keys := m.homePage()
 		m.oneMarkDrawn()
-		return strings.Join(ui.RenderHomePage(v, m.width, m.height), "\n")
+		lines, spots := ui.RenderHomeSpots(v, m.width, m.height)
+		m.homeSpots, m.homeKeysRow = spots, -1
+		if keys {
+			m.homeKeysRow = len(v.Foot) - 1
+		}
+		return strings.Join(lines, "\n")
 	}
 	bottom := m.oneBottom(m.oneNeedsCount())
 	h = max(1, m.height-strings.Count(bottom, "\n")-1)
@@ -215,7 +207,7 @@ func (m *Model) pageReshow(key string, pageBefore bool) tea.Cmd {
 	if m.agents.IsShown() || !pageBefore || key != "esc" && key != homeOpenKey || m.agents.Inner().Flip.Cur != was {
 		return nil
 	}
-	return m.agents.FlipBack() // with nothing shown, the flip shows the agent shown last: the one put back
+	return m.agents.ShowPutBackAgain() // with nothing shown, the flip shows the agent shown last: the one put back
 }
 
 // oneNeedsCount is how many agents need you: the rows pinned at the top of
@@ -228,4 +220,30 @@ func (m *Model) oneNeedsCount() int {
 		}
 	}
 	return n
+}
+
+func (m *Model) homePage() (ui.HomeView, bool) {
+	v := m.homeView()
+	// The notice wraps inside Home's block and starts at its left edge,
+	// like the menu above it (not at the window's edge).
+	full := m.width
+	m.width = ui.HomeFootWidth(full)
+	foot := ui.HomeFoot(strings.Split(m.oneBottom(m.oneNeedsCount()), "\n"), full)
+	m.width = full
+	asking := m.statusPrompt() != "" || m.agentsPromptView() != "" || m.pendingKeys() != ""
+	hint := m.homeHintOnly() || !asking
+	if hint { // a question or a pending key takes the keys' row; a notice sits above it
+		esc := "the list"
+		if m.inbox.Open {
+			esc = "the inbox"
+		}
+		keys := ui.HomeHint(full, esc, v.NeedsYou)
+		if m.homeHintOnly() {
+			foot = []string{keys}
+		} else {
+			foot = append(foot, keys)
+		}
+	}
+	v.Foot = foot
+	return v, hint
 }

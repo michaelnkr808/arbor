@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -14,6 +15,8 @@ import (
 	"github.com/michaelnkr808/arbor/internal/claudecode"
 	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/gitwork"
+	"github.com/michaelnkr808/arbor/internal/programs"
+	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
 	"github.com/michaelnkr808/arbor/internal/tracking"
 	"github.com/michaelnkr808/arbor/internal/tree"
 )
@@ -40,6 +43,20 @@ const (
 	modeResume                     // w on a paused agent (no question; the pane only shows progress)
 	modeRestartAll                 // :restart (restartall.go)
 )
+
+const paneOpenWords = "A pane is already open"
+
+func (m *State) paneRefusal() string {
+	f := m.fold
+	if f == nil || !f.working() || f.Plan.ChildName == "" {
+		return paneOpenWords
+	}
+	doing := map[foldMode]string{modeFold: "folding", modeShip: "shipping", modePause: "pausing", modeResume: "resuming"}[f.Mode]
+	if doing == "" {
+		return paneOpenWords
+	}
+	return f.Plan.ChildName + " is still " + doing + "; try again in a moment"
+}
 
 // shipSummaryPrompt asks the fork of the agent for the commit message.
 const shipSummaryPrompt = "Your work in this branch is about to be committed and pushed with a pull request. " +
@@ -75,7 +92,19 @@ type (
 		// process's identity (Host.Identifier).
 		Pane  tracking.Pane
 		Fresh bool // it started as a new conversation: there was none to continue
-		Err   error
+		// Unsure says Arbor could not tell whether the process kept running
+		// (the process list did not answer): it is recorded as resumed.
+		Unsure   string
+		Rejoined bool
+		Err      error
+		// ClaimKey is the start claim given back with this answer (startclaim.go).
+		ClaimKey string
+		Attempt  *tmuxdesk.Attempt
+		// ID is the conversation the start continued.
+		ID string
+		// Report is the report the start gave the agent
+		// (tmuxdesk.WithReportSink), zero when it gave none.
+		Report tmuxdesk.Report
 	}
 )
 
@@ -128,10 +157,16 @@ func (m *State) planOwn(n *tree.Node, needFolder bool) (foldPlan, string) {
 	info, ok := n.BranchInfo()
 	proj := m.host.Project()
 	switch {
+	case n.Type == tree.NodeAgent && n.Status != tree.StatusFolded && !programs.ByRuntime(n.AgentRuntime).Allows(programs.Pause):
+		return foldPlan{}, programs.ByRuntime(n.AgentRuntime).Rule(programs.Pause).Reason
 	case n.Type != tree.NodeAgent || !ok || info.Worktree == "":
 		return foldPlan{}, "Only an agent with its own worktree can do that"
 	case n.Status == tree.StatusFolded:
 		return foldPlan{}, "This agent is already folded"
+	case !programs.ByRuntime(n.AgentRuntime).Allows(programs.Pause):
+		// w, P and f all stop or fork the agent's program: a program the table
+		// lets Arbor neither stop nor resume gets none of them.
+		return foldPlan{}, programs.ByRuntime(n.AgentRuntime).Rule(programs.Pause).Reason
 	case proj.IsPersonal() || !filepath.IsAbs(proj.Path):
 		return foldPlan{}, "This needs a project folder"
 	case !baseBranchRe.MatchString(info.Base) || strings.Contains(info.Base, ".."):
@@ -172,8 +207,10 @@ func (m *State) planFolder(n *tree.Node) (foldPlan, string) {
 		return foldPlan{}, "Only an agent with its own worktree can do that"
 	case n.Status == tree.StatusFolded:
 		return foldPlan{}, "This agent is already folded"
-	case n.AgentRuntime == tree.RuntimeCodex:
-		return foldPlan{}, "w pauses a Codex agent only in a worktree of its own: in a shared folder Arbor can't tell which conversation to continue"
+	case !programs.ByRuntime(n.AgentRuntime).Allows(programs.Pause):
+		return foldPlan{}, programs.ByRuntime(n.AgentRuntime).Rule(programs.Pause).Reason
+	case !reports(n) && programs.ByRuntime(n.AgentRuntime).SharedFolderReason() != "":
+		return foldPlan{}, tracking.SharedFolderRefusal(n)
 	case proj.IsPersonal() || !filepath.IsAbs(proj.Path):
 		return foldPlan{}, "This needs a project folder"
 	case n.Process.TmuxSession == "" || n.Process.TmuxPane == "" || n.Process.TmuxPID <= 0:
@@ -207,7 +244,7 @@ func (m *State) planPause(n *tree.Node, needFolder bool) (foldPlan, string) {
 func (m *State) BeginShip() tea.Cmd {
 	n := m.host.CursorNode()
 	if m.fold != nil {
-		m.host.SetNotice("A pane is already open")
+		m.host.SetNotice(m.paneRefusal())
 		return nil
 	}
 	if m.refuseOutsideFold(n) {
@@ -271,9 +308,9 @@ func (m *State) foldNoSummary(why, notice string) tea.Cmd {
 }
 
 // commitMessage is the message of the commit P makes: the title, then the
-// summary.
+// summary, with mentions and closing words broken by a hidden character.
 func (p foldPlan) commitMessage(summary string) string {
-	return p.prTitle(summary) + "\n\n" + summary
+	return gitwork.DefuseCommitText(p.prTitle(summary) + "\n\n" + summary)
 }
 
 // prTitle is the title of the commit and the pull request: the node's title,
@@ -351,7 +388,11 @@ func firstSentence(text string) string {
 func (m *State) PauseOrResume() tea.Cmd {
 	n := m.host.CursorNode()
 	if m.fold != nil {
-		m.host.SetNotice("A pane is already open")
+		m.host.SetNotice(m.paneRefusal())
+		return nil
+	}
+	if why := pauseKindRefusal(n); why != "" { // before every path below: none of them is for this program
+		m.host.SetNotice(why)
 		return nil
 	}
 	switch {
@@ -359,18 +400,87 @@ func (m *State) PauseOrResume() tea.Cmd {
 		return m.restoreOne(n)
 	case n.Outside: // an agent Arbor did not start: stop it politely, after a stronger y/n (outside.go)
 		return m.askOutsideStop(n)
-	case n.Paused && n.Type == tree.NodeAgent && !ownWorktree(n) && n.Process.TmuxSession != "":
+	case n.Paused && n.Type == tree.NodeAgent && !ownWorktree(n) && n.Process.TmuxSession != "" && n.Process.TmuxPane != "":
 		// An agent Arbor started in the project folder, paused by w (or
 		// stopped by a :restart that could not start it again): resumed under
 		// its own name, with its own skip and flags (planFolder). One that was
-		// adopted keeps no tmux record and is resumed below.
+		// adopted keeps only its tmux name, no pane, and is resumed below.
 		return m.startResume(n)
+	case resumable(n) && !programs.ByRuntime(n.AgentRuntime).Learns(programs.ConversationListed):
+		if n.Paused {
+			return m.startResume(n)
+		}
+		return m.reviveAndRestore(n)
 	case resumable(n):
 		return m.startOutsideResume(n)
 	case n.Paused:
 		return m.startResume(n)
 	}
 	return m.startPause(n)
+}
+
+// pauseKindRefusal is why w does nothing with an agent of this program (the
+// record's own word, asked of the programs table): it can't be paused, and
+// a paused or stopped one can't be brought back. "" when w may go on to its
+// usual checks (a program the table lets Arbor pause).
+func pauseKindRefusal(n *tree.Node) string {
+	if n == nil {
+		return ""
+	}
+	k := programs.ByRuntime(n.AgentRuntime)
+	switch {
+	case k.Allows(programs.Pause) && n.Outside && k.Learns(programs.ConversationNamed):
+		return "Arbor didn't start this " + k.Name + " agent, so it doesn't know which " + k.Name + " session it is in"
+	case k.Allows(programs.Pause) && namedUnknown(n) != "":
+		return namedUnknown(n)
+	case k.Allows(programs.Pause):
+		return ""
+	case n.Paused || n.StoppedByRestart:
+		return k.Rule(programs.BringBack).Reason
+	}
+	return k.Rule(programs.Pause).Reason
+}
+
+// PauseRunning is the pause of w and nothing else, for a project's pause (the
+// shell's w on a heading): the cursor's agent is paused with no question of
+// its own (the owner answered the project's), through the same checks and
+// the same stop as w and its y. It never resumes, restores or stops an agent
+// Arbor did not start: an agent that is not a running agent Arbor started is
+// refused, with the reason as the notice. The check and the start of the stop
+// happen in this one call, under the lock the shell holds for it. started is
+// true when the pause is under way (cmd carries its stop; pauseDoneMsg ends
+// it).
+func (m *State) PauseRunning() (cmd tea.Cmd, started bool) {
+	n := m.host.CursorNode()
+	why := ""
+	switch {
+	case m.fold != nil:
+		why = m.paneRefusal()
+	case n == nil || n.Type != tree.NodeAgent:
+		why = "Arbor has no record of it"
+	case n.Paused:
+		why = "paused already"
+	case n.StoppedByRestart:
+		why = "a restart stopped it (w on its row brings it back)"
+	case n.Outside:
+		why = "Arbor did not start it (w on its row asks first)"
+	case !hasProcess(n):
+		why = "it is not running"
+	}
+	if why != "" {
+		m.host.SetNotice(why)
+		return nil, false
+	}
+	m.startPause(n)
+	if f := m.fold; f == nil || f.Mode != modePause || f.Phase != foldReady {
+		return nil, false // startPause refused, and said why
+	}
+	cmd = m.pauseRun()
+	if f := m.fold; f == nil || f.Phase != foldWorking {
+		m.closeFold() // pauseRun refused (no session id yet, git), and said why
+		return nil, false
+	}
+	return cmd, true
 }
 
 // startPause opens the question.
@@ -384,8 +494,16 @@ func (m *State) startPause(n *tree.Node) tea.Cmd {
 		m.host.SetNotice(why)
 		return nil
 	}
+	if why := m.startAgainRefusal(n); why != "" {
+		m.host.SetNotice("Not paused, as it could not be resumed later: " + why)
+		return nil
+	}
 	if plan.Session == "" || plan.Pane == "" || plan.PID <= 0 {
 		m.host.SetNotice("Arbor didn't start this agent in tmux, so it can't stop it to pause it")
+		return nil
+	}
+	if why := m.pauseBackgroundWhy(plan.ChildName, pauseProcessPID(n)); why != "" {
+		m.host.SetNotice(why)
 		return nil
 	}
 	// The id its own program knows the session by (for Claude Code that is not
@@ -405,21 +523,33 @@ func (m *State) startPause(n *tree.Node) tea.Cmd {
 	// the pane in that session still runs the very pid Arbor recorded; keep
 	// that check if this is ever changed.
 	if justStarted(n) {
-		// Right after :close its new conversation's id comes with the next
-		// poll: pauseRun reads it again then (case "pause right after close" in agent-tracking.md).
+		// Right after :close its new conversation's id is the one :close gave
+		// it (or, for a start given none, comes with the next poll: pauseRun
+		// reads it again then; case "pause right after close" in agent-tracking.md).
 		plan.ResumeID = n.ResumeID
 	} else {
 		src := m.host.SideSource(plan.ChildKey, maxSideTail)
+		if m.startedUnlisted(n, src.ListedPane) {
+			src.ListedPane, src.Folder = plan.Pane, plan.Worktree
+		}
 		if src.ListedPane != plan.Pane || !sameFolder(realOrClean(src.Folder), realOrClean(plan.Worktree)) {
 			m.host.SetNotice("Arbor can't confirm which running agent this is (its tmux pane or folder doesn't match what Arbor recorded), so it is not paused")
 			return nil
 		}
-		if plan.Runtime != tree.RuntimeCodex { // Codex's thread is found from the folder on resume
+		if programs.ByRuntime(plan.Runtime).Learns(programs.ConversationListed) {
 			if plan.ResumeID = src.Fork; plan.ResumeID == "" {
 				m.host.SetNotice("Arbor can't find this agent's session id yet, so it could not resume it later; try again in a moment")
 				return nil
 			}
 		}
+	}
+	if !programs.ByRuntime(plan.Runtime).Learns(programs.ConversationListed) {
+		id, why := m.conversationNow(n)
+		if why != "" {
+			m.host.SetNotice("Not paused, as it could not be resumed later: " + why)
+			return nil
+		}
+		plan.ResumeID = id
 	}
 	if plan.InFolder {
 		if _, err := os.Stat(plan.Worktree); err != nil {
@@ -430,16 +560,58 @@ func (m *State) startPause(n *tree.Node) tea.Cmd {
 		m.host.SetNotice(err.Error())
 		return nil
 	}
+	if why := m.pauseIdleWhy(plan); why != "" {
+		m.host.SetNotice(why)
+		return nil
+	}
 	m.fold = &agentFold{Plan: plan, Phase: foldReady, Mode: modePause}
 	m.host.SetNotice(m.shipHint())
 	return nil
+}
+
+func pauseProcessPID(n *tree.Node) int {
+	if n.Process.AgentPID > 1 {
+		return n.Process.AgentPID
+	}
+	return n.Process.TmuxPID
+}
+
+func (m *State) PauseBackgroundWhy(n *tree.Node) string {
+	pid := pauseProcessPID(n)
+	if pid <= 1 {
+		return ""
+	}
+	return m.backgroundWhy(pid)
+}
+
+func (m *State) pauseIdleWhy(p foldPlan) string {
+	q := programs.ByRuntime(p.Runtime).Quit()
+	c, ok := m.host.(QuitChecker)
+	if !q.OnlyIdle || !ok {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), foldTimeout)
+	defer cancel()
+	why := c.QuitBlocked(ctx, p.Session, p.Pane, p.PID, q)
+	if why == "" {
+		return ""
+	}
+	return "Not paused: " + common.CleanLine(p.ChildName, common.MaxTitleRunes) + ": " + why + "; Arbor left it as it was"
+}
+
+func (m *State) pauseBackgroundWhy(name string, pid int) string {
+	why := m.backgroundWhy(pid)
+	if why == "" {
+		return ""
+	}
+	return "Not paused: " + common.CleanLine(name, common.MaxTitleRunes) + ": " + why
 }
 
 // pauseRun is y on the pause question: commit, then stop only the agent Arbor
 // recorded. The worktree and the branch are never touched beyond the commit.
 func (m *State) pauseRun() tea.Cmd {
 	f := m.fold
-	if f.Plan.ResumeID == "" && f.Plan.Runtime != tree.RuntimeCodex {
+	if f.Plan.ResumeID == "" {
 		// Asked right after a start (:close's new conversation): the poll
 		// since then has read the conversation's id, or there is none yet.
 		if n := m.host.Tree().Get(f.Plan.ChildID); n != nil {
@@ -461,7 +633,61 @@ func (m *State) pauseRun() tea.Cmd {
 	p, host := f.Plan, m.host
 	f.Phase = foldWorking
 	m.host.SetNotice("Pausing " + p.ChildName + "...")
-	return func() tea.Msg {
+	// The commit and the stop run once, whoever asks first: the command
+	// Bubbletea runs, or FinishPause on the way out, which then records the
+	// pause itself, so a stop that began always ends as a paused record.
+	job := &pauseJob{work: func() pauseDoneMsg { return pauseWork(g, p, host) }}
+	f.pause = job
+	return func() tea.Msg { return job.run() }
+}
+
+// pauseJob is the one run of a pause's commit and stop (pauseRun).
+type pauseJob struct {
+	once sync.Once
+	work func() pauseDoneMsg
+	out  pauseDoneMsg
+}
+
+// run runs the work the first time it is called and waits for it; every
+// call returns its answer.
+func (j *pauseJob) run() pauseDoneMsg {
+	j.once.Do(func() { j.out = j.work() })
+	return j.out
+}
+
+// FinishPause ends a pause under way where it stands, on the way out of
+// Arbor (q, :quit, Ctrl+C, a signal): its commit and stop are run here if
+// Bubbletea has not run them yet (the owner's y asked for them), or waited
+// for, and their answer is recorded
+// as if it had come back, so an agent whose stop began is paused on disk
+// (w resumes it), never left stopped with no record. It reports whether a
+// pause was under way.
+func (m *State) FinishPause() bool {
+	f := m.fold
+	if f == nil || f.Mode != modePause || f.Phase != foldWorking || f.pause == nil {
+		return false
+	}
+	m.handlePauseDone(f.pause.run())
+	return true
+}
+
+// SettlePause waits for a pause under way's commit and stop (runs them if
+// they have not begun) and records nothing: FinishPause records them, under
+// the project's lock, once the caller has it. It gives the agent's name, the
+// conversation w would resume, and whether the agent was stopped; ok is false
+// when no pause is under way.
+func (m *State) SettlePause() (name, resumeID string, stopped, ok bool) {
+	f := m.fold
+	if f == nil || f.Mode != modePause || f.Phase != foldWorking || f.pause == nil {
+		return "", "", false, false
+	}
+	out := f.pause.run()
+	return f.Plan.ChildName, f.Plan.ResumeID, out.Err == nil && out.StopErr == nil && strings.HasPrefix(out.Stop, "was stopped"), true
+}
+
+// pauseWork is a pause's commit and stop (pauseRun), off the screen thread.
+func pauseWork(g foldGit, p foldPlan, host Host) pauseDoneMsg {
+	{
 		ctx, cancel := context.WithTimeout(context.Background(), foldTimeout)
 		defer cancel()
 		out := pauseDoneMsg{NodeID: p.ChildID, Project: p.Project}
@@ -490,7 +716,7 @@ func (m *State) pauseRun() tea.Cmd {
 			}
 			out.Warn = common.CleanLine(err.Error(), 100)
 		}
-		stop, err := host.StopStartedAgent(ctx, p.Session, p.Pane, p.PID)
+		stop, err := stopOwnAgent(ctx, host, p.Runtime, p.Session, p.Pane, p.PID, programs.ByRuntime(p.Runtime).Quit().OnlyIdle)
 		if err != nil {
 			out.StopErr = err
 			return out
@@ -498,6 +724,27 @@ func (m *State) pauseRun() tea.Cmd {
 		out.Stop = stop
 		return out
 	}
+}
+
+func stopOwnAgent(ctx context.Context, host Host, runtime, session, pane string, pid int, onlyIdle bool) (string, error) {
+	k := programs.ByRuntime(runtime)
+	q, ok := host.(StartedQuitter)
+	if !ok || !k.Learns(programs.ConversationNamed) && !k.Quit().OnlyIdle || !k.Quit().Set() {
+		return host.StopStartedAgent(ctx, session, pane, pid)
+	}
+	if c, ok := host.(QuitChecker); ok && onlyIdle {
+		if why := c.QuitBlocked(ctx, session, pane, pid, k.Quit()); why != "" {
+			return "", errors.New(why + "; Arbor left it as it was")
+		}
+	}
+	stop, try, err := q.QuitStartedAgent(ctx, session, pane, pid, k.Quit())
+	if err != nil {
+		return "", err
+	}
+	if try.Quit {
+		return "was stopped with its own " + k.Quit().Typed, nil
+	}
+	return stop, nil
 }
 
 func (m *State) handlePauseDone(msg pauseDoneMsg) {
@@ -536,6 +783,7 @@ func (m *State) handlePauseDone(msg pauseDoneMsg) {
 		return
 	}
 	n.Paused = true
+	m.notePaused(n)
 	tracking.Stopped(n) // its listing is the paused row's until the next poll drops it (tracking Index.Stopped)
 	if p.ResumeID != "" {
 		n.ResumeID = p.ResumeID
@@ -551,6 +799,38 @@ func (m *State) handlePauseDone(msg pauseDoneMsg) {
 	m.host.SetNotice("Paused " + p.ChildName + ": the agent " + msg.Stop + "." + saved + " Its folder and branch stay; w resumes it" + warned)
 }
 
+// resumeProgram is the program w resumes a paused agent with (its own word;
+// "" is Claude Code's "claude"), or why it can't: a program the table does
+// not let w pause and resume is refused here too, not only by planPause, so
+// its record is never resumed as a Claude agent.
+func resumeProgram(saved string) (runtime, why string) {
+	k := programs.ByRuntime(saved)
+	if !k.Allows(programs.Pause) {
+		return "", k.Rule(programs.Pause).Reason
+	}
+	return k.Runtime, ""
+}
+
+// resumingWords is the notice while w resumes the agent called name: a Claude
+// Code conversation is checked against the other running Claude agents; one
+// learned from its program's own files is read there again.
+func resumingWords(name string, k programs.Kind) string {
+	if k.Learns(programs.ConversationListed) {
+		return "Resuming " + name + "... (checking that no other Claude has its conversation)"
+	}
+	if k.Learns(programs.ConversationNamed) {
+		return "Resuming " + name + "... (continuing the " + k.Name + " session Arbor named for it)"
+	}
+	return "Resuming " + name + "... (checking its " + k.Name + " conversation is still the only one in its folder)"
+}
+
+// reportedResumingWords is resumingWords for an agent whose own process
+// reported its conversation (reports): what is checked is that the program's
+// file of that conversation is still there for its folder.
+func reportedResumingWords(name string, k programs.Kind) string {
+	return "Resuming " + name + "... (checking that the " + k.Name + " conversation it reported is still in " + k.Name + "'s folder)"
+}
+
 // startResume starts a paused agent again, with no question: nothing is lost
 // by resuming.
 func (m *State) startResume(n *tree.Node) tea.Cmd {
@@ -559,11 +839,21 @@ func (m *State) startResume(n *tree.Node) tea.Cmd {
 		m.host.SetNotice(why)
 		return nil
 	}
-	id := n.ResumeID // saved by the pause; Codex's thread may be "" and is found from the folder
-	if id == "" && plan.Runtime != tree.RuntimeCodex {
+	runtime, why := resumeProgram(plan.Runtime)
+	if why != "" {
+		m.host.SetNotice(why)
+		return nil
+	}
+	if n.ResumeID == "" && programs.ByRuntime(runtime).Learns(programs.ConversationListed) {
 		m.host.SetNotice("Arbor did not save this agent's session id when it was paused, so it can't resume it")
 		return nil
 	}
+	id, why := m.conversationNow(n)
+	if id == "" {
+		m.host.SetNotice("Not resumed: " + why + ". It stays paused")
+		return nil
+	}
+	reported, oldReport := reports(n), n.ReportAs
 	var g foldGit
 	if !plan.InFolder { // a worktree removed by hand is put back; the project folder is never made
 		var err error
@@ -573,30 +863,95 @@ func (m *State) startResume(n *tree.Node) tea.Cmd {
 		}
 	}
 	name := firstNonEmpty(plan.Session, strings.TrimPrefix(plan.Branch, "arbor/"), plan.ChildName)
-	runtime := firstNonEmpty(plan.Runtime, tree.RuntimeClaude)
+	// The start claim (startclaim.go), from here until handleResumeDone has
+	// written the answer: another window, or a second w here, starts nothing.
+	key := startClaimKey(n, plan.Project)
+	if why := m.claimStart(key, plan.ChildName); why != "" {
+		m.host.SetNotice(why)
+		return nil
+	}
 	m.fold = &agentFold{Plan: plan, Phase: foldWorking, Mode: modeResume}
-	m.host.SetNotice("Resuming " + plan.ChildName + "...")
+	words := resumingWords(plan.ChildName, programs.ByRuntime(runtime))
+	if reported {
+		words = reportedResumingWords(plan.ChildName, programs.ByRuntime(runtime))
+	}
+	m.host.SetNotice(words)
 	host, skip := m.host, n.SkipPermissions // skip: this very agent's own record, never another's by name
-	identify := host.Identifier()
-	return func() tea.Msg {
+	identify, runs, panes := host.Identifier(), host.ConversationCheck(), host.PaneReader()
+	want := rejoinWant{Folder: plan.Worktree, Names: ownNames(n)}
+	attempt := m.resumeAttempt(n, plan.Project, runtime, name, plan.Worktree)
+	job := m.trackStart(key, plan.ChildName, func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*foldTimeout)
 		defer cancel()
-		out := resumeDoneMsg{NodeID: plan.ChildID, Project: plan.Project}
+		ctx = tmuxdesk.WithAttempt(ctx, attempt)
+		out := resumeDoneMsg{NodeID: plan.ChildID, Project: plan.Project, ClaimKey: key, Attempt: attempt, ID: id}
+		ctx = tmuxdesk.WithReportSink(ctx, &out.Report)
+		if reported {
+			ctx = tmuxdesk.WithOldReport(tmuxdesk.WithReported(ctx, id), oldReport)
+		}
+		// A process that already has the conversation (one this window
+		// started before it quit mid-start, a hand claude --resume, a
+		// headless claude -p) is never joined by a second one.
+		if why := conversationRuns(runs, id, plan.Worktree); why != "" {
+			out.Err = tmuxdesk.NothingStarted(errors.New(why))
+			return out
+		}
+		if why, found := codexAlreadyRuns(ctx, runtime, id); why != "" {
+			pane, why := rejoinPane(ctx, found, panes, identify, want)
+			if why != "" {
+				out.Err = tmuxdesk.NothingStarted(errors.New(why))
+				return out
+			}
+			out.Pane, out.Rejoined = pane, true
+			return out
+		}
 		// Put the folder back at the same path when it was removed (restore.go).
 		if !plan.InFolder {
 			if out.Added, out.Err = putBackWorktree(ctx, g, plan.RepoDir, plan.Worktree, plan.Branch); out.Err != nil {
+				out.Err = tmuxdesk.NothingStarted(out.Err)
 				return out
 			}
 		}
 		out.Pane.Session, out.Pane.ID, out.Pane.First.PID, out.Fresh, out.Err = host.ResumePaused(ctx, runtime, id, plan.Worktree, name, skip)
 		if out.Err == nil && out.Pane.First.PID > 1 {
 			out.Pane.First.Start, out.Pane.Server = identify(ctx, out.Pane.First.PID)
+			why, unsure := resumeEndedAtOnce(ctx, identify, out.Pane.First.PID, out.Pane.First.Start, startedGone(host))
+			if why != "" {
+				out.Err = tmuxdesk.NothingStarted(errors.New(why))
+			}
+			out.Unsure = unsure
 		}
 		return out
+	})
+	return job.cmd()
+}
+
+const ResumeMayHaveStarted = " It may have started anyway; look at its row"
+
+func resumeFailedTail(err error) string {
+	if tmuxdesk.StartedNothing(err) {
+		return " It stays paused"
 	}
+	return ResumeMayHaveStarted
+}
+
+// conversationRuns is Host.ConversationCheck's answer for a resume of id in
+// dir: why it must not start ("" when it may).
+func conversationRuns(check func(id, dir string) string, id, dir string) string {
+	if id == "" || check == nil {
+		return ""
+	}
+	return check(id, dir)
 }
 
 func (m *State) handleResumeDone(msg resumeDoneMsg) {
+	// The claim goes back as this message ends: it is handled under the
+	// project's lock, so another window sees what is written here before it
+	// can take the claim. Every answer gives it back, whatever it says.
+	defer m.releaseStart(msg.ClaimKey)
+	if msg.Attempt != nil {
+		defer m.answerAttempt(msg.Attempt, msg.Project, msg.NodeID, msg.Err)
+	}
 	f := m.foldOf(msg.NodeID)
 	if f == nil || f.Mode != modeResume {
 		return
@@ -608,7 +963,13 @@ func (m *State) handleResumeDone(msg resumeDoneMsg) {
 		back = " The worktree folder was put back at " + p.Worktree + "."
 	}
 	if msg.Err != nil {
-		m.host.SetNotice("Not resumed: " + p.ChildName + ": " + common.CleanLine(msg.Err.Error(), 400) + "." + back + " It stays paused")
+		if n := m.host.Tree().Get(p.ChildID); n != nil {
+			m.startAnswered(n, msg.Err)
+			if m.takeReport(n, msg.Report) {
+				m.host.Persist()
+			}
+		}
+		m.host.SetNotice("Not resumed: " + p.ChildName + ": " + common.CleanLine(msg.Err.Error(), 400) + "." + back + resumeFailedTail(msg.Err))
 		return
 	}
 	t := m.host.Tree()
@@ -616,12 +977,24 @@ func (m *State) handleResumeDone(msg resumeDoneMsg) {
 	if n == nil {
 		return
 	}
+	if msg.Rejoined {
+		if why := m.rowTakenWhy(n, msg.Pane); why != "" {
+			m.host.SetNotice("Not resumed: " + p.ChildName + ": " + ConversationAlreadyRuns + " in pane " + msg.Pane.ID + " of " + common.Quoted(msg.Pane.Session) +
+				", " + why + ". It stays paused")
+			return
+		}
+	}
 	n.Paused = false
+	m.startAnswered(n, nil)
 	if msg.Fresh {
 		setAsideEmpty(n) // restore.go: the new conversation's id comes with the next poll
+	} else {
+		keepContinued(n, msg.ID)
 	}
+	m.takeReport(n, msg.Report)
 	had := firstNonEmpty(p.Session, strings.TrimPrefix(p.Branch, "arbor/"), p.ChildName) // the name it was resumed under
 	tracking.WriteProcess(n, tracking.Written{Pane: msg.Pane, At: time.Now()})           // a new process
+	m.noteOwnStart(n)
 	if msg.Pane.Session != "" {
 		// Like a freshly started agent: known by its tmux name until the poll
 		// lists it, then adopted (the listing id of a resumed agent is not
@@ -632,9 +1005,22 @@ func (m *State) handleResumeDone(msg resumeDoneMsg) {
 	}
 	_ = t.SetClaudeState(n.ID, "", tree.StatusIdle)
 	m.host.Persist()
+	if msg.Rejoined {
+		m.host.LogEvent("Agent " + common.Quoted(p.ChildName) + ": its conversation already ran in pane " + msg.Pane.ID + " of " + common.Quoted(msg.Pane.Session) + ", so its record follows it there")
+		m.host.SetNotice("Resumed " + p.ChildName + ": its conversation was already running in " + common.CleanLine(msg.Pane.Session, 30) + ", so its row follows it there; nothing new was started")
+		return
+	}
 	where := "in its worktree"
 	if p.InFolder {
 		where = "in " + homeShort(p.Worktree)
+	}
+	if msg.Unsure != "" {
+		back += " " + msg.Unsure + "."
+	}
+	if why := m.host.StartNote(msg.Pane.Session); why != "" { // it landed under another name (tmuxdesk RestoreRecorded)
+		where += " as " + common.CleanLine(msg.Pane.Session, 30) + " (" + why + ")"
+	} else if s := msg.Pane.Session; s != "" && s != had && s != tmuxdesk.ClashPlainName(had, n.AskedName) {
+		where += " as " + common.CleanLine(s, 30) + " (the name " + common.CleanLine(had, 30) + " is taken)"
 	}
 	if msg.Fresh {
 		m.host.LogEvent("Agent " + common.Quoted(p.ChildName) + " resumed in " + p.Worktree + ", started fresh: it had no conversation to continue")
@@ -642,9 +1028,6 @@ func (m *State) handleResumeDone(msg resumeDoneMsg) {
 		return
 	}
 	m.host.LogEvent("Agent " + common.Quoted(p.ChildName) + " resumed in " + p.Worktree)
-	if why := m.host.StartNote(msg.Pane.Session); why != "" { // it landed under another name (tmuxdesk RestoreRecorded)
-		where += " as " + common.CleanLine(msg.Pane.Session, 30) + " (" + why + ")"
-	}
 	m.host.SetNotice("Resumed " + p.ChildName + " " + where + ", continuing its own conversation." + back)
 }
 
@@ -767,6 +1150,20 @@ func (m *State) shipKey(msg tea.KeyMsg) tea.Cmd {
 	}
 	switch {
 	case f.Mode == modePause && key == "y":
+		pid := f.Plan.PID
+		if n := m.host.Tree().Get(f.Plan.ChildID); n != nil {
+			pid = pauseProcessPID(n)
+		}
+		if why := m.pauseBackgroundWhy(f.Plan.ChildName, pid); why != "" {
+			m.closeFold()
+			m.host.SetNotice(why)
+			return nil
+		}
+		if why := m.pauseIdleWhy(f.Plan); why != "" {
+			m.closeFold()
+			m.host.SetNotice(why)
+			return nil
+		}
 		return m.pauseRun()
 	case f.Mode == modeShip && key == "e":
 		id, project := f.Plan.ChildID, f.Plan.Project

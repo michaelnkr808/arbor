@@ -61,7 +61,7 @@ var refusedFlags = map[string]string{
 	"--desktop":                            "an agent here runs in its tmux window",
 	"--teleport":                           "an agent here runs on this computer",
 	"--from-pr":                            "Arbor decides which conversation an agent continues",
-	"--agent":                              "Arbor decides the agent's role (the Identity line)",
+	"--agent":                              "Arbor decides the agent's identity (the Identity line)",
 	"--tmux":                               "Arbor runs the agent in tmux itself",
 	"--remote-control":                     "an agent here is driven from Arbor",
 	"--help":                               "it would print help and quit",

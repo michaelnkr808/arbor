@@ -8,6 +8,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/michaelnkr808/arbor/internal/common"
+	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
 )
 
@@ -64,7 +65,9 @@ func (m *State) SetListShare(percent, minCols int) {
 // of the old v key applies: Arbor's own pane, an unidentified pane, and a
 // shell, except a Claude agent that runs below the shell in the terminal's
 // foreground process group (tmuxdesk's checkTarget).
-func (m *State) liveRow(row Row) tea.Cmd {
+func (m *State) liveRow(row Row) tea.Cmd { return m.showRow(row, true) }
+
+func (m *State) showRow(row Row, keys bool) tea.Cmd {
 	if m.desk == nil || m.sidebar == nil {
 		m.host.SetNotice("tmux isn't available, so Arbor can't show an agent beside itself")
 		return nil
@@ -73,12 +76,12 @@ func (m *State) liveRow(row Row) tea.Cmd {
 		m.host.SetNotice(tmuxdesk.NotInTmuxText)
 		return nil
 	}
-	target, why := m.answerTargetFor(row)
+	target, why := m.showTargetFor(row)
 	if t, ok := m.trustTarget(row); ok { // an unlisted agent on the trust dialog: only shown, never typed into
 		target, why = t, ""
 	}
 	if why != "" {
-		m.host.SetNotice(why)
+		m.host.SetNotice(firstText(m.EndedWhy(row, "Enter"), why))
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), liveTimeout)
@@ -102,7 +105,9 @@ func (m *State) liveRow(row Row) tea.Cmd {
 		m.setShownBorder(row)
 		m.rememberShown(row)                        // for the flip key (agents_flip.go)
 		note := m.focusBack() + " back to the list" // one row of the bottom line
-		if err := m.sidebar.Focus(ctx); err != nil {
+		if !keys {
+			note = name + " is beside Arbor again; the keys stay on the list"
+		} else if err := m.sidebar.Focus(ctx); err != nil {
 			note = "Showing " + name + " beside Arbor, but couldn't move into it (" + common.CleanLine(err.Error(), 80) + "). Use your tmux pane keys"
 		}
 		m.host.SetNotice(note + warn)
@@ -114,6 +119,24 @@ func (m *State) liveRow(row Row) tea.Cmd {
 	}
 	m.logLive(outcome, name, row.ProjectID)
 	return nil
+}
+
+func (m *State) showTargetFor(row Row) (answerTarget, string) {
+	t, why := m.answerTargetFor(row)
+	k := programs.ByRuntime(row.Runtime)
+	if why == "" || row.NodeID != "" || row.Head || row.Worktree != "" || row.ProjectID == RecentKey || k.Allows(programs.Reply) || !k.ShowsBeside() {
+		return t, why
+	}
+	panes := m.agents.BasicPanes
+	if k.IsOpenCode() {
+		panes = m.agents.OpenCodePanes
+	}
+	for _, p := range panes {
+		if p.Name == row.TmuxName && p.PaneID != "" && (k.IsOpenCode() || programs.ByRuntime(p.Runtime).ID == k.ID) {
+			return m.checkedTarget(answerTarget{Name: p.Name, Program: k.Program, Pane: tmuxdesk.Target{PaneID: p.PaneID, Session: p.Name}, Shown: row.Name})
+		}
+	}
+	return answerTarget{}, "Arbor can't tell which pane that " + k.Name + " agent is in"
 }
 
 // focusBack names the key that moves focus back to Arbor's list.
@@ -160,6 +183,8 @@ func liveFailure(err error) string {
 		return tmuxdesk.NotInTmuxText
 	case errors.Is(err, tmuxdesk.ErrNotAgent):
 		return "That pane isn't running the agent any more, so Arbor left it alone"
+	case errors.Is(err, tmuxdesk.ErrProcessUnread):
+		return "Arbor couldn't check the agent's process just now, so it left it alone; try again in a moment"
 	}
 	return "Couldn't show it beside Arbor: " + err.Error()
 }
@@ -252,9 +277,11 @@ func applyShown(msg *ClaudePollMsg, shown map[string]string) {
 			msg.Tmux.Names[id] = session
 		}
 	}
-	for i, p := range msg.Codex.Panes {
-		if session, ok := shown[p.PaneID]; ok {
-			msg.Codex.Panes[i].Name = session
+	for _, panes := range [][]CodexPane{msg.Codex.Panes, msg.OpenCode.Panes, msg.Basic.Panes} {
+		for i, p := range panes {
+			if session, ok := shown[p.PaneID]; ok {
+				panes[i].Name = session
+			}
 		}
 	}
 }

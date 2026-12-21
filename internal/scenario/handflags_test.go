@@ -47,7 +47,7 @@ func TestAHandStartedAgentKeepsChromeAndCodeModeOff(t *testing.T) {
 	old, _, _ := agentIn(d, "my-agent")
 
 	selectRow(d, pane, "my-agent")
-	commandUntil(d, pane, "restart", "y/n")
+	commandUntil(d, pane, "restart my-agent", "y/n")
 	confirm(d, pane, "y/n")
 	old = waitSameConversation(d, "my-agent", old)
 	waitCodeModeOff(d, "after :restart", 2)
@@ -60,7 +60,7 @@ func TestAHandStartedAgentKeepsChromeAndCodeModeOff(t *testing.T) {
 	// Right after the restart, Arbor's list may still hold the old process's
 	// outside record for a poll; :close then says it can't read its card. The
 	// owner would try again, and so does the test.
-	for try := 0; ; try++ {
+	for start := time.Now(); ; {
 		command(d, pane, "close")
 		var s string
 		d.Wait("the close question", Timeout, func() bool {
@@ -70,7 +70,7 @@ func TestAHandStartedAgentKeepsChromeAndCodeModeOff(t *testing.T) {
 		if strings.Contains(s, "Close my-agent?") {
 			break
 		}
-		if try == 10 {
+		if time.Since(start) > Timeout {
 			t.Fatalf(":close kept refusing\n%s", d.Dump())
 		}
 		time.Sleep(time.Second)
@@ -190,6 +190,8 @@ func TestCloseAHandStartedAgentKeepsItsLaunch(t *testing.T) {
 					d.WaitScreen(pane, "the reply box to close", func(s string) bool { return !strings.Contains(s, "Reply to my-agent") })
 					return true
 				}
+				time.Sleep(time.Second) // r was refused: the owner reads why, then leaves "r did nothing" with Esc
+				leaveRDidNothing(d, pane)
 				return false
 			})
 			reply(d, pane, "my-agent", "second message for my-agent")
@@ -261,6 +263,8 @@ func TestCloseAHandAgentWithOnlyPermissionAndEffort(t *testing.T) {
 					d.WaitScreen(pane, "the reply box to close", func(s string) bool { return !strings.Contains(s, "Reply to planner") })
 					return true
 				}
+				time.Sleep(time.Second) // r was refused: the owner reads why, then leaves "r did nothing" with Esc
+				leaveRDidNothing(d, pane)
 				return false
 			})
 			reply(d, pane, "planner", "second message for planner")
@@ -340,6 +344,11 @@ func TestAScriptRelaunchAfterCloseIsArborsOwnAgain(t *testing.T) {
 			d.WaitScreen(pane, "the reply box to close", func(s string) bool { return !strings.Contains(s, "Reply to wrap") })
 			return true
 		}
+		// r was refused: every key after it is ignored until Esc or Enter
+		// (app replyHeldTakes), so the owner reads the refusal and presses
+		// Esc, as the bottom line says.
+		time.Sleep(time.Second)
+		leaveRDidNothing(d, pane)
 		return false
 	})
 	reply(d, pane, "wrap", "a message for the relaunch")

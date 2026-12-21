@@ -1,0 +1,8 @@
+ ☐ Plugins
+│ Turn on the plugin notes@example-plugins?
+│ It was installed while this session was open. This reloads your plugins, as /reload-plugins does.
+❯ 1. Not now
+  2. Turn it on
+────────────────
+  3. Chat about this
+Enter to select · ↑/↓ to navigate · Esc to cancel

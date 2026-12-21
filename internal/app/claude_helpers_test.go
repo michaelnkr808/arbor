@@ -12,6 +12,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/michaelnkr808/arbor/internal/claudecode"
+	"github.com/michaelnkr808/arbor/internal/procgroup"
 	"github.com/michaelnkr808/arbor/internal/tree"
 )
 
@@ -34,6 +35,7 @@ var fakeKeys = []string{"ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY",
 // whose model polls the fake claude every millisecond.
 func newClaudeEnv(t *testing.T) *claudeEnv {
 	t.Helper()
+	procgroup.ReopenForTest()
 	dir := t.TempDir()
 	bin := sharedFakeClaude // written and run once in TestMain, see main_test.go
 	t.Setenv("FAKE_CLAUDE_DIR", dir)

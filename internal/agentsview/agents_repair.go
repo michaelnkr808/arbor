@@ -7,7 +7,9 @@ import (
 	"time"
 
 	"github.com/michaelnkr808/arbor/internal/claudecode"
+	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
+	"github.com/michaelnkr808/arbor/internal/tracking"
 	"github.com/michaelnkr808/arbor/internal/tree"
 )
 
@@ -37,6 +39,7 @@ type staleNode struct {
 	ResumeID       string
 	Dir            string // the folder it works in
 	Session, Title string // its tmux session and its title, for --name
+	Asked          string // the name it was asked to start under (tree.Node.AskedName), for --name
 	PID            int    // the recorded process
 	Start          string // its recorded start time, "" when none
 	Prompts        string // this project's prompts folder, "" when unknown
@@ -85,7 +88,7 @@ func (m *State) staleNodes(p ProjectTree) []staleNode {
 	var nodes []staleNode
 	for _, n := range p.Tree.State().Nodes {
 		switch {
-		case n.Type != tree.NodeAgent || n.Outside || n.AgentRuntime == tree.RuntimeCodex:
+		case !tracking.BindsByProcess(n) || n.Outside || !programs.ByRuntime(n.AgentRuntime).Allows(programs.BringBack):
 		case n.Status == tree.StatusFolded || n.Status == tree.StatusKilled:
 		case n.Paused || n.EndedByYou || n.StoppedByRestart:
 		case n.Process.TmuxSession == "" || n.Process.TmuxPID <= 1 || n.ResumeID == "":
@@ -95,7 +98,7 @@ func (m *State) staleNodes(p ProjectTree) []staleNode {
 				dir = n.WorktreePath
 			}
 			nodes = append(nodes, staleNode{ID: n.ID, ProjectID: project, ResumeID: n.ResumeID, Dir: dir,
-				Session: n.Process.TmuxSession, Title: n.ClaudeTitle, PID: n.Process.TmuxPID, Start: n.Process.ClaudeStart, Prompts: prompts, Flags: n.AgentFlags})
+				Session: n.Process.TmuxSession, Title: n.ClaudeTitle, PID: n.Process.TmuxPID, Start: n.Process.ClaudeStart, Prompts: prompts, Flags: n.AgentFlags, Asked: n.AskedName})
 		}
 	}
 	return nodes
@@ -217,7 +220,7 @@ func oneCandidate(home string, n staleNode, cards map[int]claudecode.Card, sessi
 // would have produced it for this agent: a prompt file must be in this
 // project's prompts folder (Arbor writes one there for each agent it starts;
 // a prompt file anywhere else always refuses); with no prompt file, its
-// --name must be the agent's title or tmux name and its tmux session must
+// --name must be the agent's (relaunchNamed) and its tmux session must
 // carry this project's tag (@arbor-project, which Arbor sets on the sessions
 // it starts).
 func launchedForAgent(n staleNode, argv func(int) ([]string, error), pid int, sessionProject string) bool {
@@ -239,10 +242,17 @@ func launchedForAgent(n staleNode, argv func(int) ([]string, error), pid int, se
 		if l.Args[i] != "--name" {
 			continue
 		}
-		name := l.Args[i+1]
-		if name != "" && (name == n.Title || name == n.Session || name == tmuxdesk.PlainName(n.Session)) {
+		if relaunchNamed(n, l.Args[i+1]) {
 			return true
 		}
 	}
 	return false
+}
+
+// relaunchNamed reports whether a --name is the agent's: its title, its tmux
+// session's name, or the name it was asked to start under when the session
+// has that name with a clash suffix (never a name cut by its shape: "arb" is
+// not the --name of an agent asked to start as "arb-97").
+func relaunchNamed(n staleNode, name string) bool {
+	return name != "" && (name == n.Title || name == n.Session || name == tmuxdesk.ClashPlainName(n.Session, n.Asked))
 }

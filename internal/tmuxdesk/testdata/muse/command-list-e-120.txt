@@ -1,0 +1,9 @@
+  Muse Code 1.4.28
+
+── Voice input (⌥ + v to start) ────────────────────────────────────────────────────────────────────────────────────────
+❯ /e
+  /effort  Set the model's effort level
+  /exit    Quit when idle
+  /export  Save the conversation, or the full session log
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  echo · ~/work2 · Auto-review

@@ -121,9 +121,19 @@ type PaneOwner struct {
 	// Flags are the owner's extra flags in JoinFlags form, read from the
 	// session option @arbor-flags ("" for none).
 	Flags string
+	// MCP is what the start recorded about the list of Arbor's MCP servers
+	// it handed the agent, read from the pane option @arbor-mcp (MCPOption)
+	// and only when it was written for this very pane: a fingerprint (a hash or MCPNone) and the project the
+	// start was made for. Its Print is "" when it is not known.
+	MCP MCPRecord
+	// MCPTools is "1" when that start handed the agent Arbor's own tools, "0"
+	// when it did not, "" when it is not known (the pane option MCPToolsOption,
+	// read only for a pane that has an MCP record).
+	MCPTools string
 	// Marked says the pane carries an @arbor-origin mark: some Arbor window
 	// shows it beside itself (ShownOrigins tells which agent it is).
 	Marked bool
+	Asked  string
 }
 
 // PaneOwnerInfo is PaneOwners with the pane id of each pane as well, from the
@@ -152,7 +162,7 @@ func (d *Desk) PaneOwnerInfo(ctx context.Context) (map[int]PaneOwner, error) {
 // A pane an Arbor shows beside itself (it carries @arbor-origin) gets an "o"
 // before its pid, so a poll knows when to read whose it is (ShownOrigins) with
 // no extra call when no Arbor shows anything.
-const paneOwnerFormat = "#{?" + ViewerOption + ",v,}#{?" + originOption + ",o,}#{pane_pid}\t#{session_name}\t#{pane_id}\t#{pane_start_path}\t#{@arbor-project}\t#{@arbor-flags}"
+const paneOwnerFormat = "#{?" + ViewerOption + ",v,}#{?" + originOption + ",o,}#{pane_pid}\t#{session_name}\t#{pane_id}\t#{pane_start_path}\t#{@arbor-project}\t#{@arbor-flags}\t#{" + MCPOption + "}\t#{" + MCPToolsOption + "}\t#{" + AskedOption + "}"
 
 // parsePaneOwners turns the list-panes output into a pid to owner map. A line
 // without a pane id at its end (the older two-field shape) has an empty one.
@@ -175,6 +185,18 @@ func parsePaneOwners(out string) map[int]PaneOwner {
 		parts := strings.Split(rest, "\t")
 		n := len(parts)
 		switch {
+		case n >= 8 && paneIDPattern.MatchString(parts[n-7]):
+			sess := strings.Join(parts[:n-7], "\t")
+			owner = PaneOwner{Session: sess, PaneID: parts[n-7], StartPath: parts[n-6], Project: parts[n-5], Flags: DecodeFlagsOption(parts[n-4], sess), MCP: DecodeMCPOption(parts[n-3], parts[n-7]), Asked: DecodeAskedOption(parts[n-1], sess)}
+			if owner.MCP.Print != "" {
+				owner.MCPTools = DecodeMCPToolsOption(parts[n-2], parts[n-7])
+			}
+		case n >= 7 && paneIDPattern.MatchString(parts[n-6]):
+			sess := strings.Join(parts[:n-6], "\t")
+			owner = PaneOwner{Session: sess, PaneID: parts[n-6], StartPath: parts[n-5], Project: parts[n-4], Flags: DecodeFlagsOption(parts[n-3], sess), MCP: DecodeMCPOption(parts[n-2], parts[n-6]), Asked: DecodeAskedOption(parts[n-1], sess)}
+		case n >= 6 && paneIDPattern.MatchString(parts[n-5]): // with the MCP option
+			sess := strings.Join(parts[:n-5], "\t")
+			owner = PaneOwner{Session: sess, PaneID: parts[n-5], StartPath: parts[n-4], Project: parts[n-3], Flags: DecodeFlagsOption(parts[n-2], sess), MCP: DecodeMCPOption(parts[n-1], parts[n-5])}
 		case n >= 5 && paneIDPattern.MatchString(parts[n-4]):
 			owner = PaneOwner{Session: strings.Join(parts[:n-4], "\t"), PaneID: parts[n-4], StartPath: parts[n-3], Project: parts[n-2], Flags: DecodeFlagsOption(parts[n-1], strings.Join(parts[:n-4], "\t"))}
 		case n >= 4 && paneIDPattern.MatchString(parts[n-3]):
@@ -268,7 +290,7 @@ func (d *Desk) psParentTable(ctx context.Context) (map[int]int, error) {
 	cmd.Env = cleanEnv()
 	out, err := cmd.Output()
 	if err != nil {
-		return nil, fmt.Errorf("ps: %w", err)
+		return nil, fmt.Errorf("ps: %w", endedBy(ctx, err))
 	}
 	return parseParentTable(string(out)), nil
 }

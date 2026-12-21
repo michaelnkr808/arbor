@@ -14,11 +14,12 @@ const negativeFor = time.Minute
 // file that has not changed is not read again, and the path found for an
 // agent. It is safe to use from the poll's goroutine.
 type Cache struct {
-	mu    sync.Mutex
-	files map[string]cached
-	texts map[string]cachedText
-	ups   map[string]cachedUp
-	paths map[string]foundPath
+	mu      sync.Mutex
+	files   map[string]cached
+	texts   map[string]cachedText
+	ups     map[string]cachedUp
+	paths   map[string]foundPath
+	stamped map[string]cachedStamp
 }
 
 type cached struct {
@@ -155,6 +156,41 @@ func (c *Cache) Keep(paths, keys map[string]bool) {
 	for k := range c.paths {
 		if !keys[k] {
 			delete(c.paths, k)
+		}
+	}
+}
+
+type cachedStamp struct {
+	stamp string
+	figs  map[int]Figure
+}
+
+func (c *Cache) Stored(key, stamp string, read func() map[int]Figure) map[int]Figure {
+	if stamp == "" {
+		return nil
+	}
+	c.mu.Lock()
+	e, ok := c.stamped[key]
+	c.mu.Unlock()
+	if ok && e.stamp == stamp {
+		return e.figs
+	}
+	figs := read()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.stamped == nil {
+		c.stamped = map[string]cachedStamp{}
+	}
+	c.stamped[key] = cachedStamp{stamp: stamp, figs: figs}
+	return figs
+}
+
+func (c *Cache) KeepStored(keys map[string]bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for k := range c.stamped {
+		if !keys[k] {
+			delete(c.stamped, k)
 		}
 	}
 }

@@ -33,6 +33,21 @@ func oneOnAt(m *Model, w, h int) {
 // screenOf is what the screen says now (a draw).
 func screenOf(m *Model) string { return ansi.Strip(m.View()) }
 
+// pasteScreens makes the reads of the agent's pane (%400) from now on show
+// its empty input box, the one before a reply's paste, and then after, the
+// box with the pasted text: a reply refuses a box that already holds text.
+func (e *previewEnv) pasteScreens(t *testing.T, after string) {
+	t.Helper()
+	dir := t.TempDir()
+	empty := "\n────────────────────────────────\n❯ \n────────────────────────────────\n  ? for shortcuts\n"
+	for name, text := range map[string]string{"_400.1": empty, "_400.2": after} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("FAKE_TMUX_CAPDIR", dir)
+}
+
 // A reply box nobody can see accepts nothing; once drawn it takes the text and
 // Enter sends it into the agent.
 func TestOneScreenReplyBoxIsDrawnAndNeverTakesTextUnseen(t *testing.T) {
@@ -64,7 +79,7 @@ func TestOneScreenReplyBoxIsDrawnAndNeverTakesTextUnseen(t *testing.T) {
 	if s := screenOf(e.m); !strings.Contains(s, "zz9") {
 		t.Errorf("the typed text is not drawn:\n%s", s)
 	}
-	e.setScreen("\n────────────────────────────────\n❯ zz9\n────────────────────────────────\n  ? for shortcuts\n")
+	e.pasteScreens(t, "\n────────────────────────────────\n❯ zz9\n────────────────────────────────\n  ? for shortcuts\n")
 	e.key("enter")
 	if got := strings.Join(e.sent(t), "\n"); !strings.Contains(got, " -- zz9") {
 		t.Errorf("a drawn box did not send:\n%s", got)

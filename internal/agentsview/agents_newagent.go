@@ -44,7 +44,7 @@ type NewAgentEditedMsg struct {
 func (m *State) askNewIdentityName(p *agentPicker) tea.Cmd {
 	p.Menu = nil
 	m.agents.NewAgent = &newAgent{target: p.Target, prev: p}
-	m.agents.Picker = nil
+	m.closePicker()
 	cmd := m.host.OpenClaudePrompt(StageNewAgentName, "")
 	m.agents.Prompt.agent = &AgentChoice{Target: p.Target}
 	return cmd
@@ -76,7 +76,7 @@ func (m *State) acceptNewAgentName(text string) tea.Cmd {
 	}
 	m.host.CloseClaudePrompt()
 	na.file, na.name = file, name
-	m.host.LogEvent("Agent role " + common.Quoted(name) + " made")
+	m.host.LogEvent("Agent identity " + common.Quoted(name) + " made")
 	m.host.SetNotice("Made " + file + ". Write its prompt, save, and close the editor")
 	return m.host.EditFile(ws.RolePath(file), func(err error) tea.Msg { return NewAgentEditedMsg{Err: err} })
 }
@@ -91,18 +91,18 @@ func (m *State) handleNewAgentEdited(msg NewAgentEditedMsg) tea.Cmd {
 	}
 	m.agents.NewAgent = nil
 	if msg.Err != nil {
-		m.restorePicker(na, nil)
-		m.host.SetNotice("The editor stopped with an error: " + msg.Err.Error() + ". The role is saved as " + na.file)
-		return nil
+		cmd := m.restorePicker(na, nil)
+		m.host.SetNotice("The editor stopped with an error: " + msg.Err.Error() + ". The identity is saved as " + na.file)
+		return cmd
 	}
 	roles, problems, err := m.host.Workspace().LoadRoles()
 	if err != nil {
-		m.restorePicker(na, nil)
-		m.host.SetNotice("Could not read the roles: " + err.Error())
-		return nil
+		cmd := m.restorePicker(na, nil)
+		m.host.SetNotice("Could not read the identities: " + err.Error())
+		return cmd
 	}
 	// The picker is rebuilt from the files, so the new role is in its list.
-	m.openPickerFor(na.target)
+	opened := m.openPickerFor(na.target)
 	fresh := m.agents.Picker
 	if fresh == nil {
 		return nil
@@ -113,31 +113,32 @@ func (m *State) handleNewAgentEdited(msg NewAgentEditedMsg) tea.Cmd {
 		fresh.Cursor = 0                            // the start line, so Enter starts the new identity
 		m.syncPicker(fresh)
 		m.host.SetNotice(na.file + " is ready. Enter starts it")
-		return nil
+		return opened
 	}
-	m.restorePicker(na, fresh)
+	fresh.stopFetches()
+	restored := m.restorePicker(na, fresh)
 	for _, role := range roles {
 		if role.File == na.file {
-			m.host.SetNotice(na.file + " is saved but is not an agent role (kind: " + string(role.Kind) + "). Fix it in Identities (,)")
-			return nil
+			m.host.SetNotice(na.file + " is saved but is not an agent identity (kind: " + string(role.Kind) + "). Fix it in Identities (,)")
+			return restored
 		}
 	}
 	for _, p := range problems {
 		if p.File == na.file {
 			m.host.SetNotice(na.file + " can't be used yet: " + p.Reason + ". Fix it in Identities (,)")
-			return nil
+			return restored
 		}
 	}
 	m.host.SetNotice(na.file + " is saved but can't be used as an identity yet. Fix it in Identities (,)")
-	return nil
+	return restored
 }
 
 // restorePicker puts back the picker the person came from, with the identity
 // it had. A freshly built picker lends its list of identities, so the new
 // file shows up in the pop-up once it is fixed.
-func (m *State) restorePicker(na *newAgent, fresh *agentPicker) {
+func (m *State) restorePicker(na *newAgent, fresh *agentPicker) tea.Cmd {
 	if na.prev == nil {
-		return
+		return nil
 	}
 	if fresh != nil {
 		na.prev.Identities = fresh.Identities
@@ -145,4 +146,5 @@ func (m *State) restorePicker(na *newAgent, fresh *agentPicker) {
 	na.prev.Menu = nil
 	na.prev.Cursor = 0
 	m.agents.Picker = na.prev
+	return m.fetchModels(na.prev)
 }

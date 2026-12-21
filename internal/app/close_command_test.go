@@ -7,11 +7,10 @@ import (
 	"testing"
 )
 
-// The /close requirement (close.go): :close types "/close", which only does
-// something when the user's Claude Code has a close skill or command. Before
-// anything is typed, :close looks for one in ~/.claude, in the agent's
-// project's .claude (or a folder above it) and in installed plugins, and
-// refuses in one sentence when there is none.
+// The /close lookup (close.go): :close types "/close" when the user's Claude
+// Code has a close skill or command. Before anything is typed, :close looks
+// for one in ~/.claude, in the agent's project's .claude (or a folder above
+// it) and in installed plugins.
 
 // realCloseLook puts HasCloseCommand back for one test (TestMain stands it
 // in for the others, which test :close once it may type) and forgets Home's
@@ -20,8 +19,7 @@ func realCloseLook(t *testing.T) {
 	t.Helper()
 	was := closeCommandFound
 	closeCommandFound = HasCloseCommand
-	closeNoteCache.home = ""
-	t.Cleanup(func() { closeCommandFound = was; closeNoteCache.home = "" })
+	t.Cleanup(func() { closeCommandFound = was })
 }
 
 func writeAt(t *testing.T, path, text string) {
@@ -77,32 +75,6 @@ func TestHasCloseCommandLooksWhereClaudeCodeDoes(t *testing.T) {
 				t.Errorf("HasCloseCommand = %v, want %v", got, c.want)
 			}
 		})
-	}
-}
-
-// The way a stranger hits it: no close skill anywhere, :close on an agent.
-// Before, Arbor typed /close (an unknown command) and waited two minutes for
-// it to be seen working; now it refuses at once, types nothing and names the
-// example.
-func TestCloseRefusesWithoutACloseCommand(t *testing.T) {
-	realCloseLook(t)
-	r := newCloseEnv(t)
-	before := len(r.send.all())
-	selectAgent(t, r.m, "solo")
-	colon(r.m, "close")
-	if r.m.closing.phase != closeNone {
-		t.Fatalf("phase %v after :close with no /close command; notice %q", r.m.closing.phase, r.m.notice)
-	}
-	for _, want := range []string{"Not closed: solo has no /close command", "~/.claude/skills", CloseExample} {
-		if !strings.Contains(r.m.notice, want) {
-			t.Errorf("notice %q lacks %q", r.m.notice, want)
-		}
-	}
-	if sent := r.send.all(); len(sent) != before {
-		t.Errorf("typed %v", sent[before:])
-	}
-	if got := r.m.homeView().Notes; !strings.Contains(strings.Join(got, "\n"), "No /close skill for your agents") {
-		t.Errorf("Home's notes %q do not say /close is missing", got)
 	}
 }
 

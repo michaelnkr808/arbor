@@ -12,7 +12,9 @@ import (
 	"github.com/michaelnkr808/arbor/internal/claudecode"
 	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/crew"
+	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/tokens"
+	"github.com/michaelnkr808/arbor/internal/tracking"
 	"github.com/michaelnkr808/arbor/internal/tree"
 	"github.com/michaelnkr808/arbor/internal/ui"
 	"github.com/michaelnkr808/arbor/internal/workspace"
@@ -46,7 +48,8 @@ const (
 
 // ClaudePollMsg is the answer to one "list the sessions" call.
 type ClaudePollMsg struct {
-	Sessions []claudecode.Session
+	Sessions      []claudecode.Session
+	ClaudeUnknown bool
 	// ShellOnly are the unlisted start records the poll checked, and whether
 	// each pane holds only its shell now (the agent quit inside a wrapper
 	// shell): such a record shows no row but is kept (agents_desk.go).
@@ -74,6 +77,8 @@ type ClaudePollMsg struct {
 	// not themselves the listed claude (a wrapper shell), for the tracking
 	// facts (tracking.Sighting).
 	PaneStarts map[int]string
+	Exact      map[int]claudecode.ExactStart
+	ExactGaps  []string
 	// Repairs is, for each stale record of the open project, the one live
 	// process its agent provably runs as now; RepairTried the refused
 	// candidates with when they were checked; RepairsRead says the poll's tmux
@@ -86,7 +91,11 @@ type ClaudePollMsg struct {
 
 	// What the same poll learned about the desk (see agents_desk.go).
 	Tmux          tmuxResult
-	Codex         CodexResult                  // the Codex agents in tmux (agents_codex.go)
+	MCPNow        mcpLook     // what each agent with a recorded MCP list would get now (mcp_old.go)
+	MCPGen        int         // the count of MCP looks when the poll started (mcp_old.go)
+	Codex         CodexResult // the Codex agents in tmux (agents_codex.go)
+	OpenCode      CodexResult
+	Basic         CodexResult
 	Worktrees     map[string][]WorkerWorktree  // by project id; only set when worktreesRead
 	WorktreesRead bool                         // worktrees are read every other poll
 	Projects      map[string]workspace.Project // every project by id (nil when the list could not be read)
@@ -96,6 +105,7 @@ type ClaudePollMsg struct {
 	TokensRead bool                      // the figures were read (the Claude list worked)
 	Last       map[string]string         // each agent's last message by row key (agents_slim.go)
 	CatchUps   map[string]tokens.CatchUp // each Claude agent's recap and handoffs by row key (agents_catchup.go)
+	Models     map[string]string
 
 	Quiet QuietResult // the fingerprints of the working tmux agents, every other poll (agents_quiet.go)
 
@@ -104,6 +114,8 @@ type ClaudePollMsg struct {
 	CrewsRead    bool                 // the crew files were read (not when there is no home folder)
 	Version      string               // Claude Code's version, when it was asked for
 	VersionAsked bool
+
+	cards string // the session cards when the poll began (agents_calm.go)
 }
 
 // ClaudeTickMsg arrives when the pause between two polls is over.
@@ -124,11 +136,16 @@ type agentsState struct {
 	Ctx    context.Context    // cancelled on quit; every claude call uses it
 	Cancel context.CancelFunc // cancels ctx
 
-	PollEvery   time.Duration // if not zero, the pause between polls instead of the setting; tests shorten it
-	Polling     bool          // a poll is in flight (never more than one)
-	TickPending bool          // a tick is already waiting (never more than one)
-	Stopped     bool          // Arbor is quitting: no new work
-	Found       bool          // the claude program was found on PATH
+	PollEvery     time.Duration // if not zero, the pause between polls instead of the setting; tests shorten it
+	Polling       bool          // a poll is in flight (never more than one)
+	TickPending   bool          // a tick is already waiting (never more than one)
+	Stopped       bool          // Arbor is quitting: no new work
+	Found         bool          // the claude program was found on PATH
+	OthersFound   bool
+	ClaudeUnknown bool
+	// ClaudeListFailed is set while the latest poll's Claude Code list
+	// failed: the poll took in everything else, with the last good list.
+	ClaudeListFailed bool
 
 	Sessions []claudecode.Session    // the last list that worked
 	Groups   map[string]SessionGroup // project of each session, by id (the folders' answer with the m filings applied, see refile)
@@ -151,6 +168,8 @@ type agentsState struct {
 
 	Deleted map[string]time.Time // when d deleted each session, to ignore an older poll (agents_delete.go)
 
+	leftPanes map[string]int
+
 	EmptyPolls int // empty lists in a row after a non-empty one
 	Polls      int // how many polls have worked
 
@@ -160,8 +179,13 @@ type agentsState struct {
 	gitOps  gitOps
 	diffOps diffOps // the diff pane's git (agents_diff.go); nil in the real app
 	startFn starter
+	// codexPrompt types an identity's prompt into a new Codex agent in place
+	// of the desk (SetCodexPromptTyper).
+	codexPrompt func(ctx context.Context, session, text string) error
 	// launchArgv reads a process's argument list; nil means the system's (tests stand in).
-	launchArgv func(pid int) ([]string, error)
+	launchArgv  func(pid int) ([]string, error)
+	exactStarts func(pids []int) (map[int]claudecode.ExactStart, string)
+	exactNoted  map[string]bool
 
 	// The desk: agents that live in tmux sessions (see agents_desk.go).
 	TmuxNames     map[string]string           // Claude session id -> hosting tmux session
@@ -169,6 +193,7 @@ type agentsState struct {
 	PanePIDs      map[string]int              // Claude session id -> its pane's first process (internal/tracking)
 	PaneStarts    map[int]string              // those processes' start times, for the ones that are not the claude itself
 	OwnSession    string                      // the tmux session Arbor runs in, "" outside tmux
+	MCPPrints     map[string]mcpRecord        // Claude session id -> the MCP list it was started with (tmuxResult.MCP; mcp_old.go)
 	Started       map[string]StartedAgent     // tmux sessions Arbor started this run, by name
 	Outside       map[string]OutsideSession   // sessions Arbor did not start, by list id (agents_outside.go)
 	Recognised    map[string]recognisedAgent  // of those, the ones the marks of their start prove Arbor's own (agents_outside.go)
@@ -176,32 +201,54 @@ type agentsState struct {
 	outside       outsideOps                  // where cards are read and how a process is checked; zero in the real app
 	Worktrees     map[string][]WorkerWorktree // worker worktrees by project id
 	PollCount     int                         // polls started, to read worktrees every other one
+	calm          calmState                   // the calm pace of the poll (agents_calm.go)
 	StartingAgent bool                        // an agent start is in flight
 	// picks are the starts this window's user made with c, by the name asked
 	// for, with where the cursor was and the input count then (pointAtStarted).
 	picks map[string]startPick
+	backs map[string]startPick
+	turns *turnWatch
+
+	remoteStarts map[string]*remoteStartWait
 	// inputs counts the user's keys and clicks (NoteUserInput).
 	inputs int
 	// startKey is the row the cursor started on before the user moved,
-	// kept once a poll has worked (CursorIndex).
-	startKey string
+	// kept once a poll has worked (CursorIndex). startAgent is the agent that
+	// row stood for when startAgentKey was its key: the start row follows that
+	// agent the way a moved cursor does. startJumped is true when the start
+	// row had nothing to follow and was picked again, until the mark has
+	// been on screen there for cursorSettle (startShownAt: when a redraw
+	// first drew it, CursorShown): an acting key pressed before that is
+	// refused (CursorJumped).
+	startKey      string
+	startAgent    cursorAgentID
+	startAgentKey string
+	startJumped   bool
+	startShownAt  time.Time
+	clock         func() time.Time // cursorSettle's clock; nil is the real one (SetClock)
 	// pendingNodes are worktree starts for a project that could not be locked
 	// when they ended; the next polls record them (recordWorktreeStart).
-	pendingNodes []AgentStartedMsg
-	NewAgent     *newAgent     // the identity "New identity..." is making (agents_newagent.go)
-	PickerSkip   *bool         // the picker's Permissions line for this run of Arbor; nil follows the default_permissions setting (agents_picker.go)
-	Picker       *agentPicker  // non-nil while the c picker is open
-	Preview      ScreenPreview // the selected tmux agent's screen, in memory only (agents_preview.go)
-	Diff         diffState     // the right pane's diff mode (agents_diff.go), in memory only
-	Answer       answerState   // the reply box and the answer in flight (answer.go)
-	CodexPanes   []CodexPane   // Codex agents found in tmux, with their state (agents_codex.go)
-	Flip         FlipState     // the two agents shown beside Arbor last, for the flip key (agents_flip.go)
+	pendingNodes  []AgentStartedMsg
+	NewAgent      *newAgent     // the identity "New identity..." is making (agents_newagent.go)
+	PickerSkip    *bool         // the picker's Permissions line for this run of Arbor; nil follows the default_permissions setting (agents_picker.go)
+	Picker        *agentPicker  // non-nil while the c picker is open
+	Preview       ScreenPreview // the selected tmux agent's screen, in memory only (agents_preview.go)
+	Diff          diffState     // the right pane's diff mode (agents_diff.go), in memory only
+	Notes         notesState    // notes on lines of a diff (diff_notes.go), in memory only
+	Undo          turnUndoState // an undo of a turn in the diff's turns view (turns_undo.go), in memory only
+	Answer        answerState   // the reply box and the answer in flight (answer.go)
+	CodexPanes    []CodexPane   // Codex agents found in tmux, with their state (agents_codex.go)
+	OpenCodePanes []CodexPane
+	BasicPanes    []CodexPane
+	Flip          FlipState // the two agents shown beside Arbor last, for the flip key (agents_flip.go)
 
 	// Filing an agent under another project (m, agents_filing.go).
-	Filings    map[string]workspace.AgentFiling // the saved choices by tmux session, as of the last poll
-	FilePicker *filingPicker                    // non-nil while the m list is open
-	autoGroups map[string]SessionGroup          // the poll's grouping by folder, before any filing
-	autoCodex  []CodexPane                      // the poll's Codex panes, before any filing
+	Filings      map[string]workspace.AgentFiling // the saved choices by tmux session, as of the last poll
+	FilePicker   *filingPicker                    // non-nil while the m list is open
+	autoGroups   map[string]SessionGroup          // the poll's grouping by folder, before any filing
+	autoCodex    []CodexPane                      // the poll's Codex panes, before any filing
+	autoOpenCode []CodexPane
+	autoBasic    []CodexPane
 
 	// Projects as the unit (agents_projects.go). All three are memory only.
 	Folded     map[string]bool              // project headings folded this run, by project id (Other has its own flag, below)
@@ -214,6 +261,8 @@ type agentsState struct {
 	// The token figures (agents_tokens.go): the last read, and the cache the poll reads through.
 	Tokens     map[string]tokens.Figure // by row key
 	TokenCache *tokens.Cache
+	Models     map[string]string
+	ModelCache *modelCache
 	Last       map[string]string // each agent's last message by row key, read from its conversation file (agents_slim.go)
 	// The catch-up lines (agents_catchup.go): each Claude agent's recap and
 	// handoffs by row key, the handoffs already logged, and when Arbor first looked.
@@ -293,10 +342,13 @@ func (m *State) pollNow() tea.Cmd {
 		return nil
 	}
 	a.Found = m.claude.Available()
-	if !a.Found {
+	found := a.Found
+	a.OthersFound = !found && len(m.otherProgramsInstalled()) > 0
+	if !found && !a.OthersFound {
 		return nil
 	}
 	a.Polling = true
+	lastClaude := slices.Clone(a.Sessions)
 	// Copy what the goroutine needs now. The function below runs later on
 	// another goroutine and must not read the model.
 	client, ctx, ws, desk := m.claude, a.Ctx, m.host.Workspace(), m.desk
@@ -305,6 +357,13 @@ func (m *State) pollNow() tea.Cmd {
 	startedNow := maps.Clone(a.Started)
 	shellCands := a.shellCandidates() // agents_desk.go: start records whose pane may hold only a shell now
 	cardsDir, psStart := m.cardOps()
+	exact := a.exactStarts
+	if exact == nil {
+		exact = standInExact
+	}
+	if exact == nil {
+		exact = claudecode.ExactStarts
+	}
 	a.PollCount++
 	readWorktreesNow := a.PollCount%2 == 1 // every other poll, starting with the first
 	openProject := m.host.Project()
@@ -312,9 +371,13 @@ func (m *State) pollNow() tea.Cmd {
 	if a.TokenCache == nil {
 		a.TokenCache = &tokens.Cache{}
 	}
+	if a.ModelCache == nil {
+		a.ModelCache = &modelCache{}
+	}
 	tokenCache, userHome := a.TokenCache, m.host.UserHome()
+	models := a.ModelCache
+	agyConvOf := m.roles.programConversation
 	reader, askVersion := m.crewReaderNow(), !a.VersionTried // agents_crew.go
-	knownNames := maps.Clone(a.TmuxNames)                    // which sessions host a Claude agent, for the quiet check if the Claude list fails
 	shown := m.liveOrigins()                                 // the pane shown beside Arbor and its own session (live.go)
 	ownShown := shown                                        // what this Arbor itself shows, to see whether it is still there
 	readMarks := m.readOnly && desk != nil                   // arbor report: no sidebar, so the marks on the panes say it (tmuxdesk MarkedOrigins)
@@ -322,11 +385,21 @@ func (m *State) pollNow() tea.Cmd {
 	recog := m.recogniseSetup()                              // what the marks of an agent Arbor started are checked with (agents_outside.go)
 	repair := m.repairSetup()                                // the stale records to look for, and what was refused before (agents_repair.go)
 	began := time.Now()
+	mcpOn, mcpGen := mcpHanded(), m.mcpOld.gen // Arbor hands its MCP servers to its agents (mcp_old.go)
+	showWorktrees, knownWorkers := a.ShowWorktrees, workersOf(a.Crews)
 	return func() tea.Msg {
 		callCtx, cancel := context.WithTimeout(ctx, callTimeout)
 		defer cancel()
-		sessions, err := client.List(callCtx, claudecode.ListOptions{All: true})
-		msg := ClaudePollMsg{Sessions: sessions, Err: err, At: began}
+		stamp := cardsStamp(cardsDir)
+		var sessions []claudecode.Session
+		var err error
+		if found {
+			sessions, err = client.List(callCtx, claudecode.ListOptions{All: true})
+		}
+		if !found || err != nil {
+			sessions = lastClaude
+		}
+		msg := ClaudePollMsg{Sessions: sessions, Err: err, At: began, ClaudeUnknown: !found, cards: stamp}
 		if readMarks {
 			// An agent another Arbor here shows beside itself keeps its own
 			// name, not that Arbor's session (the laptop's list showed
@@ -340,17 +413,17 @@ func (m *State) pollNow() tea.Cmd {
 				}
 			}
 		}
-		msg.Codex = AskCodex(callCtx, desk, ws) // independent of the Claude list
+		msg.Codex, msg.OpenCode, msg.Basic = askAllPanes(callCtx, desk, ws) // independent of the Claude list
+		listedPanePIDs(callCtx, desk, psStart, &msg.Codex)
 		applyShown(&msg, shown)
-		if err != nil {
-			msg.Quiet = AskQuiet(callCtx, desk, runQuiet, QuietTargets(nil, knownNames, nil, ownPane, knownOwn, msg.Codex.Panes))
-			return msg
-		}
 		allCards := liveCardsAll(cardsDir, psStart) // every card whose process is really alive (agents_outside.go)
 		cards := interactiveCards(allCards)         // the cards of the terminal sessions
 		applyCards(msg.Sessions, cards)
 		GiveIDs(msg.Sessions, startedPIDs(startedNow))
 		msg.Starts = cardStarts(msg.Sessions, cards)
+		var why string
+		msg.Exact, why = exact(sessionPIDs(msg.Sessions))
+		msg.ExactGaps = exactGaps(msg.Sessions, msg.Starts, msg.Exact, why)
 		var asked map[int]bool
 		msg.PIDStarts, asked = readStarts(psStart, recorded)
 		msg.PIDsRead, msg.PIDsAsked = asked != nil, answeredPIDs(recorded, asked) // agents_restore.go
@@ -358,7 +431,7 @@ func (m *State) pollNow() tea.Cmd {
 		msg.Projects = projectsByID(ws)
 		msg.Parents = projectParents(msg.Projects) // which project sits inside which (agents_groups.go)
 		msg.Tmux = askTmux(callCtx, desk, msg.Sessions, knownOwn, started)
-		msg.ShellOnly = onlyShells(callCtx, desk, msg.Tmux, shellCands)
+		msg.ShellOnly = onlyShells(callCtx, desk, msg.Tmux, shellCands, psStart)
 		msg.PaneStarts = paneStarts(psStart, msg.Sessions, msg.Tmux.PanePIDs)
 		if !readMarks && msg.Tmux.Marked {
 			// An agent another Arbor window shows beside itself keeps its own
@@ -375,19 +448,36 @@ func (m *State) pollNow() tea.Cmd {
 		msg.Sessions = withoutOwnChildren(msg.Sessions, msg.Tmux.Throwaway)
 		msg.Outside = outsideSessions(msg.Sessions, cards, msg.Tmux)
 		msg.Recognised = recogniseOwn(recog, msg.Outside, allCards, msg.Tmux, msg.Projects)
+		if mcpOn {
+			msg.MCPNow, msg.MCPGen = lookMCPNow(ws, msg.Sessions, msg.Tmux), mcpGen
+		}
 		if msg.Tmux.Ok { // a failed tmux read keeps the last mapping, which may name a dead process's pane
 			msg.Repairs, msg.RepairTried = findRestarted(repair, allCards, msg.Sessions, msg.Tmux, msg.PIDStarts, asked, time.Now())
 			msg.RepairsRead = true
 		}
 		msg.Quiet = AskQuiet(callCtx, desk, runQuiet, QuietTargets(msg.Sessions, msg.Tmux.Names, msg.Tmux.Panes, ownPane, msg.Tmux.Own, msg.Codex.Panes))
-		if readWorktreesNow {
-			msg.Worktrees = readWorktrees(callCtx, worktreeProjects(openProject, msg.Groups))
-			msg.WorktreesRead = true
-		}
 		msg.Tokens, msg.Last = readFiles(tokenCache, tokenTargets(userHome, codexHome(userHome), msg.Sessions, msg.Tmux.Names, msg.Codex.Panes))
 		msg.CatchUps = readCatchUps(tokenCache, tokenTargets(userHome, codexHome(userHome), msg.Sessions, msg.Tmux.Names, msg.Codex.Panes))
+		msg.Models = readModels(models, tokenCache, tokenTargets(userHome, codexHome(userHome), msg.Sessions, msg.Tmux.Names, msg.Codex.Panes))
+		var openCodeNow *openCodeSeen
+		if len(msg.OpenCode.Panes) > 0 {
+			openCodeNow = lookOpenCode(callCtx, desk)
+		}
+		programFigs := readPrograms(tokenCache, programTargets(userHome, msg.OpenCode.Panes, msg.Basic.Panes, agyConvOf, openCodeNow))
+		mergePrograms(programFigs, msg.Tokens, msg.Models)
+		msg.Last = mergeProgramLast(programFigs, msg.Last)
 		msg.TokensRead = true
-		readCrews(callCtx, &msg, reader, client, askVersion)
+		if found && err == nil {
+			readCrews(callCtx, &msg, reader, client, askVersion)
+		}
+		if readWorktreesNow {
+			workers := knownWorkers
+			if msg.CrewsRead {
+				workers = workersOf(msg.Crews)
+			}
+			msg.Worktrees = readWorktrees(callCtx, worktreeProjects(openProject, msg.Groups), countedFolders(showWorktrees, workers))
+			msg.WorktreesRead = true
+		}
 		return msg
 	}
 }
@@ -402,6 +492,9 @@ func (m *State) scheduleTick() tea.Cmd {
 		return nil
 	}
 	a.TickPending = true
+	if m.deskCalm() {
+		return m.calmTick()
+	}
 	return tea.Tick(m.PollDelay(), func(time.Time) tea.Msg { return ClaudeTickMsg{} })
 }
 
@@ -424,6 +517,8 @@ func (m *State) handleClaudeMsg(msg tea.Msg) tea.Cmd {
 	switch msg := msg.(type) {
 	case ClaudeTickMsg:
 		return m.handleTick()
+	case PollWaitMsg:
+		return m.handlePollWait(msg)
 	case ClaudePollMsg:
 		return m.handlePoll(msg)
 	case AgentStartedMsg:
@@ -456,8 +551,10 @@ func (m *State) handleTick() tea.Cmd {
 	return nil
 }
 
-// handlePoll takes in one poll result. A failed poll keeps the last good list
-// and only leaves a quiet note.
+// handlePoll takes in one poll result. A failed Claude Code list keeps the
+// last good list and only leaves a quiet note: no Claude record is judged by
+// it (ClaudeListUnread). Everything else the poll read, the agents read from
+// their screens and their records included, is taken in all the same.
 func (m *State) handlePoll(msg ClaudePollMsg) tea.Cmd {
 	a := &m.agents
 	a.Polling = false
@@ -467,6 +564,7 @@ func (m *State) handlePoll(msg ClaudePollMsg) tea.Cmd {
 	for _, line := range m.notes.take() { // a start's note (agents_startnotes.go)
 		m.host.LogEvent(line)
 	}
+	m.noteExactGaps(msg.ExactGaps)
 	m.letGoOfGone(msg.ShownGone) // live.go
 	for _, name := range m.notes.takeLeft() {
 		// The agent that had this session runs under another name now, and
@@ -474,28 +572,42 @@ func (m *State) handlePoll(msg ClaudePollMsg) tea.Cmd {
 		// record would show as an agent still starting.
 		delete(m.agents.Started, name)
 	}
+	var left map[string]bool
+	msg.Sessions, left = m.withoutLeftPanes(msg)
 	msg.Sessions = m.withoutDeleted(msg.Sessions, msg.At) // agents_delete.go
 	m.rememberHistory()                                   // the facts about the agents before this poll replaces them (agents_history.go)
 	if msg.Codex.Ok {                                     // a failed tmux call keeps the last answer
 		a.autoCodex = msg.Codex.Panes
 		a.CodexPanes = m.filedCodex(msg.Codex.Panes) // agents_filing.go
 	}
+	if msg.OpenCode.Ok {
+		a.autoOpenCode = msg.OpenCode.Panes
+		a.OpenCodePanes = m.filedCodex(msg.OpenCode.Panes)
+	}
+	if msg.Basic.Ok {
+		a.autoBasic = msg.Basic.Panes
+		a.BasicPanes = m.filedCodex(msg.Basic.Panes)
+	}
+	a.ClaudeUnknown = msg.ClaudeUnknown
+	a.ClaudeListFailed = msg.Err != nil
 	var events []common.AgentEvent // what happened this poll, given to the listeners at the end
 	var team tea.Cmd               // the team files' model questions (agents_team.go)
 	switch {
-	case msg.Err != nil:
-		a.PollErr = common.ClaudeErrorText(msg.Err)
-	case len(msg.Sessions) == 0 && len(a.Sessions) > 0 && a.EmptyPolls+1 < MissesToRemove:
+	case msg.Err == nil && len(msg.Sessions) == 0 && len(left) == 0 && len(a.Sessions) > 0 && a.EmptyPolls+1 < MissesToRemove:
 		// Every session vanishing at once is more likely a hiccup in claude
-		// than the truth, so treat it like a failed poll and judge nothing.
-		// Only a streak of empty lists is believed.
+		// than the truth, so treat it like a failed poll and judge no Claude
+		// session. Only a streak of empty lists is believed.
 		a.EmptyPolls++
 		a.PollErr = "claude listed no sessions at all"
+		events = withoutLeftEvents(m.screenEvents(), left)
 	default:
 		prev, hadPolled := m.agentsSeen() // for the notifications (notify.go)
-		a.EmptyPolls = 0
-		a.PollErr = ""
-		a.Sessions, a.autoGroups, a.Polled = msg.Sessions, msg.Groups, true
+		if msg.Err != nil {
+			a.PollErr = common.ClaudeErrorText(msg.Err)
+		} else {
+			a.EmptyPolls, a.PollErr, a.Polled = 0, "", true
+		}
+		a.Sessions, a.autoGroups = msg.Sessions, msg.Groups
 		a.restore.take(msg)      // agents_restore.go
 		if msg.Projects != nil { // a list that could not be read keeps the old one
 			a.Projects, a.Parents = msg.Projects, msg.Parents
@@ -504,21 +616,23 @@ func (m *State) handlePoll(msg ClaudePollMsg) tea.Cmd {
 			a.TmuxNames, a.TmuxPanes, a.OwnSession = msg.Tmux.Names, msg.Tmux.Panes, msg.Tmux.Own
 			a.PanePIDs, a.PaneStarts = msg.Tmux.PanePIDs, msg.PaneStarts
 			a.Outside, a.Recognised = msg.Outside, msg.Recognised
+			a.MCPPrints = msg.Tmux.MCP
+			m.takeMCPLook(msg.MCPNow, msg.MCPGen)
 			a.forgetGoneAgents(msg.Tmux.Live, msg.At)
 			a.markShellOnly(msg.ShellOnly)
 		}
 		m.loadFilings(msg) // the m choices: drop those of gone agents, then read (agents_filing.go)
 		m.refile()         // the groups by folder with the choices on top
 		if msg.TokensRead {
-			a.Tokens, a.Last = msg.Tokens, msg.Last
+			a.Tokens, a.Last, a.Models = msg.Tokens, msg.Last, msg.Models
 			m.takeCatchUps(msg.CatchUps) // agents_catchup.go
 		}
 		if msg.WorktreesRead {
-			a.Worktrees = msg.Worktrees
+			a.Worktrees = m.keptCounts(msg.Worktrees)
 		}
 		a.Polls++
 		m.takeInCrews(msg) // agents_crew.go
-		events = m.queueAgentEvents(prev, hadPolled)
+		events = withoutLeftEvents(m.queueAgentEvents(prev, hadPolled), left)
 		events = append(events, m.crewEvents()...) // a worker newly blocked
 		m.recordPendingWorktrees()                 // a start whose project was held elsewhere, before its project's sync
 		m.host.SyncNodes(msg.At)
@@ -526,8 +640,13 @@ func (m *State) handlePoll(msg ClaudePollMsg) tea.Cmd {
 	}
 	events = append(events, m.ApplyQuiet(msg.Quiet, msg.At)...)
 	m.trackStates()
+	turns := m.watchTurns(msg)
 	m.EmitAgentEvents(events) // every listener hears all of this poll's events, once
-	return tea.Batch(m.scheduleTick(), m.fetchPreview(), m.probeTrust(), team)
+	m.checkHooks()            // a problem in hooks.json shows without waiting for an event (hooks.go)
+	m.checkMCP()              // a problem in mcp.json shows before the next start (mcp.go)
+	m.tellMCPOld()            // agents that keep an old MCP list, once (mcp_old.go)
+	m.notePollShape(msg)
+	return tea.Batch(m.scheduleTick(), m.fetchPreview(), m.probeTrust(), team, m.heldTick(), m.mailDropTick(), turns)
 }
 
 // groupSessions works out each session's project from the folder it runs in.
@@ -557,14 +676,23 @@ func groupSessions(ws *workspace.Workspace, sessions []claudecode.Session) map[s
 // Row is one selectable or heading row of the Agents list.
 type Row struct {
 	ui.AgentRow
-	Key      string              // identifies the row across refreshes; "" for a heading
-	NodeID   string              // set on an Arbor row
-	Session  *claudecode.Session // set on a Claude Code session row
-	TmuxName string              // set on an agent that lives in a tmux session
-	Worktree string              // set on a worker worktree row: the folder R reviews
-	PaneDir  string              // set on a Codex agent: the folder its tmux pane is in
-	Rank     agentRank           // sort position of the state (see stateRank)
-	Outside  *OutsideSession     // set on a session Arbor did not start (agents_outside.go)
+	Key    string // identifies the row across refreshes; "" for a heading
+	NodeID string // set on an Arbor row
+	// RecordRuntime is an Arbor row's record's runtime word as saved ("" is
+	// Claude Code, programs.ByRuntime). The row's own Runtime stays unset:
+	// what types into a row, and how it is drawn, read that.
+	RecordRuntime string
+	RecentRuntime string
+	RecentProject string
+	Since         time.Time
+	Session       *claudecode.Session // set on a Claude Code session row
+	TmuxName      string              // set on an agent that lives in a tmux session
+	Worktree      string              // set on a worker worktree row: the folder R reviews
+	PaneDir       string              // set on a Codex agent: the folder its tmux pane is in
+	ShownModel    string
+	Asks          string
+	Rank          agentRank       // sort position of the state (see stateRank)
+	Outside       *OutsideSession // set on a session Arbor did not start (agents_outside.go)
 
 	// A worker of a lead (agents_crew.go): it is drawn under its lead's row.
 	// Worktree is also set when Arbor already listed the worker's folder.
@@ -578,6 +706,15 @@ type Row struct {
 	// WorkersGroup marks the "3 workers · 1 needs you" line that stands for a
 	// lead's live workers (agents_crew.go). Enter opens and closes it.
 	WorkersGroup bool
+
+	// StartLate is set on a "starting" row (unlistedRows) whose agent has
+	// gone longer than a start takes without Claude Code listing it: it may
+	// be waiting on a prompt in its pane.
+	StartLate bool
+
+	// StartProgram is the program Arbor started the agent with, on a
+	// "starting" row (unlistedRows); the row's program mark follows it.
+	StartProgram string
 
 	// Head is true on a project's heading, which the cursor can rest on (to
 	// fold it, start an agent into it, or jump to the agent that needs you).
@@ -602,13 +739,12 @@ type Row struct {
 // the faint note under an empty heading.
 func (r Row) Selectable() bool { return !r.Header || r.Head }
 
-// AgentRows builds the list: every listed project by name (Arbor's paused and
-// stopped agents, then its Claude sessions), then "Other".
-// Inside a project the project's lead (set with :lead) comes first, then any
-// other agent that has workers of its own, then the rest in desk order: who
-// needs you, who is working, who is idle, then the finished ones; by name
-// within a state (and the same order inside the first two groups). A
-// project the user folded (za) shows only its heading (projectBlock).
+// AgentRows builds the list: every listed project by name, then "Other".
+// Inside a project the project's lead (set with :lead) comes first, then its
+// specialists, then everyone else; inside each group the agents keep the
+// order they were started in (sortDesk), whatever they are doing, paused and
+// stopped ones too. A project the user folded (za) shows only its heading
+// (projectBlock).
 func (m *State) AgentRows() []Row { return m.agentRowsWith(true) }
 
 // agentRowsWith is agentRows; honorFolds false lists every project open, which
@@ -617,9 +753,13 @@ func (m *State) agentRowsWith(honorFolds bool) []Row {
 	byGroup := map[string][]Row{} // sessions by project id, "" for Other
 	names := map[string]string{}
 	f := m.readWhoFacts()
+	heldBack, starting := m.startsUnderWay()
 	for _, s := range m.agents.Sessions {
 		if f.ix.Stopped(s.ID) {
 			continue // the process w or p just stopped, until the next poll drops it: its paused row stands for it (tracking rule row 2)
+		}
+		if heldBack[s.ID] {
+			continue
 		}
 		g := m.agents.Groups[s.ID]
 		id := ""
@@ -636,17 +776,22 @@ func (m *State) agentRowsWith(honorFolds bool) []Row {
 			names[id] = m.projectNameOf(id)
 		}
 	}
+	for _, p := range m.host.ProjectTrees() { // every project's paused and stopped agents, under that project
+		if rows := withoutListed(p, arborRows(p), byGroup[p.ID], f.ix); len(rows) > 0 {
+			for i := range rows {
+				if starting[rows[i].Key] {
+					rows[i].State, rows[i].Dim = "starting", false
+				}
+			}
+			byGroup[p.ID] = append(rows, byGroup[p.ID]...)
+		}
+	}
 	for id, rows := range byGroup {
 		for i := range rows {
 			rows[i].ProjectID = id // the sort asks whose lead a row is, which needs its project (projectBlock sets it again for the whole block)
 		}
 		m.sortDesk(rows)
 		byGroup[id] = m.indentSpecialists(m.nestCrews(rows)) // each lead's workers go right under it (agents_crew.go); the specialists sit one step in under the project's lead
-	}
-	for _, p := range m.host.ProjectTrees() { // every project's paused and stopped agents, under that project
-		if rows := arborRows(p); len(rows) > 0 {
-			byGroup[p.ID] = append(rows, byGroup[p.ID]...)
-		}
 	}
 	// Every listed project shows, with agents or without (the owner starts
 	// agents somewhere new from here), plus any project that still has rows.
@@ -703,13 +848,75 @@ func (m *State) agentRowsWith(honorFolds bool) []Row {
 		}
 	}
 	rows = append(rows, m.projectBlock("", "Other", byGroup[""], byGroup[""], false, false, honorFolds)...)
-	rows = append(rows, m.recentBlock(honorFolds)...) // agents_history.go
+	rows = append(rows, m.recentBlock(byGroup, honorFolds)...) // agents_history.go
 	if !m.agents.openAll {
 		// The other machines' rows come last (agents_machines.go). The Tree's
 		// lookups (treeRows) never see them: they are not this computer's.
 		rows = append(rows, m.machineBlocks(honorFolds)...)
 	}
 	return rows
+}
+
+func withoutListed(p ProjectTree, rows, live []Row, ix *tracking.Index) []Row {
+	listed, conversations := map[string]bool{}, map[string]bool{}
+	for _, r := range live {
+		if r.TmuxName != "" {
+			listed[r.TmuxName] = true
+		}
+		if s := r.Session; s != nil && s.SessionID != "" {
+			conversations[s.SessionID] = true
+		}
+	}
+	return slices.DeleteFunc(rows, func(r Row) bool {
+		if r.State != LookingWords {
+			return false
+		}
+		n := p.Tree.Get(r.NodeID)
+		if n == nil {
+			return true
+		}
+		if ix != nil {
+			if _, bound := ix.Sighting(p.ID, n.ID); bound {
+				return true
+			}
+		}
+		return n.Process.TmuxSession != "" && listed[n.Process.TmuxSession] ||
+			n.ResumeID != "" && conversations[n.ResumeID]
+	})
+}
+
+func (m *State) startsUnderWay() (heldBack, starting map[string]bool) {
+	heldBack, starting = map[string]bool{}, map[string]bool{}
+	if m.host == nil || len(m.agents.Sessions) == 0 {
+		return heldBack, starting
+	}
+	ws := m.host.Workspace()
+	if ws == nil {
+		return heldBack, starting
+	}
+	for _, p := range m.host.ProjectTrees() {
+		for _, n := range ui.AllNodes(p.Tree) {
+			if n.Type != tree.NodeAgent || !n.Paused && !n.AwaitsRestore() {
+				continue
+			}
+			var own []string
+			for _, s := range m.agents.Sessions {
+				sameConv := n.ResumeID != "" && s.SessionID == n.ResumeID
+				otherConv := n.ResumeID != "" && s.SessionID != "" && s.SessionID != n.ResumeID
+				if sameConv || !otherConv && n.Process.TmuxSession != "" && m.tmuxNameOf(s.ID) == n.Process.TmuxSession {
+					own = append(own, s.ID)
+				}
+			}
+			if len(own) == 0 || !ws.RestoreClaimed(tracking.StartClaimKey(n, p.ID)) {
+				continue
+			}
+			for _, id := range own {
+				heldBack[id] = true
+			}
+			starting[NodeRowKey(p.ID, n.ID)] = true
+		}
+	}
+	return heldBack, starting
 }
 
 // arborRows lists one project's paused agents and agents stopped by a
@@ -722,26 +929,71 @@ func arborRows(p ProjectTree) []Row {
 			// A paused agent is stopped on purpose, so Claude no longer lists it;
 			// its row stays here (dim) so w resumes it and P ships it.
 			rows = append(rows, Row{
-				AgentRow:  ui.AgentRow{Name: arborRowName(n), State: "paused", Dim: true},
-				Key:       NodeRowKey(p.ID, n.ID),
-				NodeID:    n.ID,
-				ProjectID: p.ID,
+				AgentRow:      ui.AgentRow{Name: arborRowName(n), State: "paused", Dim: true, Mark: recordMark(n)},
+				Key:           NodeRowKey(p.ID, n.ID),
+				NodeID:        n.ID,
+				ProjectID:     p.ID,
+				RecordRuntime: n.AgentRuntime,
 			})
 			continue
 		}
-		if n.Type == tree.NodeAgent && n.StoppedByRestart {
+		if n.Type == tree.NodeAgent && tracking.FollowsNothing(n) && !n.StoppedByRestart && !n.EndedByYou && n.Status != tree.StatusKilled && n.Status != tree.StatusFolded {
+			rows = append(rows, Row{
+				AgentRow:      ui.AgentRow{Name: firstText(common.CleanLine(n.Process.TmuxSession, common.MaxTitleRunes), arborRowName(n)), State: UnseenWords, Dim: true, Mark: recordMark(n)},
+				Key:           NodeRowKey(p.ID, n.ID),
+				NodeID:        n.ID,
+				ProjectID:     p.ID,
+				RecordRuntime: n.AgentRuntime,
+			})
+			continue
+		}
+		if n.AwaitsRestore() {
 			// Its process ended with a restart, so Claude no longer lists it; its
 			// row stays (dim) so R or w restores it (agents_restore.go).
 			rows = append(rows, Row{
-				AgentRow:  ui.AgentRow{Name: arborRowName(n), State: StoppedByRestartWords, Dim: true},
-				Key:       NodeRowKey(p.ID, n.ID),
-				NodeID:    n.ID,
-				ProjectID: p.ID,
+				AgentRow:      ui.AgentRow{Name: arborRowName(n), State: StoppedByRestartWords, Dim: true, Mark: recordMark(n)},
+				Key:           NodeRowKey(p.ID, n.ID),
+				NodeID:        n.ID,
+				ProjectID:     p.ID,
+				RecordRuntime: n.AgentRuntime,
 			})
 			continue
 		}
+		if p.Undecided[n.ID] {
+			rows = append(rows, Row{
+				AgentRow:      ui.AgentRow{Name: arborRowName(n), State: LookingWords, Dim: true, Mark: recordMark(n)},
+				Key:           NodeRowKey(p.ID, n.ID),
+				NodeID:        n.ID,
+				ProjectID:     p.ID,
+				RecordRuntime: n.AgentRuntime,
+			})
+		}
 	}
 	return rows
+}
+
+// recordMark is the faint word after a paused or stopped record's name: the
+// runtime word of a program Arbor does not know (cleaned: programs.Shown), so
+// the row is never taken for a Claude Code agent's; "" for every program
+// Arbor knows.
+func recordMark(n *tree.Node) string {
+	switch k, other := otherProgram(n.AgentRuntime); {
+	case !other:
+		return ""
+	case k.Known():
+		return k.Runtime // a program Arbor knows but can't act on yet (OpenCode)
+	}
+	return programs.Shown(n.AgentRuntime) + " · unknown program"
+}
+
+// otherProgram is the program of a record's saved word, and whether it is
+// one Arbor can't bring back (every program but Claude Code, Codex and
+// Antigravity): a record whose row shows its own word and whose keys refuse
+// with the table's reasons (only d, which forgets it, works on it paused or
+// stopped).
+func otherProgram(saved string) (programs.Kind, bool) {
+	k := programs.ByRuntime(saved)
+	return k, !k.Allows(programs.BringBack)
 }
 
 // arborRowName is the name a paused or stopped agent's row shows: its
@@ -779,7 +1031,7 @@ func (m *State) sessionRow(f whoFacts, s claudecode.Session) Row {
 	tmux := m.tmuxNameOf(s.ID)
 	// s is this function's own copy of the session, so &s points at a copy
 	// that nothing else changes. That is safe, and each row gets its own.
-	row := Row{Key: "claude:" + s.ID, Session: &s, TmuxName: tmux, Rank: stateRank(s.State)}
+	row := Row{Key: programs.ClaudeKey(s.ID), Session: &s, TmuxName: tmux, Rank: stateRank(s.State), Since: s.Started}
 	whom := m.whoOf(f, s) // who started it, by the tracking tables (origin.go)
 	row.AgentRow = ui.AgentRow{Name: m.nameOf(whom, s), Age: common.ShortAge(s.Started), Runtime: runtimeClaude}
 	if o, ok := m.agents.Outside[s.ID]; ok && tmux != "" && whom.outside() {
@@ -815,7 +1067,9 @@ func (m *State) sessionRow(f whoFacts, s claudecode.Session) Row {
 // One exception: the same agent under another key. Pausing an agent (w),
 // :restart and :close stop its session, so its row comes back as a paused
 // row, then as a starting one, then as its new session. The cursor follows
-// that agent, and only it (followAgent).
+// that agent, and only it (followAgent). An agent that ended has its line in
+// Recent: the cursor goes there (endedRow). The start row, before the user
+// has moved, follows its agent by the same rule (followAgentAnywhere).
 //
 // CursorIndex is deliberately not read-only, although views call it while
 // drawing: each call remembers which agent the cursor's row stands for, and
@@ -825,29 +1079,13 @@ func (m *State) CursorIndex(rows []Row) int {
 	a := &m.agents
 	for i, r := range rows {
 		if r.Selectable() && r.Key == a.CursorKey {
-			id := m.rowAgent(r)
-			// A row keeps the record it was found with: a :close moves the
-			// record on to the new process while the old session's row is
-			// still listed, and without it two rows of the same name (an old
-			// stopped record's among them) would leave the cursor nowhere.
-			if prev := a.cursorAgent; id.node == "" && a.cursorAgentKey == r.Key && prev.project == id.project && prev.name == id.name {
-				id.node = prev.node
-			}
-			a.cursorAgent, a.cursorAgentKey = id, r.Key
+			a.cursorAgent, a.cursorAgentKey = m.rememberAgent(r, a.cursorAgent, a.cursorAgentKey), r.Key
 			return i
 		}
 	}
 	if a.CursorKey != "" {
 		if a.cursorAgentKey == a.CursorKey {
-			i := m.followAgent(rows, a.cursorAgent)
-			if i < 0 {
-				// A folded agent has no row of its own any more: the
-				// cursor goes on to the parent it was folded into.
-				if parent, ok := m.foldedInto(a.cursorAgent); ok {
-					i = m.followAgent(rows, parent)
-				}
-			}
-			if i >= 0 {
+			if i := m.followAgentAnywhere(rows, a.cursorAgent); i >= 0 {
 				a.Cursor, a.CursorKey, a.cursorAgentKey = i, rows[i].Key, rows[i].Key
 				return i
 			}
@@ -856,20 +1094,121 @@ func (m *State) CursorIndex(rows []Row) int {
 	}
 	// Once a poll has worked the start row is kept: until the user moves, the
 	// cursor stays on it instead of hopping between projects as agents change
-	// state (it is still "not moved": CursorKey stays empty).
+	// state (it is still "not moved": CursorKey stays empty). It follows its
+	// agent through a pause, a restart, a :close and an end, by the same rule
+	// as a moved cursor, so it never lands on another agent that slid into
+	// the place.
 	if a.startKey != "" {
 		for i, r := range rows {
 			if r.Selectable() && r.Key == a.startKey {
+				a.startAgent, a.startAgentKey = m.rememberAgent(r, a.startAgent, a.startAgentKey), r.Key
 				return i
 			}
 		}
+		if a.startAgentKey == a.startKey {
+			if i := m.followAgentAnywhere(rows, a.startAgent); i >= 0 {
+				a.startKey, a.startAgentKey = rows[i].Key, rows[i].Key
+				return i
+			}
+			if m.hasRecord(a.startAgent) {
+				// Its agent's row went and there is nothing to follow yet
+				// (an agent that ended in another window has no Recent line
+				// until its record says so): nothing is selected, exactly
+				// as for a moved cursor, and the follow goes on at the next
+				// draw. Picking the start row again here put the mark on a
+				// live neighbour that the next key then acted on.
+				return -1
+			}
+		}
 	}
+	// Nothing to follow (no start row yet, a start row that stood for no
+	// record of this computer, a heading or a terminal session, or an agent
+	// whose record is gone): pick the start row again. When that
+	// replaces a start row the owner saw, the mark moved under them, so the
+	// acting keys refuse until a redraw shows it (CursorJumped).
 	i := m.startRow(rows)
 	if i >= 0 && a.Polled {
+		if a.startKey != "" && a.startKey != rows[i].Key {
+			a.startJumped, a.startShownAt = true, time.Time{}
+		}
 		a.startKey = rows[i].Key
+		a.startAgent, a.startAgentKey = m.rememberAgent(rows[i], cursorAgentID{}, ""), rows[i].Key
 	}
 	return i
 }
+
+// rememberAgent is the agent a row stands for, to follow later. A row keeps
+// the record it was found with (prev, when prevKey is this row's key): a
+// :close moves the record on to the new process while the old session's row
+// is still listed, and without it two rows of the same name (an old stopped
+// record's among them) would leave the cursor nowhere.
+func (m *State) rememberAgent(r Row, prev cursorAgentID, prevKey string) cursorAgentID {
+	id := m.rowAgent(r)
+	if id.node == "" && prevKey == r.Key && prev.project == id.project && prev.name == id.name {
+		id.node = prev.node
+	}
+	return id
+}
+
+// followAgentAnywhere is the row that now stands for an agent whose row has
+// gone, -1 when there is no sure one: its own new row (followAgent), the
+// parent a folded agent was merged into (foldedInto), or the Recent line of
+// an agent that ended (endedRow).
+func (m *State) followAgentAnywhere(rows []Row, id cursorAgentID) int {
+	i := m.followAgent(rows, id)
+	if i < 0 {
+		if parent, ok := m.foldedInto(id); ok {
+			i = m.followAgent(rows, parent)
+		}
+	}
+	if i < 0 {
+		i = m.endedRow(rows, id)
+	}
+	return i
+}
+
+// CursorJumped says why an acting key (what) does nothing, "" when it may
+// act: before the owner has moved, the start row's agent went with nothing
+// to follow and the start row was picked again, and no redraw has shown the
+// mark on the new row yet. The key was aimed at what the screen showed, not
+// at the row that took its place.
+func (m *State) CursorJumped(what string) string {
+	a := &m.agents
+	if a.CursorKey != "" || !a.startJumped {
+		return ""
+	}
+	if !a.startShownAt.IsZero() && m.clockNow().Sub(a.startShownAt) >= cursorSettle {
+		a.startJumped = false // on screen long enough to be seen
+		return ""
+	}
+	return "The list changed; look again (" + what + " did nothing)"
+}
+
+// cursorSettle is how long the row the cursor was moved to on its own must
+// have been on screen before an acting key acts on it: long enough to see
+// that the mark moved, short enough not to be felt.
+const cursorSettle = 400 * time.Millisecond
+
+// CursorShown is called each time a redraw has drawn the list with the
+// cursor's mark: the first one after the start row was picked again starts
+// cursorSettle.
+func (m *State) CursorShown() {
+	if a := &m.agents; a.startJumped && a.startShownAt.IsZero() {
+		a.startShownAt = m.clockNow()
+	}
+}
+
+// clockNow is the time for cursorSettle: the clock tests set (SetClock), else
+// the real one.
+func (m *State) clockNow() time.Time {
+	if m.agents.clock != nil {
+		return m.agents.clock()
+	}
+	return time.Now()
+}
+
+// SetClock replaces the clock cursorSettle is measured by (tests).
+func (m *State) SetClock(now func() time.Time) { m.agents.clock = now }
 
 // cursorAgentID is the agent a row stands for across the keys its rows take:
 // its project, its record (node) when Arbor has one, and its tmux session
@@ -955,6 +1294,46 @@ func (m *State) foldedInto(id cursorAgentID) (cursorAgentID, bool) {
 		return cursorAgentID{}, false
 	}
 	return cursorAgentID{project: id.project, node: p.ID, name: p.Process.TmuxSession}, true
+}
+
+// endedRow is where the cursor goes when the agent it was on has ended (its
+// record ended, so no row stands for it any more): its line in Recent when
+// the group is open, else Recent's heading, which keys never take for an
+// agent. -1 when the agent did not end, or there is no Recent group yet.
+func (m *State) endedRow(rows []Row, id cursorAgentID) int {
+	if id.node == "" {
+		return -1
+	}
+	t := m.treeOf(id.project)
+	if t == nil {
+		return -1
+	}
+	if n := t.Get(id.node); n == nil || n.Status != tree.StatusKilled {
+		return -1
+	}
+	head := -1
+	for i, r := range rows {
+		switch {
+		case r.ProjectID != RecentKey || !r.Selectable():
+		case r.Head:
+			head = i
+		case id.name != "" && r.Name == id.name:
+			// Recent lists the newest first. Before this end's own line is
+			// written an older line of the same name can be the one found:
+			// harmless, as no key acts on a Recent line.
+			return i
+		}
+	}
+	return head
+}
+
+// hasRecord reports whether id's record is still in its project's tree.
+func (m *State) hasRecord(id cursorAgentID) bool {
+	if id.node == "" {
+		return false
+	}
+	t := m.treeOf(id.project)
+	return t != nil && t.Get(id.node) != nil
 }
 
 // rowAgent is the agent a row stands for; the zero value for any row that is
@@ -1075,10 +1454,37 @@ func (m *State) moveAgentCursor(delta int) {
 
 // ---- keys ----
 
+// replyNotYet says why r can't open the reply box in the moment right after
+// a change, "" when r goes on as usual (answer.go): the row under the cursor
+// went (its agent was paused, started again or ended, and the list has not
+// caught up), or it is the "starting" row of an agent Arbor started that no
+// poll has listed yet. r is refused with a reason then, never silently: a
+// silent r left the reply typed next to be taken for list keys.
+func (m *State) replyNotYet(msg tea.KeyMsg) string {
+	a := &m.agents
+	if msg.String() != "r" || a.Answer.Reply.Open || a.Answer.Mode.On {
+		return ""
+	}
+	row, ok := m.CursorRow()
+	if why := m.CursorJumped("r"); ok && why != "" {
+		return why
+	}
+	switch {
+	case !ok && a.CursorKey != "":
+		return "The agent under the cursor changed a moment ago, so r did nothing; move onto it again (j or k)"
+	case ok:
+		return m.StartingWhy(row, "r")
+	}
+	return ""
+}
+
 // handleAgentsKey handles a key in the Agents view. The bool is false when the
 // key is not one of this view's, so the view keys (1 to 4, o, q) can have it.
 func (m *State) handleAgentsKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 	a := &m.agents
+	if cmd, used := m.notesKey(msg); used { // Tab on a diff, and every key while the diff has them (diff_notes.go)
+		return cmd, true
+	}
 	if a.FoldPrefix { // the second key of za, zo or zc with vim mode off
 		a.FoldPrefix = false
 		m.foldKey(msg.String())
@@ -1086,6 +1492,14 @@ func (m *State) handleAgentsKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 	}
 	if cmd, used := m.crewReplyKey(msg); used { // r on a blocked worker (agents_crew.go)
 		return cmd, true
+	}
+	if why := m.replyNotYet(msg); why != "" { // r in the moment after a change
+		m.host.SetNotice(why)
+		return nil, true
+	}
+	if row, ok := m.CursorRow(); ok && (msg.String() == answerKeyName || len(msg.String()) == 1 && msg.String()[0] >= '1' && msg.String()[0] <= '9') && !a.Answer.Reply.Open && !a.Answer.Mode.On && IsEndedRow(row) {
+		m.host.SetNotice(m.EndedWhy(row, msg.String()))
+		return nil, true
 	}
 	if cmd, used := m.answerKey(msg); used { // r and the option digits (answer.go)
 		return cmd, true
@@ -1184,6 +1598,31 @@ func (m *State) enterRow(row Row, ok bool) tea.Cmd {
 		m.host.SetNotice("A worker's folder: :review reviews its branch")
 		return nil
 	case row.NodeID != "":
+		if why := LookingWhy(row, "Enter"); why != "" {
+			m.host.SetNotice(why)
+			return nil
+		}
+		if k, other := otherProgram(row.RecordRuntime); other && row.State == UnseenWords {
+			m.host.SetNotice(k.Rule(programs.BringBack).Reason + ". Arbor can't see whether it runs: quit it in its pane, then d forgets it")
+			return nil
+		}
+		if k, other := otherProgram(row.RecordRuntime); other {
+			// No Claude hint: w, P and R refuse it. Only d works (it forgets it).
+			kept := ""
+			if n := m.rowRecord(row); n != nil && n.WorktreePath != "" {
+				kept = "; its worktree and branch are kept"
+			}
+			m.host.SetNotice(k.Rule(programs.BringBack).Reason + ". d forgets it" + kept)
+			return nil
+		}
+		if n := m.rowRecord(row); n != nil && unknownNamed(n) && (n.Paused || n.StoppedByRestart) {
+			kept := ""
+			if n.WorktreePath != "" {
+				kept = "; its worktree and branch are kept"
+			}
+			m.host.SetNotice(namedUnknown(programs.ByRuntime(n.AgentRuntime)) + ". d forgets it" + kept)
+			return nil
+		}
 		if row.State == StoppedByRestartWords {
 			m.host.SetNotice("Stopped by a restart: w restores it, R restores every agent stopped this way")
 		} else {
@@ -1251,4 +1690,18 @@ func (m *State) worktreeFor(s claudecode.Session, node *tree.Node) string {
 		return ""
 	}
 	return s.Cwd[:i+len(marker)] + name
+}
+
+// rowRecord is the record a paused or stopped record's row stands for, nil
+// when its project's tree is not held.
+func (m *State) rowRecord(row Row) *tree.Node {
+	if m.host == nil {
+		return nil
+	}
+	for _, p := range m.host.ProjectTrees() {
+		if p.ID == row.ProjectID {
+			return p.Tree.Get(row.NodeID)
+		}
+	}
+	return nil
 }

@@ -1,6 +1,9 @@
 package agentsview
 
-import "github.com/michaelnkr808/arbor/internal/ui"
+import (
+	"github.com/michaelnkr808/arbor/internal/programs"
+	"github.com/michaelnkr808/arbor/internal/ui"
+)
 
 // This file is the Agents view's hint line.
 //
@@ -26,6 +29,8 @@ func (m *State) hintContext() string {
 		return ui.HintAgentsRecent
 	case row.Head && row.ProjectID == "":
 		return ui.HintAgentsOther
+	case row.Head && m.headingIsEmpty(m.agentRowsWith(false), row):
+		return ui.HintAgentsNone
 	case row.Head:
 		return ui.HintAgentsHead
 	case row.ProjectID == RecentKey:
@@ -38,6 +43,12 @@ func (m *State) hintContext() string {
 		return ui.HintAgentsWorker
 	case row.ProjectID == "":
 		return ui.HintAgentsOtherAg
+	case row.Session == nil && row.TmuxName != "" && !row.Dim && !programs.ByRuntime(row.Runtime).Allows(programs.Reply):
+		return ui.HintAgentsWatch
+	case row.Session == nil && row.TmuxName != "" && !row.Dim && !programs.ByRuntime(row.Runtime).Allows(programs.Branch):
+		return ui.HintAgentsTalk
+	case row.Session == nil && row.TmuxName != "" && !row.Dim && !programs.ByRuntime(row.Runtime).Allows(programs.Fold):
+		return ui.HintAgentsBranch
 	case row.Session != nil || row.TmuxName != "":
 		if row.Dim {
 			return ui.HintAgentsDim

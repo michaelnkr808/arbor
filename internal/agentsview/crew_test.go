@@ -311,7 +311,9 @@ func TestABlockedReportNotifiesOncePerReport(t *testing.T) {
 		t.Fatalf("events = %+v, want one", *got)
 	}
 	ev := (*got)[0]
-	if ev.Kind != common.EventNeedsYou || ev.Text != "L1 needs you (new one blocked)" || ev.Name != "L1" {
+	// A blocked worker is its own kind (for the event hooks); its bell text is
+	// the needs-you one it always was.
+	if ev.Kind != common.EventBlocked || ev.Text != "L1 needs you (new one blocked)" || ev.Name != "L1" || ev.Worker != "new one" {
 		t.Errorf("event = %+v", ev)
 	}
 	if strings.Contains(ev.Text, "which?") {

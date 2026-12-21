@@ -4,6 +4,7 @@ import (
 	"errors"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -12,6 +13,8 @@ import (
 
 	"github.com/michaelnkr808/arbor/internal/claudecode"
 	"github.com/michaelnkr808/arbor/internal/common"
+	"github.com/michaelnkr808/arbor/internal/programs"
+	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
 	"github.com/michaelnkr808/arbor/internal/tracking"
 	"github.com/michaelnkr808/arbor/internal/tree"
 )
@@ -35,21 +38,7 @@ import (
 // agentKey is the Agents view's row key for an agent node, "" when it has
 // none. Mirrors carry it in memory; a link loaded from the session file gets
 // it from its runtime and id.
-func agentKey(n *tree.Node) string {
-	switch {
-	case n.LiveKey != "":
-		return n.LiveKey
-	case n.Type != tree.NodeAgent || n.ClaudeID == "":
-		return ""
-	case n.AgentRuntime == tree.RuntimeCodex:
-		return "codex:" + n.ClaudeID
-	case strings.HasPrefix(n.ClaudeID, "tmux:"):
-		// Started and saved before the list showed it (agentsview
-		// addWorktreeNode): known by its tmux name, as in the run that started it.
-		return n.ClaudeID
-	}
-	return "claude:" + n.ClaudeID
-}
+func agentKey(n *tree.Node) string { return tracking.RecordKey(n) }
 
 // NodeAgentKey is the Agents view's row key of an agent node, "" for any other
 // node. The Tree uses it to look up the node's agent letter.
@@ -107,7 +96,7 @@ func (m *State) agentNodes() []*tree.Node {
 func (m *State) ClaudeNodes() []*tree.Node {
 	var nodes []*tree.Node
 	for _, n := range m.host.Tree().State().Nodes {
-		if n.Type == tree.NodeAgent && n.AgentRuntime != tree.RuntimeCodex && n.ClaudeID != "" {
+		if tracking.BindsByProcess(n) && n.ClaudeID != "" {
 			nodes = append(nodes, n)
 		}
 	}
@@ -143,10 +132,14 @@ func agentStatus(n *tree.Node, state string) tree.NodeStatus {
 // agent lists under now, the state the poll saw, and the end of a node whose
 // agent is gone. Misses are counted by node. polledAt is when the poll began.
 func (m *State) SyncClaudeNodes(polledAt time.Time) {
-	if !m.host.AgentsPolled() {
+	if !m.host.AgentsPolled() && !m.claudeListUnknown() {
 		return // no list has worked yet, so there is nothing to judge by
 	}
-	defer func() { m.book().syncs++ }() // one more poll judged (restore.go restoreEarly)
+	defer func() {
+		if !m.claudeListUnknown() {
+			m.book().syncs++
+		}
+	}() // one more poll judged (restore.go restoreEarly)
 	t := m.host.Tree()
 	structural, changed := false, false // structural: the shape of the tree changed, so save it
 	// A record a restart left pointing at a process that is gone follows the
@@ -157,24 +150,48 @@ func (m *State) SyncClaudeNodes(polledAt time.Time) {
 		structural = true
 		m.host.Persist()
 	}
+	if m.healCutStarts() {
+		structural = true
+		m.host.Persist()
+	}
 
 	project := m.host.Project().ID
+	claudeUnknown := m.claudeListUnknown()
 	var records []tracking.SyncRecord
 	for _, n := range m.agentNodes() {
 		if n.Type == tree.NodeReview || n.Status == tree.StatusFolded {
 			continue // a review is placed by syncReview; a folded branch is only a record now
 		}
+		if claudeUnknown && claudeRecord(n) {
+			continue
+		}
 		if key := agentKey(n); key != "" {
 			n.LiveKey = key
 		}
+		if tracking.FollowsNothing(n) {
+			continue // a program this build can't see alive: the poll never ends or changes its record (tracking.FollowsNothing)
+		}
 		records = append(records, m.syncRecord(project, n, polledAt))
 	}
-	entries := m.host.ProjectAgents()
+	allEntries := m.host.ProjectAgents()
+	entries := allEntries
+	if claudeUnknown {
+		entries = nil
+		for _, e := range allEntries {
+			if !programs.ByRuntime(e.Runtime).IsClaudeCode() {
+				entries = append(entries, e)
+			}
+		}
+	}
+	m.forgetUnprovenWaits(allEntries)
 	var listings []tracking.SyncListing
 	for _, e := range entries {
-		l := tracking.SyncListing{Key: e.Key, ListID: e.ID, ByKey: e.Worker || e.Runtime == tree.RuntimeCodex || e.ID == ""}
+		l := tracking.SyncListing{Key: e.Key, ListID: e.ID, ByKey: e.Worker || !tracking.ListsByProcess(e.Runtime) || e.ID == "", Conv: e.SessionID}
+		if e.TmuxName != "" {
+			l.TmuxKey = "tmux:" + e.TmuxName
+		}
 		if !l.ByKey && e.TmuxName != "" {
-			l.TmuxKey, l.NoProc = "tmux:"+e.TmuxName, e.PID <= 1
+			l.NoProc = e.PID <= 1
 		}
 		listings = append(listings, l)
 	}
@@ -182,24 +199,61 @@ func (m *State) SyncClaudeNodes(polledAt time.Time) {
 	m.forgetReplaced(ix)
 	plan := tracking.Reconcile(ix, project, records, listings, m.host.MissesToRemove(), m.host.AddMiss)
 
+	folders := sharedFolders(entries)
+	var learners []learner
 	byKey := map[string]*tree.Node{} // the node each listing went to this poll (a worker's lead is found here)
 	followed := map[string]bool{}
+	qualifying, recorded := map[tracking.Pane]int{}, map[tracking.Pane]bool{}
+	for _, e := range entries {
+		qualifying[m.startedPane(e)]++
+	}
 	for _, e := range entries {
 		var node *tree.Node
+		startPane := m.startedPane(e)
+		heldStart := e.PID != e.StartedPID && (recorded[startPane] || ix.StartHeld(startPane, e.ID))
 		match := plan.Listings[e.Key]
-		byRule := match.ByRule
+		if owner := m.pausedOwnerRuns(e, match, followed, polledAt); owner != nil {
+			match, structural = tracking.Match{Step: tracking.Follow, Node: owner.ID}, true
+		}
+		byRule, waiting := match.ByRule, false
 		switch match.Step {
 		case tracking.Skip:
-			continue // its record is in another project, in a conflict, or a process Arbor just replaced
+			continue // its record is in another project, in a conflict, a process Arbor just replaced, or one a start again is bringing back
 		case tracking.Follow:
 			if node = t.Get(match.Node); node == nil {
 				continue
 			}
 			structural = m.followKey(node, e) || structural
+			structural = m.runsAgain(node, e) || structural
+			structural = m.followPane(node, e) || structural
 			structural = m.learn(ix, project, node) || structural
 		case tracking.Make:
 			if !e.Outside && !e.Worker && m.host.WaitsToBeRecorded(e.TmuxName) {
 				continue // its whole record waits for its project's lock (agentsview recordWorktreeStart)
+			}
+			if !e.Outside && !e.Worker && e.StartedHere && e.PID > 1 && e.ProcStart == "" && tracking.ListsByProcess(e.Runtime) {
+				if e.ProcStart = ix.Proc(e.ID).Start; e.ProcStart == "" {
+					continue
+				}
+			}
+			if m.waitsUnproven(e, ix) {
+				continue
+			}
+			taken, refused, why := m.startRecordOf(e, entries, followed)
+			if node = taken; node != nil {
+				waiting, heldStart = true, false
+				structural = true
+				break
+			}
+			if heldStart {
+				continue
+			}
+			if b := m.book(); refused != nil && !b.declined[refused.ID] {
+				if b.declined == nil {
+					b.declined = map[string]bool{}
+				}
+				b.declined[refused.ID] = true
+				m.host.LogEvent(why)
 			}
 			// The same conversation, but another process (the owner quit
 			// Claude and ran claude --continue in the pane, or Arbor's marks
@@ -211,7 +265,10 @@ func (m *State) SyncClaudeNodes(polledAt time.Time) {
 					continue // no start time to know its process by: Arbor can't tell which process it is yet
 				}
 			}
-			if node = m.endedRecordOf(e); node == nil {
+			if node = m.pausedRecordOf(e, followed); node == nil {
+				node = m.endedRecordOf(e)
+			}
+			if node == nil {
 				if node = m.addAgentNode(e, byKey); node == nil {
 					continue
 				}
@@ -227,7 +284,7 @@ func (m *State) SyncClaudeNodes(polledAt time.Time) {
 		// The Agents view sets StartedHere only for the very process its start
 		// journal names (its pane and process: tracking.OriginOf row 3), or
 		// whose marks prove Arbor started it (row 4).
-		started := e.StartedHere
+		started := e.StartedHere && !heldStart
 		if !e.Outside && started {
 			// An agent Arbor started that its record holds as one it did not
 			// start (an earlier run, or another window, had no memory of
@@ -242,24 +299,31 @@ func (m *State) SyncClaudeNodes(polledAt time.Time) {
 			// restart it is still Arbor's own and never becomes "outside". A
 			// process another record holds (a paused one, say) gets no second
 			// record (tracking Index.Held).
-			start, server := e.StartedStart, e.StartedServer
-			if start == "" && e.PID == e.StartedPID {
-				start = e.ProcStart // Arbor's start: claude is the pane's own process
-			}
-			if server == "" {
-				server, _ = m.host.TmuxServer()
-			}
-			tracking.WriteProcess(node, tracking.Written{Pane: tracking.Pane{Server: server, Session: e.TmuxName, ID: e.StartedPane, First: tracking.Proc{PID: e.StartedPID, Start: start}}, At: time.Now()}) // a new process
+			listed := tracking.Proc{PID: e.PID, Start: e.ProcStart}
+			first := tracking.Proc{PID: e.StartedPID, Start: e.StartedStart}
+			learn := tracking.LearnsAtStart(first, listed, e.SessionID, e.StartedConv, qualifying[startPane])
+			tracking.WriteStarted(node, tracking.Written{Pane: tracking.Pane{Server: startPane.Server, Session: e.TmuxName, ID: e.StartedPane, First: first}, At: time.Now()}, listed, learn) // a new process
+			recorded[startPane] = true
 			node.Kept = true
 			structural = true
+		}
+		if waiting {
+			tracking.Learn(node, tracking.Proc{PID: e.PID, Start: e.ProcStart}, node.Process.ProcServer)
+			node.Kept = true
 		}
 		if started && !node.Outside && node.Type == tree.NodeAgent && node.Process.TmuxSession == e.TmuxName && node.Process.TmuxPID == e.StartedPID {
 			// What it was started with (skip, model, folder), for a restore. A
 			// worktree agent's node has its tmux record from the start already.
 			structural = recordStartedWith(node, e) || structural // restore.go
+			structural = m.followReport(node, e) || structural
+		}
+		structural = m.learnReported(node) || structural
+		if l, ok := m.conversationLearner(node, e, folders[filepath.Clean(e.Worktree)] > 1); ok {
+			learners = append(learners, l)
 		}
 		m.host.ForgetMiss(node.ID)
 		delete(m.book().legacyWaits, node.ID)
+		delete(m.book().unprovenWaits, e.Key)
 		m.markSeen(node)
 		if node.Paused {
 			continue // a paused agent is stopped on purpose; whatever the list says of it, it stays "paused"
@@ -278,11 +342,15 @@ func (m *State) SyncClaudeNodes(polledAt time.Time) {
 		}
 		changed = m.followAgent(node, e.State) || changed
 	}
+	structural = m.learnConversations(learners, polledAt, allEntries) || structural
 
-	structural = m.syncReview(entries) || structural
+	structural = m.syncReview(allEntries) || structural
 
 	for _, n := range m.agentNodes() { // deepest first
-		if n.Type == tree.NodeReview || n.Status == tree.StatusFolded || followed[n.ID] {
+		if n.Type == tree.NodeReview || n.Status == tree.StatusFolded || followed[n.ID] || tracking.FollowsNothing(n) {
+			continue
+		}
+		if claudeUnknown && claudeRecord(n) {
 			continue
 		}
 		if n.Status == tree.StatusKilled {
@@ -299,7 +367,7 @@ func (m *State) SyncClaudeNodes(polledAt time.Time) {
 				m.endOutside(n) // no resume id kept: its process is live under the other node
 				structural = true
 			} else {
-				structural = m.dropAgentNode(n) || structural
+				structural = m.dropAgentNode(n, recordKept) || structural
 			}
 			continue
 		}
@@ -326,6 +394,14 @@ func (m *State) SyncClaudeNodes(polledAt time.Time) {
 	}
 }
 
+func (m *State) startedPane(e AgentEntry) tracking.Pane {
+	server := e.StartedServer
+	if server == "" {
+		server, _ = m.host.TmuxServer()
+	}
+	return tracking.Pane{Server: server, ID: e.StartedPane, First: tracking.Proc{PID: e.StartedPID, Start: e.StartedStart}}
+}
+
 // endedRecordOf is the ended record an agent Arbor started comes back to
 // when it runs again (case "busy agent not recognised" in agent-tracking.md: its tmux session was killed, and a
 // script started it again with Arbor's own flags, which its marks prove): the
@@ -342,7 +418,7 @@ func (m *State) endedRecordOf(e AgentEntry) *tree.Node {
 	var hit *tree.Node
 	for _, n := range m.agentNodes() {
 		if n.Type != tree.NodeAgent || n.Status != tree.StatusKilled || n.Outside || n.Paused || n.StoppedByRestart || n.EndedByYou ||
-			!n.Kept || n.AgentRuntime == tree.RuntimeCodex || n.ResumeID != e.SessionID || n.Process.TmuxSession != e.TmuxName {
+			!n.Kept || !tracking.BindsByProcess(n) || n.ResumeID != e.SessionID || n.Process.TmuxSession != e.TmuxName {
 			continue
 		}
 		if hit != nil {
@@ -362,6 +438,155 @@ func (m *State) endedRecordOf(e AgentEntry) *tree.Node {
 	return hit
 }
 
+func (m *State) pausedRecordOf(e AgentEntry, followed map[string]bool) *tree.Node {
+	if !e.Outside || e.Worker || !programs.ByRuntime(e.Runtime).Allows(programs.BringBack) || e.SessionID == "" || e.PID <= 1 || e.ProcStart == "" {
+		return nil
+	}
+	project := m.host.Project().ID
+	var hit *tree.Node
+	for _, n := range m.agentNodes() {
+		if n.Type != tree.NodeAgent || !programs.ByRuntime(n.AgentRuntime).Allows(programs.BringBack) || !n.Paused || !n.Kept || n.Outside || followed[n.ID] || n.ResumeID != e.SessionID ||
+			n.WorktreePath != "" || n.Process.TmuxPane != "" || n.Process.TmuxPID != 0 || n.Process.AgentPID != 0 || n.Process.ClaudePID != 0 ||
+			m.book().stopping[n.ID] || m.startClaimed(n, project) {
+			continue
+		}
+		if hit != nil {
+			return nil
+		}
+		hit = n
+	}
+	if hit == nil || hit.Status == tree.StatusKilled && m.host.Tree().ReviveAgent(hit.ID) != nil {
+		return nil
+	}
+	tracking.ClearProcess(hit)
+	hit.Paused = false
+	hit.ClaudeID, hit.LiveKey = e.ID, e.Key
+	m.host.LogEvent("Agent " + common.Quoted(agentName(hit)) + " runs again (its conversation was continued outside Arbor): its paused record follows it")
+	return hit
+}
+
+func (m *State) pauseJoined(n *tree.Node) bool {
+	if n.Type != tree.NodeAgent || !programs.ByRuntime(n.AgentRuntime).Allows(programs.BringBack) || tracking.SharedFolderRefusal(n) != "" ||
+		programs.ByRuntime(n.AgentRuntime).Learns(programs.ConversationNamed) || !n.Outside || !n.Kept || n.Paused || n.WorktreePath != "" || n.ResumeID == "" || n.Status == tree.StatusKilled {
+		return false
+	}
+	session := n.Process.TmuxSession
+	tracking.Unadopt(n)
+	tracking.ClearProcess(n)
+	tracking.Holding(n, session)
+	n.Paused = true
+	n.ClaudeID, n.LiveKey = "", ""
+	_ = m.host.Tree().SetClaudeState(n.ID, "paused", tree.StatusIdle)
+	m.host.ForgetMiss(n.ID)
+	m.host.LogEvent("Agent " + common.Quoted(agentName(n)) + " ended outside Arbor: it is paused again, w resumes it")
+	return true
+}
+
+func (m *State) startRecordOf(e AgentEntry, entries []AgentEntry, followed map[string]bool) (taken, refused *tree.Node, why string) {
+	if e.Outside || e.Worker || !e.StartedHere || e.TmuxName == "" || e.Pane == "" || e.PanePID <= 1 || e.PID == e.PanePID ||
+		e.StartedConv != "" && e.SessionID != e.StartedConv {
+		return nil, nil, ""
+	}
+	server, known := m.host.TmuxServer()
+	if !known {
+		server = ""
+	}
+	alone := true
+	for _, o := range entries {
+		if o.Key != e.Key && o.Pane == e.Pane && o.PanePID == e.PanePID {
+			alone = false
+		}
+	}
+	var hit *tree.Node
+	for _, n := range m.agentNodes() {
+		p := n.Process
+		if n.Type != tree.NodeAgent || n.Status == tree.StatusKilled || n.Outside || n.Paused || followed[n.ID] ||
+			p.TmuxSession != e.TmuxName || p.TmuxPane != e.Pane || p.TmuxPID != e.PanePID {
+			continue
+		}
+		no := ""
+		switch {
+		case n.ClaudeID != "tmux:"+e.TmuxName || p.AgentPID != p.TmuxPID:
+			no = "it already holds a claude"
+		case !alone:
+			no = "another claude shares its pane"
+		case !sameIfKnown(p.PaneStart, e.PaneStart):
+			no = "the pane's process started at " + common.Quoted(e.PaneStart) + " by the poll, " + common.Quoted(p.PaneStart) + " by the record"
+		case !sameIfKnown(p.ProcServer, server):
+			no = "the tmux server is " + common.Quoted(server) + " now, " + common.Quoted(p.ProcServer) + " in the record"
+		case !sameIfKnown(n.ResumeID, e.SessionID):
+			no = "the listing is in conversation " + common.Quoted(e.SessionID) + ", the record in " + common.Quoted(n.ResumeID)
+		}
+		if no != "" {
+			if refused == nil {
+				refused, why = n, "Agent "+common.Quoted(agentName(n))+"'s start record did not take its claude (pid "+strconv.Itoa(e.PID)+"): "+no
+			}
+			continue
+		}
+		if hit != nil {
+			return nil, nil, ""
+		}
+		hit = n
+	}
+	if hit != nil {
+		hit.ClaudeID, hit.LiveKey = e.ID, e.Key
+		return hit, nil, ""
+	}
+	return nil, refused, why
+}
+
+func sameIfKnown(a, b string) bool { return a == "" || b == "" || a == b }
+
+var unprovenWaitPolls = 5
+
+func (m *State) forgetUnprovenWaits(entries []AgentEntry) {
+	b := m.book()
+	if len(b.unprovenWaits) == 0 {
+		return
+	}
+	listed := map[string]bool{}
+	for _, e := range entries {
+		listed[e.Key] = true
+	}
+	if b.unprovenMissed == nil {
+		b.unprovenMissed = map[string]int{}
+	}
+	for key := range b.unprovenWaits {
+		if listed[key] {
+			delete(b.unprovenMissed, key)
+			continue
+		}
+		if b.unprovenMissed[key]++; b.unprovenMissed[key] >= unprovenWaitPolls {
+			delete(b.unprovenWaits, key)
+			delete(b.unprovenMissed, key)
+		}
+	}
+}
+
+func (m *State) startRecordWaitsIn(e AgentEntry) bool {
+	for _, n := range m.agentNodes() {
+		p := n.Process
+		if n.Type == tree.NodeAgent && n.Status != tree.StatusKilled && !n.Outside && !n.Paused &&
+			p.TmuxSession == e.TmuxName && p.TmuxPane == e.Pane && p.TmuxPID == e.PanePID && p.AgentPID == p.TmuxPID && n.ClaudeID == "tmux:"+e.TmuxName {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *State) waitsUnproven(e AgentEntry, ix *tracking.Index) bool {
+	if e.Outside || e.Worker || e.StartedHere || e.TmuxName == "" || e.Pane == "" || e.PanePID <= 1 || e.PID <= 1 || e.PID == e.PanePID ||
+		e.ProcStart != "" || !tracking.ListsByProcess(e.Runtime) || ix.Proc(e.ID).Start != "" || !m.startRecordWaitsIn(e) {
+		return false
+	}
+	b := m.book()
+	if b.unprovenWaits == nil {
+		b.unprovenWaits = map[string]int{}
+	}
+	b.unprovenWaits[e.Key]++
+	return b.unprovenWaits[e.Key] <= unprovenWaitPolls
+}
+
 // legacyWaitPolls is how many polls in a row a record of an earlier build
 // waits on a live pid no listing is bound to (a var so tests can shorten it).
 var legacyWaitPolls = 20
@@ -370,19 +595,32 @@ var legacyWaitPolls = 20
 // its facts for the rule, and for the fate table what ps says of the process it
 // records and what this run saw of it.
 func (m *State) syncRecord(project string, n *tree.Node, polledAt time.Time) tracking.SyncRecord {
-	r := tracking.SyncRecord{Key: n.LiveKey, ProcKnown: true, HereOnly: n.Outside,
+	r := tracking.SyncRecord{Key: n.LiveKey, Asked: n.AskedName, ProcKnown: true, HereOnly: n.Outside,
 		// An agent the owner ended or deleted never comes back by its key.
 		Ended: n.Status == tree.StatusKilled && !n.Paused && !n.StoppedByRestart && !n.EndedByYou}
-	if n.Type == tree.NodeAgent && n.AgentRuntime != tree.RuntimeCodex {
+	if tracking.BindsByProcess(n) {
 		r.Facts = tracking.FactsOf(project, n, false)
+		// Only a record with no live process can be started again (paused,
+		// stopped by a restart, ended): only those are looked at.
+		r.Starting = !r.Facts.Live && (m.startClaimed(n, project) || m.book().cut.held[n.ID])
 	} else {
-		// A Codex agent or a crew worker: no process the rule binds; it follows
-		// the row of its key.
+		// A Codex agent or a crew worker: no process the rule binds; it
+		// follows the row of its key. (A program this build can't see alive
+		// never gets here: SyncClaudeNodes leaves its record alone.)
 		r.ByKey = true
 		r.Facts = tracking.RecordFacts{Project: project, Node: n.ID, ListID: n.ClaudeID, Live: !n.Paused && !n.StoppedByRestart &&
-			!n.EndedByYou && n.Status != tree.StatusKilled && n.Status != tree.StatusFolded}
+			!n.EndedByYou && n.Status != tree.StatusKilled && n.Status != tree.StatusFolded, Pane: tracking.Pane{Session: n.Process.TmuxSession}}
+		r.Starting = !r.Facts.Live && (m.startClaimed(n, project) || m.book().cut.held[n.ID])
+		r.PausedAfterPoll = (n.Paused || n.StoppedByRestart) && (m.book().stopping[n.ID] || !polledAt.IsZero() && m.book().pausedAt[n.ID].After(polledAt))
+		r.Paused = n.Paused || r.PausedAfterPoll
+		r.StartedSincePause = n.Paused && m.book().startedUnder[n.ID]
+		if restartCandidate(n) && n.Process.TmuxPID > 1 {
+			if gone, known := m.host.ProcessGone(n.Process.TmuxPID, n.Process.ClaudeStart); known && gone {
+				r.Gone, r.CanResume = true, true
+			}
+		}
 	}
-	if n.Type == tree.NodeAgent && !n.Outside && n.AgentRuntime != tree.RuntimeCodex && n.Process.TmuxSession != "" && n.Process.TmuxPID > 1 {
+	if tracking.BindsByProcess(n) && !n.Outside && n.Process.TmuxSession != "" && n.Process.TmuxPID > 1 {
 		// An agent Arbor started: ps says whether the process it records still
 		// runs. With no start time known (a record of an earlier build) a live
 		// pid proves nothing either way: it is not taken for the agent.
@@ -474,7 +712,9 @@ func (m *State) endReplacedOutside(e AgentEntry, followed map[string]bool) bool 
 	for _, n := range m.agentNodes() {
 		if n.Type == tree.NodeAgent && n.Outside && !followed[n.ID] && n.LiveKey == e.Key && n.Status != tree.StatusKilled &&
 			(n.Process.ClaudePID != e.PID || n.Process.ClaudeStart != e.ProcStart) {
-			m.endOutside(n)
+			if !m.pauseJoined(n) {
+				m.endOutside(n)
+			}
 			changed = true
 		}
 	}
@@ -486,6 +726,9 @@ func (m *State) endReplacedOutside(e AgentEntry, followed map[string]bool) bool 
 // claude --continue in its pane) keeps nothing that could be taken for that
 // live session; any other ends as dropAgentNode says.
 func (m *State) endRecord(n *tree.Node, entries []AgentEntry) bool {
+	if m.pauseJoined(n) {
+		return true
+	}
 	if n.Outside && n.ResumeID != "" {
 		for _, e := range entries {
 			if e.SessionID == n.ResumeID && e.PID > 1 && e.PID != n.Process.ClaudePID {
@@ -494,7 +737,7 @@ func (m *State) endRecord(n *tree.Node, entries []AgentEntry) bool {
 			}
 		}
 	}
-	return m.dropAgentNode(n)
+	return m.dropAgentNode(n, processGone)
 }
 
 // StartedAgainNode is the node of an agent Arbor started again (a :restart,
@@ -536,9 +779,9 @@ func (m *State) startedAgainNode(key string) *tree.Node {
 		}
 	}
 	conv, folder := "", ""
-	switch id, isClaude := strings.CutPrefix(key, "claude:"); {
+	switch id, isClaude := programs.ClaudeKeyID(key); {
 	case entry != nil:
-		if entry.Worker || entry.Runtime == tree.RuntimeCodex || entry.TmuxName == "" {
+		if entry.Worker || !tracking.ListsByProcess(entry.Runtime) || entry.TmuxName == "" {
 			return nil // not an agent in tmux (a plain terminal's claude, say)
 		}
 		conv, folder = entry.SessionID, entry.Cwd
@@ -584,7 +827,7 @@ var listedProcessGone = func(pid int) bool {
 // startedAndPaused is justStarted for an agent paused since: w paused it
 // before any poll listed the process Arbor started.
 func startedAndPaused(n *tree.Node) bool {
-	return n.Type == tree.NodeAgent && !n.Outside && n.Paused && n.AgentRuntime != tree.RuntimeCodex &&
+	return tracking.BindsByProcess(n) && !n.Outside && n.Paused &&
 		n.Process.TmuxSession != "" && n.Process.TmuxPane != "" && n.Process.TmuxPID > 0 && agentKey(n) == "tmux:"+n.Process.TmuxSession
 }
 
@@ -592,7 +835,7 @@ func startedAndPaused(n *tree.Node) bool {
 // session, pane and process are recorded) that is known by its tmux name: no
 // poll has listed it since Arbor started it (startedAs).
 func justStarted(n *tree.Node) bool {
-	return n.Type == tree.NodeAgent && !n.Outside && hasProcess(n) && n.AgentRuntime != tree.RuntimeCodex &&
+	return tracking.BindsByProcess(n) && !n.Outside && hasProcess(n) &&
 		n.Process.TmuxSession != "" && n.Process.TmuxPane != "" && n.Process.TmuxPID > 0 && agentKey(n) == "tmux:"+n.Process.TmuxSession
 }
 
@@ -632,7 +875,7 @@ func (m *State) followAgent(node *tree.Node, next string) bool {
 	}
 	if event := claudeEvent(prev, next); event != "" && node.Kept {
 		// By name only: never the reason, the output, the prompt or file names.
-		m.host.LogSeen("Claude session " + common.Quoted(node.ClaudeName) + " " + event)
+		m.host.LogSeen(sessionWord(node) + " " + common.Quoted(node.ClaudeName) + " " + event)
 	}
 	return true
 }
@@ -641,16 +884,40 @@ func (m *State) followAgent(node *tree.Node, next string) bool {
 // was started here, or was a bookmark) or has other agents under it stays as
 // an ended link until the user deletes it; anything else just goes. It returns
 // true when the tree changed.
-func (m *State) dropAgentNode(n *tree.Node) bool {
+func (m *State) dropAgentNode(n *tree.Node, why endWhy) bool {
 	t := m.host.Tree()
 	if n.Type == tree.NodeAgent && (n.Kept || len(n.ChildrenIDs) > 0) {
 		if t.MarkClaudeRemoved(n.ID) != nil {
 			return false
 		}
-		m.host.LogEvent("Claude session " + common.Quoted(n.ClaudeName) + " removed")
+		m.host.LogEvent(endedRecordLine(n, why))
 		return true
 	}
 	return m.removeMirror(n)
+}
+
+func sessionWord(n *tree.Node) string {
+	if k := programs.ByRuntime(n.AgentRuntime); !k.IsClaudeCode() {
+		return k.Name + " agent"
+	}
+	return "Claude session"
+}
+
+type endWhy int
+
+const (
+	processGone endWhy = iota
+	recordKept
+)
+
+func endedRecordLine(n *tree.Node, why endWhy) string {
+	if programs.ByRuntime(n.AgentRuntime).IsClaudeCode() {
+		return "Claude session " + common.Quoted(n.ClaudeName) + " removed"
+	}
+	if why == processGone {
+		return sessionWord(n) + " " + common.Quoted(n.ClaudeName) + ": its process is gone, so its record in Arbor ended"
+	}
+	return sessionWord(n) + " " + common.Quoted(n.ClaudeName) + ": its record in Arbor ended (the program itself is not stopped)"
 }
 
 // removeMirror deletes an agent node, moving the cursor off it first.
@@ -748,10 +1015,17 @@ func (m *State) syncReview(entries []AgentEntry) bool {
 
 // StopPending reports whether the "stop it? y/n" question has the keyboard
 // (or the "delete it? y/n" one, which shares it).
-func (m *State) StopPending() bool { return m.stopNode != "" }
+func (m *State) StopPending() bool { return m.stopNode != "" || m.endedAsk != nil }
+
+func (m *State) QuestionOpen() bool {
+	return m.stopNode != "" || m.endedAsk != nil || len(m.restoreAsk) > 0 || m.fold != nil && !m.fold.working()
+}
 
 // StopPrompt is the question for the status bar.
 func (m *State) StopPrompt() string {
+	if m.endedAsk != nil {
+		return m.endedAllPrompt()
+	}
 	if m.agentDel != nil {
 		return m.agentDeletePrompt()
 	}
@@ -763,6 +1037,9 @@ func (m *State) StopPrompt() string {
 
 // StopKey answers the question: only y stops, any other key means never mind.
 func (m *State) StopKey(msg tea.KeyMsg) tea.Cmd {
+	if m.endedAsk != nil {
+		return m.endedAllKey(msg)
+	}
 	if m.agentDel != nil {
 		return m.agentDeleteKey(msg)
 	}
@@ -783,4 +1060,157 @@ func firstNonEmpty(texts ...string) string {
 		}
 	}
 	return ""
+}
+
+type claudeListHost interface {
+	ClaudeListUnknown() bool
+}
+
+func claudeRecord(n *tree.Node) bool {
+	return (n.Type == tree.NodeAgent || n.Type == tree.NodeCrewWorker) && programs.ByRuntime(n.AgentRuntime).IsClaudeCode()
+}
+
+func (m *State) claudeListUnknown() bool {
+	h, ok := m.host.(claudeListHost)
+	return ok && h.ClaudeListUnknown()
+}
+
+// notePaused notes when record n was paused in this window (Book.pausedAt).
+func (m *State) notePaused(n *tree.Node) {
+	b := m.book()
+	if b.pausedAt == nil {
+		b.pausedAt = map[string]time.Time{}
+	}
+	b.pausedAt[n.ID] = time.Now()
+	delete(b.startedUnder, n.ID)
+}
+
+// noteOwnStart notes the process just written onto n by a start of this
+// window (Book.ownStart).
+func (m *State) noteOwnStart(n *tree.Node) {
+	if tracking.BindsByProcess(n) {
+		return
+	}
+	if n.Process.TmuxPane == "" || n.Process.TmuxPID <= 0 {
+		return
+	}
+	b := m.book()
+	if b.ownStart == nil {
+		b.ownStart = map[string]string{}
+	}
+	b.ownStart[n.ID] = ownStartOf(n.Process.TmuxPane, n.Process.TmuxPID)
+}
+
+func ownStartOf(pane string, pid int) string { return pane + "\x00" + strconv.Itoa(pid) }
+
+// startedUnlisted reports whether n runs in the pane and process this window
+// started it in (Book.ownStart) while the listing does not show that pane
+// yet (listed is the pane the listing shows under its row key).
+func (m *State) startedUnlisted(n *tree.Node, listed string) bool {
+	if tracking.BindsByProcess(n) {
+		return false
+	}
+	if n.Outside || listed == n.Process.TmuxPane || n.Process.TmuxPane == "" {
+		return false
+	}
+	return m.book().ownStart[n.ID] == ownStartOf(n.Process.TmuxPane, n.Process.TmuxPID)
+}
+
+// noteStartedAgain notes that this window started paused record n again
+// and its start may have run (Book.startedUnder).
+func (m *State) noteStartedAgain(n *tree.Node) {
+	b := m.book()
+	if b.startedUnder == nil {
+		b.startedUnder = map[string]bool{}
+	}
+	b.startedUnder[n.ID] = true
+}
+
+// startAnswered notes the answer err of this window's start again of record
+// n: an error that does not prove nothing of the start runs
+// (tmuxdesk.StartedNothing) leaves n started again since its pause; any
+// other answer leaves it not.
+func (m *State) startAnswered(n *tree.Node, err error) {
+	if err != nil && !tmuxdesk.StartedNothing(err) {
+		m.noteStartedAgain(n)
+		return
+	}
+	delete(m.book().startedUnder, n.ID)
+}
+
+// runsAgain takes a paused record of an agent followed by its row key off
+// pause when the poll lists that key after this window started it again
+// (tracking.SyncRecord.Paused, StartedSincePause): the agent runs again under its own name, in the pane the poll found it in, and the
+// record is its row's. It returns true when the record changed.
+func (m *State) runsAgain(n *tree.Node, e AgentEntry) bool {
+	if tracking.BindsByProcess(n) {
+		return false
+	}
+	if !n.Paused || n.Type != tree.NodeAgent || e.TmuxName == "" {
+		return false
+	}
+	n.Paused = false
+	delete(m.book().pausedAt, n.ID)
+	delete(m.book().startedUnder, n.ID)
+	if e.Pane != "" {
+		tracking.WriteProcess(n, tracking.Written{Pane: tracking.Pane{Session: e.TmuxName, ID: e.Pane, First: tracking.Proc{PID: e.PanePID}}, At: time.Now()})
+	} else if pane, ok := m.paneResumes(n, e); ok {
+		tracking.WriteProcess(n, tracking.Written{Pane: pane, At: time.Now()})
+	}
+	_ = m.host.Tree().SetClaudeState(n.ID, "", tree.StatusIdle)
+	m.host.LogEvent("Agent " + common.Quoted(agentName(n)) + " runs again under its own name: its paused record follows it")
+	return true
+}
+
+func (m *State) paneResumes(n *tree.Node, e AgentEntry) (tracking.Pane, bool) {
+	if !programs.ByRuntime(n.AgentRuntime).IsCodex() || n.ResumeID == "" || e.TmuxName == "" ||
+		e.ListedPane == "" || e.ListedPanePID <= 1 || e.ListedPaneStart == "" || !programs.ByRuntime(n.AgentRuntime).Resumes(e.ListedPaneArgv, n.ResumeID) {
+		return tracking.Pane{}, false
+	}
+	server, known := m.host.TmuxServer()
+	if !known || server == "" || n.Process.ProcServer != "" && n.Process.ProcServer != server {
+		return tracking.Pane{}, false
+	}
+	for _, o := range m.agentNodes() {
+		if o.ID != n.ID && o.Process.TmuxPane == e.ListedPane && o.Process.TmuxPID == e.ListedPanePID {
+			return tracking.Pane{}, false
+		}
+	}
+	return tracking.Pane{Server: server, Session: e.TmuxName, ID: e.ListedPane, First: tracking.Proc{PID: e.ListedPanePID, Start: e.ListedPaneStart}}, true
+}
+
+func (m *State) pauseLeftPane(n *tree.Node, e AgentEntry) bool {
+	if n.ResumeID == "" || e.ListedPane == "" || e.ListedPanePID <= 1 || e.ListedPanePID == n.Process.TmuxPID || len(e.ListedPaneArgv) == 0 ||
+		programs.ByRuntime(n.AgentRuntime).Resumes(e.ListedPaneArgv, n.ResumeID) {
+		return false
+	}
+	n.Paused = true
+	m.notePaused(n)
+	_ = m.host.Tree().SetClaudeState(n.ID, "paused", tree.StatusIdle)
+	m.host.ForgetMiss(n.ID)
+	m.host.LogEvent("Agent " + common.Quoted(agentName(n)) + ": the process its record held is gone and the program now in pane " + e.ListedPane + " of " + common.Quoted(e.TmuxName) +
+		" does not resume its conversation " + n.ResumeID + ", so it is paused; w resumes it")
+	return true
+}
+
+func (m *State) followPane(n *tree.Node, e AgentEntry) bool {
+	p := n.Process
+	switch {
+	case tracking.BindsByProcess(n), n.Type != tree.NodeAgent, n.Outside, !tracking.LiveClaim(n):
+		return false
+	case p.TmuxPane == "" || p.TmuxPID <= 1:
+		return false
+	case p.TmuxPane == e.ListedPane && p.TmuxPID == e.ListedPanePID:
+		return false
+	case !ProcessGone(p.TmuxPID):
+		return false
+	}
+	pane, ok := m.paneResumes(n, e)
+	if !ok {
+		return m.pauseLeftPane(n, e)
+	}
+	tracking.WriteProcess(n, tracking.Written{Pane: pane, At: time.Now()})
+	m.host.LogEvent("Agent " + common.Quoted(agentName(n)) + ": the process its record held is gone and the codex in pane " + pane.ID + " of " + common.Quoted(pane.Session) +
+		" resumes its conversation " + n.ResumeID + ", so its record now holds that pane")
+	return true
 }

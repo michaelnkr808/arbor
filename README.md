@@ -1,8 +1,8 @@
 # Arbor
 
-Arbor is a desk for the Claude Code agents you run in tmux. It keeps one list of every agent, puts the ones waiting on you at the top, and opens any of them beside the list with one key, so you can run several agents at once without losing track of who is stuck, who is done and who is still working.
+Arbor is a desk for the coding agents you run in tmux (Claude Code, Codex, OpenCode, Grok Build, Antigravity and Muse Code). It keeps one list of every agent, puts the ones waiting on you at the top, and opens any of them beside the list with one key, so you can run several agents at once without losing track of who is stuck, who is done and who is still working.
 
-Every agent stays the normal `claude` program in its own tmux session. Arbor only watches, starts, stops and types into them when you press a key, so the agents keep working when Arbor is closed, and you can always attach to one yourself.
+Every agent stays its own normal program (`claude`, `codex`, `opencode` and so on) in its own tmux session. Arbor only watches, starts, stops and types into them when you press a key, so the agents keep working when Arbor is closed, and you can always attach to one yourself.
 
 Home, the first screen (`~` brings it back):
 
@@ -17,13 +17,15 @@ Home, the first screen (`~` brings it back):
    > agents      all sessions by project
      inbox       requests, pull requests, and flags
      projects    project workspaces
+     pipeline    work in flight, step by step
+     search      find what was said, in every conversation
      guide       getting started
      settings    preferences
-     identities  agent roles and crafts
+     identities  agent identities
      usage       session usage
 
   ──────────────────────────────────────────────────────────────────────────────
-  ↑↓ move   Enter open   Tab inbox   W who needs you   Esc to the list
+  ↑↓ move   Enter open   Tab inbox   W who needs you   ? keys   Esc to the list
 ```
 
 The list, with three agents in one project. `fix-login` is asking a question, so it is also pinned under "needs you":
@@ -51,13 +53,10 @@ The list, with three agents in one project. `fix-login` is asking a question, so
 - macOS.
 - `tmux`. Arbor runs inside tmux and shows an agent by moving its tmux pane beside the list. It is tested with tmux 3.6b; other recent versions should work, and older ones are untested.
 - Go, the version in `go.mod`, to install it.
-- Claude Code (`claude`), installed and logged in. Codex (`codex`) is optional.
+- At least one supported agent program, installed and signed in: Claude Code (`claude`), Codex (`codex`), OpenCode (`opencode`), Grok Build, Antigravity or Muse Code. Arbor does not need Claude Code. With only another program installed, Arbor starts as usual and `c` starts the programs you have.
 - `git` (each agent gets its own worktree), and `gh` if you want Arbor to open pull requests.
-- A `/close` command in Claude Code, for `:close`. It is a skill (or command) of your own, in `~/.claude` or the project's `.claude` (a plugin's `/<plugin>:close` doesn't count, since `:close` types a plain `/close`); [contrib/skills/close](contrib/skills/close/SKILL.md) is an example to copy (see [contrib](contrib/README.md)):
 
-  ```
-  mkdir -p ~/.claude/skills && cp -R contrib/skills/close ~/.claude/skills/
-  ```
+A few things depend on a program: Arbor's own short jobs (fold, ship and finish summaries, reviews) run on Claude Code, Codex or OpenCode, whichever you pick in Settings; Claude Code agents are listed only while `claude` is on your PATH; and `:close` works on all six programs, with your own `/close` for Claude Code and Arbor's own wrap-up for the others (some of them only on an agent Arbor started in its own worktree). If you have your own `/close` command in Claude Code, Arbor uses yours ([contrib/skills/close](contrib/skills/close/SKILL.md) is an example).
 
 ## Install
 
@@ -65,41 +64,34 @@ The list, with three agents in one project. `fix-login` is asking a question, so
 go install github.com/michaelnkr808/arbor/cmd/arbor@latest
 ```
 
-Or, from a clone of this repository:
-
-```
-go install ./cmd/arbor
-```
-
-Either way `arbor` lands in `$(go env GOPATH)/bin`; add that folder to your PATH if your shell can't find it. `arbor --version` prints the version.
-
-Arbor can take its colours from your terminal. That follows kitty's theme file live (`~/.config/kitty/current-theme.conf`); in other terminals Arbor asks the terminal for its colours once at start. The default is Arbor's own colours. See [Settings](docs/reference/settings.md).
+This puts `arbor` in `$(go env GOPATH)/bin`. If your shell can't find `arbor` afterwards, add that folder to your PATH.
 
 ## Your first five minutes
 
-1. Go to a git repository and run `arbor`. Outside tmux it starts a tmux session called `arbor` for itself. The folder becomes your first project, and Arbor opens on Home. `Enter` on agents (or `Esc`) goes to the list.
-2. Press `c` to start an agent. A picker opens with a suggested identity, model and permissions; `Enter` takes them, then type a name (or keep the one offered) and press `Enter`. The agent starts in its own git worktree, on its own branch. The first time, Claude asks whether you trust the folder: wait until the agent's row says `asks` (it shows `work` for a few seconds first), then press `A` then `1`.
-3. Press `Enter` on the agent's row to show it beside the list. Your typing now goes into the agent, like any terminal. Use your tmux key for moving between panes to get back to the list (Arbor names it at the bottom); `Esc` on the list puts the agent back.
-4. You don't have to open an agent to talk to it: `r` on its row types a reply for you. When an agent asks something it moves to the top; `W` jumps to it, and `A` then a digit answers a numbered question.
-5. When the agent has finished a piece of work, `:close` on its row runs its `/close` (it saves its notes and commits) and starts it again as a fresh conversation with the same name and folder.
+1. Open a terminal in a git repository and run `arbor`. If you are not in tmux, Arbor starts tmux for you. Arbor opens on Home: press `Enter` on agents to go to the list. (If you already use Claude Code, the very first start may ask whether to bring in your existing sessions. `n` skips it.)
+2. Press `c` to start an agent. Press `Enter` to take the suggested settings, then `Enter` again to keep the suggested name. The agent works in its own copy of your repository, on its own branch, so its edits stay apart from your own checkout until you bring them back. That keeps the work apart but is not a sandbox: the agent can still do whatever its program's permissions allow.
+3. Press `Enter` on the agent's row to open it beside the list. Your typing now goes into the agent. To get back to the list, use tmux's key for moving between panes (in plain tmux, `Ctrl-b` and then the left arrow). Arbor shows yours at the bottom of the screen.
+4. To send an agent a message without opening it, press `r` on its row, type, and press `Enter`.
+5. When an agent asks you something, it moves to the top of the list, and `W` jumps to it. For a numbered question, press `A` and then the number. The first question is often whether the program trusts the folder: wait until the agent's row says `asks` (it shows `work` for a few seconds first), then press `A` then `1`. (Codex asks this in its own pane, so press `Enter` to open it and answer there.)
+6. `q` quits Arbor. Your agents keep running, and they are all back on the list when you open Arbor again. If your computer restarts, the agents stop with it: open Arbor and press `R` to bring them back.
 
-If your computer or tmux restarts, the agents stop with it. Open Arbor again: their rows say `restart`, and `R` brings them all back, each continuing its own conversation.
-
-`q` quits Arbor; the agents keep running. `?` lists the keys that work where you are, and `:` opens the command palette.
-
-Arbor writes a few identities into its home folder's `roles` folder. Lead and Worker are the starter crafts: short, general prompts for a project's lead (start one with `c`, Identity: Lead) and for the workers a lead hands tasks to (the Identities page lists it as Crew worker). Reviewer and Fold are Arbor's own built-in jobs (reviews, summaries). A file already in the folder is never changed, but Arbor still adds each built-in it has not offered before, so an existing roles folder gains the ones it lacks. All of them are plain files you can edit on the Identities page (`:identities`). `:lead` makes an agent the lead of its project: it keeps a short brief that every agent Arbor starts there reads.
+If you get lost, `?` lists the keys that work where you are, and `~` opens Home, which has the guide.
 
 ## Learn more
 
-- [The Guide](docs/guide.md): your first hour, in plain words. It is also built into Arbor: `~`, then guide.
+- [The Guide](docs/guide.md): your first hour, in plain words: trusting a folder, the inbox, ending a stretch of work with `:close`, and what to do after your computer restarts. It is also built into Arbor: `~`, then guide.
 - [docs/reference](docs/reference): every view, key, command and setting. Start with [Views and keys](docs/reference/views-and-keys.md) and [Agents](docs/reference/agents.md).
+- [MCP servers](docs/reference/mcp.md): one list of MCP servers for Claude Code, Codex, OpenCode and Muse Code agents (Grok Build and Antigravity keep their own), and Arbor's own tools for agents. `arbor mcp` and the MCP tab in Settings manage it.
+- [What each turn changed, and undo](docs/reference/branches.md#turns): `D` on an agent shows its folder turn by turn, and `u` undoes a turn after a preview and your `y`.
 - [Safety](docs/reference/safety.md): what Arbor writes, and where, and what it does outside your machine.
+- [Identities](docs/reference/roles.md): the Lead, Worker and other identities Arbor writes for you, and how to edit them.
+- [Your own commands](docs/reference/your-commands.md): palette words of your own that run your scripts on the agent under the cursor.
 
 ## Safe by default
 
 Agents start in ask mode: skipping permission prompts is something you turn on yourself. Arbor takes no API keys and strips them from everything it starts. It never merges, pushes or force-pushes on its own: `P` (push and open a pull request) and a fold (merge) happen only after you press `y`.
 
-The autopilot, an agent that works on its own while you are away, is opt-in: nothing starts it but you. When it opens a pull request, Arbor by default has Codex (when it is installed) review it and posts that review as a comment on the pull request; turn that off with "Codex auto review" in Settings. `arbor check N` posts the same kind of comment when you or a lead agent run it. [Safety](docs/reference/safety.md#outward-actions) lists every action that leaves your machine.
+The autopilot, an agent that works on its own while you are away, is opt-in: nothing starts it but you. When it opens a pull request, Arbor can have Codex (when it is installed) review it and post that review as a comment on the pull request; it is off for a new install, and you turn it on with "Codex auto review" in Settings. `arbor check N` posts the same kind of comment when you or a lead agent run it. [Safety](docs/reference/safety.md#outward-actions) lists every action that leaves your machine.
 
 ## Development
 

@@ -9,7 +9,9 @@ import (
 	"github.com/michaelnkr808/arbor/internal/agentsview"
 	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/keys"
+	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/tracking"
+	"github.com/michaelnkr808/arbor/internal/tree"
 	"github.com/michaelnkr808/arbor/internal/ui"
 )
 
@@ -21,6 +23,11 @@ import (
 // oneScreenKey gives a key to the one screen before the Agents view's handler.
 // The bool is true when it used the key.
 func (m *Model) oneScreenKey(msg tea.KeyMsg) (tea.Cmd, bool) {
+	if msg.String() == "S" {
+		if cmd, ok := m.mcpSignInKey(); ok {
+			return cmd, true
+		}
+	}
 	switch msg.String() {
 	case "j", "down":
 		m.oneMove(1)
@@ -44,22 +51,50 @@ func (m *Model) oneScreenKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 		m.oneResize(-2)
 	case ">":
 		m.oneResize(2)
-	case "b", "u", "P", "w":
+	case "w":
+		// On a project's heading, w pauses the whole project after one
+		// question (pause_project.go), or, when all of it is paused, brings
+		// it all back (resume_project.go; pauseProjectCommand decides); on an
+		// agent's row, that agent.
+		if row, ok := m.headingUnderCursor(); ok {
+			return m.pauseProjectCommand(row), true
+		}
+		return m.oneTreeAction(msg), true
+	case "b", "u", "P":
 		return m.oneTreeAction(msg), true
 	case "d":
-		// Delete the agent after one y/n: end its process, forget it, keep its
-		// worktree and branch (oneDelete below).
+		// On a project's heading, remove its ended agents after one y/n
+		// (ended_heading.go); on a row, delete the agent (oneDelete below).
+		if row, ok := m.headingUnderCursor(); ok && endedHeading(row) {
+			return m.endedHeadingDelete(row), true
+		}
 		return m.oneDelete(), true
+	case "r":
+		if row, ok := m.headingUnderCursor(); ok && endedHeading(row) {
+			return m.replyProjectCommand(row), true
+		}
+		m.agents.ProjectKeptToReply()
+		return nil, false
 	case "m":
 		// File the agent under another project (agentsview/agents_filing.go).
+		if row, ok := m.agents.CursorRow(); ok {
+			if why := agentsview.LookingWhy(row, "m"); why != "" {
+				m.notice = why
+				return nil, true
+			}
+		}
 		return m.agents.BeginFiling(), true
 	case "R":
-		// Restore every agent a restart stopped, after one y/n (agentops/restore.go).
+		// Restore what a restart stopped (y/n), or start an ended row's agent again.
+		if row, ok := m.agents.CursorRow(); ok && agentsview.IsEndedRow(row) {
+			return m.oneEndedAgain(row, "R"), true
+		}
 		return m.beginRestore(), true
 	case "tab":
 		// The inbox, the second main view (inbox.go). A panel (a reply, a
-		// question, a diff, a record) keeps Tab for itself: there it does what
-		// it always did, which is nothing.
+		// question, a diff, a record) keeps Tab for itself: in a diff it moves
+		// the keys into the diff for notes on its lines
+		// (agentsview/diff_notes.go); elsewhere it does nothing.
 		if m.onePanelKind() != panelNone {
 			return nil, false
 		}
@@ -73,9 +108,12 @@ func (m *Model) oneScreenKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 		}
 		m.one.record = true
 	case "esc":
-		// Esc closes a record or a diff panel; otherwise it keeps its other
-		// meaning (put the shown agent back).
+		// Esc closes a record or a diff panel, or stops a project's pause
+		// after the pause under way (pause_project.go); otherwise it keeps its
+		// other meaning (put the shown agent back).
 		switch {
+		case m.pauseAllRunning() && !m.pauseAll.stopped:
+			m.pauseAllStop()
 		case m.one.record:
 			m.one.record = false
 		case m.agents.DiffShown():
@@ -126,7 +164,7 @@ func (m *Model) oneLabelWait(msg tea.KeyMsg) bool {
 func (m *Model) oneLabelsReach() bool {
 	return m.oneShowing() && !m.oneOverlayOpen() && !m.helpOpen && !m.switcherOpen() &&
 		!m.agentPickerOpen() && !m.reviewHasKeys() && !m.line.open() &&
-		!m.agents.ReplyOpen() && !m.agents.PromptOpen() && !m.agents.AnswerModeOn() && !m.agents.FoldPrefixPending() &&
+		!m.agents.ReplyOpen() && !m.agents.NotesTakeKeys() && !m.agents.PromptOpen() && !m.agents.AnswerModeOn() && !m.agents.AnswerAllOn() && !m.agents.FoldPrefixPending() &&
 		!m.tv.ConfirmOpen() && !m.tv.StopPending() && !m.tv.RestorePending()
 }
 
@@ -150,7 +188,7 @@ func (m *Model) oneCursorToLetter(label string) {
 // list can be one line per agent. The choice is saved as hide_summaries.
 func (m *Model) oneToggleSummaries() {
 	hide := !m.keys.Settings.HideSummaries
-	if !m.saveSetting("Summaries", func(s *keys.Settings) { s.HideSummaries = hide }) {
+	if !m.saveSetting("Agent summaries", func(s *keys.Settings) { s.HideSummaries = hide }) {
 		return
 	}
 	m.notice = "Summaries shown"
@@ -170,6 +208,7 @@ func (m *Model) oneResize(by int) {
 	}
 	was := m.oneShare()
 	m.one.pct = min(max(was+by, keys.MinListWidth), keys.MaxListWidth)
+	m.one.chosen = true
 	if m.one.pct == was {
 		m.notice = "The list can't go " + map[bool]string{true: "wider", false: "narrower"}[by > 0] + " than that"
 		return
@@ -192,9 +231,31 @@ func (m *Model) oneResize(by int) {
 // never matched, and the tree's own order (parents first, then creation order)
 // makes the answer the same every time when two nodes share a key.
 func (m *Model) oneNodeFor(key string) string {
+	if id := m.recordedNodeFor(key); id != "" {
+		return id
+	}
+	// A "starting" row (agentsview unlistedRows) is an agent Arbor started
+	// (c, w, :close, :restart, R) that no poll has listed yet: its record is
+	// known by that very key meanwhile (agentops startedAs).
+	if strings.HasPrefix(key, "tmux:") {
+		if n := tracking.StartingRecord(m.keyStore().tree.State().Nodes, key); n != nil {
+			return n.ID
+		}
+	}
+	return ""
+}
+
+// recordedNodeFor is oneNodeFor without the starting row's record: the record
+// a paused or stopped row stands for, the one the tracking rule binds to a
+// listed process, or one Arbor just started again under a listed key. The
+// heading's plans (pause_project.go, resume_project.go) count agents by it,
+// so a row still starting is never counted as an agent w could pause: it
+// is skipped with its reason, and a project whose other agents are all
+// paused is still brought back.
+func (m *Model) recordedNodeFor(key string) string {
 	s := m.keyStore()
 	if project, id, ok := agentsview.NodeRowOf(key); ok { // a paused agent's row, or one a restart stopped (agentsview arborRows)
-		if n := s.tree.Get(id); project == s.proj.ID && n != nil && n.Type.IsAgent() && (n.Paused || n.StoppedByRestart) {
+		if n := s.tree.Get(id); project == s.proj.ID && n != nil && n.Type.IsAgent() && (n.Paused || n.StoppedByRestart || tracking.FollowsNothing(n) && n.Status != tree.StatusKilled && n.Status != tree.StatusFolded) {
 			return id
 		}
 		return ""
@@ -202,14 +263,92 @@ func (m *Model) oneNodeFor(key string) string {
 	// A listed row is a running process: its record is the one the tracking
 	// rule binds to that process (tracking.go), never another process's (a
 	// hand copy of its conversation, a paused record under the same key).
-	if id, ok := strings.CutPrefix(key, "claude:"); ok {
+	if id, ok := programs.ClaudeKeyID(key); ok {
 		if n := m.trackedNode(s.proj.ID, id); n != nil {
 			return n.ID
 		}
 	}
+	if k, _, ok := programs.OfKey(key); ok && k.Known() && !tracking.ListsByProcess(k.Runtime) {
+		for _, n := range s.tree.State().Nodes {
+			if n.Type == tree.NodeAgent && tracking.LiveClaim(n) && tracking.RecordKey(n) == key {
+				return n.ID
+			}
+		}
+		return ""
+	}
 	// An agent Arbor just started again (:restart, w, R) is known by its
 	// tmux name until the next poll; its row already has the listing's key.
 	return m.tv.StartedAgainNode(key)
+}
+
+// rowBehind says why a row Arbor finds no record for is only behind the
+// agent it stands for: Arbor paused, stopped or started that agent again a
+// moment ago (here, or in another window) and its list has not caught up
+// with it yet. "" when nothing says so.
+func (m *Model) rowBehind(row agentsview.Row) string {
+	s := m.keyStore()
+	name := agentRowName(row)
+	if listID, ok := programs.ClaudeKeyID(row.Key); ok {
+		// The process this row lists is one a record holds that the rule no
+		// longer binds to it: the record moved on.
+		if n := m.holdingRecord(s.proj.ID, listID); n != nil {
+			switch {
+			case n.Paused:
+				return name + " was just paused, and Arbor's list has not caught up yet"
+			case n.StoppedByRestart || n.EndedByYou:
+				return name + " was just stopped, and Arbor's list has not caught up yet"
+			case n.Status != tree.StatusKilled && n.Status != tree.StatusFolded:
+				return name + " was just started again, and Arbor's list has not caught up yet"
+			}
+		}
+	}
+	// A listed process in the tmux session of an agent Arbor just started
+	// there, before a poll has linked the two.
+	if row.TmuxName != "" && tracking.StartingRecord(s.tree.State().Nodes, "tmux:"+row.TmuxName) != nil {
+		return name + " was just started again, and Arbor has not linked its new process to its record yet"
+	}
+	return ""
+}
+
+var actionOfKey = map[string]programs.Action{
+	"w": programs.Pause,
+	"P": programs.Pause,
+	"d": programs.Delete,
+	"b": programs.Branch,
+	"u": programs.Fold,
+}
+
+func programRefusal(row agentsview.Row, key string) string {
+	action, ok := actionOfKey[key]
+	if !ok {
+		return ""
+	}
+	k, _, ok := programs.OfKey(row.Key)
+	if !ok || !(k.IsOpenCode() || k.Limited()) {
+		return ""
+	}
+	_, why := k.May(action)
+	return why
+}
+
+func (m *Model) rowChanged(row agentsview.Row) string {
+	listID, ok := programs.ClaudeKeyID(row.Key)
+	noted, was := m.track.changed[listID]
+	if !ok || !was {
+		return ""
+	}
+	if _, bound := m.trackIndex().Bound(listID); bound {
+		return ""
+	}
+	return agentRowName(row) + " " + noted.word + ", and this window's list has not caught up yet"
+}
+
+func agentRowName(row agentsview.Row) string {
+	name := row.Name
+	if name == "" {
+		name = row.TmuxName
+	}
+	return common.CleanLine(name, 30)
 }
 
 // oneDelete is d on the selected row: delete the agent after one y/n. The
@@ -218,6 +357,9 @@ func (m *Model) oneNodeFor(key string) string {
 // (agentops/deleteagent.go), in the agent's own project, the way b, u, P and w
 // do it (oneOnAgent).
 func (m *Model) oneDelete() tea.Cmd {
+	if row, ok := m.agents.CursorRow(); ok && agentsview.IsEndedRow(row) {
+		return m.oneEndedDelete(row)
+	}
 	aim, row := m.agents.DeleteTarget()
 	switch aim {
 	case agentsview.DeleteNode:
@@ -238,6 +380,21 @@ func (m *Model) oneTreeAction(msg tea.KeyMsg) tea.Cmd {
 	row, ok := m.agents.CursorRow()
 	if !ok || !oneIsAgent(row) {
 		m.notice = "Move onto an agent first"
+		return nil
+	}
+	if row.ProjectID == agentsview.RecentKey { // a line of the agent history: that agent ended
+		m.notice = common.CleanLine(row.Name, 30) + " has ended (Recent keeps a line about it), so " + msg.String() + " did nothing; c starts a new agent"
+		return nil
+	}
+	if why := agentsview.LookingWhy(row, msg.String()); why != "" {
+		m.notice = why
+		return nil
+	}
+	if msg.String() == "w" && agentsview.IsEndedRow(row) {
+		return m.oneEndedAgain(row, "w")
+	}
+	if why := m.agents.EndedWhy(row, msg.String()); why != "" {
+		m.notice = why
 		return nil
 	}
 	var cmd tea.Cmd
@@ -263,16 +420,35 @@ func (m *Model) oneTreeAction(msg tea.KeyMsg) tea.Cmd {
 // plainly why nothing happened when :close is closing that agent, when the
 // project can't be locked now, or when the agent has no node there.
 func (m *Model) oneOnAgent(row agentsview.Row, what string, act func()) {
+	if why := m.agents.CursorJumped(what); why != "" { // the start row was picked again a moment ago
+		m.notice = why
+		return
+	}
 	if why := m.closeBusyOn(row.Key); why != "" {
-		m.notice = why + ", so " + what + " did nothing (:close off stops it while it waits)"
+		m.notice = why + ", so " + what + " did nothing"
+		if m.closeOwnedHere(row.Key) { // :close off answers only for this window's own closes
+			m.notice += " (:close off stops it while it waits)"
+		}
 		return
 	}
 	why := m.keysIn(m.rowProject(row), func() {
 		id := m.oneNodeFor(row.Key)
-		if listID, ok := strings.CutPrefix(row.Key, "claude:"); id == "" && ok && m.trackIndex().Undecided(listID) {
+		if listID, ok := programs.ClaudeKeyID(row.Key); id == "" && ok && m.trackIndex().Undecided(listID) {
 			// The rule can't tell this listing's process yet (ps gave no
 			// clean answer): no key acts on it until a poll reads it.
 			m.notice = tracking.UnknownIdentityWords + "; " + what + " did nothing"
+			return
+		}
+		if why := programRefusal(row, what); id == "" && why != "" {
+			m.notice = why
+			return
+		}
+		if why := m.rowChanged(row); id == "" && why != "" {
+			m.notice = why + ", so " + what + " did nothing"
+			return
+		}
+		if why := m.rowBehind(row); id == "" && why != "" {
+			m.notice = why + ", so " + what + " did nothing; the list updates by itself in a moment"
 			return
 		}
 		if id == "" {

@@ -281,6 +281,7 @@ func TestOneScreenHasNoNumberedViews(t *testing.T) {
 			t.Errorf("%s left the one screen (view %v)", key, m.view)
 		}
 	}
+	press(m, "esc")
 	if after := oneScreenText(m); after != before {
 		t.Errorf("the digits changed the screen:\n%s", after)
 	}

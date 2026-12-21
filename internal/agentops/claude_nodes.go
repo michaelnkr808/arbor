@@ -41,7 +41,9 @@ func claudeEvent(prev, next string) string {
 		return ""
 	case next == needs:
 		return "needs you"
-	case prev == working && (next == string(claudecode.StateIdle) || next == string(claudecode.StateDone)):
+	case prev == working && next == string(claudecode.StateIdle):
+		return "went idle"
+	case prev == working && next == string(claudecode.StateDone):
 		return "finished"
 	case next == string(claudecode.StateStopped):
 		return "stopped"

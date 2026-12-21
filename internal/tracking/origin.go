@@ -13,13 +13,31 @@ const (
 	Adopted                  // bound to the record of an agent Arbor did not start
 	Adoptable                // in a pane of Arbor's tmux server, not Arbor's
 	Terminal                 // not in tmux: a terminal row, no actions
+	numOrigins               // not an origin: how many there are (originWords must have one entry each)
 )
 
 // StartedByArbor reports whether the origin says Arbor started it.
 func (o Origin) StartedByArbor() bool { return o == ByRecord || o == ByJournal || o == ByMarks }
 
-func (o Origin) String() string {
-	return [...]string{"not an agent", "record", "journal", "marks", "adopted", "adoptable", "terminal"}[o]
+func (o Origin) String() string { return originWords[o].tracking }
+
+// Public is the word `arbor list --json` publishes for the origin
+// (docs/reference/list-json.md), "" for NotAnAgent, which is never listed.
+// It is the one place the internal words are mapped to the published ones: a
+// new origin fails TestEveryOriginHasAPublicWord until it is added to
+// originWords.
+func (o Origin) Public() string { return originWords[o].public }
+
+// originWords are the tracking word and the published word of each origin, in
+// the order of the constants above.
+var originWords = [numOrigins]struct{ tracking, public string }{
+	NotAnAgent: {"not an agent", ""},
+	ByRecord:   {"record", "arbor"},
+	ByJournal:  {"journal", "arbor"},
+	ByMarks:    {"marks", "arbor"},
+	Adopted:    {"adopted", "adopted"},
+	Adoptable:  {"adoptable", "outside"},
+	Terminal:   {"terminal", "terminal"},
 }
 
 // JournalEntry is one start this window made, kept by where it runs: the

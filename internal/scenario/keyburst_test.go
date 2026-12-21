@@ -64,7 +64,7 @@ func TestBurstReplyBehindR(t *testing.T) {
 	d, pane := open(t)
 	name := startAgent(d, pane) // in a worktree of its own
 	for _, text := range []string{"update it", "say hello"} {
-		for try := 0; ; try++ {
+		for start := time.Now(); ; {
 			selectRow(d, pane, name)
 			d.Burst(pane, "r", text)
 			s := d.WaitScreen(pane, "the reply box with "+text+", or the keys dropped", func(s string) bool {
@@ -78,14 +78,24 @@ func TestBurstReplyBehindR(t *testing.T) {
 			}
 			// The box did not open and the text was dropped. Only Arbor still
 			// seeing the agent at work (its last poll) is worth another try.
-			if !strings.Contains(s, "It's working") || try == 10 {
+			if !strings.Contains(s, "It's working") || time.Since(start) > Timeout {
 				t.Fatalf("the reply box did not open for %q:\n%s\n%s", text, s, d.Dump())
 			}
+			leaveRDidNothing(d, pane) // that r did nothing: Esc ends its state before the next try
 			time.Sleep(time.Second)
 		}
 		d.Keys(pane, "Enter")
-		d.WaitText(pane, "Replied to "+name)
+		// An agent still at work on the first reply gets the second held,
+		// and sent once it is at rest (agentsview/held.go).
+		d.WaitScreen(pane, "the reply sent, or held and then sent", func(s string) bool {
+			return strings.Contains(s, "Replied to "+name) || strings.Contains(s, "Sent the held message to "+name)
+		})
 		waitRow(d, pane, name, "idle")
+	}
+	// Both arrive whole, once each, in the order they were written.
+	waitMessage(d, "say hello")
+	if msgs := userMessages(d); len(msgs) != 2 || msgs[0] != "update it" || msgs[1] != "say hello" {
+		t.Errorf("messages %q", msgs)
 	}
 	if data, err := os.ReadFile(filepath.Join(d.ArborHome, "settings.json")); err == nil && strings.Contains(string(data), "hide_summaries") {
 		t.Errorf("a key of the reply changed a setting:\n%s", data)
@@ -139,4 +149,20 @@ func TestColonRightAfterThePausesY(t *testing.T) {
 	d.Keys(pane, ":")
 	d.WaitScreen(pane, "the command line after y then :", func(s string) bool { return paletteShows(s, "") })
 	waitRow(d, pane, name, "paused")
+}
+
+func TestColonInTheSameReadAsThePausesYIsRefusedOutLoud(t *testing.T) {
+	d, pane := open(t)
+	name, _ := ready(d, pane)
+	act(d, pane, name, "w", "the pause question", func(s string) bool { return strings.Contains(s, "Pause "+name+"?") })
+	time.Sleep(800 * time.Millisecond)
+	d.Burst(pane, "y", ":")
+	d.WaitText(pane, "none was taken")
+	if s := d.Screen(pane); !strings.Contains(s, "Pause "+name+"?") || paletteShows(s, "") {
+		t.Fatalf("y and : in one read did more than refuse:\n%s", s)
+	}
+	time.Sleep(time.Second)
+	if s := d.Screen(pane); !strings.Contains(s, "none was taken") {
+		t.Fatalf("the refusal went away by itself:\n%s", s)
+	}
 }

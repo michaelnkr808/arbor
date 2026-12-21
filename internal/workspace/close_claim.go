@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,9 +18,9 @@ import (
 // the same agent, and no autopilot run or stale-brief nudge may type into it
 // in the middle of one. So before it types anything a close claims the agent
 // in one small file in Arbor's home, under a lock, keyed by the agent's
-// project and plain name; the claim expires by itself (the wait limits plus a
-// margin, renewed while the agent waits for the owner), and is given back
-// when the close ends.
+// project and plain name; the claim expires by itself (a few minutes), is
+// renewed every 30 seconds by the window's keeper (internal/app close_keeper.go)
+// for as long as the close lives, and is given back when the close ends.
 //
 // The file keeps the name :refresh gave it (refresh-claims.json) and the same
 // shape: :refresh was a close for leads only, its entries were keyed the same
@@ -50,6 +51,9 @@ func CloseKey(projectID, name string) string { return projectID + "/" + sessionN
 
 func (w *Workspace) closeClaimPath() string { return filepath.Join(w.home, CloseClaimFile) }
 
+// CloseClaimPath is the claim file's path (for a reason that names it).
+func (w *Workspace) CloseClaimPath() string { return w.closeClaimPath() }
+
 // CloseClaims reads the claims that have not expired at now.
 func (w *Workspace) CloseClaims(now time.Time) (map[string]CloseClaim, error) {
 	var f closeClaimFile
@@ -65,24 +69,41 @@ func (w *Workspace) CloseClaims(now time.Time) (map[string]CloseClaim, error) {
 	return out, nil
 }
 
-// ClosingAgent reports whether an unexpired claim holds the agent in this
-// tmux session or pane. A damaged file is moved aside first (healCloseClaims),
-// so it never counts as "every agent is being closed"; a file that can't be
-// read at all, or one another window is changing right now, counts as held.
-func (w *Workspace) ClosingAgent(session, pane string, now time.Time) bool {
+// CloseClaimsHealed is CloseClaims, except that a damaged file is moved aside
+// first (healCloseClaims), so a damaged file never reads as "every agent is
+// being closed". An error is a file that can't be read at all, or one
+// another window is changing right now.
+func (w *Workspace) CloseClaimsHealed(now time.Time) (map[string]CloseClaim, error) {
 	claims, err := w.CloseClaims(now)
 	if err != nil && damagedJSON(err) && w.healCloseClaims() == nil {
 		claims, err = w.CloseClaims(now)
 	}
+	return claims, err
+}
+
+// FindCloseClaim is the claim among claims that holds the agent in this tmux
+// session or pane.
+func FindCloseClaim(claims map[string]CloseClaim, session, pane string) (CloseClaim, bool) {
+	for _, c := range claims {
+		if (pane != "" && c.Pane == pane) || (session != "" && SameAgentName(c.Session, session)) {
+			return c, true
+		}
+	}
+	return CloseClaim{}, false
+}
+
+// ClosingAgent reports whether an unexpired claim holds the agent in this
+// tmux session or pane. A damaged file is moved aside first
+// (CloseClaimsHealed), so it never counts as "every agent is being closed";
+// a file that can't be read at all, or one another window is changing right
+// now, counts as held.
+func (w *Workspace) ClosingAgent(session, pane string, now time.Time) bool {
+	claims, err := w.CloseClaimsHealed(now)
 	if err != nil {
 		return true // can't tell: count it as held
 	}
-	for _, c := range claims {
-		if (pane != "" && c.Pane == pane) || (session != "" && SameAgentName(c.Session, session)) {
-			return true
-		}
-	}
-	return false
+	_, held := FindCloseClaim(claims, session, pane)
+	return held
 }
 
 // ClaimClose claims the agent with this key for the close token until
@@ -221,14 +242,22 @@ const TypingLockFile = "agent-typing.lock"
 
 var errTypingBusy = errors.New("another Arbor window is typing into an agent; try again in a moment")
 
+// IsTypingBusy reports whether err is TypingLock's "the lock stayed taken"
+// (worth waiting for and trying again), not a failure of Arbor's home.
+func IsTypingBusy(err error) bool { return errors.Is(err, errTypingBusy) }
+
 // TypingLock takes the typing lock, waiting up to wait. Release gives it
 // back. It is never taken on the screen thread.
 func (w *Workspace) TypingLock(wait time.Duration) (*Lock, error) {
+	return w.TypingLockCtx(context.Background(), wait)
+}
+
+func (w *Workspace) TypingLockCtx(ctx context.Context, wait time.Duration) (*Lock, error) {
 	if err := w.checkDirInsideHome(w.home); err != nil {
 		return nil, err
 	}
 	if err := os.MkdirAll(w.home, dirMode); err != nil {
 		return nil, err
 	}
-	return flockFor(filepath.Join(w.home, TypingLockFile), wait, errTypingBusy)
+	return flockForCtx(ctx, filepath.Join(w.home, TypingLockFile), wait, errTypingBusy)
 }

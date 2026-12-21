@@ -1,0 +1,39 @@
+ ⠧ Numbers 1 to 40               +
+     21
+     22
+     23
+     24
+     25
+     26
+     27
+     28
+     29
+     30
+     31                           Search commands                                  esc
+     32
+     33                           Suggested
+     34                       ┃   Switch session                              ctrl+x l
+     35                           New session                                 ctrl+x n
+     36                           Switch model                                ctrl+x m
+     37                           Connect an integration
+     38                           Open settings
+     39
+     40                           Prompt
+     ok                           Queue prompt                            ctrl+x enter
+                                  Skills
+     Build · Big Pickle · 3.3s
+                                  Session
+  ┃                               Open editor                                 ctrl+x e
+  ┃  Run this shell command an    Manage workspaces
+  ┃
+
+     ⠹ 1 thought
+
+     Press ctrl+b to move running work to the background
+
+  ┃
+  ┃
+  ┃
+  ┃  Build · Big Pickle OpenCode
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+   ■⬝⬝⬝⬝⬝⬝⬝ esc interrupt                                                       ↓ 1 shell · 9.9K (5%)  ctrl+p commands

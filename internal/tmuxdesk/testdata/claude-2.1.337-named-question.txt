@@ -1,0 +1,44 @@
+ ▐▛███▛█   Claude Code v2.1.337
+▝▜██████▀  Haiku 5.5 · Claude Test
+ ▝▝   ▝▝   /tmp/proj
+
+⚠ Code Mode (experimental) is on · this session can be resumed only with Code Mode on
+
+❯ Use the AskUserQuestion tool exactly once, with one question: which color do I like, with the
+  options Red and Blue. Do not do anything else.
+
+⏺ Working…
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ ☐ Color
+
+Which color do I like?
+
+❯ 1. Red
+     Pick this if you think I like red.
+  2. Blue
+     Pick this if you think I like blue.
+  3. Type something.
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  4. Chat about this
+
+Enter to select · ↑/↓ to navigate · Esc to cancel
+────────────────────────────────────────────────────────────────────────────────────── probe-agent ─

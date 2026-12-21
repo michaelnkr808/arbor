@@ -18,7 +18,12 @@ var guideHotkeyGroups = []struct {
 	Views []string
 }{
 	{"The main list", []string{KeyAgents, KeyOne, KeyAll}},
+	{"Vim mode (on in Settings)", []string{KeyVim}},
+	{"Notes on a diff", []string{KeyDiffNotes}},
 	{"The inbox", []string{KeyInbox}},
+	{"The Pipeline page", []string{KeyPipeline}},
+	{"The Search page", []string{KeySearch}},
+	{"The Usage page", []string{KeyUsage}},
 	{"Home", []string{KeyHome}},
 	{"The Guide", []string{KeyGuide}},
 }

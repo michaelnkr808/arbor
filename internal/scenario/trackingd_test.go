@@ -47,7 +47,7 @@ func TestAHandAgentKeepsItsOwnNameThroughRestartAndR(t *testing.T) {
 	act(d, pane, "hd", "r", "the reply box for hd", func(s string) bool { return strings.Contains(s, "Reply to hd ") })
 	d.Keys(pane, "Escape")
 	selectRow(d, pane, "hd")
-	commandUntil(d, pane, "restart", "y/n")
+	commandUntil(d, pane, "restart hd", "y/n")
 	confirm(d, pane, "y/n")
 	d.WaitText(pane, "Restarted")
 	old = waitSameConversation(d, "hand", old)
@@ -55,7 +55,7 @@ func TestAHandAgentKeepsItsOwnNameThroughRestartAndR(t *testing.T) {
 	reboot(d)
 	pane = d.StartArbor("main")
 	toList(d, pane)
-	d.WaitText(pane, "restart")
+	waitRow(d, pane, "hd", "stopped") // its row, not the heading's hint (": close/restart whole project")
 	d.Keys(pane, "R")
 	confirm(d, pane, "y/n")
 	now := waitSameConversation(d, "hand", old)
@@ -128,10 +128,7 @@ func TestAScriptRelaunchAfterTheSessionWasKilledIsArborsOwn(t *testing.T) {
 		t.Fatalf("kill-session: %v", err)
 	}
 	d.Wait("the session to end", Timeout, func() bool { return !d.HasSession(name) })
-	d.Wait("its record to end", Timeout, func() bool {
-		r := recordsNamed(t, d, name)
-		return len(r) == 1 && strings.HasPrefix(r[0], "killed")
-	})
+	waitRecordEnded(t, d, name)
 	shell := d.Tmux("new-session", "-d", "-s", name, "-c", d.Project, "-P", "-F", "#{pane_id}", "exec bash --norc --noprofile -i")
 	d.WaitScreen(shell, "the shell's prompt", func(s string) bool { return strings.Contains(s, "$") })
 	d.Type(shell, "sh "+launch)
@@ -192,8 +189,8 @@ func TestRStartsAnAgentNeverSpokenToFresh(t *testing.T) {
 	toList(d, one)
 	toList(d, two)
 	_ = pane
-	waitRow(d, one, name, "restart")
-	waitRow(d, two, name, "restart")
+	waitRow(d, one, name, "stopped")
+	waitRow(d, two, name, "stopped")
 	d.Keys(one, "R")
 	d.Keys(two, "R")
 	confirm(d, one, "y/n")
@@ -249,6 +246,22 @@ func TestTwoWindowsGiveAnAgentTheSameLetter(t *testing.T) {
 	}
 }
 
+// waitRecordEnded waits until the project has one record of name and it
+// ended ("killed"); a timeout names the records seen last.
+func waitRecordEnded(t *testing.T, d *Desk, name string) {
+	t.Helper()
+	var last []string
+	defer func() {
+		if t.Failed() {
+			t.Logf("records of %s seen last: %q", name, last)
+		}
+	}()
+	d.Wait("its record to end", Timeout, func() bool {
+		last = recordsNamed(t, d, name)
+		return len(last) == 1 && strings.HasPrefix(last[0], "killed")
+	})
+}
+
 // recordsNamed is each saved record of the project titled name, as
 // "status worktree".
 func recordsNamed(t *testing.T, d *Desk, name string) []string {
@@ -296,10 +309,7 @@ func TestAHandRelaunchInAKeptPaneIsNotArborsStart(t *testing.T) {
 	_, p, _ := agentIn(d, name)
 	d.Tmux("respawn-pane", "-k", "-t", p.ID, "exec bash --norc --noprofile -i")
 	d.Wait("the agent to end", Timeout, func() bool { _, _, ok := agentIn(d, name); return !ok })
-	d.Wait("its record to end", Timeout, func() bool {
-		r := recordsNamed(t, d, name)
-		return len(r) == 1 && strings.HasPrefix(r[0], "killed")
-	})
+	waitRecordEnded(t, d, name)
 	d.WaitScreen(p.ID, "the shell's prompt", func(s string) bool { return strings.Contains(s, "$") })
 	d.Type(p.ID, "claude --resume "+old.SessionID+" --name "+name)
 	d.Keys(p.ID, "Enter")

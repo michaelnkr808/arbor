@@ -14,6 +14,7 @@ import (
 
 	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/keys"
+	"github.com/michaelnkr808/arbor/internal/procgroup"
 	"github.com/michaelnkr808/arbor/internal/review"
 )
 
@@ -104,7 +105,11 @@ func RunCommand(ctx context.Context, dir string, argv, allow []string, stdin str
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &capped{w: &stdout, left: MaxCommandOutput}
 	cmd.Stderr = &capped{w: &stderr, left: 16 << 10}
-	runErr := cmd.Run()
+	end, runErr := procgroup.Start(cmd)
+	if runErr == nil {
+		runErr = cmd.Wait()
+		end()
+	}
 	name := CommandName(argv)
 	switch {
 	case ctx.Err() != nil:

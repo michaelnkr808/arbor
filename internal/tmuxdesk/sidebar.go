@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/michaelnkr808/arbor/internal/programs"
 )
 
 // This file is the live view: an agent's real terminal pane
@@ -348,7 +350,42 @@ func (d *Desk) readPane(ctx context.Context, pane string) (paneFacts, error) {
 // happened (for a put-back, or when the pane that was shown before was put
 // back and this one shown), only the old window's layout could not be restored.
 func (s *Sidebar) Toggle(ctx context.Context, t Target, program string) (Outcome, error) {
-	return s.toggle(ctx, t.PaneID, func(ctx context.Context) error { return s.Desk.checkTarget(ctx, t, program) })
+	return s.toggle(ctx, t.PaneID, func(ctx context.Context) error { return s.Desk.checkShown(ctx, t, programs.ByProgram(program)) })
+}
+
+func (d *Desk) checkShown(ctx context.Context, t Target, k programs.Kind) error {
+	runs, ok := paneRunners()[k.Program]
+	if k.Allows(programs.Reply) || !k.ShowsBeside() || !ok {
+		return d.checkTarget(ctx, t, k)
+	}
+	if !paneIDPattern.MatchString(t.PaneID) || !ValidName(t.Session) {
+		return errors.New("not a pane Arbor can show")
+	}
+	ownPane := d.Getenv("TMUX_PANE")
+	if ownPane != "" && ownPane == t.PaneID {
+		return errors.New("that is Arbor's own pane")
+	}
+	ownSession, inOwn, err := d.OwnSession(ctx)
+	if err != nil {
+		return err
+	}
+	if inOwn && ownPane == "" && ownSession == t.Session {
+		return errors.New("that is Arbor's own session, and tmux does not say which pane Arbor is")
+	}
+	out, err := d.tmux(ctx, d.Timeout, "display-message", "-p", "-t", t.PaneID,
+		"#{pane_id}\t#{session_name}\t#{pane_current_command}\t#{pane_pid}\t#{pane_start_command}")
+	if err != nil {
+		return err
+	}
+	id, rest, _ := strings.Cut(strings.TrimRight(out, "\n"), "\t")
+	f := strings.SplitN(rest, "\t", 4)
+	if id != t.PaneID || len(f) != 4 || f[0] != t.Session {
+		return ErrNotAgent
+	}
+	if shells[filepath.Base(strings.TrimPrefix(strings.TrimSpace(f[1]), "-"))] || !runs(f[1], f[3]) {
+		return ErrNotAgent
+	}
+	return nil
 }
 
 // toggle is Toggle for the pane paneID, with check as the test that it may be

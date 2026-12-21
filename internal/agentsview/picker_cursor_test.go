@@ -64,7 +64,7 @@ func TestEnterAfterIdentityPopupAsksName(t *testing.T) {
 }
 
 func TestEnterAfterModelAndEffortPopupAsksName(t *testing.T) {
-	for _, downs := range []int{2, 3} { // Model, Effort
+	for _, downs := range []int{3, 4} { // Model, Effort
 		s, h := pickerRig(t)
 		for i := 0; i < downs; i++ {
 			press(s, "j")

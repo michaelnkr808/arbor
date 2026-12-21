@@ -209,23 +209,12 @@ func (e *Env) postPending(ctx context.Context, dir string, number int, key, mark
 	return res, nil
 }
 
-// MaxFindings is how much of the findings a comment carries (GitHub refuses
-// a comment over 65536 characters; the header and fence fit in the rest).
-const MaxFindings = 60000
-
-// capFindings cuts the findings to MaxFindings characters, saying how many
-// were left out.
-func capFindings(text string) string {
-	r := []rune(text)
-	if len(r) <= MaxFindings {
-		return text
-	}
-	return string(r[:MaxFindings]) + fmt.Sprintf("\n\n(cut: %d more characters)", len(r)-MaxFindings)
-}
+// MaxFindings is how much of the findings a comment carries.
+const MaxFindings = review.MaxFindings
 
 // CheckComment is the comment arbor check posts: the header line with the
 // head commit's invisible marker (so the automatic review stays quiet on
 // that head), then the findings in a fenced block.
 func CheckComment(c Choice, head, findings string) string {
-	return review.AutoComment(Header(c)+" "+review.Marker(head), capFindings(findings))
+	return review.AutoComment(Header(c)+" "+review.Marker(head), review.CapFindings(findings))
 }

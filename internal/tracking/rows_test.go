@@ -63,6 +63,8 @@ func TestEveryConditionOfTheRuleHasItsCase(t *testing.T) {
 		{"5: a start into a shell, its claude in the window", base(wrapped), wrapped.sighting(true), psOf(false, wrapped), Yes, "5"},
 		{"5: a claude below the shell that started before the start", base(wrapped), started(wrapped, -10*time.Second).sighting(true), gone, No, "5"},
 		{"5: a claude below the shell after the window", base(wrapped), started(wrapped, LaunchWindow+2*time.Second).sighting(true), gone, No, "5"},
+		{"5: a claude below the shell ps reads two seconds early, its exact start after the write", base(wrapped), exactly(wrapped, -2*time.Second, 300*time.Millisecond), gone, Yes, "5"},
+		{"5: a claude below the shell whose exact start is more than a second before the write", base(wrapped), exactly(wrapped, 0, -1100*time.Millisecond), gone, No, "5"},
 		{"7: a claude below the shell, no start known", base(wrapped), wrapped.sighting(false), psOf(true), Unknown, "7"},
 		{"7: a start into a shell with no write time", func() RecordFacts { r := base(wrapped); r.Written = time.Time{}; return r }(), wrapped.sighting(true), psOf(false, wrapped), Unknown, "7"},
 		{"5: below a shell whose pid was reused (another start)", base(wrapped), func() Sighting {

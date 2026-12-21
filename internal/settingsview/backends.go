@@ -26,6 +26,8 @@ func (s *State) Enter(h Host) {
 	page := &s.page
 	page.tab, page.editing = TabGeneral, false
 	page.roles = rolesTab{}
+	page.mcp = mcpTab{}
+	page.search = settingsSearch{}
 	s.reloadRoles(h, "")
 	s.reloadNotifyTab(h)
 	// Show "checking..." until the answer lands. With no codex program there is
@@ -130,8 +132,12 @@ func backendExplanation(id string) string {
 // checkerChoices is the cycle of the Outside checker row.
 var checkerChoices = []string{keys.CheckerCodex, keys.CheckerCustom, keys.CheckerOff}
 
+func (s *State) codexAbsentFor(st keys.Settings) bool {
+	return st.Checker() == keys.CheckerCodex && s.CodexKnown && s.CodexWhy == common.CodexMissingText
+}
+
 // checkerWords is the Outside checker row's value in words.
-func checkerWords(st keys.Settings) string {
+func (s *State) checkerWords(st keys.Settings) string {
 	switch st.Checker() {
 	case keys.CheckerCustom:
 		if len(st.OutsideCommand) == 0 {
@@ -140,6 +146,9 @@ func checkerWords(st keys.Settings) string {
 		return "custom command"
 	case keys.CheckerOff:
 		return "off"
+	}
+	if s.codexAbsentFor(st) {
+		return "Codex (not installed)"
 	}
 	return "Codex"
 }

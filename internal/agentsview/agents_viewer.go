@@ -331,8 +331,8 @@ func (m *State) handleViewerTick() tea.Cmd {
 // handleViewerState acts on a reading: when the shown viewer's ssh has ended,
 // the pane goes back, the viewer is closed and the notice says why.
 func (m *State) handleViewerState(msg viewerStateMsg) tea.Cmd {
-	ov, ok := m.shownViewer()
-	if !ok || ov.Pane != msg.pane || msg.err != nil || (!msg.state.Dead && !msg.state.Gone) {
+	ov, _ := m.shownViewer()
+	if m.viewerStateIdle(msg) {
 		return m.viewerTick()
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), liveTimeout)
@@ -349,6 +349,22 @@ func (m *State) handleViewerState(msg viewerStateMsg) tea.Cmd {
 	m.host.SetNotice(note)
 	m.host.LogEvent("live view: " + ov.Name + " ended")
 	return m.viewerTick()
+}
+
+func (m *State) viewerStateIdle(msg viewerStateMsg) bool {
+	ov, ok := m.shownViewer()
+	return !ok || ov.Pane != msg.pane || msg.err != nil || (!msg.state.Dead && !msg.state.Gone)
+}
+
+func (m *State) ViewerIdle(msg tea.Msg) bool {
+	switch msg := msg.(type) {
+	case viewerTickMsg:
+		_, ok := m.shownViewer()
+		return ok && m.viewerDeskNow() != nil
+	case viewerStateMsg:
+		return m.viewerStateIdle(msg)
+	}
+	return false
 }
 
 // viewerEndedText says in words why a shown viewer ended, from ssh's exit

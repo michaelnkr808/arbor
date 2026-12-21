@@ -13,6 +13,7 @@ import (
 
 	"github.com/michaelnkr808/arbor/internal/claudecode"
 	"github.com/michaelnkr808/arbor/internal/common"
+	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
 	"github.com/michaelnkr808/arbor/internal/ui"
 	"github.com/michaelnkr808/arbor/internal/workspace"
@@ -65,10 +66,13 @@ type AgentStartedMsg struct {
 	// (Identifier), "" when not read.
 	Start, Server string
 	Program       string
+	Conv          string
+	Began         time.Time
 	// FirstMessage, for a Codex agent, is the role's prompt that still has to
 	// be typed into it as its first message (see sendFirstMessageCmd).
 	FirstMessage string
 	PromptCut    bool // the first message was cut to fit
+	LinesCut     string
 	// Requested is the session name asked for (the real one is name, and is
 	// empty when the start failed).
 	Requested string
@@ -84,6 +88,7 @@ type AgentStartedMsg struct {
 	// started for (agents_specialists.go), "" for any other start.
 	SpecialistRequest string
 	SpecialistAttempt string
+	RulesLeft         string
 }
 
 // ---- mapping agents to tmux sessions ----
@@ -170,8 +175,20 @@ type tmuxResult struct {
 	// Flags is the @arbor-flags option of each agent's session: the owner's
 	// extra flags in JoinFlags form, for the agents that have some.
 	Flags map[string]string
-	Own   string          // the tmux session Arbor runs in; "" when unknown (the old answer is kept)
-	Live  map[string]bool // names of the tmux sessions that exist; nil when not asked or it failed
+	// MCP is the @arbor-mcp option of each agent's pane: the fingerprint of
+	// the list of Arbor's MCP servers it was started with, for the agents
+	// that have one (tmuxdesk.MCPOption; mcp_old.go).
+	MCP map[string]tmuxdesk.MCPRecord
+	// MCPTools is "1" or "0" for the same agents: whether that start handed
+	// them Arbor's own tools (absent when the pane does not say).
+	MCPTools map[string]string
+	// PaneMCP is the same record for every pane that has one, by the name of
+	// its tmux session, for the agents Claude Code does not list (Codex,
+	// OpenCode, Muse Code): a poll's look works out what each would get now.
+	PaneMCP map[string]paneMCP
+	Asked   map[string]string
+	Own     string          // the tmux session Arbor runs in; "" when unknown (the old answer is kept)
+	Live    map[string]bool // names of the tmux sessions that exist; nil when not asked or it failed
 	// Throwaway holds the ids of the listed sessions that Arbor started as its
 	// own child process (the summary copy, agents_trust.go); the poll drops them.
 	Throwaway map[string]bool
@@ -194,6 +211,7 @@ const unlistedAfter = 15 * time.Second
 // StartedAgent is a tmux session that Arbor started during this run.
 type StartedAgent struct {
 	At        time.Time
+	Began     time.Time
 	Skip      bool   // started with permission prompts skipped
 	ProjectID string // the project it was started for
 	// Pane, PID and Program are what Arbor recorded when it started the
@@ -204,6 +222,7 @@ type StartedAgent struct {
 	Program string
 	// Start and Server are as on AgentStartedMsg.
 	Start, Server string
+	Conv          string
 	// Model and Dir are as on AgentStartedMsg.
 	Model string
 	Dir   string
@@ -211,6 +230,10 @@ type StartedAgent struct {
 	Role, Effort, Permission string
 	// Flags are the owner's extra flags, as on AgentStartedMsg.
 	Flags string
+	// Asked is the name the start was asked to take (AgentStartedMsg.Requested),
+	// written once on the agent's record (tree.Node.AskedName). A start again
+	// (NoteRestarted) leaves it empty: it never changes the record's.
+	Asked string
 	// ProbedAt is when the last read of the pane was sent; Trust is set when
 	// that read showed the folder trust dialog and Startup when it showed a
 	// startup question Arbor can pass to the owner (Claude's Code Mode
@@ -222,6 +245,11 @@ type StartedAgent struct {
 	// inside a wrapper shell, or was stopped there): the record is kept for a
 	// start again but shows no row (markShellOnly).
 	ShellOnly bool
+	RanPID    int
+	RanStart  string
+	Ended     bool
+	PaneDead  bool
+	PaneGone  bool
 }
 
 // OnStartupPrompt reports whether an agent Arbor started is, as far as the last
@@ -230,7 +258,7 @@ type StartedAgent struct {
 // it must not be dropped for lacking one.
 func (m *State) OnStartupPrompt(tmuxName string) bool {
 	st, ok := m.agents.Started[tmuxName]
-	return ok && tmuxName != "" && (st.Trust || st.Startup)
+	return ok && tmuxName != "" && !st.Ended && (st.Trust || st.Startup)
 }
 
 // askTmux maps every interactive session that has a process id to the tmux
@@ -245,7 +273,7 @@ func askTmux(ctx context.Context, desk *tmuxdesk.Desk, sessions []claudecode.Ses
 	if desk == nil || !desk.Available() {
 		return tmuxResult{}
 	}
-	res := tmuxResult{Ok: true, Names: map[string]string{}, Panes: map[string]string{}, PanePIDs: map[string]int{}, Projects: map[string]string{}, Flags: map[string]string{}, Own: knownOwn}
+	res := tmuxResult{Ok: true, Names: map[string]string{}, Panes: map[string]string{}, PanePIDs: map[string]int{}, Projects: map[string]string{}, Flags: map[string]string{}, MCP: map[string]tmuxdesk.MCPRecord{}, MCPTools: map[string]string{}, Asked: map[string]string{}, Own: knownOwn}
 	if start, _, noted, err := desk.ServerStartNotes(ctx); err == nil { // which server: a restart replaces it (agents_restore.go)
 		res.Server, res.ServerRead = start, true
 		// A session arbor attach looks after for a viewer from another
@@ -264,6 +292,10 @@ func askTmux(ctx context.Context, desk *tmuxdesk.Desk, sessions []claudecode.Ses
 			}
 		}
 		desk.FocusKey(ctx) // read once and cached: the hints name the owner's own key
+	}
+	owners, ownersErr := desk.PaneOwnerInfo(ctx)
+	if ownersErr == nil {
+		res.PaneMCP = paneMCPOf(owners)
 	}
 	if len(started) > 0 {
 		if list, err := desk.Sessions(ctx); err == nil {
@@ -293,8 +325,7 @@ func askTmux(ctx context.Context, desk *tmuxdesk.Desk, sessions []claudecode.Ses
 	if len(wanted) == 0 {
 		return res
 	}
-	owners, err := desk.PaneOwnerInfo(ctx)
-	if err != nil {
+	if ownersErr != nil {
 		return tmuxResult{}
 	}
 	for _, o := range owners {
@@ -323,6 +354,15 @@ func askTmux(ctx context.Context, desk *tmuxdesk.Desk, sessions []claudecode.Ses
 			}
 			if owner.Flags != "" {
 				res.Flags[s.ID] = owner.Flags
+			}
+			if owner.MCP.Print != "" {
+				res.MCP[s.ID] = owner.MCP
+				if owner.MCPTools != "" {
+					res.MCPTools[s.ID] = owner.MCPTools
+				}
+			}
+			if owner.Asked != "" {
+				res.Asked[s.ID] = owner.Asked
 			}
 		}
 	}
@@ -364,11 +404,15 @@ func (a *agentsState) forgetGoneAgents(live map[string]bool, began time.Time) {
 
 // startedPane is a start record as a poll read it: its name, the pane Arbor
 // started it in and when (a record written since is another start), and,
-// once checked, whether that pane holds only its shell now.
+// once checked, what tmux and ps said of it now.
 type startedPane struct {
-	Name, Pane string
-	At         time.Time
-	Only       bool
+	Name, Pane  string
+	At          time.Time
+	Read        tmuxdesk.PaneRead
+	RanPID      int
+	RanStart    string
+	Gone, Alive bool
+	PaneGone    bool
 }
 
 // shellCandidates are the start records that may stand for an agent that quit
@@ -382,16 +426,16 @@ func (a *agentsState) shellCandidates() []startedPane {
 	for _, name := range a.startedNames() {
 		st := a.Started[name]
 		if st.Pane != "" && time.Since(st.At) > unlistedAfter {
-			out = append(out, startedPane{Name: name, Pane: st.Pane, At: st.At})
+			out = append(out, startedPane{Name: name, Pane: st.Pane, At: st.At, RanPID: st.RanPID, RanStart: st.RanStart})
 		}
 	}
 	return out
 }
 
 // onlyShells checks the candidates whose session this poll's listing still
-// does not name: Only says the pane holds only its shell (tmuxdesk
-// OnlyShell). It runs in the poll's goroutine.
-func onlyShells(ctx context.Context, desk *tmuxdesk.Desk, tm tmuxResult, cands []startedPane) []startedPane {
+// does not name: Read is tmux's answer about the pane (tmuxdesk
+// ReadPane). It runs in the poll's goroutine.
+func onlyShells(ctx context.Context, desk *tmuxdesk.Desk, tm tmuxResult, cands []startedPane, ps claudecode.ProcStartFunc) []startedPane {
 	if desk == nil || !tm.Ok || len(cands) == 0 {
 		return nil
 	}
@@ -400,13 +444,49 @@ func onlyShells(ctx context.Context, desk *tmuxdesk.Desk, tm tmuxResult, cands [
 		listed[name] = true
 	}
 	var out []startedPane
+	var pids []int
+	var owners map[int]tmuxdesk.PaneOwner
+	ownersRead := false
 	for _, c := range cands {
 		if !listed[c.Name] {
-			c.Only = desk.OnlyShell(ctx, c.Pane)
+			c.Read = desk.ReadPane(ctx, c.Pane)
+			if !c.Read.Known {
+				if !ownersRead {
+					owners, _ = desk.PaneOwnerInfo(ctx)
+					ownersRead = true
+				}
+				c.PaneGone = paneGoneFromSession(owners, c.Name, c.Pane)
+			}
+			if c.RanPID > 1 && c.RanStart != "" {
+				pids = append(pids, c.RanPID)
+			}
 			out = append(out, c)
 		}
 	}
+	if len(pids) == 0 {
+		return out
+	}
+	starts, asked := processStarts(ps, pids)
+	for i, c := range out {
+		if c.RanPID > 1 && c.RanStart != "" && asked[c.RanPID] {
+			same := claudecode.SameProcess(c.RanPID, c.RanStart, claudecode.FromTable(starts))
+			out[i].Gone, out[i].Alive = !same, same
+		}
+	}
 	return out
+}
+
+func paneGoneFromSession(owners map[int]tmuxdesk.PaneOwner, name, pane string) bool {
+	inSession := false
+	for _, o := range owners {
+		if o.PaneID == pane {
+			return false
+		}
+		if o.Session == name {
+			inSession = true
+		}
+	}
+	return inSession
 }
 
 // markShellOnly notes on the start records whether their pane holds only its
@@ -417,11 +497,50 @@ func onlyShells(ctx context.Context, desk *tmuxdesk.Desk, tm tmuxResult, cands [
 // record the poll read is marked (same pane, same start time): a restart that
 // reused the pane wrote a new one.
 func (a *agentsState) markShellOnly(checked []startedPane) {
+	a.noteRan()
 	for _, c := range checked {
-		if st, ok := a.Started[c.Name]; ok && st.Pane == c.Pane && st.At.Equal(c.At) && st.ShellOnly != c.Only {
-			st.ShellOnly = c.Only
-			a.Started[c.Name] = st
+		st, ok := a.Started[c.Name]
+		if !ok || st.Pane != c.Pane || !st.At.Equal(c.At) {
+			continue
 		}
+		if !c.Read.Known && c.PaneGone {
+			st.ShellOnly, st.PaneDead, st.PaneGone, st.Ended = false, false, true, true
+			st.Trust, st.Startup = false, false
+			a.Started[c.Name] = st
+			continue
+		}
+		if !c.Read.Known {
+			continue
+		}
+		wasDead := st.PaneDead
+		st.PaneGone = false
+		st.ShellOnly, st.PaneDead = c.Read.OnlyShell, c.Read.Dead
+		switch {
+		case c.Read.Dead:
+			st.Ended = true
+		case c.Read.OnlyShell, c.Alive, !c.Read.Other:
+			st.Ended = false
+		case c.Gone:
+			st.Ended = true
+		case wasDead:
+			st.Ended = false
+		}
+		if st.Ended {
+			st.Trust, st.Startup = false, false
+		}
+		a.Started[c.Name] = st
+	}
+}
+
+func (a *agentsState) noteRan() {
+	for _, s := range a.Sessions {
+		name := a.TmuxNames[s.ID]
+		st, ok := a.Started[name]
+		if !ok || name == "" || s.PID <= 1 || st.Pane == "" || a.TmuxPanes[s.ID] != st.Pane {
+			continue
+		}
+		st.RanPID, st.RanStart, st.Ended, st.PaneDead, st.PaneGone = s.PID, a.restore.starts[s.ID], false, false, false
+		a.Started[name] = st
 	}
 }
 
@@ -453,10 +572,24 @@ func (m *State) unlistedRows() map[string][]Row {
 	for _, name := range m.agents.TmuxNames {
 		mapped[name] = true
 	}
+	listedPanes := map[string]int{}
+	for id, pane := range m.agents.TmuxPanes {
+		if pane != "" {
+			listedPanes[pane] = m.agents.PanePIDs[id]
+		}
+	}
+	for _, p := range slices.Concat(m.agents.CodexPanes, m.agents.OpenCodePanes, m.agents.BasicPanes) {
+		if p.PaneID != "" {
+			listedPanes[p.PaneID] = 0
+		}
+	}
 	rows := map[string][]Row{}
 	for _, name := range m.agents.startedNames() {
 		st := m.agents.Started[name]
-		if mapped[name] || st.ShellOnly { // ShellOnly: only its shell is left (markShellOnly)
+		if pid, listed := listedPanes[st.Pane]; st.Pane != "" && listed && (pid <= 1 || st.PID <= 1 || pid == st.PID) {
+			continue
+		}
+		if mapped[name] || st.ShellOnly || st.Ended && !st.PaneDead && !st.PaneGone || programs.ByProgram(st.Program).IsOpenCode() || programs.ByProgram(st.Program).Limited() { // ShellOnly: only its shell is left (markShellOnly)
 			continue
 		}
 		id := st.ProjectID
@@ -464,9 +597,11 @@ func (m *State) unlistedRows() map[string][]Row {
 			id = ""
 		}
 		late := time.Since(st.At) > unlistedAfter
-		row := Row{Key: "tmux:" + name, TmuxName: name, Rank: RankWorking}
+		row := Row{Key: "tmux:" + name, TmuxName: name, Rank: RankWorking, StartLate: late, Since: st.At, StartProgram: st.Program}
 		row.AgentRow = ui.AgentRow{Name: common.CleanLine(name, common.MaxTitleRunes), State: "starting", Age: common.ShortAge(st.At)}
 		switch {
+		case st.Ended:
+			row.State, row.Rank, row.StartLate = EndedState, RankOther, false
 		case st.Trust: // the last read of its pane showed the trust dialog
 			row.State, row.Warn, row.Rank = trustRowState, true, RankNeedsYou
 		case st.Startup: // ... or the Code Mode question
@@ -494,8 +629,13 @@ const (
 
 // UnlistedDetail is the right pane for such a row.
 func (m *State) UnlistedDetail(row Row) ui.ClaudeDetail {
-	if row.Runtime == runtimeCodex {
+	switch k := programs.ByRuntime(row.Runtime); {
+	case k.IsCodex():
 		return m.CodexRowDetail(row)
+	case k.IsOpenCode():
+		return m.openCodeDetail(row)
+	case k.Limited():
+		return m.basicDetail(row)
 	}
 	d := ui.ClaudeDetail{Name: row.Name, Project: firstText(m.rowProjectName(row), "Other"), State: row.State}
 	d.Hint = m.tmuxHint()
@@ -503,6 +643,12 @@ func (m *State) UnlistedDetail(row Row) ui.ClaudeDetail {
 		d.Reason = startedDetail(st.Skip)
 	}
 	switch st := m.agents.Started[row.TmuxName]; {
+	case st.Ended:
+		d.Reason = row.Name + " has ended"
+		d.Hint = "Its pane is still open with its last screen; close it with :sweep or in tmux."
+		if st.PaneGone {
+			d.Hint = "Its pane is closed; only a shell you opened is left in its session. Arbor never types into it."
+		}
 	case st.Trust:
 		d.Reason = row.Name + " is " + trustWaiting
 		d.Hint = "Press A, then 1 (yes, trust this folder) or 2 (no, exit: the agent stops). Or Enter shows its pane beside Arbor to answer there. Arbor never picks for you. " + m.focusBack() + " returns to this list."
@@ -548,34 +694,77 @@ func stateRank(s claudecode.State) agentRank {
 	return RankOther
 }
 
-// sortByState puts the session rows of one project in desk order: by state,
-// then by name. The sort is stable, so equal rows keep their order.
-func sortByState(rows []Row) {
-	sort.SliceStable(rows, func(i, j int) bool {
-		if rows[i].Rank != rows[j].Rank {
-			return rows[i].Rank < rows[j].Rank
-		}
-		return strings.ToLower(rows[i].Name) < strings.ToLower(rows[j].Name)
-	})
+type startPlace struct {
+	node  []int
+	since time.Time
+	name  string
+	key   string
 }
 
-// sortDesk orders one project's session rows: the project's lead first, then
-// its specialists, then any other crew lead (an agent with workers of its
-// own), then everyone else. Inside each group the order is sortByState's.
+func (m *State) startPlaceOf(r Row) startPlace {
+	p := startPlace{since: r.Since, name: strings.ToLower(r.Name), key: r.Key}
+	if id := m.rowAgent(r).node; id != "" {
+		for _, part := range strings.Split(id, ".") {
+			n, err := strconv.Atoi(part)
+			if err != nil {
+				return p
+			}
+			p.node = append(p.node, n)
+		}
+	}
+	return p
+}
+
+func (a startPlace) before(b startPlace) bool {
+	if (a.node == nil) != (b.node == nil) {
+		return a.node != nil
+	}
+	if c := slices.Compare(a.node, b.node); c != 0 {
+		return c < 0
+	}
+	if a.since.IsZero() != b.since.IsZero() {
+		return !a.since.IsZero()
+	}
+	if !a.since.Equal(b.since) {
+		return a.since.Before(b.since)
+	}
+	if a.name != b.name {
+		return a.name < b.name
+	}
+	return a.key < b.key
+}
+
+// sortDesk orders one project's rows: the project's lead first, then its
+// specialists, then everyone else, each group in the order its agents were
+// started in.
 func (m *State) sortDesk(rows []Row) {
-	sortByState(rows)
 	tier := func(r Row) int {
 		switch {
 		case m.IsLead(r):
 			return 0
 		case m.IsSpecialist(r):
 			return 1
-		case r.Session != nil && m.agents.Crews[r.Session.ID].IsLead():
-			return 2
 		}
-		return 3
+		return 2
 	}
-	sort.SliceStable(rows, func(i, j int) bool { return tier(rows[i]) < tier(rows[j]) })
+	type placed struct {
+		row   Row
+		tier  int
+		place startPlace
+	}
+	all := make([]placed, len(rows))
+	for i, r := range rows {
+		all[i] = placed{r, tier(r), m.startPlaceOf(r)}
+	}
+	sort.SliceStable(all, func(i, j int) bool {
+		if all[i].tier != all[j].tier {
+			return all[i].tier < all[j].tier
+		}
+		return all[i].place.before(all[j].place)
+	})
+	for i := range all {
+		rows[i] = all[i].row
+	}
 }
 
 // specialistIndent is what a specialist's row, and everything folded under
@@ -636,15 +825,22 @@ type WorkerWorktree struct {
 	Branch  string
 	Changed int
 	Known   bool // false when the changes could not be listed
+	skipped bool // the poll did not count the changes: nothing showed them (countedFolders)
 }
 
 // readWorktrees looks at <project>/.claude/worktrees/agent-* for each
-// project (a map from project id to folder). It runs in the poll command.
-func readWorktrees(ctx context.Context, projects map[string]string) map[string][]WorkerWorktree {
+// project (a map from project id to folder), and counts the changes of the
+// folders count says something shows. It runs in the poll command.
+func readWorktrees(ctx context.Context, projects map[string]string, count func(dir string) bool) map[string][]WorkerWorktree {
 	out := map[string][]WorkerWorktree{}
 	for id, path := range projects {
 		for _, dir := range workerFolders(path) {
 			w := WorkerWorktree{Dir: dir, Branch: WorktreeBranch(dir)}
+			if !count(dir) {
+				w.skipped = true
+				out[id] = append(out[id], w)
+				continue
+			}
 			// Changes is the hardened git of internal/claudecode.
 			if changes, err := claudecode.Changes(ctx, dir, ""); err == nil {
 				w.Changed, w.Known = len(changes), true
@@ -742,7 +938,7 @@ func (m *State) worktreeDetail(row Row) ui.ClaudeDetail {
 	return ui.ClaudeDetail{
 		Name: row.Name, Project: firstText(m.rowProjectName(row), "Other"), State: row.State,
 		Worktree: common.CleanLine(row.Worktree, 200),
-		Hint:     ":review reviews this branch against main with a review role.",
+		Hint:     ":review reviews this branch against main with a review identity.",
 	}
 }
 
@@ -760,10 +956,31 @@ func (m *State) tmuxRefusalFor(program string) string {
 		return "tmux wasn't found on PATH, so an agent can't start"
 	case program == tmuxdesk.ProgramCodex && !programOnPath(m.desk.CodexBin):
 		return "Codex wasn't found on PATH, so a Codex agent can't start"
-	case program != tmuxdesk.ProgramCodex && !programOnPath(m.desk.ClaudeBin):
+	case programs.ByProgram(program).IsOpenCode() && m.programMissing(program):
+		return "OpenCode wasn't found on PATH, so an OpenCode agent can't start"
+	case programs.ByProgram(program).Limited() && m.programMissing(program):
+		return notInstalledReason(programs.ByProgram(program))
+	case program != tmuxdesk.ProgramCodex && !programs.ByProgram(program).IsOpenCode() && !programs.ByProgram(program).Limited() && !programOnPath(m.desk.ClaudeBin):
 		return "Claude Code wasn't found on PATH, so an agent can't start"
 	case m.agents.StartingAgent:
-		return "An agent is still starting"
+		return agentStarting
+	}
+	return ""
+}
+
+// agentStarting is tmuxRefusalFor's reason while an agent is starting.
+const agentStarting = "An agent is still starting"
+
+// ProgramMissing says why the program of kind k is not there to start an
+// agent (agentops.State.ProgramMissing): tmuxRefusalFor's reason about the
+// program itself. "" when it is there, or when tmux is not there either (then
+// nothing starts, and RestoreRefusal says so).
+func (m *State) ProgramMissing(k programs.Kind) string {
+	if m.desk == nil || !m.desk.Available() {
+		return ""
+	}
+	if why := m.tmuxRefusalFor(k.Program); why != agentStarting {
+		return why
 	}
 	return ""
 }

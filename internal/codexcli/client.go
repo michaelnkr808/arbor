@@ -40,6 +40,7 @@ import (
 	"time"
 
 	"github.com/michaelnkr808/arbor/internal/keys"
+	"github.com/michaelnkr808/arbor/internal/procgroup"
 )
 
 // keyVariables are removed from every child's environment so that Codex uses
@@ -60,6 +61,9 @@ type Client struct {
 	Timeout time.Duration
 	// QuickTimeout limits the small calls: login status and delete.
 	QuickTimeout time.Duration
+	// ModelsTimeout limits each read of the model list (the refreshed one,
+	// then the bundled one); 0 means 5 seconds.
+	ModelsTimeout time.Duration
 }
 
 // New returns a Client for the "codex" program on PATH.
@@ -111,7 +115,7 @@ func cleanEnv() []string {
 			env = append(env, kv)
 		}
 	}
-	return env
+	return keys.WithoutTmux(env)
 }
 
 // isKeyVariable is true for a "NAME=value" entry whose name is a key variable.
@@ -181,7 +185,12 @@ func (c *Client) run(ctx context.Context, timeout time.Duration, k call) outcome
 	stderr := &tailBuffer{max: maxOutput}
 	cmd.Stderr = stderr
 
-	err := cmd.Run()
+	ownGroup(cmd)
+	untrack, err := procgroup.Start(cmd)
+	if err == nil {
+		err = cmd.Wait()
+		untrack()
+	}
 	out := outcome{stdout: plain.data, stderr: cleanStderr(stderr.data)}
 	if err != nil {
 		out.err = &Error{

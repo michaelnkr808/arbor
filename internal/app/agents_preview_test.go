@@ -35,8 +35,9 @@ func newPreviewEnv(t *testing.T) *previewEnv {
 		interactive("i0000003", "plain-terminal", e.a.Path, 900, "working", "busy"),
 		working("bg000001", "arbor-bg", e.a.Path), // not in tmux: a terminal row, never captured
 	)
-	// One poll on the one screen: the rows exist, nothing is selected
-	// in the Agents view yet, and no capture has run.
+	// One poll on the one screen: the rows exist, the cursor is on the
+	// project's heading, and no capture has run.
+	e.m.agents.PointAgentsAt("head:" + e.a.ID)
 	e.pollAndSettle(t)
 	return e
 }
@@ -74,7 +75,7 @@ func (e *previewEnv) pick(t *testing.T, name string) {
 	t.Helper()
 	goView(e.m, common.ViewAgents)
 	e.m.agents.Inner().OtherOpen = true // Other starts folded; these tests look inside it
-	e.m.agents.Inner().Cursor, e.m.agents.Inner().CursorKey = 0, ""
+	e.m.agents.PointAgentsAt("head:" + e.a.ID)
 	for i := 0; i < 30; i++ {
 		if row, ok := e.m.agents.CursorRow(); ok && row.Name == name {
 			return
@@ -138,13 +139,18 @@ func TestPreviewOnlyForTheSelectedMappedRow(t *testing.T) {
 	e := newPreviewEnv(t)
 	// An unmapped row (a background session, then a plain terminal) is never
 	// captured, and neither does the poll capture another agent in its place.
-	e.pick(t, "arbor-bg")
+	e.pick(t, "arbor-live-two")
+	before := len(e.captures(t))
+	e.key("j")
+	if row, _ := e.m.agents.CursorRow(); row.Name != "arbor-bg" {
+		t.Fatalf("j from arbor-live-two landed on %q, want arbor-bg; rows: %v", row.Name, rowNames(e.m))
+	}
 	e.pollAndSettle(t)
-	if n := len(e.captures(t)); n != 0 {
-		t.Errorf("an unmapped row was captured: %q", e.captures(t))
+	if n := len(e.captures(t)); n != before {
+		t.Errorf("an unmapped row was captured: %q", e.captures(t)[before:])
 	}
 	e.pick(t, "plain-terminal") // passes over the two tmux agents on the way down
-	before := len(e.captures(t))
+	before = len(e.captures(t))
 	e.pollAndSettle(t)
 	if n := len(e.captures(t)); n != before {
 		t.Errorf("the poll captured while a plain terminal was selected: %q", e.captures(t))

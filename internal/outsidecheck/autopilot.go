@@ -157,8 +157,8 @@ func (e *Env) ReviewPRs(ctx context.Context, s autopilot.State) Outcome {
 			if !strings.Contains(x.Why, "reviewed already") {
 				out.log("Autopilot review of %s skipped: %s", label, x.Why)
 			}
-			if strings.Contains(x.Why, "no Claude review role") {
-				out.Notices = append(out.Notices, "Autopilot's pull request "+label+" was not reviewed: no Claude review role is set")
+			if strings.Contains(x.Why, "no Claude review identity") {
+				out.Notices = append(out.Notices, "Autopilot's pull request "+label+" was not reviewed: no Claude review identity is set")
 			}
 		case *PostFailed:
 			if x.GaveUp {

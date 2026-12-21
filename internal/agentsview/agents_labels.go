@@ -392,7 +392,7 @@ func (m *State) refreshBorder(o labelled) {
 	if m.desk == nil {
 		return
 	}
-	if target, why := m.answerTargetFor(o.row); why == "" && m.shownBeside(target.Pane.PaneID) {
+	if target, why := m.showTargetFor(o.row); why == "" && m.shownBeside(target.Pane.PaneID) {
 		m.setShownBorder(o.row)
 	}
 }
@@ -573,9 +573,7 @@ func (m *State) showRemoteLabelled(row Row) tea.Cmd {
 	if _, shown := m.viewerOfRow(row); shown && m.sidebar != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), liveTimeout)
 		defer cancel()
-		if err := m.sidebar.Focus(ctx); err != nil {
-			m.host.SetNotice("Couldn't move into it (" + common.CleanLine(err.Error(), 80) + ")")
-		}
+		m.movedInto(m.sidebar.Focus(ctx))
 		return nil
 	}
 	return m.openRemote(row)
@@ -584,23 +582,36 @@ func (m *State) showRemoteLabelled(row Row) tea.Cmd {
 // showLabelled shows a labelled agent's row of this computer beside Arbor.
 // A remote row never gets here (LabelKey sends it to showRemoteLabelled); one
 // that did would only be refused.
-func (m *State) showLabelled(row Row) tea.Cmd {
+func (m *State) showLabelled(row Row) tea.Cmd { return m.showLabelledKeys(row, true) }
+
+func (m *State) showLabelledKeys(row Row, keys bool) tea.Cmd {
 	if row.Remote != nil {
 		m.host.SetNotice("That works on " + common.CleanLine(row.Remote.Machine, 30) + " itself.")
 		return nil
 	}
 	if m.sidebar != nil && m.desk != nil && m.desk.InTmux() {
-		if target, why := m.answerTargetFor(row); why == "" && m.shownBeside(target.Pane.PaneID) {
+		if target, why := m.showTargetFor(row); why == "" && m.shownBeside(target.Pane.PaneID) {
+			if !keys {
+				return nil
+			}
 			ctx, cancel := context.WithTimeout(context.Background(), liveTimeout)
 			defer cancel()
-			if err := m.sidebar.Focus(ctx); err != nil {
-				m.host.SetNotice("Couldn't move into it (" + common.CleanLine(err.Error(), 80) + ")")
-			}
+			m.movedInto(m.sidebar.Focus(ctx))
 			return nil
 		}
 	}
-	return m.liveRow(row)
+	return m.showRow(row, keys)
 }
+
+func (m *State) movedInto(err error) {
+	if err != nil {
+		m.host.SetNotice("Couldn't move into it (" + common.CleanLine(err.Error(), 80) + ")")
+		return
+	}
+	m.host.SetNotice(m.focusBack() + " back to the list")
+}
+
+func (m *State) FocusBackKey() string { return m.focusBack() }
 
 // setShownBorder puts the label on the border of the pane just shown. A
 // failure is only a missing label, never a reason to refuse the show.

@@ -88,9 +88,9 @@ func TestResolutionRefusals(t *testing.T) {
 	e.writeRole(t, "broken.md", "---\nkind: agent\n---\n")
 	e.writeRole(t, "headless-codex.md", "---\nname: Headless codex\nkind: headless\nbackend: codex\n---\n")
 	cases := []struct{ role, want string }{
-		{"Headless codex", "is a headless Codex role, not an agent"},
-		{"Reviewer", "is a review role, not an agent"},
-		{"Nobody", "The role Nobody was not found"},
+		{"Headless codex", "is a headless Codex identity, not an agent"},
+		{"Reviewer", "is a review identity, not an agent"},
+		{"Nobody", "The identity Nobody was not found"},
 	}
 	for _, c := range cases {
 		_, problem := e.m.resolveAgentStart(c.role)
@@ -100,7 +100,7 @@ func TestResolutionRefusals(t *testing.T) {
 	}
 	// A role file that can't load is mentioned when the role is missing.
 	_, problem := e.m.resolveAgentStart("Nobody")
-	if !strings.Contains(problem, "1 role file(s) can't be used") {
+	if !strings.Contains(problem, "1 identity file(s) can't be used") {
 		t.Errorf("problem = %q", problem)
 	}
 }
@@ -111,7 +111,7 @@ func TestPickerListsTheShapingLinesAndTheIdentityPopupHasTheRoles(t *testing.T) 
 	pressC(e.m)
 	// The full list is the lines that shape the default row.
 	want := []string{
-		"Claude Code · sonnet · new worktree", "Identity: none", "Model: sonnet", "Effort: default", "Permissions: ask", "Command",
+		"Claude Code · sonnet · new worktree", "Identity: none", "Program: Claude Code", "Model: sonnet", "Effort: default", "Permissions: ask", "Command",
 	}
 	if got := pickerLabels(e.m); strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Errorf("picker = %v\nwant     %v", got, want)
@@ -222,7 +222,7 @@ func TestMissingRolePromptFileIsAStartTimeRefusal(t *testing.T) {
 		t.Fatalf("the Lead role should still load: roles %d problems %v", len(roles), problems)
 	}
 	_, problem := e.m.resolveAgentStart("Lead")
-	if !strings.Contains(problem, "Lead role's prompt file ~/.claude/lead-prompt.md was not found") {
+	if !strings.Contains(problem, "Lead identity's prompt file ~/.claude/lead-prompt.md was not found") {
 		t.Errorf("problem = %q", problem)
 	}
 }
@@ -258,7 +258,7 @@ func TestAnUneditedAgentTemplateIsRefused(t *testing.T) {
 	e := newDeskEnv(t)
 	e.writeRole(t, "fresh.md", workspace.RoleTemplate("Fresh", workspace.RoleAgent))
 	_, problem := e.m.resolveAgentStart("Fresh")
-	if !strings.Contains(problem, "edit the role's prompt first") {
+	if !strings.Contains(problem, "edit the identity's prompt first") {
 		t.Errorf("problem = %q", problem)
 	}
 }
@@ -271,7 +271,7 @@ func TestAHeadlessTemplateTurnedIntoAnAgentIsRefusedToo(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, problem := e.m.resolveAgentStart("Fresh")
-	if !strings.Contains(problem, "edit the role's prompt first") {
+	if !strings.Contains(problem, "edit the identity's prompt first") {
 		t.Errorf("problem = %q", problem)
 	}
 }
@@ -280,7 +280,7 @@ func TestStartupNoticeForRoleProblems(t *testing.T) {
 	e := newDeskEnv(t)
 	e.writeRole(t, "broken.md", "junk")
 	e.m.CheckRoles()
-	if !strings.Contains(e.m.startNotice, "1 role file(s) can't be used") {
+	if !strings.Contains(e.m.startNotice, "1 identity file(s) can't be used") {
 		t.Errorf("startNotice = %q", e.m.startNotice)
 	}
 }

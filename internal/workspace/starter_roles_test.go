@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// The starter crafts (roles.go): a new Arbor home gets a Lead and a Worker
+// The starter identities (roles.go): a new Arbor home gets a Lead and a Worker
 // that a stranger can start as they are: their prompts are their bodies, with
 // no file outside Arbor's home and nothing personal in them. Files already
 // there are never touched.
@@ -48,10 +48,10 @@ func TestFreshHomeGetsTheTwoStarterCrafts(t *testing.T) {
 	for _, c := range w.Crafts() {
 		crafts = append(crafts, c.Name)
 	}
-	// The starter crafts are Lead and Worker; a lead starts workers as
-	// Worker. Fold is Arbor's own job, never a craft.
+	// The starter identities are Lead and Worker; a lead starts workers as
+	// Worker. Fold is Arbor's own job, never an identity.
 	if strings.Join(crafts, ",") != "Worker" {
-		t.Errorf("crafts = %v, want only Worker (Lead is the lead itself)", crafts)
+		t.Errorf("identities = %v, want only Worker (Lead is the lead itself)", crafts)
 	}
 }
 
@@ -108,7 +108,7 @@ const lastQueueReleaseRoleFile = "---\nname: Queue worker\nkind: agent\nbackend:
 	"You work on one task from Arbor's queue, alone and unattended. Keep to the task and to your worktree, run the project's checks, and commit your work. Never push, open pull requests or merge: Arbor does that.\n"
 
 // The untouched Queue worker file an older Arbor wrote is not an identity any
-// more: it is in no list (Identities, the c picker, a lead's crafts), is no
+// more: it is in no list (Identities, the c picker, a lead's identities), is no
 // problem either, and the file stays where it is. One the owner edited is
 // theirs and is listed.
 func TestTheUntouchedOldQueueWorkerFileIsHiddenAnEditedOneIsListed(t *testing.T) {
@@ -142,7 +142,7 @@ func TestTheUntouchedOldQueueWorkerFileIsHiddenAnEditedOneIsListed(t *testing.T)
 }
 
 // A Queue worker file an older Arbor left in roles/ stays where it is, and is
-// not offered to a lead as a craft; Arbor no longer writes one.
+// not offered to a lead as an identity; Arbor no longer writes one.
 func TestAnOldQueueWorkerFileIsLeftAloneAndNotACraft(t *testing.T) {
 	w := newWS(t)
 	old := "---\nname: Queue worker\nkind: agent\nbackend: claudecode\nmodel: sonnet\n---\nwork on one task\n"
@@ -156,7 +156,7 @@ func TestAnOldQueueWorkerFileIsLeftAloneAndNotACraft(t *testing.T) {
 	}
 	for _, c := range w.Crafts() {
 		if strings.EqualFold(c.Name, "Queue worker") {
-			t.Errorf("the old Queue worker file is offered as a craft: %+v", c)
+			t.Errorf("the old Queue worker file is offered as an identity: %+v", c)
 		}
 	}
 	fresh := newWS(t)

@@ -27,7 +27,7 @@ func (m *State) shownRow() (Row, bool) {
 		if r.Key == "" || r.Head || r.Header {
 			continue
 		}
-		if t, why := m.answerTargetFor(r); why == "" && m.shownBeside(t.Pane.PaneID) {
+		if t, why := m.showTargetFor(r); why == "" && m.shownBeside(t.Pane.PaneID) {
 			return r, true
 		}
 	}

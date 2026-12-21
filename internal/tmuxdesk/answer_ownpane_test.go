@@ -4,6 +4,8 @@ import (
 	"context"
 	"strings"
 	"testing"
+
+	"github.com/michaelnkr808/arbor/internal/programs"
 )
 
 // Arbor is its own pane, not its session (a regression): an agent in
@@ -25,15 +27,15 @@ func TestCheckTargetIsPaneLevelInArborsSession(t *testing.T) {
 	}
 	ctx := context.Background()
 	d.Getenv = env("%3") // Arbor in %3, the agent in %7 of the same session
-	if err := d.checkTarget(ctx, agTarget, ProgramClaude); err != nil {
+	if err := d.checkTarget(ctx, agTarget, programs.ByProgram(ProgramClaude)); err != nil {
 		t.Fatalf("an agent in another pane of Arbor's session was refused: %v", err)
 	}
 	d.Getenv = env("%7")
-	if err := d.checkTarget(ctx, agTarget, ProgramClaude); err == nil || !strings.Contains(err.Error(), "own pane") {
+	if err := d.checkTarget(ctx, agTarget, programs.ByProgram(ProgramClaude)); err == nil || !strings.Contains(err.Error(), "own pane") {
 		t.Errorf("Arbor's own pane: err = %v", err)
 	}
 	d.Getenv = env("") // tmux names no pane: the whole session is refused
-	if err := d.checkTarget(ctx, agTarget, ProgramClaude); err == nil || !strings.Contains(err.Error(), "own session") {
+	if err := d.checkTarget(ctx, agTarget, programs.ByProgram(ProgramClaude)); err == nil || !strings.Contains(err.Error(), "own session") {
 		t.Errorf("Arbor's session with its pane unknown: err = %v", err)
 	}
 }

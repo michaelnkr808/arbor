@@ -78,16 +78,20 @@ func TestAMissingClaimComesBackOnTheNextLook(t *testing.T) {
 }
 
 // Renewing a close's claim and giving it back wait for the claim file's
-// lock, which another window may hold: both run in a command, never on the
-// screen thread, and still happen once the lock is free.
+// lock, which another window may hold: the keeper renews on a goroutine of
+// its own and the give-back runs in a command, never on the screen thread,
+// and both still happen once the lock is free.
 func TestCloseClaimFileWaitsAreOffTheScreenThread(t *testing.T) {
+	was := closeKeepEvery
+	closeKeepEvery = 20 * time.Millisecond
+	t.Cleanup(func() { closeKeepEvery = was })
 	r := newCloseEnv(t)
 	r.ask(t, "spec")
 	key := r.m.closing.claimKey
 	home := r.m.ws.Home()
+	before, _ := r.m.ws.CloseClaims(time.Now())
 
-	// The renewal: less than half of the claim is left.
-	r.m.closing.claimUntil = time.Now().Add(time.Minute)
+	// The renewal: the screen thread never waits for it.
 	r.list(map[string]string{"spec": "working"})
 	r.poll(t)
 	r.m.closing.busy = false
@@ -95,7 +99,7 @@ func TestCloseClaimFileWaitsAreOffTheScreenThread(t *testing.T) {
 	start := time.Now()
 	cmd := r.m.closeAfterPoll()
 	if d := time.Since(start); d > time.Second {
-		t.Errorf("renewing the claim held the screen thread for %v", d.Round(100*time.Millisecond))
+		t.Errorf("the look after a poll held the screen thread for %v", d.Round(100*time.Millisecond))
 	}
 	release()
 	for _, msg := range messages(cmd) {
@@ -103,11 +107,13 @@ func TestCloseClaimFileWaitsAreOffTheScreenThread(t *testing.T) {
 			r.m.Update(msg)
 		}
 	}
-	if left := time.Until(r.m.closing.claimUntil); left < closeClaimFor()/2 {
-		t.Errorf("the claim was not renewed: %v left", left.Round(time.Second))
+	renewed := false
+	for end := time.Now().Add(5 * time.Second); time.Now().Before(end) && !renewed; time.Sleep(20 * time.Millisecond) {
+		c, _ := r.m.ws.CloseClaims(time.Now())
+		renewed = c[key].Until.After(before[key].Until)
 	}
-	if c, _ := r.m.ws.CloseClaims(time.Now()); time.Until(c[key].Until) < closeClaimFor()/2 {
-		t.Errorf("the claim file was not renewed: %+v", c[key])
+	if !renewed {
+		t.Errorf("the claim file was not renewed: %+v", before[key])
 	}
 
 	// Giving it back: :close off.

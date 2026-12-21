@@ -7,6 +7,8 @@ import (
 	"github.com/michaelnkr808/arbor/internal/llm"
 	"github.com/michaelnkr808/arbor/internal/llm/codexp"
 	"github.com/michaelnkr808/arbor/internal/llm/headless"
+	"github.com/michaelnkr808/arbor/internal/llm/opencodep"
+	"github.com/michaelnkr808/arbor/internal/programs"
 )
 
 // ProviderFactory builds a ready-to-use llm.Provider from a provider ID, a
@@ -34,6 +36,13 @@ var Builders = map[string]ProviderFactory{
 		p, err := codexp.New("codex", model, effort)
 		if err != nil {
 			return nil, err // a plain nil again, see above
+		}
+		return p, nil
+	},
+	programs.IDOpenCode: func(_, model, _ string) (llm.Provider, error) {
+		p, err := opencodep.New("opencode", model)
+		if err != nil {
+			return nil, err
 		}
 		return p, nil
 	},

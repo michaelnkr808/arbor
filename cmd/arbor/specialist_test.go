@@ -13,7 +13,7 @@ import (
 	"github.com/michaelnkr808/arbor/internal/workspace"
 )
 
-// arbor specialist and arbor craft (specialist.go): every refusal, the file a
+// arbor specialist and arbor identity (specialist.go): every refusal, the file a
 // request leaves, expiry and the status line. tmux is a fake that answers
 // for the pane and the sessions the test names; the home is a temp folder.
 
@@ -91,9 +91,9 @@ func (e *reqEnv) run(pane string, args ...string) (int, string, string) {
 	var code int
 	switch args[0] {
 	case "specialist":
-		code = runSpecialist(args[1:], &out, &errb, e.ops(pane))
-	case "craft":
-		code = runCraft(args[1:], &out, &errb, e.ops(pane))
+		code = requestCommand(args[0])(args[1:], &out, &errb, e.ops(pane))
+	case "craft", "identity":
+		code = requestCommand(args[0])(args[1:], &out, &errb, e.ops(pane))
 	}
 	return code, out.String(), errb.String()
 }
@@ -185,10 +185,10 @@ func TestSpecialistRequestRefusals(t *testing.T) {
 	}{
 		{"no pane", "", []string{"--craft", "Literature", "--why", "x"}, nil, "TMUX_PANE"},
 		{"not a lead", "%2", []string{"--craft", "Literature", "--why", "x"}, nil, "not a project's lead"},
-		{"unknown craft", "%1", []string{"--craft", "Astrology", "--why", "x"}, nil, "no craft is called"},
-		{"Lead is not a craft", "%1", []string{"--craft", "Lead", "--why", "x"}, nil, "not a craft"},
-		{"Fold is not a craft", "%1", []string{"--craft", "fold", "--why", "x"}, nil, "not a craft"},
-		{"headless is not a craft", "%1", []string{"--craft", "Worker", "--why", "x"}, nil, "not one an agent starts as"},
+		{"unknown identity", "%1", []string{"--craft", "Astrology", "--why", "x"}, nil, "no identity is called"},
+		{"Lead is not an identity", "%1", []string{"--craft", "Lead", "--why", "x"}, nil, "not an identity"},
+		{"Fold is not an identity", "%1", []string{"--craft", "fold", "--why", "x"}, nil, "not an identity"},
+		{"headless is not an identity", "%1", []string{"--craft", "Worker", "--why", "x"}, nil, "not one an agent starts as"},
 		{"every name taken", "%1", []string{"--craft", "Literature", "--why", "x"}, func(e *reqEnv) {
 			e.sessions["web-literature"] = true
 			for i := 2; i <= 9; i++ {
@@ -222,8 +222,8 @@ func TestSpecialistRequestRefusals(t *testing.T) {
 	}
 }
 
-// A specialist is always named PROJECT-CRAFT, with -2 when that is taken, with a
-// long project name shortened and the craft kept whole, and never by a flag.
+// A specialist is always named PROJECT-IDENTITY, with -2 when that is taken, with a
+// long project name shortened and the identity kept whole, and never by a flag.
 func TestSpecialistNameIsProjectDashCraft(t *testing.T) {
 	e := newReqEnv(t)
 	ask := func() string {
@@ -247,7 +247,7 @@ func TestSpecialistNameIsProjectDashCraft(t *testing.T) {
 		t.Errorf("taken names: %q", got)
 	}
 
-	// Long project name: shortened from its end, no trailing "-", craft whole.
+	// Long project name: shortened from its end, no trailing "-", identity whole.
 	long := newReqEnv(t)
 	long.project.Name = "a-very-long-project-name-that-goes-on-and-on"
 	name, err := specialistName(long.ws, long.ops("%1"), long.project.Name, "Literature")
@@ -273,7 +273,7 @@ func TestSpecialistNameIsProjectDashCraft(t *testing.T) {
 	}
 	// No room for any project part: refused with a reason.
 	if _, err := specialistName(long.ws, long.ops("%1"), "proj", strings.Repeat("c", 36)); err == nil || !strings.Contains(err.Error(), "too long") {
-		t.Errorf("a craft with no room for a project part: %v", err)
+		t.Errorf("an identity with no room for a project part: %v", err)
 	}
 }
 
@@ -281,7 +281,7 @@ func TestSpecialistNameIsProjectDashCraft(t *testing.T) {
 func TestSpecialistRequestRefusesName(t *testing.T) {
 	e := newReqEnv(t)
 	code, _, errs := e.run("%1", "specialist", "request", "--craft", "Literature", "--name", "mine", "--why", "x")
-	if code != 2 || !strings.Contains(errs, "Specialists are always named PROJECT-CRAFT.") || !strings.Contains(errs, "arbor specialist request --craft NAME --why") {
+	if code != 2 || !strings.Contains(errs, "Specialists are always named PROJECT-IDENTITY.") || !strings.Contains(errs, "arbor specialist request --identity NAME --why") {
 		t.Errorf("exit %d, stderr %q", code, errs)
 	}
 	if n := len(e.requests()); n != 0 {
@@ -330,7 +330,7 @@ func TestRequestStatusAndExpiry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	res, err := e.ws.BeginApprove(id, snap.Hash, e.now, func(string) (bool, error) { return false, nil })
+	res, err := e.ws.BeginApprove(id, snap.Hash, e.now, func(string) (bool, error) { return false, nil }, func(string, string) (bool, error) { return false, nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -377,7 +377,7 @@ func TestCraftProposeCopiesIntoDraftsOnly(t *testing.T) {
 		t.Errorf("draft: %q %v", draft, err)
 	}
 	if _, err := os.Stat(e.ws.RolePath("stats.md")); !os.IsNotExist(err) {
-		t.Errorf("roles/ got the craft before any approval: %v", err)
+		t.Errorf("roles/ got the identity before any approval: %v", err)
 	}
 }
 
@@ -393,7 +393,7 @@ func TestCraftProposeRefusals(t *testing.T) {
 		{"prompt_file", "%1", "Stats", strings.Replace(newCraft, "model: sonnet", "prompt_file: ~/x.md", 1), "prompt_file"},
 		{"variant of Lead", "%1", "Stats", strings.Replace(newCraft, "model: sonnet", "variant_of: Lead", 1), "variant of Lead"},
 		{"name already in roles", "%1", "Literature", strings.Replace(newCraft, "Stats", "Literature", 1), "already in roles"},
-		{"name is Lead", "%1", "Lead", strings.Replace(newCraft, "Stats", "Lead", 1), "not a craft name"},
+		{"name is Lead", "%1", "Lead", strings.Replace(newCraft, "Stats", "Lead", 1), "not an identity name"},
 		{"names differ", "%1", "Other", newCraft, "make them the same"},
 	}
 	for _, c := range cases {

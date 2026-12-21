@@ -41,6 +41,20 @@ func WriteProcess(n *tree.Node, w Written) {
 	}
 }
 
+func WriteStarted(n *tree.Node, w Written, listed Proc, learn bool) {
+	if listed.PID == w.Pane.First.PID && w.Pane.First.Start == "" {
+		w.Pane.First.Start = listed.Start
+	}
+	WriteProcess(n, w)
+	if learn {
+		Learn(n, listed, w.Pane.Server)
+	}
+}
+
+func LearnsAtStart(first, listed Proc, conv, startConv string, qualifying int) bool {
+	return listed.Known() && listed.PID != first.PID && qualifying == 1 && (startConv == "" || conv == startConv)
+}
+
 // ClearProcess forgets the process a node recorded (an agent stopped and not
 // started again, or no longer one Arbor started). The claude process of an
 // adopted agent is Unadopt's.
@@ -125,12 +139,28 @@ const UnknownIdentityWords = "Arbor can't tell yet which process this is; try ag
 // answers.
 func Holding(n *tree.Node, session string) { n.Process.TmuxSession = session }
 
-// CopyRecord writes src over dst whole, process fields and all: the
+// CopyRecord writes src over dst, process fields and all, but for the
+// process dst noted as replaced, which is never saved (CarryReplaced): the
 // in-memory node read again from its session file (app projectlock). A
 // record moved to another project's tree is tree.Manager.AddRecordCopy's. It is not for setting
 // a process: it moves a record as it was saved; a new process goes through
 // WriteProcess, Adopt or Learn.
-func CopyRecord(dst, src *tree.Node) { *dst = *src }
+func CopyRecord(dst, src *tree.Node) {
+	was := *dst
+	*dst = *src
+	CarryReplaced(dst, &was)
+}
+
+func CarryReplaced(to, from *tree.Node) {
+	keep := from.Process.ReplacedPID > 1 && to.Process.ReplacedPID == 0 && claudeOf(from).Same(claudeOf(to)) && sameStand(from, to)
+	if keep {
+		to.Process.ReplacedPID, to.Process.ReplacedStart = from.Process.ReplacedPID, from.Process.ReplacedStart
+	}
+}
+
+func sameStand(a, b *tree.Node) bool {
+	return Current(a) == Current(b) && a.Paused == b.Paused && a.StoppedByRestart == b.StoppedByRestart
+}
 
 // LiveClaim reports whether an agent node stands for a running process: a
 // Current record that is not paused or stopped by a restart.
@@ -149,7 +179,7 @@ func Current(n *tree.Node) bool {
 // serverChanged is whether this run saw the tmux server change since the
 // records were loaded (only a record of an earlier build reads it).
 func FactsOf(project string, n *tree.Node, serverChanged bool) RecordFacts {
-	f := RecordFacts{Project: project, Node: n.ID, Live: LiveClaim(n), Conv: n.ResumeID, Direct: !n.Outside, ListID: n.ClaudeID,
+	f := RecordFacts{Project: project, Node: n.ID, Live: LiveClaim(n), KeepsName: HoldsName(n) && !LiveClaim(n), Conv: n.ResumeID, Direct: !n.Outside, ListID: n.ClaudeID,
 		Replacing: Proc{n.Process.ReplacedPID, n.Process.ReplacedStart},
 		Pane:      Pane{Server: n.Process.ProcServer, Session: n.Process.TmuxSession, ID: n.Process.TmuxPane, First: Proc{n.Process.TmuxPID, n.Process.PaneStart}}}
 	if n.Process.ProcAt > 0 {

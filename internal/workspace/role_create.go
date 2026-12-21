@@ -9,7 +9,7 @@ import (
 )
 
 // ErrRoleExists is returned by CreateRole when the file is already there.
-var ErrRoleExists = errors.New("role file already exists")
+var ErrRoleExists = errors.New("identity file already exists")
 
 // CreateRole makes roles/<file> from the template for the kind, with the given
 // display name. It never replaces an existing file (ErrRoleExists). Identities'
@@ -41,7 +41,7 @@ func (w *Workspace) CreateRole(file, name string, kind RoleKind) error {
 
 // ErrRoleNameTaken is returned by CreateRoleVariant when another role already
 // has the name (two roles may not share a name, ignoring case).
-var ErrRoleNameTaken = errors.New("a role already has that name")
+var ErrRoleNameTaken = errors.New("an identity already has that name")
 
 // CreateRoleVariant makes roles/<file> as a variant of the role in srcFile: the
 // same header (kind, backend, model, effort, permission, skip_permissions and

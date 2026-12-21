@@ -165,6 +165,7 @@ func withUsage(m *Model) {
 		Primary:   &codexcli.Window{UsedPercent: 3, Minutes: 300, ResetsAt: far},
 		Secondary: &codexcli.Window{UsedPercent: 1, Minutes: 10080, ResetsAt: far},
 	}
+	m.keys.Settings.UsagePins = []string{"claudecode", "codex"}
 }
 
 // The usage figure sits at the right end of the list's top border, in the longest
@@ -211,7 +212,7 @@ func TestOneScreenUsageFigureLeavesOutWhatIsNotKnown(t *testing.T) {
 		sc.m.usage[k] = w
 	}
 	top := strings.Split(oneScreenText(sc.m), "\n")[0]
-	if strings.Contains(top, "Claude") || !strings.Contains(top, "Codex 5h 3% used") {
+	if strings.Contains(top, "42%") || !strings.Contains(top, "Claude –") || !strings.Contains(top, "Codex 5h 3% used") {
 		t.Errorf("a rolled-over Claude window is shown, or Codex is not: %q", top)
 	}
 }

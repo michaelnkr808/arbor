@@ -37,7 +37,11 @@ type Started struct {
 	Left string
 	// LeftWhy is what was wrong with that shell, for the owner ("is busy",
 	// "was used since the stop", ...).
-	LeftWhy string
+	LeftWhy  string
+	KeptOpen bool
+	// SessionID is the id the new conversation was given (StartOptions
+	// SessionID, set by the caller that gave it), "" for none.
+	SessionID string
 }
 
 // startedFormat is what new-session -P prints about the pane it made.
@@ -51,33 +55,56 @@ var paneIDRe = regexp.MustCompile(`^%[0-9]+$`)
 func (d *Desk) StartRecorded(ctx context.Context, o StartOptions) (Started, error) {
 	name, err := checkStartOptions(&o)
 	if err != nil {
-		return Started{}, err
+		return Started{}, NothingStarted(err)
 	}
-	program, err := d.lookProgram(o.Program)
+	program, written, err := d.programWritten(&o)
 	if err != nil {
-		return Started{}, err
+		return Started{}, NothingStarted(err)
 	}
-	ctx, cancel := context.WithTimeout(ctx, d.StartTimeout)
-	defer cancel()
-	return d.startRecordedAs(ctx, o, name, program)
+	ctx = d.giveReport(ctx, o, program)
+	st, err := d.startRecordedAs(ctx, o, name, program)
+	d.dropReport(ctx, err)
+	if StartedNothing(err) {
+		dropNewSettings(written)
+	}
+	return st, err
 }
 
 // startRecordedAs is StartRecorded once the options are checked: a free name
 // (name, else name-2, ...), the new session, and tmux's answer about its pane.
-func (d *Desk) startRecordedAs(ctx context.Context, o StartOptions, name, program string) (Started, error) {
-	name, err := d.freeName(ctx, name)
+func (d *Desk) startRecordedAs(outer context.Context, o StartOptions, name, program string) (Started, error) {
+	ctx, cancel := context.WithTimeout(outer, d.StartTimeout)
+	defer cancel()
+	name, err := d.freeName(ctx, name, o.Taken, o.SeriesOf)
 	if err != nil {
-		return Started{}, err
+		return Started{}, NothingStarted(err)
 	}
 	if o.childEnv() {
 		o.unset = d.serverEnvStrip(ctx)
 	}
-	args := startArgs(name, program, o)
+	if o, err = d.besideOwnersOpenCode(ctx, o); err != nil {
+		return Started{}, NothingStarted(err)
+	}
+	copied, err := d.copyForFork(outer, program, o)
+	if err != nil {
+		return Started{}, NothingStarted(err)
+	}
+	if copied {
+		ctx, cancel = context.WithTimeout(outer, d.StartTimeout)
+		defer cancel()
+	}
+	o = withAttemptEnv(ctx, o, name)
+	o = d.withMail(o, name)
+	args := startArgsWith(name, program, o, givenOf(ctx))
 	// "new-session -d" then -P -F: print the pane's facts.
 	args = append([]string{args[0], args[1], "-P", "-F", startedFormat}, args[2:]...)
 	out, err := d.tmux(ctx, d.StartTimeout, args...)
 	if err != nil {
-		return Started{}, err
+		err = newSessionAnswer(err, out)
+		if copied && StartedNothing(err) {
+			err = NothingStarted(d.dropCopy(outer, program, o, err))
+		}
+		return Started{}, startError(o, err)
 	}
 	if o.ProjectID != "" {
 		// Right after the session exists (an agent that did start is never
@@ -87,11 +114,19 @@ func (d *Desk) startRecordedAs(ctx context.Context, o StartOptions, name, progra
 	if len(o.ExtraFlags) > 0 {
 		d.setFlagsOption(ctx, name, o)
 	}
-	st := Started{Name: name}
+	if o.Asked != "" {
+		d.setAskedOption(ctx, name, o)
+	}
+	st := Started{Name: name, SessionID: namedSession(o)}
 	pane, pid, ok := strings.Cut(strings.TrimSpace(out), "\t")
 	if n, err := strconv.Atoi(pid); ok && err == nil && n > 0 && paneIDRe.MatchString(pane) {
 		st.Pane, st.PID = pane, n
+		_, _ = d.tmux(ctx, d.Timeout, "set-option", "-p", "-F", "-t", pane, pidOption, strconv.Itoa(n)+pidStampRest)
 	}
+	if st.Pane != "" { // an unknown pane gets no record: the agent is unknown, never flagged
+		d.setMCPOption(ctx, st.Pane, o, args) // which list of Arbor's MCP servers it got, on its pane (mcp.go)
+	}
+	d.rememberReport(st.Pane, st.PID, givenOf(ctx).report)
 	return st, nil
 }
 
@@ -143,7 +178,7 @@ func (d *Desk) StopStarted(ctx context.Context, name, pane string, pid int) (Sto
 		return 0, fmt.Errorf("%w: Arbor has no record of starting it (session, pane and process)", ErrNotStartedHere)
 	}
 	for putBack := false; ; putBack = true {
-		out, err := d.tmux(ctx, d.Timeout, "list-panes", "-a", "-F", "#{session_name}\t#{pane_id}\t#{pane_pid}")
+		out, err := d.tmux(ctx, d.Timeout, "list-panes", "-a", "-F", "#{session_name}\t#{pane_id}\t"+livePIDFormat+"\t#{pane_dead}\t"+deadPaneCond(pid)+"\t#{?#{"+pidOption+"},1,0}")
 		if err != nil {
 			if noServer(err) {
 				return AlreadyGone, nil
@@ -153,14 +188,21 @@ func (d *Desk) StopStarted(ctx context.Context, name, pane string, pid int) (Sto
 		taken, found := false, false
 		var session string
 		panePID := 0
+		same, dead, stamped := false, false, false
 		for _, line := range strings.Split(out, "\n") {
 			f := strings.Split(line, "\t")
-			if len(f) == 3 && f[0] == name {
+			if len(f) < 3 {
+				continue
+			}
+			if f[0] == name {
 				taken = true
 			}
-			if len(f) == 3 && f[1] == pane {
+			if f[1] == pane {
 				found, session = true, f[0]
 				panePID, _ = strconv.Atoi(f[2])
+				dead = field(f, 3) == "1"
+				stamped = field(f, 5) == "1"
+				same = f[2] == strconv.Itoa(pid) || (dead && f[2] == "" && field(f, 4) == "1")
 			}
 		}
 		if !found {
@@ -170,7 +212,13 @@ func (d *Desk) StopStarted(ctx context.Context, name, pane string, pid int) (Sto
 			return AlreadyGone, nil
 		}
 		wrapped := false
-		if panePID != pid {
+		if !same && dead && stamped {
+			return 0, fmt.Errorf("%w: pane %s has ended, and the record Arbor left on it when it started the agent does not match that agent's process, so it was left as it is", ErrNotStartedHere, pane)
+		}
+		if !same && dead {
+			return 0, fmt.Errorf("%w: pane %s has ended, it has no record of Arbor's from the start, and tmux does not name the agent's process as the one it ran, so it was left as it is (close it in tmux if you no longer need its last screen)", ErrNotStartedHere, pane)
+		}
+		if !same {
 			// Pane ids are not reused while a server runs; a different process
 			// means a new server reused the id, or the agent now runs below a
 			// wrapper shell in the pane.
@@ -201,12 +249,16 @@ func (d *Desk) StopStarted(ctx context.Context, name, pane string, pid int) (Sto
 		// stopped: if-shell -F tests the format (no shell runs) and kills only
 		// when the pane still runs the recorded process in the recorded session.
 		// name, pane and pid were validated above, so nothing can be injected.
-		cond := fmt.Sprintf("#{&&:#{==:#{pane_pid},%d},#{==:#{session_name},%s}}", pid, name)
+		cond := fmt.Sprintf("#{&&:%s,#{==:#{session_name},%s}}", agentProcessCond(pid), name)
+		others, _ := d.tmux(ctx, d.Timeout, "list-panes", "-s", "-t", "="+name, "-F", "#{pane_id}")
 		if _, err := d.tmux(ctx, d.Timeout, "if-shell", "-F", "-t", pane, cond, "kill-pane -t "+pane); err != nil {
 			return 0, err
 		}
 		if d.paneExists(ctx, pane) {
 			return 0, fmt.Errorf("%w: pane %s changed just before the stop; nothing was stopped", ErrNotStartedHere, pane)
+		}
+		if len(strings.Fields(others)) > 1 {
+			_, _ = d.tmux(ctx, d.Timeout, "set-option", "-t", "="+name+":", leftOption, pane)
 		}
 		return Stopped, nil
 	}
@@ -238,7 +290,8 @@ func (d *Desk) inOwnWindow(ctx context.Context, pane string) bool {
 
 // wrappedAgent reports whether pid is a Claude agent running below a wrapper
 // shell in pane, with the proof checkTarget asks for: the pane's program is a
-// shell and its process is panePID (read now), pid is not that process, pid is
+// shell, or its process is a shell with claude typed at the prompt (tmux then
+// names claude), and its process is panePID (read now), pid is not that process, pid is
 // alive and below it, still runs claude (runsClaude), and is in the foreground
 // process group on the pane's terminal (foregroundIn). An error is a failed
 // tmux or ps read.
@@ -251,8 +304,10 @@ func (d *Desk) wrappedAgent(ctx context.Context, pane string, panePID, pid int) 
 		return false, err
 	}
 	f := strings.SplitN(strings.TrimRight(out, "\n"), "\t", 3)
-	if len(f) != 3 || f[0] != pane || f[1] != strconv.Itoa(panePID) ||
-		!shells[filepath.Base(strings.TrimPrefix(strings.TrimSpace(f[2]), "-"))] {
+	if len(f) != 3 || f[0] != pane || f[1] != strconv.Itoa(panePID) {
+		return false, nil
+	}
+	if !shells[filepath.Base(strings.TrimPrefix(strings.TrimSpace(f[2]), "-"))] && !d.paneProcessIsShell(ctx, panePID) {
 		return false, nil
 	}
 	parents, err := d.ParentTable(ctx)
@@ -266,6 +321,18 @@ func (d *Desk) wrappedAgent(ctx context.Context, pane string, panePID, pid int) 
 		return false, nil
 	}
 	return d.runsClaude(ctx, pid) && d.foregroundIn(ctx, pid, pane), nil
+}
+
+func (d *Desk) paneProcessIsShell(ctx context.Context, panePID int) bool {
+	if d.ReadArgs == nil {
+		return false
+	}
+	args, err := d.ProcessArgs(ctx, []int{panePID})
+	if err != nil {
+		return false
+	}
+	words := strings.Fields(args[panePID])
+	return len(words) > 0 && shells[filepath.Base(strings.TrimPrefix(words[0], "-"))]
 }
 
 // wrappedStopWait is how long stopWrapped waits for the agent to end, and
@@ -369,6 +436,43 @@ func hasChild(parents map[int]int, pid int) bool {
 		}
 	}
 	return false
+}
+
+const livePIDFormat = "#{?pane_dead,,#{pane_pid}}"
+
+const pidOption = "@arbor-pid"
+
+const pidStampRest = "|#{pane_start_path}|#{pane_start_command}"
+
+const pidStampFormat = livePIDFormat + pidStampRest
+
+func pidStampCond(pid int) string {
+	return fmt.Sprintf("#{==:#{%s},%d|#{pane_start_path}|#{pane_start_command}}", pidOption, pid)
+}
+
+var rawPIDFormat = "#{pane_pid}"
+
+func deadPaneCond(pid int) string {
+	return fmt.Sprintf("#{?#{%s},%s,#{==:%s,%d}}", pidOption, pidStampCond(pid), rawPIDFormat, pid)
+}
+
+func agentProcessCond(pid int) string {
+	return fmt.Sprintf("#{||:#{==:%s,%d},#{&&:#{pane_dead},%s}}", livePIDFormat, pid, deadPaneCond(pid))
+}
+
+func field(f []string, i int) string {
+	if i < len(f) {
+		return f[i]
+	}
+	return ""
+}
+
+func samePaneProcess(pidText, dead string, pid int) bool {
+	return pidText == strconv.Itoa(pid) || (dead == "1" && pidText == "")
+}
+
+func paneProcessCond(pid int) string {
+	return fmt.Sprintf("#{||:#{==:%s,%d},#{pane_dead}}", livePIDFormat, pid)
 }
 
 // paneExists reports whether a pane with this id is listed.

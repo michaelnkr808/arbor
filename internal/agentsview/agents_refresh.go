@@ -13,9 +13,14 @@ import (
 // process are read (for another package's tests, which have no such process)
 // and returns the function that puts the real reader back.
 func SetBackgroundCommands(f func(pid int) ([]string, error)) (restore func()) {
-	old := backgroundCommandsOf
+	old, oldWithout, oldServed, oldHosted := backgroundCommandsOf, backgroundCommandsWithout, backgroundCommandsServed, backgroundCommandsHosted
 	backgroundCommandsOf = f
-	return func() { backgroundCommandsOf = old }
+	backgroundCommandsWithout = func(pid int, _ func(string) bool) ([]string, error) { return f(pid) }
+	backgroundCommandsServed = func(pid int, _ func(string, string) bool) ([]string, error) { return f(pid) }
+	backgroundCommandsHosted = func(pid int, _ func(string, string) bool) ([]string, error) { return f(pid) }
+	return func() {
+		backgroundCommandsOf, backgroundCommandsWithout, backgroundCommandsServed, backgroundCommandsHosted = old, oldWithout, oldServed, oldHosted
+	}
 }
 
 // StartFresh starts a stopped Claude agent again in dir under name, as a NEW
@@ -34,6 +39,26 @@ func SetBackgroundCommands(f func(pid int) ([]string, error)) (restore func()) {
 // /rename of the old conversation, is not carried over. The old conversation's transcript is not
 // touched.
 func (m *State) StartFresh(ctx context.Context, dir, name string, skip bool) (tmuxdesk.Started, error) {
+	return m.StartFreshAs(ctx, dir, name, skip, "")
+}
+
+// SessionIDKnown reports whether the claude Arbor starts takes --session-id
+// (tmuxdesk.Desk.KnowsSessionID: its help, read once per run). A var so tests
+// stand in for it: no test runs a real claude.
+var SessionIDKnown = func(ctx context.Context, d *tmuxdesk.Desk) bool {
+	return d != nil && d.KnowsSessionID(ctx)
+}
+
+// StartFreshAs is StartFresh with the new conversation's id given by Arbor
+// (claude --session-id id; tmuxdesk.NewSessionID makes one), "" for Claude
+// Code's own: :close gives one, so the agent's record knows its new
+// conversation from the start, before any look at the agents lists it. The
+// id is given only when claude takes the flag (SessionIDKnown); the answer's
+// SessionID says which id was given, "" for none.
+func (m *State) StartFreshAs(ctx context.Context, dir, name string, skip bool, id string) (tmuxdesk.Started, error) {
+	if id != "" && !SessionIDKnown(ctx, m.desk) {
+		id = ""
+	}
 	program := tmuxdesk.ProgramClaude
 	if why := m.tmuxRefusalFor(program); why != "" {
 		return tmuxdesk.Started{}, errors.New(why)
@@ -41,7 +66,7 @@ func (m *State) StartFresh(ctx context.Context, dir, name string, skip bool) (tm
 	if dir == "" || name == "" {
 		return tmuxdesk.Started{}, errors.New("Arbor doesn't know the agent's folder or name")
 	}
-	opts := tmuxdesk.StartOptions{Program: program, Name: tmuxdesk.SanitizeName(name), Dir: dir, SkipPermissions: skip}
+	opts := tmuxdesk.StartOptions{Program: program, Name: tmuxdesk.SanitizeName(name), Dir: dir, SkipPermissions: skip, SessionID: id}
 	// skip comes from the caller alone (:close passes the agent's own node's
 	// record), never from anything found by name.
 	if st, ok := m.agents.Started[name]; ok {
@@ -53,20 +78,29 @@ func (m *State) StartFresh(ctx context.Context, dir, name string, skip bool) (tm
 	if opts.ProjectID == "" {
 		opts.ProjectID = m.projectOfDir(dir) // no record (Arbor was started again): the folder says
 	}
+	if opts.ProjectID == "" {
+		opts.ProjectID = m.roles.projectOfSession(opts.Name, "")
+	}
 	own := ""
 	if r, ok := m.roles.get(opts.Name); ok {
 		m.giveRoleBack(&opts, r)
 		own = r.Name
 	}
-	opts.Name = m.nameFreer()(opts.Name, true) // its own name, unless another record holds it too (agent-tracking.md, "Names a record keeps")
-	m.backToPlainName(&opts)                   // agents_restore.go
+	keepModeOf(ctx, &opts)
+	asked, self := m.ownRecord(opts.ProjectID, opts.Name)                                // its project's record, under the name it had, before it may change
+	opts.Name = m.nameFreerAsked()(opts.Name, asked, startOwnerOf(opts.ProjectID, self)) // its own name, unless another record holds it too (agent-tracking.md, "Names a record keeps")
+	m.backToPlainName(&opts, asked, self)                                                // agents_restore.go
+	m.givenNamesAgain(&opts, asked, self)
 	nameAsAgent(&opts, own)
 	ctx, cancel := context.WithTimeout(ctx, m.host.StartTimeout()+30*time.Second)
 	defer cancel()
-	st, _, err := m.startAgain()(ctx, m.briefed(opts, ""), 0)
+	briefedOpts, left := m.briefed(opts, "")
+	st, _, err := m.startAgain()(ctx, briefedOpts, 0)
 	if err != nil {
 		return tmuxdesk.Started{}, fmt.Errorf("the agent did not start: %w", err)
 	}
-	m.notes.add(name, startNoted{Name: st.Name, Note: st.Note, Left: st.Left, Why: st.LeftWhy}, false) // :close logs the note itself
+	m.holdRulesLeft(st.Pane, st.PID, left)
+	m.notes.add(name, notedOf(st), false) // :close logs the note itself
+	st.SessionID = id
 	return st, nil
 }

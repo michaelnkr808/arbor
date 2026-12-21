@@ -466,6 +466,7 @@ func TestDOnAnAdoptedAgentDiffsItsFolderAgainstHEAD(t *testing.T) {
 		t.Fatalf("pane (%v):\n%s", ok, pane)
 	}
 	r.g.calls = nil
+	r.d(t)
 	r.d(t) // D again puts it away
 	if _, ok := r.s.diffPane(80, 20); ok || len(r.g.calls) != 0 {
 		t.Errorf("second D: pane on %v, git calls %v", ok, r.g.calls)

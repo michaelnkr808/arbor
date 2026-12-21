@@ -350,7 +350,17 @@ func (c *Client) connect(ctx context.Context) (good bool) {
 	tail := &errTail{}
 	cmd.Stderr = tail
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // its own group, so a stop reaches all it started
-	cmd.Cancel = func() error { return killGroup(cmd) }
+	ended := make(chan struct{})
+	var killing chan struct{}
+	cmd.Cancel = func() error {
+		err := killGroup(cmd)
+		killing = make(chan struct{})
+		go func() {
+			defer close(killing)
+			killUntil(cmd.Process.Pid, ended)
+		}()
+		return err
+	}
 	cmd.WaitDelay = 2 * time.Second
 	stdout, err := cmd.StdoutPipe()
 	if err == nil {
@@ -441,7 +451,26 @@ func (c *Client) connect(ctx context.Context) (good bool) {
 		break
 	}
 	werr := cmd.Wait()
-	if ctx.Err() != nil || decided {
+	close(ended)
+	if killing != nil {
+		<-killing
+	}
+	pgid := cmd.Process.Pid
+	if ctx.Err() != nil {
+		if !emptyGroup(pgid, stopSettle) {
+			go func() {
+				if !emptyGroup(pgid, groupSettle) {
+					c.update(leftover(pgid))
+				}
+			}()
+		}
+		return good
+	}
+	if !emptyGroup(pgid, groupSettle) {
+		c.update(leftover(pgid))
+		return good
+	}
+	if decided {
 		return good
 	}
 	if silent.Load() {
@@ -507,8 +536,55 @@ func killGroup(cmd *exec.Cmd) error {
 	if cmd.Process == nil {
 		return nil
 	}
-	_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	_ = signalGroup(cmd.Process.Pid, syscall.SIGKILL)
 	return cmd.Process.Kill()
+}
+
+var (
+	stopSettle  = 200 * time.Millisecond
+	groupSettle = 5 * time.Second
+	killPG      = func(pgid int, sig syscall.Signal) error { return syscall.Kill(-pgid, sig) }
+)
+
+func signalGroup(pgid int, sig syscall.Signal) error {
+	if pgid <= 1 {
+		return syscall.EINVAL
+	}
+	return killPG(pgid, sig)
+}
+
+func leftover(pgid int) func(s *Status) {
+	return func(s *Status) {
+		s.Phase, s.Reason = Unreachable, "something ssh started (process group "+strconv.Itoa(pgid)+") would not end"
+	}
+}
+
+func killUntil(pgid int, ended <-chan struct{}) {
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ended:
+			return
+		case <-tick.C:
+		}
+		if signalGroup(pgid, syscall.SIGKILL) != nil {
+			return
+		}
+	}
+}
+
+func emptyGroup(pgid int, within time.Duration) bool {
+	deadline := time.Now().Add(within)
+	for {
+		if errors.Is(signalGroup(pgid, syscall.SIGKILL), syscall.ESRCH) {
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
 // loginWords are what ssh says when it wanted to ask something (a password,

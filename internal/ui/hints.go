@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
@@ -119,8 +120,9 @@ func popupPlaceAt(vertical lipgloss.Position, title string, lines []string, inne
 
 // HelpKey is one line of the key list: the keys and what they do.
 type HelpKey struct {
-	Keys string
-	Does string
+	Keys  string
+	Does  string
+	Group string
 }
 
 // HelpView is the key list of one view.
@@ -132,6 +134,7 @@ type HelpView struct {
 	EscBack bool
 	// Scroll is the first line shown when the list is longer than the window.
 	Scroll int
+	Legend string
 }
 
 // escCloseOrBack is a pop-up's Esc hint: "Esc back" when Esc goes back to
@@ -165,7 +168,15 @@ func helpLines(v HelpView, width int) (rows []string, contentW int) {
 	keyW = max(word, min(keyW, helpKeyMax, max(1, contentW/2)))
 	contentW = max(contentW, min(keyW+2+need, width-6))
 	doesW := max(1, contentW-keyW-2)
+	group := ""
 	for _, k := range v.Keys {
+		if k.Group != "" && k.Group != group {
+			if len(rows) > 0 {
+				rows = append(rows, "")
+			}
+			rows = append(rows, ThemeOn(ThemeText).Bold(true).Render(k.Group))
+		}
+		group = k.Group
 		keys, does := WrapText(k.Keys, keyW), WrapText(k.Does, doesW)
 		for j := 0; j < max(len(keys), len(does)); j++ {
 			keyCell, d := "", ""
@@ -183,13 +194,18 @@ func helpLines(v HelpView, width int) (rows []string, contentW int) {
 }
 
 // helpRoom is how many key lines the box shows at a window height.
-func helpRoom(height int) int { return max(1, height-6) }
+func helpRoom(v HelpView, height int) int {
+	if v.Legend != "" {
+		return max(1, height-7)
+	}
+	return max(1, height-6)
+}
 
 // HelpMaxScroll is the furthest the key list can be scrolled in a window: the
 // first line of its last screenful.
 func HelpMaxScroll(v HelpView, width, height int) int {
 	rows, _ := helpLines(v, width)
-	return max(0, len(rows)-helpRoom(height))
+	return max(0, len(rows)-helpRoom(v, height))
 }
 
 // RenderHelp draws the key list of one view, centred. A list longer than the
@@ -197,7 +213,7 @@ func HelpMaxScroll(v HelpView, width, height int) int {
 func RenderHelp(v HelpView, width, height int) string {
 	rows, contentW := helpLines(v, width)
 	innerW := popupInner(contentW)
-	room := helpRoom(height)
+	room := helpRoom(v, height)
 	hints := Hints(escCloseOrBack(v.EscBack), "? close")
 	var lines []string
 	if len(rows) <= room {
@@ -209,7 +225,17 @@ func RenderHelp(v HelpView, width, height int) string {
 		for _, r := range rows[start : start+room] {
 			lines = append(lines, popLine(r, innerW))
 		}
-		hints = append(hints, Hint{Key: "j/k", Action: "scroll"})
+		where := strconv.Itoa(100*(start+room)/len(rows)) + "%"
+		switch {
+		case start == 0:
+			where = "top"
+		case start+room >= len(rows):
+			where = "end"
+		}
+		hints = append(hints, Hint{Key: where}, Hint{Key: "j/k", Action: "scroll"})
+	}
+	if v.Legend != "" {
+		lines = append(lines, popLine(v.Legend, innerW))
 	}
 	lines = append(lines, popLine("", innerW), ThemeHint(innerW, hints))
 	return popupPlace("Keys in "+v.Title, lines, innerW, width, height)

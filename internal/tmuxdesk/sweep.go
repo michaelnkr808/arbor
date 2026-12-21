@@ -14,10 +14,10 @@ import (
 //
 // The idea in plain words: after restarts and ended agents, tmux keeps bare
 // shells and dead panes around under old agent names. Arbor closes one of
-// those by itself only when it can prove two things: the name is one Arbor
-// recorded for an agent, and the session is dead weight (the leftover shell a
-// restart left, the same proof restore uses, or nothing but dead panes) and
-// has been quiet for a while. Everything else that only looks empty is listed
+// those by itself only when it can prove it made every pane and that each
+// has ended: the name is one Arbor recorded for an agent, every pane is dead
+// and carries Arbor's start note for that agent, and it has been quiet a
+// while. An idle shell never is. Everything else that only looks empty is listed
 // for the owner to close by hand (:sweep). Nothing that anyone is attached
 // to, that runs a program, or that carries one of Arbor's own marks is ever
 // closed, and the kill itself is checked inside tmux, in the same command, so
@@ -53,6 +53,7 @@ type KnownAgent struct {
 type SweepKnown struct {
 	// Agents maps a tmux session name to the agents recorded under it.
 	Agents map[string][]KnownAgent
+	Held   map[string]string
 	// Complete is true only when every project's records could be read. When
 	// one could not, Arbor does not know which names it holds, so the
 	// automatic pass closes nothing.
@@ -71,7 +72,8 @@ type SweepItem struct {
 	Why  string
 	// Print is the session's facts as tmux printed them (sweepPrint): the
 	// kill goes ahead only when tmux still prints exactly this.
-	Print string
+	Print  string
+	proven int
 }
 
 // sweepFormat is one line per pane for the sweep: the session id, its
@@ -158,6 +160,7 @@ type SweepFacts struct {
 	Quiet   time.Duration // SweepQuiet unless a test says otherwise
 	// Restoring is the names of the agents being restored right now.
 	Restoring map[string]bool
+	Proven    map[string]int
 }
 
 // PlanSweep sorts the sessions that look empty into the ones the automatic
@@ -184,6 +187,9 @@ func PlanSweep(f SweepFacts, known SweepKnown) []SweepItem {
 			continue
 		}
 		it.Auto, it.Why = autoClose(s, kind, it.Idle, f, known)
+		if it.Auto {
+			it.proven = f.Proven[s.ID]
+		}
 		items = append(items, it)
 	}
 	sort.SliceStable(items, func(i, j int) bool { return items[i].Name < items[j].Name })
@@ -231,28 +237,42 @@ func autoClose(s *sweepSession, kind SweepKind, idle time.Duration, f SweepFacts
 		return false, "Arbor could not read every project's records"
 	}
 	agents := known.Agents[s.Name]
+	if agent := known.Held[s.Name]; len(agents) == 0 && agent != "" {
+		return false, "the agent " + agent + ", which is not running, is recorded with this tmux session's name; y closes only this tmux session"
+	}
 	if len(agents) == 0 {
 		return false, "no agent Arbor knows has this name"
 	}
 	if idle < f.Quiet {
 		return false, "quiet for under " + strconv.Itoa(int(f.Quiet/time.Minute)) + " minutes"
 	}
-	if kind == SweepDead {
-		return true, ""
+	if kind != SweepDead {
+		return false, "an idle shell is never closed by itself: Arbor can't prove it made it"
 	}
-	why := ""
-	for _, a := range agents {
-		raws := make([]string, len(s.Panes))
-		for i, p := range s.Panes {
-			raws[i] = p.raw
+	if f.Proven[s.ID] <= 1 {
+		return false, "its panes carry no start note of Arbor's for this agent"
+	}
+	return true, ""
+}
+
+func (d *Desk) sweepProof(ctx context.Context, s *sweepSession, known SweepKnown) int {
+	if kind, ok := emptyKind(s, SweepFacts{}); !ok || kind != SweepDead {
+		return 0
+	}
+	for _, a := range known.Agents[s.Name] {
+		if a.PID <= 1 {
+			continue
 		}
-		_, why = CheckLeftover(LeftoverFacts{Panes: strings.Join(raws, "\n"), Dir: a.Dir, Home: f.Home,
-			Parents: f.Parents, Args: f.Args, Recorded: a.PID})
-		if why == "" {
-			return true, ""
+		out, err := d.tmux(ctx, d.Timeout, "display-message", "-p", "-t", s.ID, sweepProofCond(a.PID))
+		if err == nil && strings.TrimSpace(out) == "1" {
+			return a.PID
 		}
 	}
-	return false, "not provably the shell a restart left: " + why
+	return 0
+}
+
+func sweepProofCond(pid int) string {
+	return "#{==:#{W:#{P:#{?#{&&:#{pane_dead}," + pidStampCond(pid) + "},,x}}},}"
 }
 
 var sessionIDRe = regexp.MustCompile(`^\$[0-9]+$`)
@@ -290,6 +310,12 @@ func (d *Desk) sweepList(ctx context.Context, known SweepKnown, restoring map[st
 	if f.Args, err = d.ProcessArgs(ctx, pids); err != nil {
 		return nil, err
 	}
+	f.Proven = map[string]int{}
+	for _, s := range parseSweepList(out) {
+		if pid := d.sweepProof(ctx, s, known); pid > 1 {
+			f.Proven[s.ID] = pid
+		}
+	}
 	if sweepBetweenReads != nil {
 		sweepBetweenReads()
 	}
@@ -317,6 +343,9 @@ func (d *Desk) SweepClose(ctx context.Context, it SweepItem) (closed bool, err e
 func (d *Desk) sweepClose(ctx context.Context, it SweepItem) (bool, error) {
 	// The name is checked too, so a renamed session is left alone.
 	cond := "#{&&:#{==:#{session_name}," + it.Name + "},#{==:" + sweepPrint + "," + it.Print + "}}"
+	if it.proven > 1 {
+		cond = "#{&&:" + cond + "," + sweepProofCond(it.proven) + "}"
+	}
 	if _, err := d.tmux(ctx, d.Timeout, "if-shell", "-F", "-t", it.ID, cond, "kill-session -t '"+it.ID+"'"); err != nil {
 		if noServer(err) {
 			return false, nil

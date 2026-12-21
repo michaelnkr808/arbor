@@ -9,7 +9,7 @@
 //	needs you       the local agents the list counts as needing you (the app
 //	                hands them in; this package never decides who needs you)
 //	requests        what a project's lead asked the owner for: a specialist,
-//	                or a new craft (requests.go)
+//	                or a new identity (requests.go)
 //	pull requests   the open pull requests of each project's GitHub repository
 //	                (read with gh in the background, prs.go)
 //	flags           an autopilot run that stopped or paused, Codex's questions
@@ -41,7 +41,7 @@ type Kind int
 // The kinds, in the order the groups are drawn.
 const (
 	KindNeeds   Kind = iota // an agent that needs you
-	KindRequest             // a lead's request: a specialist, or a new craft
+	KindRequest             // a lead's request: a specialist, or a new identity
 	KindPR                  // an open pull request
 	KindFlag                // a stopped autopilot, a Codex question
 )
@@ -66,6 +66,7 @@ type Item struct {
 	// "autopilot"); "" is Title. Detail is the short form the dim line says
 	// (the pull request's title or the agent's name).
 	Short, Detail string
+	Machine       string
 	Line          string    // the question, the newest comment's first line, the reason
 	When          time.Time // newest first inside a group; zero sorts last
 	// Letter is the agent's label on a needs-you item (the key that shows it).
@@ -176,11 +177,21 @@ func (s *State) TakePRs(r PRResult) {
 	s.polling = false
 	if r.Failed {
 		r.PRs = s.PRs.PRs
+		if r.Repos == nil {
+			r.Repos = s.PRs.Repos
+		}
+		r.Unsure, r.Full = s.PRs.Unsure, s.PRs.Full
+		r.Flow, r.Merged, r.MergedFull, r.MergedUnknown = s.PRs.Flow, s.PRs.Merged, s.PRs.MergedFull, s.PRs.MergedUnknown
 	} else if r.Note != NoteNoGH && r.Note != NoteNotLogged {
 		s.goodAt = r.At
 	}
 	s.PRs = r
 }
+
+// PRGoodAt is when the last pull request read that reached GitHub ended
+// (zero: none yet). The Pipeline page says how old the pull requests it
+// shows are when a later read could not reach GitHub.
+func (s *State) PRGoodAt() time.Time { return s.goodAt }
 
 // FlagsDue reports whether a flags read may start now.
 func (s *State) FlagsDue(now time.Time, opening bool) bool {
@@ -390,6 +401,9 @@ func ageWidth(age string) int {
 // short is an item's short name ("needy", "o/web#9", "autopilot"), its Title
 // when it has none.
 func (it Item) short() string {
+	if it.Machine != "" {
+		return it.Title + " on " + it.Machine
+	}
 	if it.Short != "" {
 		return it.Short
 	}

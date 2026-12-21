@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 
 	"github.com/michaelnkr808/arbor/internal/common"
+	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
 	"github.com/michaelnkr808/arbor/internal/workspace"
 )
@@ -18,8 +19,8 @@ import (
 // with these changes".
 
 // defaultCodexSandbox is the sandbox a Codex agent gets when its role says
-// nothing: it may write inside the project folder and nowhere else.
-const defaultCodexSandbox = "workspace-write"
+// nothing: its row's AskSandbox, the one a plain start from the picker gets.
+var defaultCodexSandbox = programs.ByID(programs.IDCodex).Launch().AskSandbox
 
 // resolveAgentStart turns the named role into the options for tmux. The second
 // result is the reason the agent can't start, or "" when it can. The session
@@ -61,7 +62,7 @@ func (m *Model) resolveAgentAt(dir, roleName string, write bool) (tmuxdesk.Start
 		return opts, problem
 	}
 	opts.PromptFile = common.ExpandHome(opts.PromptFile, m.userHome)
-	if opts.PromptFile != "" && opts.Program != tmuxdesk.ProgramCodex {
+	if opts.PromptFile != "" && opts.Program != tmuxdesk.ProgramCodex && !programs.ByProgram(opts.Program).Limited() && !programs.ByProgram(opts.Program).IsOpenCode() {
 		// The agent is marked with the prompt's absolute path, so a hook of
 		// the owner's can put the prompt back after /clear (see the README).
 		// The file is read in place, never copied.
@@ -77,26 +78,32 @@ func (m *Model) resolveAgentAt(dir, roleName string, write bool) (tmuxdesk.Start
 func (m *Model) agentRole(name string) (workspace.Role, string) {
 	roles, problems, err := m.ws.LoadRoles()
 	if err != nil {
-		return workspace.Role{}, "Could not read the roles: " + err.Error()
+		return workspace.Role{}, "Could not read the identities: " + err.Error()
 	}
 	role, ok := workspace.FindRole(roles, name)
 	if !ok {
-		reason := "The role " + common.CleanLine(name, 30) + " was not found (see the Identities page)"
+		reason := "The identity " + common.CleanLine(name, 30) + " was not found (see the Identities page)"
 		if len(problems) > 0 {
-			reason += fmt.Sprintf("; %d role file(s) can't be used", len(problems))
+			reason += fmt.Sprintf("; %d identity file(s) can't be used", len(problems))
 		}
 		return workspace.Role{}, reason
 	}
 	short := common.CleanLine(role.Name, 18)
 	switch {
 	case role.Kind == workspace.RoleReview:
-		return role, short + " is a review role, not an agent"
+		return role, short + " is a review identity, not an agent"
 	case role.Kind == workspace.RoleHeadless && role.Backend != workspace.BackendClaudeCode:
-		return role, short + " is a headless " + common.BackendName(role.Backend) + " role, not an agent"
+		return role, short + " is a headless " + common.BackendName(role.Backend) + " identity, not an agent"
 	case !workspace.CanDo(role.Backend, workspace.RoleAgent):
 		return role, short + ": backend can't do this (" + common.BackendName(role.Backend) + ")"
-	case role.Backend != workspace.BackendClaudeCode && role.Backend != workspace.BackendCodex:
+	case role.Backend == workspace.BackendOpenCode && (role.Effort != "" || role.Permission != "" || role.SkipPermissions):
+		return role, short + ": an OpenCode identity takes no effort, permission or skip_permissions line, as OpenCode never asks before it acts (remove them)"
+	case role.Backend == workspace.BackendOpenCode && role.Model != "" && tmuxdesk.CheckOpenCodeModel(role.Model) != nil:
+		return role, short + ": " + tmuxdesk.CheckOpenCodeModel(role.Model).Error()
+	case role.Backend != workspace.BackendClaudeCode && role.Backend != workspace.BackendCodex && role.Backend != workspace.BackendOpenCode && !programs.ByID(role.Backend).Limited():
 		return role, short + " uses " + common.BackendName(role.Backend) + ", which can't start agents here"
+	case programs.ByID(role.Backend).Limited() && (role.Model != "" || role.Effort != "" || role.Permission != ""):
+		return role, short + ": a " + programs.ByID(role.Backend).Name + " identity takes no model, effort or permission line (remove them)"
 	case role.Backend == workspace.BackendCodex && role.Permission != "":
 		return role, short + ": permission is a Claude Code setting; a Codex agent uses a sandbox (remove the permission line)"
 	case role.PlaceholderLeft():
@@ -111,6 +118,14 @@ func (m *Model) agentRole(name string) (workspace.Role, string) {
 func applyRole(opts *tmuxdesk.StartOptions, role workspace.Role) {
 	opts.Model = role.Model
 	opts.SkipPermissions = role.SkipPermissions
+	if k := programs.ByID(role.Backend); k.IsOpenCode() {
+		opts.Program, opts.SkipPermissions = k.Program, false
+		return
+	}
+	if k := programs.ByID(role.Backend); k.Limited() {
+		opts.Program, opts.Model = k.Program, ""
+		return
+	}
 	if role.Backend == workspace.BackendCodex {
 		opts.Program = tmuxdesk.ProgramCodex
 		opts.Effort = role.Effort
@@ -133,7 +148,7 @@ func finishCodexOptions(opts *tmuxdesk.StartOptions) string {
 		return ""
 	}
 	if opts.Permission != "" {
-		return "permission is a Claude Code setting; a Codex agent uses a sandbox (remove the role's permission line)"
+		return "permission is a Claude Code setting; a Codex agent uses a sandbox (remove the identity's permission line)"
 	}
 	opts.Sandbox = ""
 	if !opts.SkipPermissions {
@@ -149,7 +164,7 @@ func (m *Model) rolePrompt(opts *tmuxdesk.StartOptions, role workspace.Role, wri
 	if role.PromptFile != "" {
 		path := common.ExpandHome(role.PromptFile, m.userHome)
 		if info, err := os.Stat(path); err != nil || info.IsDir() {
-			return "The " + common.CleanLine(role.Name, 18) + " role's prompt file " + common.CleanLine(role.PromptFile, 40) + " was not found"
+			return "The " + common.CleanLine(role.Name, 18) + " identity's prompt file " + common.CleanLine(role.PromptFile, 40) + " was not found"
 		}
 	}
 	var prompt string
@@ -162,7 +177,7 @@ func (m *Model) rolePrompt(opts *tmuxdesk.StartOptions, role workspace.Role, wri
 		prompt, err = m.ws.RolePromptPath(role, write)
 	}
 	if err != nil {
-		return "Could not prepare the prompt of the role " + common.CleanLine(role.Name, 30) + ": " + err.Error()
+		return "Could not prepare the prompt of the identity " + common.CleanLine(role.Name, 30) + ": " + err.Error()
 	}
 	opts.PromptFile = prompt
 	return ""

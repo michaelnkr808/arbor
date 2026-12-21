@@ -82,8 +82,8 @@ func TestPollReadsEveryRepositoryOnceWithTheExactArguments(t *testing.T) {
 	}
 	want := []string{
 		"/fake/gh  auth status --hostname github.com", // no project folder is gh's cwd
-		"/fake/gh  pr list -R o/web --state open --limit 30 --json number,title,url,updatedAt,comments,files",
-		"/fake/gh  pr list -R o/api --state open --limit 30 --json number,title,url,updatedAt,comments,files",
+		"/fake/gh  pr list -R o/web --state open --limit 30 --json number,title,url,updatedAt,comments,files,headRefName,isDraft",
+		"/fake/gh  pr list -R o/api --state open --limit 30 --json number,title,url,updatedAt,comments,files,headRefName,isDraft",
 	}
 	var got []string
 	for _, c := range f.calls {

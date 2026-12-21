@@ -1,0 +1,151 @@
+package agentsview
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+
+	"github.com/michaelnkr808/arbor/internal/programs"
+	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
+)
+
+const (
+	modeChunk   = 256 << 10
+	maxModeScan = 256 << 20
+	maxModeLine = 4 << 20
+)
+
+type modeLine struct {
+	Type           string `json:"type"`
+	IsSidechain    bool   `json:"isSidechain"`
+	PermissionMode string `json:"permissionMode"`
+}
+
+func lineMode(line []byte) string {
+	if !bytes.Contains(line, []byte(`"permissionMode"`)) {
+		return ""
+	}
+	var l modeLine
+	if json.Unmarshal(line, &l) != nil || l.Type != "user" || l.IsSidechain {
+		return ""
+	}
+	return l.PermissionMode
+}
+
+func lastPermissionMode(path string) string {
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return ""
+	}
+	buf := make([]byte, modeChunk)
+	var pieces [][]byte
+	held, tooLong := 0, false
+	hold := func(b []byte) {
+		if tooLong {
+			return
+		}
+		if held+len(b) > maxModeLine {
+			pieces, held, tooLong = nil, 0, true
+			return
+		}
+		pieces = append(pieces, bytes.Clone(b))
+		held += len(b)
+	}
+	finish := func(head []byte) string {
+		defer func() { pieces, held, tooLong = nil, 0, false }()
+		if tooLong || len(head)+held > maxModeLine {
+			return ""
+		}
+		line := make([]byte, 0, len(head)+held)
+		line = append(line, head...)
+		for i := len(pieces) - 1; i >= 0; i-- {
+			line = append(line, pieces[i]...)
+		}
+		return lineMode(line)
+	}
+	end, scanned := info.Size(), int64(0)
+	for end > 0 && scanned < maxModeScan {
+		start := max(0, end-modeChunk)
+		chunk := buf[:end-start]
+		if n, _ := f.ReadAt(chunk, start); n != len(chunk) {
+			return ""
+		}
+		for {
+			nl := bytes.LastIndexByte(chunk, '\n')
+			if nl < 0 {
+				break
+			}
+			if mode := finish(chunk[nl+1:]); mode != "" {
+				return mode
+			}
+			chunk = chunk[:nl]
+		}
+		if start == 0 {
+			return finish(chunk)
+		}
+		hold(chunk)
+		scanned += end - start
+		end = start
+	}
+	return ""
+}
+
+func ModeFlags(mode string, skip bool, permission string) (bool, string) {
+	switch {
+	case mode == "bypassPermissions":
+		return true, ""
+	case launchPermission[mode]:
+		return false, mode
+	}
+	return skip, permission
+}
+
+func (l RestartLaunch) WithoutStraySkip(skipSetting bool) RestartLaunch {
+	l.Skip = l.Skip && skipSetting
+	if l.Skip {
+		l.Permission = ""
+	}
+	return l
+}
+
+func (m *State) WithoutStraySkip(l RestartLaunch) RestartLaunch {
+	return l.WithoutStraySkip(m.host.DefaultSkipSetting())
+}
+
+func (m *State) RecordedMode(id, dir string) string {
+	if !safeSessionID(id) {
+		return ""
+	}
+	sdirs := claudeSessionDirs(m.host.UserHome(), dir)
+	if len(sdirs) == 0 {
+		return ""
+	}
+	id = latestConversation(sessionDirHolding(sdirs, id), id)
+	return lastPermissionMode(filepath.Join(sessionDirHolding(sdirs, id), id+".jsonl"))
+}
+
+func (m *State) keepRecordedMode(o *tmuxdesk.StartOptions, id, dir string) {
+	if !programs.ByProgram(o.Program).IsClaudeCode() || id == "" {
+		return
+	}
+	o.SkipPermissions, o.Permission = ModeFlags(m.RecordedMode(id, dir), o.SkipPermissions, o.Permission)
+}
+
+type keptModeKey struct{}
+
+func WithKeptMode(ctx context.Context, mode string) context.Context {
+	return context.WithValue(ctx, keptModeKey{}, mode)
+}
+
+func keepModeOf(ctx context.Context, o *tmuxdesk.StartOptions) {
+	if mode, ok := ctx.Value(keptModeKey{}).(string); ok && programs.ByProgram(o.Program).IsClaudeCode() {
+		o.SkipPermissions, o.Permission = ModeFlags(mode, o.SkipPermissions, o.Permission)
+	}
+}

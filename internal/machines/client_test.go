@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -387,5 +388,94 @@ func TestFleetFollowsTheSavedList(t *testing.T) {
 	waitFor(t, "a's ssh gone", func() bool { return !alive(pa) })
 	if len(f.Statuses()) != 0 {
 		t.Fatal("a stopped fleet still has machines")
+	}
+}
+
+func TestStopKillsWhatSSHIsStartingAsItStops(t *testing.T) {
+	r := newRig(t)
+	for i := 0; i < 20; i++ {
+		c := r.start("cat '" + r.good + "'; i=0; while [ $i -lt 50 ]; do sleep 3 & i=$((i+1)); done; wait\n")
+		waitFor(t, "connected", phaseIs(c, Connected))
+		pid := c.PID()
+		c.Stop()
+		if alive(pid) {
+			t.Fatalf("round %d: Stop returned with something of ssh's group %d still running", i, pid)
+		}
+	}
+}
+
+func TestLeftoversAreKilledWhenSSHEndsOnItsOwn(t *testing.T) {
+	r := newRig(t)
+	pidFile := filepath.Join(r.dir, "sleep-pid")
+	c := r.start("cat '" + r.good + "'; sleep 30 >/dev/null 2>&1 & echo $! > '" + pidFile + "'; exit 0\n")
+	waitFor(t, "a wait after the end", func() bool { return len(r.clock.waited()) == 1 })
+	b, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
+	if err != nil || pid <= 1 {
+		t.Fatalf("pid file %q", b)
+	}
+	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+	deadline := time.Now().Add(2 * time.Second)
+	for !errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the remote's background child %d still runs after ssh ended", pid)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if s := c.Status(); s.Phase != Unreachable || strings.Contains(s.Reason, "would not end") {
+		t.Fatalf("status %v %q", s.Phase, s.Reason)
+	}
+}
+
+func lyingGroupKill(t *testing.T) {
+	old, oldStop, oldSettle := killPG, stopSettle, groupSettle
+	killPG = func(pgid int, sig syscall.Signal) error {
+		_ = syscall.Kill(-pgid, sig)
+		return nil
+	}
+	stopSettle, groupSettle = 20*time.Millisecond, 200*time.Millisecond
+	t.Cleanup(func() { killPG, stopSettle, groupSettle = old, oldStop, oldSettle })
+}
+
+func TestAGroupThatWouldNotEndIsSaid(t *testing.T) {
+	lyingGroupKill(t)
+	r := newRig(t)
+	c := r.start("cat '" + r.good + "'; exit 0\n")
+	waitFor(t, "a wait after the end", func() bool { return len(r.clock.waited()) == 1 })
+	if s := c.Status(); s.Phase != Unreachable || !strings.Contains(s.Reason, "would not end") {
+		t.Fatalf("status %v %q", s.Phase, s.Reason)
+	}
+
+	c2 := r.start("cat '" + r.good + "'; exec sleep 600\n")
+	waitFor(t, "connected", phaseIs(c2, Connected))
+	c2.Stop()
+	waitFor(t, "would not end, said after Stop", func() bool {
+		s := c2.Status()
+		return s.Phase == Unreachable && strings.Contains(s.Reason, "would not end")
+	})
+}
+
+func TestNoGroupKillBelowTwo(t *testing.T) {
+	old := killPG
+	var called []int
+	killPG = func(pgid int, sig syscall.Signal) error {
+		called = append(called, pgid)
+		return nil
+	}
+	t.Cleanup(func() { killPG = old })
+	for _, pgid := range []int{1, 0, -1, -7} {
+		if err := signalGroup(pgid, syscall.SIGKILL); !errors.Is(err, syscall.EINVAL) {
+			t.Fatalf("pgid %d: %v", pgid, err)
+		}
+	}
+	if emptyGroup(1, 30*time.Millisecond) {
+		t.Fatal("group 1 counted as empty")
+	}
+	killUntil(0, make(chan struct{}))
+	if len(called) != 0 {
+		t.Fatalf("killed groups %v", called)
 	}
 }

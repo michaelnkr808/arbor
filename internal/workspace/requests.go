@@ -8,23 +8,27 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/michaelnkr808/arbor/internal/programs"
+	"github.com/michaelnkr808/arbor/internal/tree"
 )
 
 // This file is the requests a project's lead makes to the owner: start a
-// specialist of a craft, or install a new craft (an identity) the lead wrote.
+// specialist of an identity, or install a new identity the lead wrote.
 //
 // The idea in plain words: only the owner starts agents. A lead that knows it
 // needs, say, a literature specialist runs "arbor specialist request" in its
 // own pane; that writes one small file here, and the owner sees it in the
 // inbox's Requests group and says yes (y) or no (n) there. Nothing starts and
 // nothing goes into roles/ before that yes, and nothing in a file can say yes:
-// a request file only ever asks. A new craft's file waits in a drafts folder
+// a request file only ever asks. A new identity's file waits in a drafts folder
 // until it is approved.
 //
 // The files, all under the Arbor home, private (0700 folders, 0600 files),
@@ -32,16 +36,28 @@ import (
 //
 //	requests/<id>.json      one request and how it ended
 //	requests/.lock          the lock every change takes
-//	craft-drafts/<id>.md    a proposed craft's file, until it is installed or dropped
+//	craft-drafts/<id>.md    a proposed identity's file, until it is installed or dropped
 
 // RequestKind is what a request asks for.
 type RequestKind string
 
 // The kinds.
 const (
-	RequestSpecialist RequestKind = "specialist" // start an agent of a craft as a specialist
-	RequestCraft      RequestKind = "craft"      // install a new craft into roles/
+	RequestSpecialist RequestKind = "specialist" // start an agent of an identity as a specialist
+	RequestCraft      RequestKind = "craft"      // install a new identity into roles/
+	// RequestNewSpecialist is both in one answer: install a new identity the
+	// lead wrote, then start a specialist of it ("arbor specialist request
+	// --file"). Its draft waits in craft-drafts/ like a proposed identity's.
+	RequestNewSpecialist RequestKind = "new-specialist"
 )
+
+// StartsSpecialist reports whether a y on the request starts a specialist.
+func (r Request) StartsSpecialist() bool {
+	return r.Kind == RequestSpecialist || r.Kind == RequestNewSpecialist
+}
+
+// HasDraft reports whether the request carries an identity file in craft-drafts/.
+func (r Request) HasDraft() bool { return r.Kind == RequestCraft || r.Kind == RequestNewSpecialist }
 
 // RequestState is where a request stands.
 type RequestState string
@@ -52,9 +68,10 @@ const (
 	RequestWaiting   RequestState = "waiting"
 	RequestApproving RequestState = "approving"
 	RequestStarted   RequestState = "started"   // a specialist: Outcome is its name
-	RequestInstalled RequestState = "installed" // a craft: Outcome is its file
-	RequestDeclined  RequestState = "declined"
-	RequestExpired   RequestState = "expired"
+	RequestInstalled RequestState = "installed" // an identity: Outcome is its file; a new specialist: its identity went in, the start did not
+
+	RequestDeclined RequestState = "declined"
+	RequestExpired  RequestState = "expired"
 )
 
 // The limits.
@@ -89,12 +106,12 @@ type Request struct {
 	ProjectID string       `json:"project_id"`
 	Project   string       `json:"project"`        // the project's name when it was asked
 	Lead      string       `json:"lead"`           // the lead that asked
-	Craft     string       `json:"craft"`          // the craft: the one asked for, or the new one's name
+	Craft     string       `json:"craft"`          // the identity: the one asked for, or the new one's name
 	Name      string       `json:"name,omitempty"` // a specialist: the agent's name
 	Why       string       `json:"why,omitempty"`
 	Created   time.Time    `json:"created"`
 	State     RequestState `json:"state"`
-	// Outcome is the started agent's name or the installed craft's file.
+	// Outcome is the started agent's name or the installed identity's file.
 	Outcome string    `json:"outcome,omitempty"`
 	Decided time.Time `json:"decided,omitempty"`
 	// Note is why the last approve did not go through ("" for none).
@@ -102,6 +119,9 @@ type Request struct {
 	// Attempt is the token of the approve in progress (BeginApprove): only
 	// that attempt may record how the start went.
 	Attempt string `json:"attempt,omitempty"`
+	// Installed is the file in roles/ a new specialist's identity went into
+	// when the owner approved it ("" before that).
+	Installed string `json:"installed,omitempty"`
 }
 
 // futureSlack is how far in the future a time in a request may be (clocks
@@ -121,6 +141,11 @@ func (r Request) StateAt(now time.Time) RequestState {
 		if !r.Decided.After(now.Add(futureSlack)) && now.Sub(r.Decided) < approvingFor {
 			return RequestApproving
 		}
+		if r.Installed != "" {
+			// Its identity is in roles/ already: it never waits again (its
+			// draft is gone), the lead asks again without --file.
+			return RequestInstalled
+		}
 		fallthrough
 	case RequestWaiting:
 		if now.Sub(r.Created) >= RequestTTL {
@@ -139,6 +164,16 @@ func (r Request) Stale(now time.Time) bool {
 	return r.State == RequestApproving && r.StateAt(now) != RequestApproving
 }
 
+// LostStart reports whether Arbor lost track of a new specialist's start at
+// now: its identity went into roles/, the approve went quiet before the outcome
+// was recorded, and that was less than RequestTTL ago. It does not hold the
+// agent's name (it is not Open), and the inbox lists it so the owner's y can
+// record the specialist when it runs, as for a plain request.
+func (r Request) LostStart(now time.Time) bool {
+	return r.Kind == RequestNewSpecialist && r.State == RequestApproving && r.Installed != "" &&
+		r.StateAt(now) == RequestInstalled && now.Sub(r.Decided) < RequestTTL
+}
+
 // Open reports whether the request still waits on the owner at now.
 func (r Request) Open(now time.Time) bool {
 	s := r.StateAt(now)
@@ -153,10 +188,26 @@ func (r Request) StatusLine(now time.Time) string {
 	case RequestApproving:
 		return "waiting (the owner approved it; it is starting)"
 	case RequestStarted:
+		if r.Kind == RequestNewSpecialist {
+			return "started as " + r.Outcome + "; the identity " + r.Craft + " was installed too"
+		}
 		return "started as " + r.Outcome
 	case RequestInstalled:
+		if r.LostStart(now) {
+			return "the identity " + r.Craft + " was installed, but Arbor lost track of the start of " + r.Name + ": it may be running (the owner's y in the inbox records it); if it is not, ask again without --file: arbor specialist request --identity " + r.Craft + " --why \"...\""
+		}
+		if r.Kind == RequestNewSpecialist {
+			why := "Arbor lost track of the start"
+			if r.Note != "" {
+				why = r.Note
+			}
+			return "the identity " + r.Craft + " was installed, but " + r.Name + " did not start (" + why + "); ask again without --file: arbor specialist request --identity " + r.Craft + " --why \"...\""
+		}
 		return "installed as " + r.Craft
 	case RequestDeclined:
+		if r.Note != "" {
+			return "closed (" + r.Note + ")"
+		}
 		return "declined"
 	case RequestExpired:
 		return "expired"
@@ -190,7 +241,7 @@ func (w *Workspace) requestPath(id string) string {
 	return filepath.Join(w.requestsDir(), id+".json")
 }
 
-// DraftPath is where a proposed craft's file waits.
+// DraftPath is where a proposed identity's file waits.
 func (w *Workspace) DraftPath(id string) string { return filepath.Join(w.draftsDir(), id+".md") }
 
 // lockRequests takes the lock every request change holds.
@@ -289,13 +340,20 @@ func (w *Workspace) RequestCraft(name string) (Role, error) {
 	r, ok := FindRole(roles, strings.TrimSpace(name))
 	switch {
 	case !ok:
-		return Role{}, fmt.Errorf("no craft is called %q; the crafts are: %s", cleanOneLine(name, 40), strings.Join(craftNames(roles), ", "))
+		return Role{}, fmt.Errorf("no identity is called %q; the identities are: %s", cleanOneLine(name, 40), strings.Join(craftNames(roles), ", "))
 	case notACraft(r.Name):
-		return Role{}, fmt.Errorf("%s is not a craft (Lead and Fold can't be asked for); the crafts are: %s", r.Name, strings.Join(craftNames(roles), ", "))
+		return Role{}, fmt.Errorf("%s is not an identity (Lead and Fold can't be asked for); the identities are: %s", r.Name, strings.Join(craftNames(roles), ", "))
 	case r.Kind != RoleAgent:
-		return Role{}, fmt.Errorf("%s is a %s identity, not one an agent starts as; the crafts are: %s", r.Name, r.Kind, strings.Join(craftNames(roles), ", "))
+		return Role{}, fmt.Errorf("%s is a %s identity, not one an agent starts as; the identities are: %s", r.Name, r.Kind, strings.Join(craftNames(roles), ", "))
 	}
 	return r, nil
+}
+
+func ownerStartsOnly(r Role) error {
+	if k := programs.ByID(r.Backend); k.IsOpenCode() {
+		return fmt.Errorf("%s is an %s identity, and %s: only the owner starts one, from Arbor's picker, so ask the owner in chat instead", cleanOneLine(r.Name, 40), k.Name, k.Warning)
+	}
+	return nil
 }
 
 func craftNames(roles []Role) []string {
@@ -312,14 +370,29 @@ func craftNames(roles []Role) []string {
 }
 
 // AgentNameTaken reports whether a name is already some agent's in Arbor's
-// files: a project's lead or specialist, or the agent of an open request.
+// files, with no look at what runs (NameTaken, with no live check). It is
+// what asking for a specialist checks under the lock.
 func (w *Workspace) AgentNameTaken(name string, now time.Time) (bool, error) {
-	return w.agentNameTakenBut(name, now, "")
+	return w.NameTaken(name, now, "", nil)
 }
 
-// agentNameTakenBut is AgentNameTaken leaving out the request with id except
-// (the one being approved holds its own name).
-func (w *Workspace) agentNameTakenBut(name string, now time.Time, except string) (bool, error) {
+// NameTaken is the one rule for "is this agent name taken", for picking a
+// specialist's name (arbor specialist request) and for approving it (y in the
+// inbox) alike, so a name a request was given is never one y then refuses.
+//
+// A name is taken by anything that runs or can be brought back under it, in
+// any project: a live agent (live says whether a tmux session of that name
+// exists now; nil means no look), a project's lead or specialist, a record
+// that is kept in any project's tree (RecordHoldsName: running, paused or
+// stopped, not ended, killed or folded), or a request that waits (except the
+// one with id except: the request being approved holds its own name). A
+// finished agent's Recent card holds nothing: it can't be brought back.
+func (w *Workspace) NameTaken(name string, now time.Time, except string, live func(name string) (bool, error)) (bool, error) {
+	if live != nil {
+		if on, err := live(name); err != nil || on {
+			return on, err
+		}
+	}
 	projects, err := w.ListProjects()
 	if err != nil {
 		return false, err
@@ -334,12 +407,118 @@ func (w *Workspace) agentNameTakenBut(name string, now time.Time, except string)
 			}
 		}
 	}
+	if held, err := w.recordsHold(name, projects); err != nil || held {
+		return held, err
+	}
 	reqs, _, err := w.ListRequests()
 	if err != nil {
 		return false, err
 	}
 	for _, r := range reqs {
-		if r.ID != except && r.Kind == RequestSpecialist && r.Open(now) && SameAgentName(r.Name, name) {
+		if r.ID != except && r.StartsSpecialist() && r.Open(now) && SameAgentName(r.Name, name) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func RecordHoldsName(n *tree.Node) bool { return tree.RecordHoldsName(n) }
+
+// TreeUnreadableError is a name check that could not read a project's saved
+// agents: nobody can tell whether a record holds the name.
+type TreeUnreadableError struct {
+	Path string
+	Err  error
+}
+
+func (e *TreeUnreadableError) Error() string {
+	return "can't read " + e.Path + " (" + cleanOneLine(e.Err.Error(), 60) + "): fix its permissions, then try again"
+}
+
+func (e *TreeUnreadableError) Unwrap() error { return e.Err }
+
+func (w *Workspace) recordsHold(name string, projects []Project) (bool, error) {
+	listed := map[string]bool{}
+	for _, p := range projects {
+		listed[p.ID] = true
+	}
+	paths, err := filepath.Glob(filepath.Join(w.home, "projects", "*", "session.json"))
+	if err != nil {
+		return false, err
+	}
+	sort.Strings(paths)
+	for _, path := range paths {
+		holds := recordHolds
+		if !listed[filepath.Base(filepath.Dir(path))] {
+			holds = w.removedRecordHolds
+		}
+		if held, err := holds(path, name); err != nil || held {
+			return held, err
+		}
+	}
+	return false, nil
+}
+
+const maxRemovedTree = 16 << 20
+
+func (w *Workspace) removedRecordHolds(path, name string) (bool, error) {
+	held, err := savedRecordHolds(path, name)
+	if err == nil {
+		return held, nil
+	}
+	if _, logged := w.skippedTrees.LoadOrStore(path, true); !logged {
+		_ = w.Append("Arbor", "Name check: skipped "+path+", a removed project's saved agents ("+cleanOneLine(err.Error(), 80)+")")
+	}
+	return false, nil
+}
+
+func savedRecordHolds(path, name string) (bool, error) {
+	info, err := os.Stat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if info.Size() > maxRemovedTree {
+		return false, fmt.Errorf("larger than %d bytes", maxRemovedTree)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false, err
+	}
+	var file struct {
+		Nodes map[string]struct {
+			Type        tree.NodeType   `json:"type"`
+			Status      tree.NodeStatus `json:"status"`
+			TmuxSession string          `json:"tmux_session"`
+			EndedByYou  bool            `json:"ended_by_you"`
+		} `json:"nodes"`
+	}
+	if err := json.Unmarshal(data, &file); err != nil {
+		return false, err
+	}
+	for _, n := range file.Nodes {
+		if tree.HoldsName(n.Type, n.Status, n.TmuxSession, n.EndedByYou) && SameAgentName(n.TmuxSession, name) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// recordHolds reports whether a record in the tree at path holds the
+// name (RecordHoldsName). A tree that can't be read is an error: nobody can
+// tell, and the caller says "try again".
+func recordHolds(path, name string) (bool, error) {
+	st, err := tree.Load(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, &TreeUnreadableError{Path: path, Err: err}
+	}
+	for _, n := range st.Nodes {
+		if tree.RecordHoldsName(n) && SameAgentName(n.Process.TmuxSession, name) {
 			return true, nil
 		}
 	}
@@ -382,15 +561,15 @@ func (w *Workspace) checkAsker(projectID, lead string, now time.Time) (Project, 
 // name breaks the name rules or is taken, or the lead has MaxOpenRequests
 // waiting already.
 func (w *Workspace) AskSpecialist(a SpecialistAsk, now time.Time) (Request, error) {
-	why := cleanOneLine(a.Why, maxWhy)
-	switch {
-	case strings.TrimSpace(why) == "":
-		return Request{}, errors.New("say in one line why the specialist is needed (--why)")
-	case !ValidAgentName(a.Name):
-		return Request{}, fmt.Errorf("%q is not a name Arbor can start an agent under: letters, digits, - and _, starting with a letter or digit, up to 41 characters", cleanOneLine(a.Name, 60))
+	why, err := checkSpecialistAsk(a)
+	if err != nil {
+		return Request{}, err
 	}
 	role, err := w.RequestCraft(a.Craft)
 	if err != nil {
+		return Request{}, err
+	}
+	if err := ownerStartsOnly(role); err != nil {
 		return Request{}, err
 	}
 	lock, err := w.lockRequests()
@@ -398,17 +577,9 @@ func (w *Workspace) AskSpecialist(a SpecialistAsk, now time.Time) (Request, erro
 		return Request{}, err
 	}
 	defer lock.Release()
-	p, err := w.checkAsker(a.ProjectID, a.Lead, now)
+	p, err := w.checkSpecialistAsker(a, now)
 	if err != nil {
 		return Request{}, err
-	}
-	if SameAgentName(a.Name, a.Lead) {
-		return Request{}, fmt.Errorf("%s is your own name, so no specialist can be started under it", a.Name)
-	}
-	if taken, err := w.AgentNameTaken(a.Name, now); err != nil {
-		return Request{}, err
-	} else if taken {
-		return Request{}, fmt.Errorf("the name %s is taken", a.Name)
 	}
 	r := Request{
 		ID: newRequestID(now), Kind: RequestSpecialist, ProjectID: p.ID, Project: p.Name,
@@ -421,7 +592,111 @@ func (w *Workspace) AskSpecialist(a SpecialistAsk, now time.Time) (Request, erro
 	return r, nil
 }
 
-// CraftProposal is what "arbor craft propose" hands over.
+// checkSpecialistAsk refuses a missing why or a name no agent can start
+// under, and returns the why made one clean line.
+func checkSpecialistAsk(a SpecialistAsk) (string, error) {
+	why := cleanOneLine(a.Why, maxWhy)
+	switch {
+	case strings.TrimSpace(why) == "":
+		return "", errors.New("say in one line why the specialist is needed (--why)")
+	case !ValidAgentName(a.Name):
+		return "", fmt.Errorf("%q is not a name Arbor can start an agent under: letters, digits, - and _, starting with a letter or digit, up to 41 characters", cleanOneLine(a.Name, 60))
+	}
+	return why, nil
+}
+
+// checkSpecialistAsker is the part of a specialist's ask checked under the
+// requests lock: the asker leads the project and has room for a request,
+// and the name is neither the lead's own nor taken.
+func (w *Workspace) checkSpecialistAsker(a SpecialistAsk, now time.Time) (Project, error) {
+	p, err := w.checkAsker(a.ProjectID, a.Lead, now)
+	if err != nil {
+		return Project{}, err
+	}
+	if SameAgentName(a.Name, a.Lead) {
+		return Project{}, fmt.Errorf("%s is your own name, so no specialist can be started under it", a.Name)
+	}
+	if taken, err := w.AgentNameTaken(a.Name, now); err != nil {
+		return Project{}, err
+	} else if taken {
+		return Project{}, fmt.Errorf("the name %s is taken", a.Name)
+	}
+	return p, nil
+}
+
+// AskNewSpecialist writes one request for a specialist of an identity that does
+// not exist yet: data is the identity's identity file, checked exactly as
+// ProposeCraft checks it (checkCraftFile) and copied into craft-drafts/. The
+// owner's one y installs the identity and starts the specialist. It is refused
+// for everything AskSpecialist and ProposeCraft refuse (but an unknown
+// identity, which is the point).
+func (w *Workspace) AskNewSpecialist(a SpecialistAsk, data []byte, now time.Time) (Request, error) {
+	why, err := checkSpecialistAsk(a)
+	if err != nil {
+		return Request{}, err
+	}
+	role, _, err := w.checkCraftFile(a.Craft, data)
+	if err != nil {
+		return Request{}, err
+	}
+	if err := ownerStartsOnly(role); err != nil {
+		return Request{}, err
+	}
+	lock, err := w.lockRequests()
+	if err != nil {
+		return Request{}, err
+	}
+	defer lock.Release()
+	p, err := w.checkSpecialistAsker(a, now)
+	if err != nil {
+		return Request{}, err
+	}
+	if err := w.noOpenCraftNamed(role.Name, now); err != nil {
+		return Request{}, err
+	}
+	r := Request{
+		ID: newRequestID(now), Kind: RequestNewSpecialist, ProjectID: p.ID, Project: p.Name,
+		Lead: p.Lead, Craft: role.Name, Name: a.Name, Why: why, Created: now, State: RequestWaiting,
+	}
+	if err := w.writeDraftAndRequest(r, data); err != nil {
+		return Request{}, err
+	}
+	w.pruneRequests(now)
+	return r, nil
+}
+
+// noOpenCraftNamed refuses a new craft whose name an open request (a
+// proposed identity or a new specialist's) already carries. Under the lock.
+func (w *Workspace) noOpenCraftNamed(name string, now time.Time) error {
+	reqs, _, err := w.ListRequests()
+	if err != nil {
+		return err
+	}
+	for _, o := range reqs {
+		if o.HasDraft() && o.Open(now) && strings.EqualFold(o.Craft, name) {
+			return fmt.Errorf("an identity called %s is already waiting on the owner (%s)", name, o.ID)
+		}
+	}
+	return nil
+}
+
+// writeDraftAndRequest copies a new identity's file into craft-drafts/ and
+// writes its request; a request that can't be written leaves no draft.
+func (w *Workspace) writeDraftAndRequest(r Request, data []byte) error {
+	if err := w.ensureDirInsideHome(w.draftsDir()); err != nil {
+		return err
+	}
+	if err := writeFileAtomic(w.DraftPath(r.ID), data); err != nil {
+		return err
+	}
+	if err := w.writeRequest(r); err != nil {
+		_ = os.Remove(w.DraftPath(r.ID))
+		return err
+	}
+	return nil
+}
+
+// CraftProposal is what "arbor identity propose" hands over.
 type CraftProposal struct {
 	ProjectID string
 	Lead      string
@@ -437,11 +712,11 @@ func (w *Workspace) checkCraftFile(name string, data []byte) (Role, string, erro
 	file := roleSlug(name) + ".md"
 	switch {
 	case len(data) > MaxCraftFile:
-		return Role{}, "", fmt.Errorf("the file is %d bytes; a craft file may be at most %d", len(data), MaxCraftFile)
+		return Role{}, "", fmt.Errorf("the file is %d bytes; an identity file may be at most %d", len(data), MaxCraftFile)
 	case name == "" || roleSlug(name) == "" || cleanOneLine(name, 60) != name:
-		return Role{}, "", errors.New("give the craft a short name with letters or digits in it (--name)")
+		return Role{}, "", errors.New("give the identity a short name with letters or digits in it (--name)")
 	case notACraft(name):
-		return Role{}, "", fmt.Errorf("%s is not a craft name Arbor allows", name)
+		return Role{}, "", fmt.Errorf("%s is not an identity name Arbor allows", name)
 	}
 	text := strings.ReplaceAll(string(data), "\r\n", "\n")
 	r, err := parseRole(file, text)
@@ -450,13 +725,13 @@ func (w *Workspace) checkCraftFile(name string, data []byte) (Role, string, erro
 	}
 	switch {
 	case r.Kind != RoleAgent:
-		return Role{}, "", fmt.Errorf("a craft is kind: agent, and this file says kind: %s", r.Kind)
+		return Role{}, "", fmt.Errorf("an identity is kind: agent, and this file says kind: %s", r.Kind)
 	case r.PromptFile != "":
-		return Role{}, "", errors.New("a proposed craft can't name a prompt_file: write the prompt in the file itself")
+		return Role{}, "", errors.New("a proposed identity can't name a prompt_file: write the prompt in the file itself")
 	case r.ExtraFlags != "":
-		return Role{}, "", errors.New("a proposed craft can't carry extra_flags: only the owner adds flags to an identity")
+		return Role{}, "", errors.New("a proposed identity can't carry extra_flags: only the owner adds flags to an identity")
 	case strings.EqualFold(r.VariantOf, "Lead"):
-		return Role{}, "", errors.New("a craft can't be a variant of Lead")
+		return Role{}, "", errors.New("an identity can't be a variant of Lead")
 	case !strings.EqualFold(r.Name, name):
 		return Role{}, "", fmt.Errorf("the file's name line says %q, not %q; make them the same", cleanOneLine(r.Name, 40), name)
 	}
@@ -489,34 +764,21 @@ func (w *Workspace) ProposeCraft(c CraftProposal, now time.Time) (Request, error
 	if err != nil {
 		return Request{}, err
 	}
-	reqs, _, err := w.ListRequests()
-	if err != nil {
+	if err := w.noOpenCraftNamed(r.Name, now); err != nil {
 		return Request{}, err
-	}
-	for _, o := range reqs {
-		if o.Kind == RequestCraft && o.Open(now) && strings.EqualFold(o.Craft, r.Name) {
-			return Request{}, fmt.Errorf("a craft called %s is already waiting on the owner (%s)", r.Name, o.ID)
-		}
 	}
 	req := Request{
 		ID: newRequestID(now), Kind: RequestCraft, ProjectID: p.ID, Project: p.Name,
 		Lead: p.Lead, Craft: r.Name, Created: now, State: RequestWaiting,
 	}
-	if err := w.ensureDirInsideHome(w.draftsDir()); err != nil {
-		return Request{}, err
-	}
-	if err := writeFileAtomic(w.DraftPath(req.ID), c.Data); err != nil {
-		return Request{}, err
-	}
-	if err := w.writeRequest(req); err != nil {
-		_ = os.Remove(w.DraftPath(req.ID))
+	if err := w.writeDraftAndRequest(req, c.Data); err != nil {
 		return Request{}, err
 	}
 	w.pruneRequests(now)
 	return req, nil
 }
 
-// ReadDraft reads a proposed craft's file (for the inbox's details).
+// ReadDraft reads a proposed identity's file (for the inbox's details).
 func (w *Workspace) ReadDraft(id string) (string, error) {
 	if !ValidRequestID(id) {
 		return "", errors.New("not a request id")
@@ -531,7 +793,7 @@ func (w *Workspace) ReadDraft(id string) (string, error) {
 		return "", err
 	}
 	if len(data) > MaxCraftFile {
-		return "", errors.New("the draft is bigger than a craft file may be")
+		return "", errors.New("the draft is bigger than an identity file may be")
 	}
 	return string(data), nil
 }
@@ -561,7 +823,7 @@ func (w *Workspace) pruneRequests(now time.Time) {
 			drop(r)
 			continue
 		}
-		if !r.Open(now) && r.Kind == RequestCraft {
+		if !r.Open(now) && r.HasDraft() {
 			_ = os.Remove(w.DraftPath(r.ID)) // a draft is only needed while it waits
 		}
 		kept = append(kept, r)
@@ -622,16 +884,22 @@ func (w *Workspace) answerable(r Request, now time.Time) error {
 	return nil
 }
 
-// DeclineRequest is n: the request ends declined (a craft's draft is removed).
+// DeclineRequest is n: the request ends declined (an identity's draft is removed,
+// a new specialist's too).
 func (w *Workspace) DeclineRequest(id string, now time.Time) (Request, error) {
 	r, err := w.changeRequest(id, func(r *Request) error {
+		if r.LostStart(now) {
+			// Its identity is installed already: n closes it as it stands.
+			r.State, r.Decided, r.Attempt, r.Note = RequestInstalled, now, "", "the owner closed it after Arbor lost track of the start"
+			return nil
+		}
 		if err := w.answerable(*r, now); err != nil {
 			return err
 		}
 		r.State, r.Decided, r.Note = RequestDeclined, now, ""
 		return nil
 	})
-	if err == nil && r.Kind == RequestCraft {
+	if err == nil && r.HasDraft() {
 		_ = os.Remove(w.DraftPath(id))
 	}
 	return r, err
@@ -642,17 +910,21 @@ func (w *Workspace) DeclineRequest(id string, now time.Time) (Request, error) {
 var ErrChanged = errors.New("the request changed since you looked: look again")
 
 // RequestSnapshot is a request as the owner is shown it: the request, the
-// craft's facts (what it starts with), a proposed craft's whole file, and a
+// identity's facts (what it starts with), a proposed identity's whole file, and a
 // hash over all of it. An answer passes the hash it was given, and is refused
 // when the files say something else by then (ErrChanged).
 type RequestSnapshot struct {
 	Request Request
 	Facts   string // "model opus · permission plan · skips permission prompts"
-	Draft   string // a proposed craft's file
-	Hash    string
+	Draft   string // a proposed identity's file (a new specialist's installed one, once it is in roles/)
+	// CraftTaken is true for a new specialist whose identity's name an identity
+	// in roles/ has by now: its y will be refused (by the install's own
+	// check, so it is not part of the hash).
+	CraftTaken bool
+	Hash       string
 }
 
-// SnapshotRequest reads a request (and its draft or craft) for showing it.
+// SnapshotRequest reads a request (and its draft or identity) for showing it.
 func (w *Workspace) SnapshotRequest(id string) (RequestSnapshot, error) {
 	r, ok, err := w.ReadRequest(id)
 	if err != nil {
@@ -670,8 +942,13 @@ func (w *Workspace) snapshotOf(r Request) RequestSnapshot {
 	s := RequestSnapshot{Request: r}
 	var roleText string
 	switch r.Kind {
-	case RequestCraft:
+	case RequestCraft, RequestNewSpecialist:
 		draft, err := w.ReadDraft(r.ID)
+		if r.Installed != "" { // its draft went into roles/: show that file
+			var data []byte
+			data, err = os.ReadFile(w.RolePath(r.Installed))
+			draft = string(data)
+		}
 		if err != nil {
 			s.Facts = "the proposed file can't be read: " + cleanOneLine(err.Error(), 100)
 			break
@@ -683,6 +960,11 @@ func (w *Workspace) snapshotOf(r Request) RequestSnapshot {
 			break
 		}
 		s.Facts = RoleFacts(role)
+		if r.Kind == RequestNewSpecialist && r.Installed == "" {
+			if roles, _, err := w.LoadRoles(); err == nil {
+				_, s.CraftTaken = FindRole(roles, r.Craft)
+			}
+		}
 	case RequestSpecialist:
 		role, err := w.RequestCraft(r.Craft)
 		if err != nil {
@@ -696,7 +978,7 @@ func (w *Workspace) snapshotOf(r Request) RequestSnapshot {
 	}
 	sum := sha256.New()
 	for _, part := range []string{r.ID, string(r.Kind), r.ProjectID, r.Lead, r.Craft, r.Name, r.Why,
-		r.Created.UTC().Format(time.RFC3339Nano), s.Facts, roleText, s.Draft} {
+		r.Created.UTC().Format(time.RFC3339Nano), s.Facts, roleText, s.Draft, r.Installed} {
 		sum.Write([]byte(part))
 		sum.Write([]byte{0})
 	}
@@ -735,6 +1017,38 @@ type ApproveResult struct {
 	Request        Request
 	Attempt        string
 	AlreadyStarted bool
+	// Closed is a stale approve or a lost start (Request.LostStart) that was
+	// closed, nothing recorded and nothing started: its agent does not run, or
+	// one of that name runs that Arbor did not start in the project's folder
+	// (Why says which).
+	Closed bool
+	// Why is the plain reason a request was closed, "" when it was not.
+	Why string
+}
+
+// startedHere is the check behind recording a running agent as a request's
+// specialist: that an agent of that name runs in the project's folder (or one
+// of its worktrees) and Arbor's own record or start marks say Arbor started
+// it under that name. A running agent of the name anywhere else (inUse) is
+// only a reason to refuse the name.
+type startedHere = func(projectID, name string) (bool, error)
+
+// notOursWhy is why a running agent of a request's name is not recorded.
+func notOursWhy(r Request) string {
+	return r.Name + " is running, but Arbor can't tell it started it for " + cleanOneLine(r.Project, 40) + " (not as an agent Arbor started in that folder), so it is not recorded as the specialist and the request is closed. If it is the specialist, stop it and have the lead ask again, or ask under another name (a name that runs can't be approved); if not, nothing is needed"
+}
+
+// ownsRunning asks whether the running agent of r's name is the one Arbor
+// started for r's project.
+func ownsRunning(r Request, ours startedHere) (bool, error) {
+	if ours == nil {
+		return false, nil
+	}
+	ok, err := ours(r.ProjectID, r.Name)
+	if err != nil {
+		return false, fmt.Errorf("Arbor can't tell whether %s was started by Arbor in %s (%s); try again", r.Name, cleanOneLine(r.Project, 40), cleanOneLine(err.Error(), 80))
+	}
+	return ok, nil
 }
 
 // BeginApprove is y on a specialist request. hash is the snapshot the owner
@@ -743,18 +1057,41 @@ type ApproveResult struct {
 // the agent starts, so a second y (here or in another window) can't start it
 // twice. A stale approve whose agent is running is recorded as started and
 // nothing more starts. A name taken by now is refused, never changed.
-func (w *Workspace) BeginApprove(id, hash string, now time.Time, inUse func(name string) (bool, error)) (ApproveResult, error) {
+//
+// For a new specialist (RequestNewSpecialist) it first installs the identity
+// from the draft the owner read, exactly as InstallCraft does, and records
+// the file in Installed; an identity that took that name since is
+// refused, and then nothing is installed and nothing starts.
+func (w *Workspace) BeginApprove(id, hash string, now time.Time, inUse func(name string) (bool, error), ours startedHere) (ApproveResult, error) {
 	var res ApproveResult
+	installed := "" // the role file this approve wrote, removed when the request can't be written
 	r, err := w.changeRequest(id, func(r *Request) error {
-		if r.Kind != RequestSpecialist {
+		if !r.StartsSpecialist() {
 			return errors.New("that is not a request for a specialist")
 		}
 		running, err := inUse(r.Name)
 		if err != nil {
 			return fmt.Errorf("Arbor can't tell whether an agent called %s runs (%s); try again", r.Name, cleanOneLine(err.Error(), 80))
 		}
-		if r.Stale(now) && r.StateAt(now) != RequestExpired && running {
-			// The last approve started it and then lost track: record it.
+		if r.LostStart(now) {
+			// Never installs or starts from here: ResolveLostStart only
+			// records or closes it.
+			return ErrLostStart
+		}
+		if r.Kind == RequestSpecialist && r.Stale(now) && r.StateAt(now) != RequestExpired && running {
+			// The last approve started it and then lost track: record it, when
+			// it is the agent Arbor started in this project; any other
+			// agent of the name closes the request and is recorded as nothing.
+			mine, err := ownsRunning(*r, ours)
+			if err != nil {
+				return err
+			}
+			if !mine {
+				res.Why = notOursWhy(*r)
+				r.State, r.Decided, r.Attempt, r.Note = RequestDeclined, now, "", res.Why
+				res.Closed = true
+				return nil
+			}
 			r.State, r.Outcome, r.Decided, r.Attempt, r.Note = RequestStarted, r.Name, now, "", ""
 			res.AlreadyStarted = true
 			return nil
@@ -762,25 +1099,116 @@ func (w *Workspace) BeginApprove(id, hash string, now time.Time, inUse func(name
 		if err := w.answerable(*r, now); err != nil {
 			return err
 		}
-		if w.snapshotOf(*r).Hash != hash {
+		s := w.snapshotOf(*r) // read once: what is installed is what was hashed
+		if s.Hash != hash {
 			return ErrChanged
 		}
 		if !ValidAgentName(r.Name) {
 			return errors.New("the request names an agent Arbor can't start")
 		}
-		taken, err := w.agentNameTakenBut(r.Name, now, r.ID)
+		taken, err := w.NameTaken(r.Name, now, r.ID, func(string) (bool, error) { return running, nil })
 		if err != nil {
 			return err
 		}
-		if taken || running {
+		if taken {
 			return fmt.Errorf("the name %s is taken; n declines, the lead can ask again", r.Name)
+		}
+		if r.Kind == RequestNewSpecialist {
+			beforeInstall(r.ID)
+			file, err := w.installDraft(*r, s.Draft)
+			if err != nil {
+				return fmt.Errorf("%w; nothing was installed or started", err)
+			}
+			installed, r.Installed = file, file
 		}
 		r.State, r.Decided, r.Note, r.Attempt = RequestApproving, now, "", newToken()
 		res.Attempt = r.Attempt
 		return nil
 	})
+	switch {
+	case err != nil && installed != "":
+		_ = os.Remove(w.RolePath(installed)) // the request still says waiting: so does roles/
+	case err == nil && installed != "":
+		_ = os.Remove(w.DraftPath(id))
+	}
 	res.Request = r
 	return res, err
+}
+
+// beforeInstall runs between the hash check and the install. Tests use it to
+// rewrite the draft at that moment.
+var beforeInstall = func(id string) {}
+
+// ErrLostStart is BeginApprove's refusal of a lost start (Request.LostStart):
+// only ResolveLostStart answers one.
+var ErrLostStart = errors.New("Arbor lost track of this request's start; it can only be recorded or closed")
+
+// ResolveLostStart is y on a lost start. Under the requests lock, on the
+// request as read there, it refuses anything that is not a lost start, and
+// checks that the identity the request says it installed is in roles/ under
+// the identity's name. Then it records the agent as started when an agent of
+// that name runs (inUse, the check a plain request's lost approve uses), and
+// otherwise closes the request. It never installs a file or starts an agent,
+// whatever the request file says, so it needs no look at the details.
+func (w *Workspace) ResolveLostStart(id string, now time.Time, inUse func(name string) (bool, error), ours startedHere) (ApproveResult, error) {
+	var res ApproveResult
+	r, err := w.changeRequest(id, func(r *Request) error {
+		if !r.LostStart(now) {
+			return ErrNotLostStart
+		}
+		if err := w.checkInstalled(*r); err != nil {
+			return err
+		}
+		running, err := inUse(r.Name)
+		if err != nil {
+			return fmt.Errorf("Arbor can't tell whether an agent called %s runs (%s); try again", r.Name, cleanOneLine(err.Error(), 80))
+		}
+		if running {
+			mine, err := ownsRunning(*r, ours)
+			if err != nil {
+				return err
+			}
+			if mine {
+				r.State, r.Outcome, r.Decided, r.Attempt, r.Note = RequestStarted, r.Name, now, "", ""
+				res.AlreadyStarted = true
+				return nil
+			}
+			res.Why = notOursWhy(*r)
+			r.State, r.Decided, r.Attempt, r.Note = RequestInstalled, now, "", res.Why
+			res.Closed = true
+			return nil
+		}
+		r.State, r.Decided, r.Attempt, r.Note = RequestInstalled, now, "", "Arbor lost track of the start, and "+r.Name+" was not running"
+		res.Closed = true
+		return nil
+	})
+	res.Request = r
+	return res, err
+}
+
+// ErrNotLostStart is ResolveLostStart's refusal of any other request.
+var ErrNotLostStart = errors.New("that request is not a lost start: open its details first (Enter)")
+
+// checkInstalled refuses a lost start whose installed identity is not what
+// the request says: its file must be the identity's own name in roles/, exist
+// as a regular file, and be an identity of that identity.
+func (w *Workspace) checkInstalled(r Request) error {
+	if r.Installed != roleSlug(r.Craft)+".md" || strings.ContainsAny(r.Installed, "/\\") {
+		return fmt.Errorf("the request names roles/%s, which is not the file of the identity %s", cleanOneLine(r.Installed, 60), cleanOneLine(r.Craft, 40))
+	}
+	info, err := os.Lstat(w.RolePath(r.Installed))
+	if err != nil || !info.Mode().IsRegular() {
+		return fmt.Errorf("roles/%s is not there, so the identity %s is not installed", r.Installed, cleanOneLine(r.Craft, 40))
+	}
+	data, err := os.ReadFile(w.RolePath(r.Installed))
+	if err != nil {
+		return err
+	}
+	role, err := parseRole(r.Installed, strings.ReplaceAll(string(data), "\r\n", "\n"))
+	if err != nil || !strings.EqualFold(role.Name, r.Craft) {
+		return fmt.Errorf("roles/%s is not the file of the identity %s", r.Installed, cleanOneLine(r.Craft, 40))
+	}
+	return nil
 }
 
 func newToken() string {
@@ -807,60 +1235,49 @@ func (w *Workspace) FinishApprove(id, attempt, name string, now time.Time) error
 }
 
 // AbandonApprove puts a request whose start failed back to waiting, with why.
-// A request no longer held by that attempt is left alone.
-func (w *Workspace) AbandonApprove(id, attempt, why string) error {
-	_, err := w.changeRequest(id, func(r *Request) error {
+// A new specialist whose identity was installed does not wait again (its draft
+// is in roles/ now): it ends installed, with why, so the lead asks again
+// without --file. A request no longer held by that attempt is left alone.
+// The request is returned as it is now.
+func (w *Workspace) AbandonApprove(id, attempt, why string) (Request, error) {
+	r, err := w.changeRequest(id, func(r *Request) error {
 		if r.State != RequestApproving || attempt == "" || r.Attempt != attempt {
 			return errNotThisAttempt
 		}
-		r.State, r.Note, r.Attempt = RequestWaiting, cleanOneLine(why, 200), ""
+		r.Note, r.Attempt = cleanOneLine(why, 200), ""
+		r.State = RequestWaiting
+		if r.Installed != "" {
+			r.State = RequestInstalled
+		}
 		return nil
 	})
 	if errors.Is(err, errNotThisAttempt) {
-		return nil
+		return r, nil
 	}
-	return err
+	return r, err
 }
 
 // InstallCraft is y on a craft request. hash is the snapshot the owner was
 // shown (the whole file). Under the lock the draft is read and checked again,
 // refused when anything changed since (ErrChanged), and exactly those bytes
-// are written into roles/ under the craft's name (never over a file, and
+// are written into roles/ under the identity's name (never over a file, and
 // refused when an identity has the name by now); then the draft is removed.
 func (w *Workspace) InstallCraft(id, hash string, now time.Time) (Request, error) {
 	return w.changeRequest(id, func(r *Request) error {
 		if r.Kind != RequestCraft {
-			return errors.New("that is not a proposed craft")
+			return errors.New("that is not a proposed identity")
 		}
 		if err := w.answerable(*r, now); err != nil {
 			return err
 		}
-		s := w.snapshotOf(*r)
+		s := w.snapshotOf(*r) // read once: what is installed is what was hashed
 		if s.Hash != hash {
 			return ErrChanged
 		}
-		text := s.Draft
-		_, file, err := w.checkCraftFile(r.Craft, []byte(text))
+		beforeInstall(r.ID)
+		file, err := w.installDraft(*r, s.Draft)
 		if err != nil {
 			return err
-		}
-		if err := w.ensureDirInsideHome(w.RolesDir()); err != nil {
-			return err
-		}
-		f, err := os.OpenFile(w.RolePath(file), os.O_WRONLY|os.O_CREATE|os.O_EXCL, fileMode)
-		if errors.Is(err, os.ErrExist) {
-			return fmt.Errorf("roles/%s already exists", file)
-		}
-		if err != nil {
-			return err
-		}
-		_, werr := f.WriteString(text)
-		if cerr := f.Close(); werr == nil {
-			werr = cerr
-		}
-		if werr != nil {
-			_ = os.Remove(w.RolePath(file))
-			return werr
 		}
 		_ = os.Remove(w.DraftPath(id))
 		r.State, r.Outcome, r.Decided, r.Note = RequestInstalled, file, now, ""
@@ -868,7 +1285,38 @@ func (w *Workspace) InstallCraft(id, hash string, now time.Time) (Request, error
 	})
 }
 
-// roleSlug is the file name a craft gets: lowercase letters, digits and
+// installDraft writes text, the request's draft exactly as the caller read
+// and hashed it (never read again from disk), into roles/ under its identity's
+// name, checked again (checkCraftFile) under the lock: never over a file, and
+// refused when an identity has the name by now. It returns the file's name
+// in roles/.
+func (w *Workspace) installDraft(r Request, text string) (string, error) {
+	_, file, err := w.checkCraftFile(r.Craft, []byte(text))
+	if err != nil {
+		return "", err
+	}
+	if err := w.ensureDirInsideHome(w.RolesDir()); err != nil {
+		return "", err
+	}
+	f, err := os.OpenFile(w.RolePath(file), os.O_WRONLY|os.O_CREATE|os.O_EXCL, fileMode)
+	if errors.Is(err, os.ErrExist) {
+		return "", fmt.Errorf("roles/%s already exists", file)
+	}
+	if err != nil {
+		return "", err
+	}
+	_, werr := f.WriteString(text)
+	if cerr := f.Close(); werr == nil {
+		werr = cerr
+	}
+	if werr != nil {
+		_ = os.Remove(w.RolePath(file))
+		return "", werr
+	}
+	return file, nil
+}
+
+// roleSlug is the file name an identity gets: lowercase letters, digits and
 // single dashes (common.Slugify, which this package can't import).
 func roleSlug(text string) string {
 	var b strings.Builder

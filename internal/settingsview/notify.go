@@ -24,6 +24,11 @@ import (
 type notifyTab struct {
 	cfg workspace.NotifyConfig
 	err string // why notify.json could not be read, "" when it could
+	// hooks is hooks.json as last read, and last each hook's last result in
+	// words (Host.HookLastWords). The hooks are only shown: Arbor never
+	// writes hooks.json (docs/reference/hooks.md).
+	hooks workspace.HookConfig
+	last  map[string]string
 }
 
 // reloadNotifyTab reads notify.json again. A damaged file shows its error and
@@ -36,6 +41,8 @@ func (s *State) reloadNotifyTab(h Host) {
 	if err != nil {
 		tab.err = err.Error()
 	}
+	tab.hooks = h.Workspace().LoadHooks()
+	tab.last = h.HookLastWords()
 }
 
 // The fixed rows at the top of the tab, before the muted agents. Another kind
@@ -47,8 +54,81 @@ const (
 	notifyFixedRows        // not a row: how many there are
 )
 
-// notifyCount is the number of rows: the fixed ones, then one per muted agent.
-func (s *State) notifyCount() int { return notifyFixedRows + len(s.page.notif.cfg.Muted) }
+// The explanations of the fixed rows and of a muted agent, shared by the
+// right pane and the search.
+const (
+	notifyQuietHelp   = "When a working agent's screen has not changed for the time set under Settings, General, Quiet, Arbor sends one notification: the agent's name and how long it has been quiet. Turning this off keeps the quiet mark on the row and stops only the notification. It does nothing while Enabled is off."
+	notifyEnabledHelp = "When an agent starts needing you, or finishes, Arbor rings the terminal bell and posts a desktop notification, so you hear about it from another workspace. Only the agent's name is sent. Turning this off silences both."
+	notifyMutedHelp   = "This agent makes no bell and no notification. It still shows its state in the Agents view."
+)
+
+// notifyCount is the number of rows: the fixed ones, one per muted agent,
+// then the hooks' rows.
+func (s *State) notifyCount() int {
+	return notifyFixedRows + len(s.page.notif.cfg.Muted) + len(s.hookRows())
+}
+
+// hookRow is one read-only row about the event hooks.
+type hookRow struct {
+	text    string // as drawn
+	title   string
+	value   string
+	explain string
+	problem string
+}
+
+// hookRows are the hooks' rows: the file, each event's program (the program
+// only, not its arguments) with its last result, and each problem.
+func (s *State) hookRows() []hookRow {
+	tab := s.page.notif
+	cfg := tab.hooks
+	if cfg.Path == "" {
+		return nil
+	}
+	file := hookRow{title: "Hooks file", value: cfg.Path,
+		explain: "Arbor can run a program of yours when an agent needs you, finishes, or is blocked: a status bar, a phone push, a sound, a log. Which program runs for which event is set in this file, which you write by hand; Arbor only reads it, and never creates or changes it. See docs/reference/hooks.md."}
+	switch {
+	case !cfg.Exists:
+		file.text, file.value = "Hooks: none (no hooks.json)", cfg.Path+" (not there)"
+	default:
+		file.text = "Hooks file: " + cfg.Path
+	}
+	rows := []hookRow{file}
+	for _, event := range workspace.HookEvents {
+		argv := cfg.Hooks[event]
+		if len(argv) == 0 {
+			continue
+		}
+		last := tab.last[event]
+		if last == "" {
+			last = "not run yet"
+		}
+		rows = append(rows, hookRow{
+			text:    "Hook " + event + ": " + argv[0] + " (" + last + ")",
+			title:   "Hook " + event,
+			value:   argv[0],
+			explain: "Runs " + argv[0] + " when " + hookWhen(event) + ", with the agent's facts as JSON on its input. Last: " + last + ". A failure is written to today's log.",
+		})
+	}
+	for _, p := range cfg.Problems {
+		rows = append(rows, hookRow{text: "Hook problem: " + p, title: "Hooks problem", problem: p,
+			explain: "Fix hooks.json by hand; Arbor reads it again on its next look at the agents."})
+	}
+	return rows
+}
+
+// hookWhen is an event word in plain words.
+func hookWhen(event string) string {
+	switch event {
+	case workspace.HookNeedsYou:
+		return "an agent starts needing you"
+	case workspace.HookFinished:
+		return "an agent finishes"
+	case workspace.HookBlocked:
+		return "a lead's worker reports it is blocked"
+	}
+	return event
+}
 
 // onOff is "on" or "off".
 func onOff(on bool) string {
@@ -68,6 +148,9 @@ func (s *State) notifyRows() []ui.SettingsRow {
 	for _, name := range cfg.Muted {
 		rows = append(rows, ui.SettingsRow{Text: "Muted: " + name})
 	}
+	for _, r := range s.hookRows() {
+		rows = append(rows, ui.SettingsRow{Text: r.text})
+	}
 	return rows
 }
 
@@ -79,7 +162,7 @@ func (s *State) notifyDetail() ui.SettingsDetail {
 		d := ui.SettingsDetail{
 			Title:   "Quiet notices",
 			Value:   onOff(tab.cfg.QuietNotices),
-			Explain: "When a working agent's screen has not changed for the time set under Settings, General, Quiet, Arbor sends one notification: the agent's name and how long it has been quiet. Turning this off keeps the quiet mark on the row and stops only the notification. It does nothing while Enabled is off.",
+			Explain: notifyQuietHelp,
 			Keys:    "␣ or ↵ turns it on or off",
 		}
 		if tab.err != "" {
@@ -91,7 +174,7 @@ func (s *State) notifyDetail() ui.SettingsDetail {
 		d := ui.SettingsDetail{
 			Title:   "Notifications",
 			Value:   onOff(tab.cfg.Enabled),
-			Explain: "When an agent starts needing you, or finishes, Arbor rings the terminal bell and posts a desktop notification, so you hear about it from another workspace. Only the agent's name is sent. Turning this off silences both.",
+			Explain: notifyEnabledHelp,
 			Keys:    "␣ or ↵ turns it on or off",
 		}
 		if len(tab.cfg.Muted) == 0 {
@@ -102,10 +185,15 @@ func (s *State) notifyDetail() ui.SettingsDetail {
 		}
 		return d
 	}
+	if i := at - notifyFixedRows - len(tab.cfg.Muted); i >= 0 {
+		r := s.hookRows()[i]
+		return ui.SettingsDetail{Title: r.title, Value: r.value, Explain: r.explain, Problem: r.problem,
+			Keys: "read only: edit hooks.json by hand"}
+	}
 	name := tab.cfg.Muted[at-notifyFixedRows]
 	return ui.SettingsDetail{
 		Title:   "Muted: " + name,
-		Explain: "This agent makes no bell and no notification. It still shows its state in the Agents view.",
+		Explain: notifyMutedHelp,
 		Keys:    "d unmutes it",
 	}
 }
@@ -115,6 +203,14 @@ func (s *State) notifyDetail() ui.SettingsDetail {
 func (s *State) handleNotifyKey(h Host, msg tea.KeyMsg) bool {
 	page := &s.page
 	at := common.ClampTo(*page.cursor(), s.notifyCount())
+	if at >= notifyFixedRows+len(page.notif.cfg.Muted) { // a hooks row: shown, never changed here
+		switch msg.String() {
+		case "enter", " ", "d":
+			h.Notice("Hooks are set in hooks.json, by hand: Arbor only reads it")
+			return true
+		}
+		return false
+	}
 	switch msg.String() {
 	case "enter", " ":
 		if at < notifyFixedRows {

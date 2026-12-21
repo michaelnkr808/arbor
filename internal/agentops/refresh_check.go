@@ -1,6 +1,38 @@
 package agentops
 
-import "github.com/michaelnkr808/arbor/internal/common"
+import (
+	"github.com/michaelnkr808/arbor/internal/common"
+	"github.com/michaelnkr808/arbor/internal/programs"
+)
+
+const agentListNotRead = "Arbor hasn't read the agent list yet; try again in a moment"
+
+func (m *State) listNotReadFor(rows []RestartRow) bool {
+	if m.host.AgentsPolled() {
+		return false
+	}
+	unread := m.claudeListUnknown()
+	for _, r := range rows {
+		k := programs.ByRuntime(r.Runtime)
+		if !k.Allows(programs.Restart) && !k.Allows(programs.Pause) {
+			continue
+		}
+		if unread && !k.IsClaudeCode() {
+			continue
+		}
+		return true
+	}
+	return len(rows) == 0
+}
+
+func (m *State) restartRowWith(key string) (RestartRow, bool) {
+	for _, r := range m.host.RestartRows() {
+		if r.Key == key {
+			return r, true
+		}
+	}
+	return RestartRow{}, false
+}
 
 // RestartRefusal says why the stop :restart makes (StopLikeRestart) would
 // refuse the listed agent with this row key right now, with :restart's own
@@ -8,19 +40,18 @@ import "github.com/michaelnkr808/arbor/internal/common"
 // (internal/app/close.go) asks it before its question, and the stop itself
 // checks everything again when it runs.
 func (m *State) RestartRefusal(key string) string {
-	if !m.host.AgentsPolled() {
-		return "Arbor hasn't read the agent list yet; try again in a moment"
+	found, ok := m.restartRowWith(key)
+	var rows []RestartRow
+	if ok {
+		rows = []RestartRow{found}
 	}
-	var row *RestartRow
-	for _, r := range m.host.RestartRows() {
-		if r.Key == key {
-			row = &r
-			break
-		}
+	if m.listNotReadFor(rows) {
+		return agentListNotRead
 	}
-	if row == nil {
+	if !ok {
 		return "that agent is not on the list any more"
 	}
+	row := &found
 	run := m.planRestart([]RestartRow{*row})
 	switch {
 	case run.Workers > 0:

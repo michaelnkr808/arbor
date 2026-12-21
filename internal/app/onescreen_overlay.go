@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -11,6 +12,8 @@ import (
 
 	"github.com/michaelnkr808/arbor/internal/codexcli"
 	"github.com/michaelnkr808/arbor/internal/common"
+	"github.com/michaelnkr808/arbor/internal/programs"
+	"github.com/michaelnkr808/arbor/internal/tokens"
 	"github.com/michaelnkr808/arbor/internal/ui"
 )
 
@@ -46,6 +49,10 @@ const (
 	ovHome                      // Home: what Arbor is, where to start, every place (home.go)
 	ovGuide                     // the Guide, docs/guide.md (home.go)
 	ovMachines                  // the other computers and how each is doing (host_machines.go)
+	ovCloseAll                  // :close on a project's heading: who will be closed (close_project.go)
+	ovPauseAll                  // w on a project's heading: who will be paused (pause_project.go)
+	ovPipeline                  // the Pipeline page: each project's work in flight (pipeline.go)
+	ovSearch
 )
 
 // name is the overlay's title and the word the palette opens it with.
@@ -73,6 +80,14 @@ func (o oneOverlayKind) name() string {
 		return "guide"
 	case ovMachines:
 		return "machines"
+	case ovCloseAll:
+		return "close"
+	case ovPauseAll:
+		return "pause"
+	case ovPipeline:
+		return "pipeline"
+	case ovSearch:
+		return "search"
 	case ovNone:
 		// no overlay, no name
 	}
@@ -80,7 +95,18 @@ func (o oneOverlayKind) name() string {
 }
 
 // oneOverlayOpen reports whether an overlay is open on the one screen.
-func (m *Model) oneOverlayOpen() bool { return m.one.overlay != ovNone }
+func (m *Model) oneOverlayOpen() bool {
+	return m.one.overlay != ovNone && !m.pipelineYields()
+}
+
+func (m *Model) pipelineYields() bool {
+	return m.one.overlay == ovPipeline && m.pipe.over && (m.listSideOpen() || m.agents.AnswerWaiting() || m.remote.busy)
+}
+
+func (m *Model) listSideOpen() bool {
+	return m.listPanelKind() != panelNone || m.listQuestionOpen() || m.agents.ProjectAskOn() || m.closing.phase == closeConfirm || m.agentPickerOpen() || m.reviewPickerOpen() ||
+		m.claudePromptOpen() || m.agents.PromptOpen() || m.agents.NoteBoxOpen()
+}
 
 // oneOverlayView reports whether the open overlay is an old view drawn in the
 // panel (Settings, Identities): m.view is that view.
@@ -88,7 +114,7 @@ func (m *Model) oneOverlayView() bool {
 	switch m.one.overlay {
 	case ovSettings, ovIdentities:
 		return true
-	case ovUsage, ovBrief, ovTeam, ovSweep, ovAutopilot, ovRequest, ovHome, ovGuide, ovMachines, ovNone:
+	case ovUsage, ovBrief, ovTeam, ovSweep, ovAutopilot, ovRequest, ovHome, ovGuide, ovMachines, ovCloseAll, ovPauseAll, ovPipeline, ovSearch, ovNone:
 		// not views
 	}
 	return false
@@ -109,6 +135,7 @@ func (m *Model) openOverlayKind(ov oneOverlayKind) tea.Cmd {
 	m.closeOverlay()
 	m.one.record = false
 	m.agents.CancelLabelWait() // a panel takes the keys: no label's second letter is coming
+	var cmd tea.Cmd
 	switch ov {
 	case ovSettings:
 		m.showViewRaw(common.ViewSettings)
@@ -141,13 +168,19 @@ func (m *Model) openOverlayKind(ov oneOverlayKind) tea.Cmd {
 			return nil
 		}
 		m.showViewRaw(common.ViewAgents)
-	case ovSweep, ovAutopilot, ovRequest, ovHome, ovGuide:
+	case ovPipeline:
+		m.showViewRaw(common.ViewAgents)
+		cmd = m.pipelineOpen()
+	case ovSearch:
+		m.showViewRaw(common.ViewAgents)
+		cmd = m.searchOpen()
+	case ovSweep, ovAutopilot, ovRequest, ovHome, ovGuide, ovCloseAll, ovPauseAll:
 		m.showViewRaw(common.ViewAgents)
 	case ovNone:
 		return nil
 	}
 	m.one.overlay = ov
-	return nil
+	return cmd
 }
 
 // closeOverlay closes the open overlay and goes back to the list. It does
@@ -167,13 +200,21 @@ func (m *Model) closeOverlay() {
 		m.autopilotClosePanel()
 	case ovRequest:
 		m.reqPanel = requestPanel{}
+	case ovCloseAll:
+		m.closeAllPanelClosed()
+	case ovPauseAll:
+		m.pauseAllPanelClosed()
+	case ovPipeline:
+		m.pipelineClosed()
+	case ovSearch:
+		m.searchClosed()
 	case ovUsage, ovBrief, ovTeam, ovMachines, ovHome, ovGuide, ovNone:
 		// nothing else was changed
 	}
 }
 
 // oneOverlayKey is the keys of the overlays that are not an old view: Esc
-// closes them, and the usage panel takes no other key but the ones that open the
+// closes them, and the usage panel takes j k p besides the ones that open the
 // palette and the key list. The bool is true when it used the key.
 func (m *Model) oneOverlayKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 	if !m.oneOverlayOpen() || m.line.open() {
@@ -182,6 +223,9 @@ func (m *Model) oneOverlayKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 	key := msg.String()
 	switch m.one.overlay {
 	case ovUsage, ovMachines:
+		if m.one.overlay == ovUsage && m.usagePageKey(key) {
+			return nil, true
+		}
 		switch key {
 		case "esc":
 			m.closeOverlay()
@@ -218,6 +262,33 @@ func (m *Model) oneOverlayKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 			return nil, false
 		}
 		return nil, true // nothing else in the team panel acts on the list behind it
+	case ovPipeline:
+		if m.pipe.pick != "" {
+			return m.pipelineKey(msg)
+		}
+		switch key {
+		case ":":
+			m.pipelineSyncAgents()
+			return nil, false
+		case "?", ",":
+			return nil, false
+		case nextUpKey, flipKey:
+			m.closeOverlay()
+			return nil, false
+		}
+		return m.pipelineKey(msg)
+	case ovSearch:
+		if m.search.typing {
+			return m.searchKey(msg)
+		}
+		switch key {
+		case ":", "?", ",":
+			return nil, false
+		case nextUpKey, flipKey:
+			m.closeOverlay()
+			return nil, false
+		}
+		return m.searchKey(msg)
 	case ovSweep:
 		return m.sweepKey(msg)
 	case ovAutopilot:
@@ -228,6 +299,10 @@ func (m *Model) oneOverlayKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 		return m.homePanelKey(msg)
 	case ovGuide:
 		return m.guidePanelKey(msg)
+	case ovCloseAll:
+		return m.closeAllKey(msg)
+	case ovPauseAll:
+		return m.pauseAllKey(msg)
 	case ovSettings, ovIdentities, ovNone:
 		// the old views take their own keys; Esc is handled in handleLeftPaneKey
 	}
@@ -265,6 +340,14 @@ func (m *Model) oneOverlayText(width, height int) string {
 		return m.machinesText(width)
 	case ovGuide:
 		return strings.Join(m.guideText(width, height), "\n")
+	case ovCloseAll:
+		return m.closeAllText(width, height)
+	case ovPauseAll:
+		return m.pauseAllText(width, height)
+	case ovPipeline:
+		return m.pipelineText(width, height)
+	case ovSearch:
+		return m.searchText(width, height)
 	case ovSettings:
 		return m.oneClassicPanes(width, height, 0)
 	case ovIdentities:
@@ -317,17 +400,52 @@ func (m *Model) oneOverlayParts() []ui.Hint {
 	}
 	switch m.one.overlay {
 	case ovSettings:
-		parts = append(parts, ui.Hints("↵ edit", "␣ change", "[ ] tabs")...)
+		if m.keys != nil && m.keys.State != nil && m.keys.SearchOpen() {
+			parts = append(parts[:0], ui.Hints("Esc closes search", "↵ go to it", "↑ ↓ move")...)
+			break
+		}
+		if m.keys != nil && m.keys.State != nil && m.keys.MCPAddOpen() {
+			parts = append(parts[:0], ui.Hints("Esc cancels", "↵ checks it", "paste the JSON")...)
+			if m.keys.MCPAddNaming() {
+				parts = append(parts[:0], ui.Hints("Esc cancels", "↵ checks it", "type a name")...)
+			}
+			if m.keys.MCPAddValues() {
+				parts = append(parts[:0], ui.Hints("Esc cancels", "↵ keeps it", "type the value")...)
+			}
+			break
+		}
+		if m.keys != nil && m.keys.State != nil && m.keys.OnMCPList() {
+			parts = append(parts, ui.Hints("␣ change", "[ ] tabs", "a add")...)
+		} else {
+			parts = append(parts, ui.Hints("↵ edit", "␣ change", "[ ] tabs")...)
+		}
+		if m.keys != nil && m.keys.State != nil && m.keys.CanSearch() {
+			parts = append(parts, ui.Hints("/ search")...)
+		}
 	case ovIdentities:
 		parts = append(parts, ui.Hints("↵ edit", "e prompt", "n new")...)
 	case ovBrief, ovTeam:
 		parts = append(parts, ui.Hints("e edit")...)
+	case ovUsage:
+		parts = append(parts, ui.Hints("p pin", "j k move")...)
 	case ovSweep:
 		parts = append(parts, ui.Hints("y closes all", "n keeps")...)
 	case ovAutopilot:
 		parts = append(parts, m.autopilotHints()...)
 	case ovRequest:
 		parts = append(parts, ui.Hints("y approve", "n decline", "j k scroll")...)
+	case ovCloseAll:
+		parts = append(parts, ui.Hints("y closes all", "n cancels")...)
+	case ovPauseAll:
+		if b := m.pauseAll; b != nil && !b.seen {
+			parts = append(parts, ui.Hints("⇧↓ see all first", "n cancels")...)
+			break
+		}
+		if b := m.pauseAll; b != nil && b.resume {
+			parts = append(parts, ui.Hints("y brings all back", "n cancels")...)
+			break
+		}
+		parts = append(parts, ui.Hints("y pauses all", "n cancels")...)
 	case ovHome:
 		parts = append(ui.Hints("Esc list"), ui.Hints("↵ open", "j k move", "? keys")...)
 		if m.inbox.Open {
@@ -338,7 +456,18 @@ func (m *Model) oneOverlayParts() []ui.Hint {
 			parts = ui.Hints("Esc back", "~ home")
 		}
 		parts = append(parts, ui.Hints("j k scroll", "␣ page", "n section")...)
-	case ovUsage, ovMachines, ovNone:
+	case ovPipeline:
+		if m.pipe.pick != "" {
+			parts = ui.Hints("Esc put it back")
+		}
+		parts = append(parts, m.pipelineHints()...)
+	case ovSearch:
+		if m.search.typing {
+			parts = append(parts, ui.Hints("↵ search", "↓ results")...)
+			break
+		}
+		parts = append(parts, ui.Hints("↵ agent", "j k move", "/ words")...)
+	case ovMachines, ovNone:
 		// Esc only
 	}
 	return parts
@@ -432,30 +561,27 @@ func (m *Model) codexPick(now time.Time) usagePick {
 // already in memory: no file and no process, because it runs in every draw.
 func (m *Model) oneUsageFigure() (forms []string, warn bool) {
 	now := m.oneNow()
-	claude, codex := m.claudePick(now), m.codexPick(now)
-	var usedLong, usedMid, longest, mid, short []string
-	if claude.ok {
-		usedLong = append(usedLong, "Claude "+claude.text(true, true))
-		usedMid = append(usedMid, "Claude "+claude.text(false, true))
-		longest = append(longest, "Claude "+claude.text(true, false))
-		mid = append(mid, "Claude "+claude.text(false, false))
-		short = append(short, claude.text(false, false))
-		warn = warn || claude.used > 80
-	}
-	if codex.ok {
-		usedLong = append(usedLong, "Codex "+codex.text(true, true))
-		usedMid = append(usedMid, "Codex "+codex.text(false, true))
-		longest = append(longest, "Codex "+codex.text(true, false))
-		mid = append(mid, "Codex "+codex.text(false, false))
-		short = append(short, codex.text(false, false))
-		warn = warn || codex.used > 80
-	}
-	if len(longest) == 0 {
+	pinned := m.pinnedProviders()
+	if len(pinned) == 0 {
 		return nil, false
 	}
-	// The forms that say "used" come first; the short ones drop the word so a
-	// narrow list still shows a figure.
-	for _, f := range [][]string{usedLong, usedMid, longest, mid, short} {
+	parts := make([][]string, 5)
+	tag := false
+	for _, k := range pinned {
+		_, _, counts := m.providerForms(k, now)
+		tag = tag || counts
+	}
+	for _, k := range pinned {
+		f, w, _ := m.providerForms(k, now)
+		if tag {
+			f[4] = k.Letter + " " + f[4]
+		}
+		for i := range f {
+			parts[i] = append(parts[i], f[i])
+		}
+		warn = warn || w
+	}
+	for _, f := range parts {
 		forms = append(forms, strings.Join(f, " · "))
 	}
 	return forms, warn
@@ -468,10 +594,59 @@ func (m *Model) oneUsageDetails(width int) string {
 	var out []string
 	add := func(style func(string) string, text string) { out = append(out, style(text)) }
 	blank := func() { out = append(out, "") }
-	text, dim, head := ui.PanelText, ui.PanelDim, ui.PanelHead
+	dim, head := ui.PanelDim, ui.PanelHead
 	add(dim, " How much of each usage window is used.")
+	if len(m.pinnedProviders()) == 0 {
+		for _, l := range strings.Split(ansi.Wrap("Nothing is pinned, so the top of the list shows no usage: p pins the program under the cursor, or :usage pin NAME.", max(1, width-2), ""), "\n") {
+			add(dim, " "+l)
+		}
+	}
 	blank()
-	add(head, " Claude Code")
+	all := usageProviders()
+	at := min(max(m.one.usageAt, 0), max(0, len(all)-1))
+	for i, k := range all {
+		if i > 0 {
+			blank()
+		}
+		mark := "   "
+		if i == at {
+			mark = " > "
+		}
+		line := head(mark + k.Name)
+		if m.usagePinned(k) {
+			line += dim("  pinned")
+		}
+		out = append(out, line)
+		switch {
+		case k.IsClaudeCode():
+			out = append(out, m.claudeUsageLines(now)...)
+		case k.IsCodex():
+			out = append(out, m.codexUsageLines(now)...)
+		default:
+			out = append(out, m.spentUsageLines(k)...)
+		}
+	}
+	for _, k := range m.unreadUsagePrograms() {
+		blank()
+		add(head, "   "+k.Name)
+		for _, l := range strings.Split(ansi.Wrap("not shown: "+k.Rule(programs.Usage).Reason, max(1, width-4), ""), "\n") {
+			add(dim, "   "+l)
+		}
+	}
+	blank()
+	for _, s := range []string{"p pins or unpins the program under the cursor: only pinned programs show their usage at the top of the list.", ":usage refresh asks Claude for a fresh figure (one tiny Haiku turn)."} {
+		for _, l := range strings.Split(ansi.Wrap(s, max(1, width-2), ""), "\n") {
+			add(dim, " "+l)
+		}
+	}
+	add(dim, " j k move · p pin or unpin · Esc closes.")
+	return strings.Join(out, "\n")
+}
+
+func (m *Model) claudeUsageLines(now time.Time) []string {
+	var out []string
+	text, dim := ui.PanelText, ui.PanelDim
+	add := func(style func(string) string, s string) { out = append(out, style(s)) }
 	windows := m.usageWindows()
 	if len(windows) == 0 {
 		add(dim, "   no figure yet")
@@ -495,8 +670,13 @@ func (m *Model) oneUsageDetails(width int) string {
 		}
 		out = append(out, dim(fmt.Sprintf("   %-9s ", label))+text(line)+dim(rest))
 	}
-	blank()
-	add(head, " Codex")
+	return out
+}
+
+func (m *Model) codexUsageLines(now time.Time) []string {
+	var out []string
+	text, dim := ui.PanelText, ui.PanelDim
+	add := func(style func(string) string, s string) { out = append(out, style(s)) }
 	switch lim := m.codexUse.Limits; {
 	case lim == nil && m.codexUse.Why != "":
 		add(dim, "   not available: "+common.Shorten(m.codexUse.Why, 60))
@@ -517,12 +697,43 @@ func (m *Model) oneUsageDetails(width int) string {
 			add(dim, "   read "+common.HumanAgo(now.Sub(at)))
 		}
 	}
-	blank()
-	for _, l := range strings.Split(ansi.Wrap(":usage refresh asks Claude for a fresh figure (one tiny Haiku turn).", max(1, width-2), ""), "\n") {
-		add(dim, " "+l)
+	return out
+}
+
+func (m *Model) spentUsageLines(k programs.Kind) []string {
+	spent, n := m.usageSpent(k)
+	if n == 0 {
+		return []string{ui.PanelDim("   no figure yet: none of its agents on the list has reported what it used")}
 	}
-	add(dim, " Esc closes.")
-	return strings.Join(out, "\n")
+	agents := "agents"
+	if n == 1 {
+		agents = "agent"
+	}
+	return []string{
+		ui.PanelDim(fmt.Sprintf("   %d %s on the list now used ", n, agents)) + ui.PanelText(tokens.Count(spentTotal(spent))+" tokens"),
+		ui.PanelDim("   " + spentBreakdown(spent)),
+		ui.PanelDim("   in, out and reasoning of the agents on the list now: no limit or window, and it changes as agents come and go"),
+	}
 }
 
 // ---- applying the layout setting ----
+
+func (o *oneState) QuestionOpen() bool {
+	switch o.overlay {
+	case ovSweep, ovAutopilot, ovRequest, ovCloseAll, ovPauseAll:
+		return true
+	case ovNone, ovSettings, ovIdentities, ovUsage, ovBrief, ovTeam, ovHome, ovGuide, ovMachines, ovPipeline, ovSearch:
+	}
+	return false
+}
+
+func (m *Model) unreadUsagePrograms() []programs.Kind {
+	var out []programs.Kind
+	for _, r := range m.agents.AgentRows() {
+		k := programs.ByRuntime(r.Runtime)
+		if k.IsMuse() && !k.Allows(programs.Usage) && !slices.ContainsFunc(out, func(o programs.Kind) bool { return o.ID == k.ID }) {
+			out = append(out, k)
+		}
+	}
+	return out
+}

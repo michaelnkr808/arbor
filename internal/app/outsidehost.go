@@ -62,6 +62,11 @@ func (h unattendedHost) ModelSetting(provider string) string {
 	return h.q.model
 }
 
+func (h unattendedHost) CodexModels() []string   { return nil }
+func (h unattendedHost) ClaimCodexModels() bool  { return false }
+func (h unattendedHost) SetCodexModels([]string) {}
+func (h unattendedHost) ReleaseCodexModels()     {}
+
 func (h unattendedHost) NewProvider(provider, model, effort string) (llm.Provider, error) {
 	if h.q.factory == nil {
 		return nil, errors.New("no provider can be built here")

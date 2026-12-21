@@ -14,11 +14,13 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/michaelnkr808/arbor/internal/claudecode"
 	"github.com/michaelnkr808/arbor/internal/keys"
 )
 
 // keyVariables are removed from every child's environment, and from the
-// environment of the agent that Start creates, so that Claude Code uses the
+// environment of the agent that Start creates (unless its row keeps the
+// person's keys, programs.Launch.KeepsKeys), so that Claude Code uses the
 // owner's subscription login and never an API key or another provider. It is
 // the same list as internal/claudecode. CLAUDE_CODE_OAUTH_TOKEN (the
 // subscription's own token) is deliberately kept.
@@ -43,7 +45,19 @@ type Desk struct {
 	// ClaudeBin is the claude program that Start runs inside the new session.
 	ClaudeBin string
 	// CodexBin is the codex program that Start runs for ProgramCodex.
-	CodexBin string
+	CodexBin          string
+	OpenCodeBin       string
+	OpenCodeConfigDir string
+	runProgram        programRun
+	// ReportExe and ReportHome, when both are set, are Arbor's own program
+	// and home: every agent of a program that reports its conversation
+	// (programs.ConversationReported) is started with ReportCommand, unless
+	// the person has that setting of their own (report.go). main sets them.
+	ReportExe, ReportHome string
+	// reports are the reports this Desk's starts gave, by pane and process
+	// (ReportOf), guarded by reportsMu.
+	reportsMu sync.Mutex
+	reports   map[string]Report
 	// Socket, when not empty, is a tmux socket name passed as "-L socket" to
 	// every call, so a test can talk to its own private tmux server instead of
 	// the owner's. Leave it empty in the app.
@@ -74,7 +88,11 @@ type Desk struct {
 	ReadArgs func(ctx context.Context, pids []int) (map[int]string, error)
 	// ReadJob returns a process's process group, its terminal's foreground
 	// process group and its terminal (Job). One `ps` call except in tests.
-	ReadJob func(ctx context.Context, pid int) (Job, error)
+	ReadJob   func(ctx context.Context, pid int) (Job, error)
+	ReadStart claudecode.ProcStartFunc
+
+	ReadForeground func(ctx context.Context, pids []int) (map[int]int, error)
+	ReadArgv       func(pid int) ([]string, error)
 	// ReadOnly refuses every tmux command that is not a read (see
 	// ReadingCommand) before it runs. `arbor report` sets it, so a report can
 	// never change the tmux server it looks at. A read-only Desk also runs
@@ -83,8 +101,11 @@ type Desk struct {
 	// signal sends a signal to one process (syscall.Kill when nil), and
 	// stopWait is how long a stop of an agent below a wrapper shell waits for
 	// it to end (wrappedStopWait when 0). Tests set them (stop.go).
-	signal   func(pid int, sig syscall.Signal) error
-	stopWait time.Duration
+	signal    func(pid int, sig syscall.Signal) error
+	stopWait  time.Duration
+	quitShow  time.Duration
+	quitEnd   time.Duration
+	quitRetry time.Duration
 }
 
 // ErrReadOnly is what a refused command returns on a read-only Desk.
@@ -121,6 +142,7 @@ func New() *Desk {
 		TmuxBin:      "tmux",
 		ClaudeBin:    "claude",
 		CodexBin:     "codex",
+		OpenCodeBin:  "opencode",
 		Timeout:      10 * time.Second,
 		StartTimeout: 20 * time.Second,
 		SettleDelay:  time.Second,
@@ -131,6 +153,9 @@ func New() *Desk {
 	d.ReadProcessTable = d.psParentTable
 	d.ReadArgs = d.psArgs
 	d.ReadJob = d.psJob
+	d.ReadStart = claudecode.PSStart
+	d.ReadForeground = d.psForeground
+	d.ReadArgv = readArgv
 	return d
 }
 
@@ -171,6 +196,30 @@ func (e *Error) Error() string {
 
 // Unwrap lets errors.Is and errors.As see the underlying error.
 func (e *Error) Unwrap() error { return e.Cause }
+
+type stopped struct {
+	run error
+	ctx error
+}
+
+func (s stopped) Error() string   { return s.run.Error() }
+func (s stopped) Unwrap() []error { return []error{s.run, s.ctx} }
+
+func endedBy(ctx context.Context, runErr error) error {
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return stopped{run: runErr, ctx: ctxErr}
+	}
+	return runErr
+}
+
+func callError(ctx context.Context, op string, stderr *bytes.Buffer, runErr error) *Error {
+	return &Error{
+		Op:       op,
+		Text:     strings.TrimSpace(stderr.String()),
+		TimedOut: errors.Is(ctx.Err(), context.DeadlineExceeded),
+		Cause:    endedBy(ctx, runErr),
+	}
+}
 
 // cleanEnv returns the current environment minus the key variables.
 func cleanEnv() []string {
@@ -233,12 +282,7 @@ func (d *Desk) tmux(ctx context.Context, timeout time.Duration, args ...string) 
 	if err == nil {
 		return stdout.String(), nil
 	}
-	return stdout.String(), &Error{
-		Op:       args[0],
-		Text:     strings.TrimSpace(stderr.String()),
-		TimedOut: errors.Is(ctx.Err(), context.DeadlineExceeded),
-		Cause:    err,
-	}
+	return stdout.String(), callError(ctx, args[0], &stderr, err)
 }
 
 // exitCode returns the exit status of a failed command, or -1 when the

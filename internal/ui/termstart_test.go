@@ -55,11 +55,29 @@ func (c *chunks) Read(p []byte) (int, error) {
 	return n, nil
 }
 
-// run runs model with bubbletea's real input reading over in and returns the
-// keys the recorder was given.
+// gatedReader is GatedInput's gate in front of a reader that is not a file,
+// so the tests read keys the way the real program does (Program).
+type gatedReader struct {
+	inputGate
+	r io.Reader
+}
+
+func (g *gatedReader) Read(p []byte) (int, error) { return g.read(p, g.r.Read) }
+
+// gated is tea.NewProgram over in the way Program builds Arbor's: KeepCSI as
+// the filter and the gate in front of every read.
+func gated(model tea.Model, in io.Reader, filter func(tea.Model, tea.Msg) tea.Msg) *tea.Program {
+	g := &gatedReader{r: in}
+	prog := tea.NewProgram(model, tea.WithInput(g), tea.WithOutput(io.Discard), tea.WithoutRenderer(), tea.WithoutSignalHandler(), tea.WithFilter(filter))
+	g.attach(prog)
+	return prog
+}
+
+// run runs model with bubbletea's real input reading over in, as Arbor's
+// program reads (gated), and returns the keys the recorder was given.
 func run(t *testing.T, r recorder, model tea.Model, in io.Reader) string {
 	t.Helper()
-	prog := tea.NewProgram(model, tea.WithInput(in), tea.WithOutput(io.Discard), tea.WithoutRenderer(), tea.WithoutSignalHandler())
+	prog := gated(model, in, KeepCSI)
 	done := make(chan error, 1)
 	go func() { _, err := prog.Run(); done <- err }()
 	select {

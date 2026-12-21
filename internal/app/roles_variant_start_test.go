@@ -70,13 +70,13 @@ func TestVariantRoleWithAMissingBaseIsRefusedAndAPlaceholderStopsTheStart(t *tes
 	e.leadPrompt(t)
 	e.writeRole(t, "research.md", "---\nname: Research lead\nkind: agent\nbackend: claudecode\nprompt_file: ~/.claude/lead-prompt.md\n---\n"+workspace.RoleVariantPlaceholder+"\n")
 	_, problem = e.m.resolveAgentStart("Research lead")
-	if !strings.Contains(problem, "edit the role's prompt first") {
+	if !strings.Contains(problem, "edit the identity's prompt first") {
 		t.Errorf("problem = %q", problem)
 	}
 	// Text typed above the placeholder does not hide it: the line is still there.
 	e.writeRole(t, "research.md", "---\nname: Research lead\nkind: agent\nbackend: claudecode\nprompt_file: ~/.claude/lead-prompt.md\n---\nFocus on papers.\n\n"+workspace.RoleVariantPlaceholder+"\n")
 	_, problem = e.m.resolveAgentStart("Research lead")
-	if !strings.Contains(problem, "edit the role's prompt first") {
+	if !strings.Contains(problem, "edit the identity's prompt first") {
 		t.Errorf("text above the placeholder: problem = %q", problem)
 	}
 	// Once the line is gone the same role starts.

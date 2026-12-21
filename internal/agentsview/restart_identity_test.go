@@ -183,6 +183,7 @@ func TestRestartRenameCarriesTheSpecialistMark(t *testing.T) {
 	r := newIdentityRig(t, "exp-2", "pres-2")
 	for _, c := range []struct{ name, copy, own string }{{"exp", r.expCopy, expOwn}, {"pres", r.presCopy, presOwn}} {
 		wantIdentity(t, c.name+"-2 adopted", r.keep(t, c.name+"-2", c.copy), c.own)
+		askedRecord(t, r.branchRig, c.name+"-2", c.name) // it got -2 because its name was taken
 		got := r.own(t, c.name+"-2")
 		if got.Name != c.name {
 			t.Fatalf("%s-2 came back as %q, not its plain name", c.name, got.Name)
@@ -211,13 +212,17 @@ func TestRestartUnderAnotherNameKeepsTheIdentity(t *testing.T) {
 		t.Errorf("the mark did not follow exp to exp-2: %q", p.Specialists)
 	}
 	r.renameTo("")
+	rec := askedRecord(t, r.branchRig, "exp-2", "exp") // its record: asked as exp, given exp-2 by the clash
 	got := r.own(t, "exp-2")
 	if got.Name != "exp" {
 		t.Fatalf("came back as %q", got.Name)
 	}
 	wantIdentity(t, "back as exp", got, expOwn)
+	rec.Process.TmuxSession = "exp" // its record follows it (the asked name never changes)
 	r.renameTo("exp-3")
 	wantIdentity(t, "restored as exp-3", r.restore(t, "exp"), expOwn)
+	rec.Process.TmuxSession = "exp-3"
+	r.s.syncRoles()
 	r.renameTo("")
 	wantIdentity(t, "exp-3 restarted", r.own(t, "exp-3"), expOwn)
 	if p, _, _ := r.h.ws.ProjectByID(r.alpha.ID); !p.IsSpecialist("exp") || len(p.Specialists) != 1 {
@@ -231,6 +236,7 @@ func TestRestartRenameCarriesTheLead(t *testing.T) {
 	if err := r.h.ws.SetProjectLead(r.alpha.ID, "plan-2"); err != nil {
 		t.Fatal(err)
 	}
+	askedRecord(t, r.branchRig, "plan-2", "plan") // asked as plan, given plan-2 by a clash
 	if got := r.own(t, "plan-2"); got.Name != "plan" || !strings.Contains(readText(t, got.PromptFile), "You are this project's lead") {
 		t.Fatalf("renamed lead: %+v", got)
 	}

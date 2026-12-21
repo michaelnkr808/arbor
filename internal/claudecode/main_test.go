@@ -5,6 +5,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+
+	"github.com/michaelnkr808/arbor/internal/testkit"
 )
 
 // The fake claude script is written ONCE per test run, here, and every test
@@ -20,6 +22,7 @@ var sharedFakeClaude string
 
 // TestMain installs the shared fake before the tests run and removes it after.
 func TestMain(m *testing.M) {
+	unhide := testkit.HideFromPath("claude", "codex", "opencode", "grok", "agy", "muse")
 	dir, err := os.MkdirTemp("", "claudecode-fake")
 	if err != nil {
 		panic(err)
@@ -39,6 +42,7 @@ func TestMain(m *testing.M) {
 	_ = os.Mkdir(filepath.Join(dir, "warm"), 0o755)
 	_ = warm.Run() // the answer does not matter, only that it ran once
 	code := m.Run()
+	unhide()
 	os.RemoveAll(dir)
 	os.Exit(code)
 }

@@ -3,7 +3,6 @@ package agentsview
 import (
 	"context"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 
@@ -12,6 +11,7 @@ import (
 	"github.com/michaelnkr808/arbor/internal/claudecode"
 	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/crew"
+	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/ui"
 )
 
@@ -201,10 +201,12 @@ func (m *State) crewEvents() []common.AgentEvent {
 			t.Told = true
 			name := m.agentName(s)
 			events = append(events, common.AgentEvent{
-				Kind: common.EventNeedsYou,
-				Text: name + " " + blockedWords(w), // names only: never the question
-				Name: name,
-				Tmux: m.tmuxNameOf(s.ID),
+				Kind:   common.EventBlocked,          // a needs-you bell (notify.go), "blocked" for the hooks (hooks.go)
+				Text:   name + " " + blockedWords(w), // names only: never the question
+				Name:   name,
+				Tmux:   m.tmuxNameOf(s.ID),
+				Key:    programs.ClaudeKey(s.ID),
+				Worker: workerName(w),
 			})
 		}
 	}
@@ -327,14 +329,13 @@ func (m *State) crewOpen(leadKey, leadID string) bool {
 	return m.agents.CrewOpen[leadKey]
 }
 
-// workerRows are a lead's workers as rows: blocked first, then running, then
-// the finished ones.
+// workerRows are a lead's workers as rows, in the order the lead's crew lists
+// them: a worker keeps its place whatever it is doing.
 func (m *State) workerRows(leadRow Row, lead crew.Lead) []Row {
 	var rows []Row
 	for _, w := range lead.Workers {
 		rows = append(rows, m.workerRow(leadRow, w))
 	}
-	sort.SliceStable(rows, func(i, j int) bool { return rows[i].Rank < rows[j].Rank })
 	return rows
 }
 
@@ -481,6 +482,9 @@ func workerWords(w crew.Worker) string {
 	case crew.ReportNone:
 		// no report: the meta file says whether it has ended
 	}
+	if w.Stopped {
+		return "stopped"
+	}
 	if w.Finished {
 		return "finished"
 	}
@@ -505,14 +509,20 @@ func workerTitle(w crew.Worker) string {
 func (m *State) workerWorktree(w crew.Worker) string {
 	for _, list := range m.agents.Worktrees {
 		for _, wt := range list {
-			sameDir := w.WorktreePath != "" && filepath.Clean(wt.Dir) == filepath.Clean(w.WorktreePath)
-			sameID := w.ID != "" && filepath.Base(wt.Dir) == "agent-"+w.ID
-			if sameDir || sameID {
+			if workerClaims(w, wt.Dir) {
 				return wt.Dir
 			}
 		}
 	}
 	return ""
+}
+
+// workerClaims reports whether dir is the worker's worktree folder: the folder
+// Claude Code recorded, or the one named after its agent id.
+func workerClaims(w crew.Worker, dir string) bool {
+	sameDir := w.WorktreePath != "" && filepath.Clean(dir) == filepath.Clean(w.WorktreePath)
+	sameID := w.ID != "" && filepath.Base(dir) == "agent-"+w.ID
+	return sameDir || sameID
 }
 
 // claimedWorktrees are the worker folders that belong to a listed worker, so
@@ -647,7 +657,7 @@ func (m *State) workerDetail(row Row) ui.ClaudeDetail {
 	}
 	if row.Worktree != "" { // a folder Arbor lists: what a worktree row showed
 		notes = append(notes, m.worktreeChanges(row.Worktree))
-		d.Hint = reviewHint(":review reviews this branch against main with a review role. ") + "Enter jumps to the lead."
+		d.Hint = reviewHint(":review reviews this branch against main with a review identity. ") + "Enter jumps to the lead."
 	} else {
 		d.Hint = "Workers can't be messaged. Enter jumps to the lead."
 	}

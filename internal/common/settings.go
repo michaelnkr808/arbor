@@ -16,6 +16,14 @@ func BackendName(id string) string {
 		return "Claude Code"
 	case workspace.BackendCodex:
 		return "Codex"
+	case workspace.BackendGrok:
+		return "Grok Build"
+	case workspace.BackendAntigravity:
+		return "Antigravity"
+	case workspace.BackendMuse:
+		return "Muse Code"
+	case workspace.BackendOpenCode:
+		return "OpenCode"
 	}
 	return keys.DisplayName(id)
 }

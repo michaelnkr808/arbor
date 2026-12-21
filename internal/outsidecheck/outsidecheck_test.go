@@ -193,7 +193,7 @@ func TestNoClaudeRoleAndNoCodexSkipsWithAReason(t *testing.T) {
 	r.claude, r.codex.missing = false, true
 	_, err := r.review("pr:a@1")
 	var sk *Skipped
-	if !errors.As(err, &sk) || !strings.Contains(sk.Why, "no Claude review role") || len(r.ran) != 0 {
+	if !errors.As(err, &sk) || !strings.Contains(sk.Why, "no Claude review identity") || len(r.ran) != 0 {
 		t.Fatalf("err %v, ran %v", err, r.ran)
 	}
 	// With Codex under the cap the missing role does not matter.
@@ -487,7 +487,7 @@ func TestAutopilotSkipsWithANoticeWithoutAClaudeRole(t *testing.T) {
 	r.prRig()
 	r.claude, r.codex.missing = false, true
 	out := r.env.ReviewPRs(context.Background(), r.runWithLog(pr(7)))
-	if len(r.posts) != 0 || len(out.Notices) != 1 || !strings.Contains(out.Notices[0], "no Claude review role") {
+	if len(r.posts) != 0 || len(out.Notices) != 1 || !strings.Contains(out.Notices[0], "no Claude review identity") {
 		t.Fatalf("posts %+v, notices %v, events %v", r.posts, out.Notices, out.Events)
 	}
 }

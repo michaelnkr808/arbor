@@ -10,8 +10,8 @@ import (
 	"github.com/michaelnkr808/arbor/internal/agentsview"
 	"github.com/michaelnkr808/arbor/internal/claudecode"
 	"github.com/michaelnkr808/arbor/internal/common"
+	"github.com/michaelnkr808/arbor/internal/hooks"
 	"github.com/michaelnkr808/arbor/internal/llm"
-	"github.com/michaelnkr808/arbor/internal/notify"
 	"github.com/michaelnkr808/arbor/internal/review"
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
 	"github.com/michaelnkr808/arbor/internal/tree"
@@ -47,7 +47,9 @@ func (m *Model) agentsStart() tea.Cmd {
 
 // agentsAfterUpdate is what the Agents group adds to the end of every Update:
 // the notifications and history records that were queued.
-func (m *Model) agentsAfterUpdate() tea.Cmd { return m.agents.AfterUpdate() }
+func (m *Model) agentsAfterUpdate() tea.Cmd {
+	return tea.Batch(m.agents.AfterUpdate(), m.remoteNotifyCmd())
+}
 
 // agentsAfterPoll runs after every message: when it was a poll result, take in
 // the usage figures the agents saved (one tiny file), so the border figure
@@ -73,7 +75,11 @@ func (m *Model) agentsQuit() {
 // view's outside programs on and off.
 func (m *Model) EnableClaude(c *claudecode.Client) { m.agents.EnableClaude(c) }
 func (m *Model) EnableDesk(d *tmuxdesk.Desk)       { m.agents.EnableDesk(d) }
-func (m *Model) EnableNotify(n *notify.Notifier)   { m.agents.EnableNotify(n) }
+
+// EnableHooks turns on the person's event hooks (hooks.json); without it no
+// hook ever runs. HookLastWords is each hook's last result, for Settings.
+func (m *Model) EnableHooks(r *hooks.Runner)      { m.agents.EnableHooks(r) }
+func (m *Model) HookLastWords() map[string]string { return m.agents.HookLastWords() }
 func (m *Model) StopClaude() {
 	m.agents.PutBackLive() // also on the ways out that skip quit (a hangup)
 	m.agents.StopClaude()
@@ -89,12 +95,12 @@ func (m *Model) agentsKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 	// after z): that key belongs to the question, and any key but the answer
 	// means never mind.
 	if m.inboxShowing() { // the inbox has the left side (inbox.go)
-		if m.agents.AnswerModeOn() || m.agents.FoldPrefixPending() {
+		if m.agents.AnswerModeOn() || m.agents.AnswerWaiting() || m.agents.FoldPrefixPending() {
 			return m.agents.HandleKey(msg) // the digit after A: the list's own question
 		}
 		return m.inboxKey(msg)
 	}
-	if m.oneShowing() && !m.agents.AnswerModeOn() && !m.agents.FoldPrefixPending() {
+	if m.oneShowing() && !m.agents.AnswerModeOn() && !m.agents.AnswerWaiting() && !m.agents.FoldPrefixPending() {
 		if cmd, used := m.oneScreenKey(msg); used {
 			return cmd, true
 		}
@@ -142,7 +148,14 @@ func (m *Model) agentsPickerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
 // agentsPromptKey gives a key to the prompt that starts a Claude Code session
 // while it is open. The bool is false when it is not open.
 func (m *Model) agentsPromptKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
+	if m.agents.ProjectReplyOpen() {
+		return m, m.agents.ProjectReplyKey(msg), true
+	}
 	if m.agents.ReplyOpen() { // the reply box (r) takes every key
+		cmd, _ := m.agents.HandleKey(msg)
+		return m, cmd, true
+	}
+	if m.agents.NotesTakeKeys() { // a diff Tab gave the keys to (notes on its lines, agentsview/diff_notes.go) takes every key
 		cmd, _ := m.agents.HandleKey(msg)
 		return m, cmd, true
 	}
@@ -168,6 +181,53 @@ func (m *Model) agentsPromptKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
 	return model, cmd, true
 }
 
+func (m *Model) answerWaitLost() string {
+	inbox := m.agents.AnswerWaitTag() == answerWaitInbox
+	switch {
+	case !m.oneShowing() || m.inboxShowing() != inbox:
+		return "the view changed"
+	case !m.oneLabelsReach():
+		return "something opened over it"
+	case !m.highlightIs(m.agents.AnswerWaitKey()) && inbox:
+		return "the highlighted agent in the inbox changed"
+	case !m.highlightIs(m.agents.AnswerWaitKey()):
+		return "the cursor moved to another agent"
+	}
+	return ""
+}
+
+func (m *Model) endAnswerModeIfMoved() bool {
+	if !m.agents.AnswerModeOn() {
+		return false
+	}
+	key, tag := m.agents.AnswerModeFor()
+	if m.inboxShowing() == (tag == answerWaitInbox) && m.highlightIs(key) {
+		return false
+	}
+	m.agents.CloseAnswerModeMoved()
+	m.gate.closed, m.gate.closedDrawn = true, false
+	return true
+}
+
+func isDigitKey(k tea.KeyMsg) bool {
+	s := k.String()
+	return len(s) == 1 && s[0] >= '1' && s[0] <= '9'
+}
+
+func (m *Model) highlightIs(rowKey string) bool {
+	row, ok := m.agents.CursorRow()
+	if !ok || row.Key != rowKey {
+		return false
+	}
+	if !m.inboxShowing() {
+		return true
+	}
+	it, ok := m.inbox.Selected(m.inboxItems())
+	return ok && it.RowKey == rowKey
+}
+
+const answerWaitInbox = "inbox"
+
 // agentsScroll is the wheel over the Agents view's right pane: the diff pane
 // scrolls itself.
 func (m *Model) agentsScroll(lines int) {
@@ -179,6 +239,17 @@ func (m *Model) agentsScroll(lines int) {
 // agentsUpdate handles the messages that belong to the Agents view and the
 // Claude Code sessions. The bool is false for any other message.
 func (m *Model) agentsUpdate(msg tea.Msg) (tea.Cmd, bool) {
+	if _, read := msg.(agentsview.PreviewMsg); read && m.agents.AnswerWaiting() {
+		if why := m.answerWaitLost(); why != "" {
+			name := m.agents.AnswerWaitShown()
+			m.agents.CancelAnswerWait()
+			m.notice = "Stopped waiting for " + name + "'s screen: " + why + " (A to look again)"
+		}
+	}
+	switch msg.(type) {
+	case agentsview.ProjectReplyScanMsg, agentsview.ProjectReplyStepMsg:
+		return m.agents.HandleProjectReply(msg), true
+	}
 	cmd, ok := m.agents.Update(msg)
 	if _, marked := msg.(agentsview.SpecialistMarkedMsg); marked {
 		cmd = tea.Batch(cmd, m.inboxRequestsCmd()) // the answered request leaves the inbox now (inbox_requests.go)
@@ -193,12 +264,15 @@ func (m *Model) agentsUpdate(msg tea.Msg) (tea.Cmd, bool) {
 		cmd = tea.Batch(cmd, m.checkFoldMerges(), m.sweepTick(), m.autopilotTick(), m.inboxTick(false))
 		// The leads' stale-brief nudge (leadkeep.go) and a :close's waits (close.go).
 		cmd = tea.Batch(cmd, m.leadKeepTick(), m.closePollTick(), m.outsideTick())
+		cmd = tea.Batch(cmd, m.setupMovesTick())                 // arbor setup's pending moves (setupmoves.go)
 		m.inboxAfterPoll()                                       // who started needing you, for the inbox's order (inbox.go)
 		if said := m.ws.TakeCloseClaimNotices(); len(said) > 0 { // a damaged claims file moved aside (close.go)
 			m.notice = strings.Join(said, "; ")
 		}
 		// The specialists' last-active stamps, for the retirement flags (inbox_requests.go).
 		cmd = tea.Batch(cmd, m.inboxStampActivity())
+	} else if isPoll && !m.hold.elsewhere {
+		cmd = tea.Batch(cmd, m.closeAfterFailedList())
 	}
 	return cmd, ok
 }
@@ -206,8 +280,14 @@ func (m *Model) agentsUpdate(msg tea.Msg) (tea.Cmd, bool) {
 // agentsInputCmd gives the prompt that starts a Claude Code session the text
 // input's own traffic (its cursor blink) while it is open; nil otherwise.
 func (m *Model) agentsInputCmd(msg tea.Msg) tea.Cmd {
+	if m.agents.ProjectReplyOpen() {
+		return m.agents.UpdateProjectReplyInput(msg)
+	}
 	if m.agents.ReplyOpen() {
 		return m.agents.UpdateReplyInput(msg)
+	}
+	if m.agents.NoteBoxOpen() {
+		return m.agents.UpdateNoteInput(msg)
 	}
 	if !m.claudePromptOpen() {
 		return nil
@@ -226,6 +306,9 @@ func (m *Model) agentsOverlay() (string, bool) {
 	}
 	if m.agents.PickerOpen() {
 		return ui.RenderAgentPicker(m.agents.PickerView(), m.width, m.height), true
+	}
+	if m.nameQuestionOpen() {
+		return ui.RenderNamePrompt(m.nameQuestionView(), m.width, m.height), true
 	}
 	return "", false
 }
@@ -258,8 +341,21 @@ func (m *Model) agentsMotions() motionList {
 // agentsHost is the Model as the Agents view sees it (agentsview.Host).
 type agentsHost struct{ m *Model }
 
-func (h agentsHost) Notice() string                  { return h.m.notice }
-func (h agentsHost) SetNotice(text string)           { h.m.notice = text }
+// DiffIsPanel reports whether the panel shows the agent's diff itself, with
+// nothing of the shell over it: only then does Tab give the diff the keys
+// (agentsview/diff_notes.go).
+func (h agentsHost) DiffIsPanel() bool { return strings.HasPrefix(h.m.onePanelTitle(), "diff") }
+
+func (h agentsHost) Notice() string { return h.m.notice }
+func (h agentsHost) SetNotice(text string) {
+	if n := h.m.leadUndriven; n != "" {
+		h.m.leadUndriven = ""
+		if strings.HasPrefix(text, common.CleanLine(n, 30)+" is now the lead of ") {
+			text += leadUndrivenNote
+		}
+	}
+	h.m.notice = text
+}
 func (h agentsHost) Workspace() *workspace.Workspace { return h.m.ws }
 func (h agentsHost) Project() workspace.Project      { return h.m.project }
 func (h agentsHost) ProjectName() string             { return h.m.projectName() }
@@ -341,11 +437,11 @@ func (h agentsHost) OpenClaudePrompt(stage agentsview.PromptStage, initial strin
 func (h agentsHost) CloseClaudePrompt() { h.m.closeClaudePrompt() }
 
 // EditFile hands the terminal to the editor setting (or $EDITOR) on a file;
-// tea.ExecProcess pauses Arbor while it runs.
+// ui.ExecProcess pauses Arbor while it runs.
 func (h agentsHost) EditFile(path string, done func(error) tea.Msg) tea.Cmd {
 	cmd := common.EditorCommand(h.m.editorSetting(), path)
 	h.m.lastAgentEdit = cmd
-	return tea.ExecProcess(cmd, func(err error) tea.Msg { return done(err) })
+	return ui.ExecProcess(cmd, func(err error) tea.Msg { return done(err) })
 }
 
 func (h agentsHost) StartTimeout() time.Duration { return startTimeout }

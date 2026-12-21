@@ -10,6 +10,8 @@ import (
 	"github.com/michaelnkr808/arbor/internal/llm"
 	"github.com/michaelnkr808/arbor/internal/llm/codexp"
 	"github.com/michaelnkr808/arbor/internal/llm/headless"
+	"github.com/michaelnkr808/arbor/internal/llm/opencodep"
+	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/tree"
 )
 
@@ -24,6 +26,9 @@ var ErrClaudeMissing = errors.New("Claude Code isn't installed (the claude progr
 // ErrCodexMissing is the same for Codex.
 var ErrCodexMissing = errors.New("Codex isn't installed (the codex program was not found on PATH). " +
 	"Install it, or switch to Claude Code on the Settings page (Backends).")
+
+var ErrOpenCodeMissing = errors.New("OpenCode isn't installed (the opencode program was not found on PATH). " +
+	"Install it, or choose another program for this identity.")
 
 // ProviderFor is activeProvider with an optional model name. A provider is
 // built for one model, so asking for a different model for one request (a
@@ -44,7 +49,11 @@ func (m *State) ProviderFor(modelName string) (llm.Provider, error) {
 // for the provider a role names.
 func (m *State) buildProvider(id, model, effort string) (llm.Provider, error) {
 	name := keys.DisplayName(id)
-	if model == "" {
+	openCode := id == programs.IDOpenCode
+	if openCode {
+		name = programs.ByID(id).Name
+	}
+	if model == "" && !openCode {
 		return nil, fmt.Errorf("No %s model set; set one on the Settings page (Backends)", name)
 	}
 	p, err := m.Factory(id, model, effort)
@@ -53,6 +62,9 @@ func (m *State) buildProvider(id, model, effort string) (llm.Provider, error) {
 	}
 	if errors.Is(err, codexp.ErrNotInstalled) {
 		return nil, ErrCodexMissing
+	}
+	if errors.Is(err, opencodep.ErrNotInstalled) {
+		return nil, ErrOpenCodeMissing
 	}
 	if err != nil {
 		return nil, fmt.Errorf("Could not start %s: %v", name, err)

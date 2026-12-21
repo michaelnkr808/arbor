@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/michaelnkr808/arbor/internal/keys"
+	"github.com/michaelnkr808/arbor/internal/procgroup"
 )
 
 // keyVariables are removed from every child's environment so that Claude Code
@@ -138,7 +139,12 @@ func (c *Client) run(ctx context.Context, timeout time.Duration, dir string, arg
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 
-	err := cmd.Run()
+	ownGroup(cmd)
+	untrack, err := procgroup.Start(cmd)
+	if err == nil {
+		err = cmd.Wait()
+		untrack()
+	}
 	if err == nil {
 		return string(stdout.data), nil
 	}

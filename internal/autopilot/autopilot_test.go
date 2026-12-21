@@ -3,6 +3,7 @@ package autopilot
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -36,6 +37,7 @@ type rig struct {
 	refreshTo   float64
 	refreshDue  bool
 	onSend      func() // runs inside Send, before it types
+	sendErr     error
 	refreshHook func() // runs inside Refresh
 }
 
@@ -67,7 +69,7 @@ func (g *rig) deps() Deps {
 			}
 			g.sent = append(g.sent, t.Pane)
 			g.texts = append(g.texts, text)
-			return nil
+			return g.sendErr
 		},
 		Pause: func(_ context.Context, session, pane string, pid int) error {
 			g.paused = append(g.paused, session+" "+pane)
@@ -262,6 +264,52 @@ func TestNudgeNotReadyIsRetriedLater(t *testing.T) {
 	g.tick(r)
 	if n, st := g.count(nudgeWords), load(t, g.home); n != 1 || st.Nudges != 1 {
 		t.Fatalf("after the retry: %d typed, %d counted", n, st.Nudges)
+	}
+}
+
+// A send whose typing failed after the paste may have gone in: the brief, a
+// nudge and the wrap-up are each counted as typed, said once, and never typed
+// again by the run.
+func TestAMessageThatMayHaveBeenSentIsNeverTypedAgain(t *testing.T) {
+	g := newRig(t)
+	r := g.runner()
+	until := g.now.Add(3 * time.Hour)
+	g.start(until)
+	g.sendErr = fmt.Errorf("tmux timed out: %w", ErrMaybeSent)
+	rep := g.tick(r)
+	if g.count(briefWords) != 1 || rep.State.Phase != PhaseOn {
+		t.Fatalf("the brief: typed %d, phase %v", g.count(briefWords), rep.State.Phase)
+	}
+	said := 0
+	for _, n := range rep.Notes {
+		if strings.Contains(n, "may have been sent") {
+			said++
+		}
+	}
+	if said != 1 {
+		t.Errorf("notes %q", rep.Notes)
+	}
+	g.set("idle", "?")
+	g.now = g.now.Add(IdleFor + time.Minute)
+	g.tick(r)
+	g.now = g.now.Add(IdleFor + time.Minute)
+	g.tick(r)
+	if n, st := g.count(nudgeWords), load(t, g.home); n != 1 || st.Nudges != 1 {
+		t.Fatalf("the nudge: typed %d, counted %d", n, st.Nudges)
+	}
+	g.now = g.now.Add(RetryAfter + time.Minute)
+	g.tick(r)
+	if g.count(briefWords) != 1 || g.count(nudgeWords) > 1 {
+		t.Fatalf("typed again: %q", g.texts)
+	}
+	g.now = until
+	rep = g.tick(r)
+	if g.count(wrapWords) != 1 || rep.State.Phase != PhaseEnded {
+		t.Fatalf("the wrap-up: typed %d, %+v", g.count(wrapWords), rep.State)
+	}
+	g.runIdle(r, time.Hour)
+	if g.count(wrapWords) != 1 || g.count(briefWords) != 1 {
+		t.Errorf("typed again after the end: %q", g.texts)
 	}
 }
 
@@ -885,7 +933,7 @@ func TestChangedAgentInThePaneEndsTheRun(t *testing.T) {
 		g.agents["%1"] = a
 		g.now = g.now.Add(time.Hour)
 		rep := g.tick(r)
-		if rep.State.Phase != PhaseEnded || len(g.texts) != 1 || !strings.Contains(rep.State.EndWhy, "another Claude") {
+		if rep.State.Phase != PhaseEnded || len(g.texts) != 1 || !strings.Contains(rep.State.EndWhy, "another agent") {
 			t.Errorf("%s: %+v, typed %q", name, rep.State, g.texts)
 		}
 	}
@@ -1104,5 +1152,16 @@ func TestBriefAsksForPRLines(t *testing.T) {
 func TestHardStopDefaultMatchesSettings(t *testing.T) {
 	if keys.DefaultHardCeiling != DefaultHardCeiling {
 		t.Errorf("keys says %d, autopilot says %d", keys.DefaultHardCeiling, DefaultHardCeiling)
+	}
+}
+
+func TestTheBriefNoteNamesTheAgent(t *testing.T) {
+	g := newRig(t)
+	r := g.runner()
+	g.start(g.now.Add(3 * time.Hour))
+	rep := g.tick(r)
+	want := "Autopilot on for " + rep.State.Target.Name + ": it has its brief"
+	if rep.State.Target.Name == "" || len(rep.Notes) != 1 || rep.Notes[0] != want {
+		t.Errorf("notes %q, want [%q]", rep.Notes, want)
 	}
 }

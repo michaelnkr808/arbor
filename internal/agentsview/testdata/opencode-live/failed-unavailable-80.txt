@@ -1,0 +1,23 @@
+ • Ping request                  +
+
+  ┃
+  ┃  Answer with one word: ping
+  ┃
+
+     Error: Upstream request failed: Model is unavailable.
+
+     Build · GPT-5 Nano · 204ms
+
+
+
+
+
+
+
+
+  ┃
+  ┃
+  ┃
+  ┃  Build · GPT-5 Nano OpenCode API
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  /…/worktr…/proj-a1b2c3/work:arbor/work-agent  $0.00  ctrl+p commands

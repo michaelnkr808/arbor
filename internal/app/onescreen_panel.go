@@ -43,16 +43,21 @@ const (
 
 // onePanelKind is the panel that is open now, panelNone when none is.
 func (m *Model) onePanelKind() panelKind {
-	switch {
-	case m.oneOverlayOpen():
+	if m.oneOverlayOpen() {
 		return panelOverlay
+	}
+	return m.listPanelKind()
+}
+
+func (m *Model) listPanelKind() panelKind {
+	switch {
 	case m.reviewPaneShowing():
 		return panelReview
 	case m.tv.AgentFoldOpen(), m.agents.PromptOpen() && m.agents.Prompt().Header != "":
 		return panelTree // a fold, ship or pause pane (asking or working) comes before the shown pane
-	case m.agents.ReplyOpen():
+	case m.agents.ReplyOpen(), m.remote.open():
 		return panelReply
-	case m.agents.AnswerModeOn(), m.agents.DiffShown(), m.oneRecordOpen():
+	case m.agents.AnswerModeOn(), m.agents.AnswerAllOn(), m.agents.DiffShown(), m.oneRecordOpen():
 		return panelDetail
 	}
 	return panelNone
@@ -84,6 +89,11 @@ func (m *Model) onePanelTitle() string {
 			return ui.OneTeamTitle(*t)
 		}
 		return "team"
+	case m.one.overlay == ovPipeline && m.oneOverlayOpen():
+		if t := m.pipelineTitle(); t != "" {
+			return t
+		}
+		return "pipeline"
 	case m.oneOverlayOpen():
 		return m.one.overlay.name()
 	case m.reviewPaneShowing():
@@ -92,11 +102,20 @@ func (m *Model) onePanelTitle() string {
 		return "confirm"
 	case m.agents.PromptOpen():
 		return "branch"
+	case m.remote.open():
+		return m.remoteTitle()
 	case m.agents.ReplyOpen():
 		return "reply"
+	case m.agents.AnswerAllOn():
+		return "answer all"
 	case m.agents.AnswerModeOn():
 		return "answer"
 	case m.agents.DiffShown():
+		// The diff's own state is part of the panel's name, so a key that
+		// arrives before the notes or the note box is drawn is not taken.
+		if s := m.agents.NotesPanelState(); s != "" {
+			return "diff · " + s
+		}
 		return "diff"
 	}
 	return "record"
@@ -113,9 +132,18 @@ func (m *Model) onePanelText(width, height int) string {
 	case panelReview:
 		pane, _ := m.reviewRightPane(max(1, width-1), height)
 		return indentPanel(pane)
-	case panelReply:
-		return indentPanel(strings.Join(m.agents.ReplyLines(), "\n"))
+	case panelReply: // the box wraps its text at the panel's width (it grows to ui.ReplyBoxRows rows, then scrolls)
+		if m.remote.open() {
+			return indentPanel(strings.Join(m.remoteLines(max(1, width-1)), "\n"))
+		}
+		if m.agents.ProjectReplyOpen() {
+			return indentPanel(strings.Join(m.agents.ProjectReplyLines(max(1, width-1)), "\n"))
+		}
+		return indentPanel(strings.Join(m.agents.ReplyBoxLines(max(1, width-1)), "\n"))
 	case panelDetail:
+		if w := m.agents.AnswerAllLines(max(1, width-1), height); len(w) > 0 { // the offer to answer them all (answerall.go)
+			return indentPanel(strings.Join(w, "\n"))
+		}
 		if m.agents.AnswerModeOn() { // the question in full, fitted, options always in sight
 			if w := m.agents.WaitingPrompt(max(1, width-1), height); len(w) > 0 {
 				return indentPanel(strings.Join(w, "\n"))
@@ -169,11 +197,17 @@ func (m *Model) onePanelID() string {
 	if m.switcherOpen() {
 		parts = append(parts, "projects")
 	}
+	if m.agents.PickerCameBack() {
+		parts = append(parts, "picker-back")
+	}
 	if m.tv.StopPending() {
 		parts = append(parts, "stop", m.keysPrompt())
 	}
 	if m.tv.RestorePending() {
 		parts = append(parts, "restore", m.tv.RestorePrompt())
+	}
+	if m.agents.ProjectAskOn() {
+		parts = append(parts, "reply-project", m.agents.ProjectAskQuestion(0))
 	}
 	if p := m.agents.Prompt(); m.agents.PromptOpen() && p.Stage.IsQuestion() {
 		parts = append(parts, "question", p.Question)
@@ -187,6 +221,7 @@ func (m *Model) onePanelID() string {
 func (m *Model) oneRecordSeen(id string) {
 	m.one.seen, m.one.seenAt = id, m.oneNow()
 	m.one.seenByKey = id == m.one.openedID || m.oneHomeAsksNothing()
+	m.one.seenRead = id == m.one.openedID && m.one.openedRead
 }
 
 // oneNoteCause runs after every message: when what is open changed, it
@@ -212,18 +247,20 @@ func (m *Model) oneNoteCause(msg tea.Msg, before string) {
 	key, isKey := msg.(tea.KeyMsg)
 	switch {
 	case isKey && !m.one.keyHeld && key.String() != "esc":
-		m.one.openedID = after
+		m.one.openedID, m.one.openedRead = after, false
 	case !isKey && m.oneAskedFor(msg):
-		m.one.openedID = after
+		_, read := msg.(agentsview.PreviewMsg)
+		m.one.openedID, m.one.openedRead = after, read
+		m.one.readArrivals = m.one.arrivals
 	default:
-		m.one.openedID = ""
+		m.one.openedID, m.one.openedRead = "", false
 	}
 }
 
 // oneAskedFor reports whether msg is the answer to a check the user's last
 // key started, to bring up a question or panel (the details of an inbox
 // request, the where question of a start, the reply box after its look at
-// the agent's screen), with no key typed since.
+// the agent's screen, the read A waits for), with no key typed since.
 func (m *Model) oneAskedFor(msg tea.Msg) bool {
 	if m.one.flowSeq != 0 && m.one.flowSeq == m.one.keySeq && m.tv.AgentFoldOpen() && msgProject(msg) != "" {
 		return true // a step of the pane the user's key opened, say the summary that brings up u's merge question
@@ -271,6 +308,12 @@ func (m *Model) oneHeld(msg tea.KeyMsg) bool {
 	if m.view != common.ViewAgents && !m.oneOverlayView() || key == "esc" || key == "shift+up" || key == "shift+down" {
 		return false // Esc only cancels, and scrolling is how a cut-off pane is read
 	}
+	if key == "tab" && m.agents.DiffShown() && !m.agents.NotesTakeKeys() && strings.HasPrefix(m.onePanelTitle(), "diff") {
+		// Tab gives the keys to a diff open or opening for this row, drawn
+		// or not: that panel ignores every key it does not know, so a Tab
+		// before its draw answers nothing (agentsview/diff_notes.go).
+		return false
+	}
 	id := m.onePanelID()
 	switch {
 	case id == "":
@@ -278,7 +321,7 @@ func (m *Model) oneHeld(msg tea.KeyMsg) bool {
 	case id != m.one.seen:
 		m.notice = "That key was not taken: what it answers is not on screen yet. Press it again"
 		return true // not drawn yet
-	case !m.one.seenByKey && m.oneNow().Sub(m.one.seenAt) < oneSeenFor:
+	case (!m.one.seenByKey || m.one.seenRead && (!m.gate.quiet || m.one.arrivals != m.one.readArrivals+1)) && m.oneNow().Sub(m.one.seenAt) < oneSeenFor:
 		m.notice = oneHoldNotice
 		return true // came up by itself this instant: a key typed with it was meant for the screen before
 	case m.one.cut && m.tv.ConfirmOpen():
@@ -296,7 +339,7 @@ func (m *Model) oneSync() {
 	// put back from another window): its "<key> back to the list" line no
 	// longer says anything true.
 	shownNow := m.agents.ShownPaneID()
-	if m.one.shownWas != "" && shownNow == "" && strings.HasSuffix(m.notice, " back to the list") {
+	if m.one.shownWas != "" && shownNow == "" && (strings.HasSuffix(m.notice, listBackSuffix) || strings.HasSuffix(m.notice, pipelineBackSuffix)) {
 		m.notice = ""
 	}
 	m.one.shownWas = shownNow

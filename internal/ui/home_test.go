@@ -31,12 +31,12 @@ func TestOneBarKeepsHomeWhenNarrow(t *testing.T) {
 	}
 }
 
-// On a project heading at 80 columns "c start here" stays: the keys at the
-// end go first, c last of them.
+// On a project heading at 80 columns "c start" stays, and so does w with
+// both its meanings: the keys at the end go first, c and w last of them.
 func TestOneBarKeepsCOnAHeading(t *testing.T) {
-	b := OneBar{Ctx: HintAgentsHead, Width: 80}
+	b := OneBar{Ctx: HintAgentsHead, Width: 80, Needs: 1}
 	got := OneBarText(b)
-	if !strings.Contains(got, "c start here") || !strings.Contains(got, "~ home") || ansi.StringWidth(got) > 80 {
+	if !strings.Contains(got, "c start") || !strings.Contains(got, "w (un)pause, :close/restart") || !strings.Contains(got, "? keys   ~ home   : more") || ansi.StringWidth(got) > 80 {
 		t.Errorf("at 80 columns on a heading: %q", got)
 	}
 	keys := []Hint{NewHint("↵ open"), NewHint("e edit"), NewHint("c start"), NewHint("space fold")}

@@ -191,6 +191,7 @@ func (s Store) Start(st State, now time.Time) (State, error) {
 		}
 		st.Run = strconv.FormatInt(now.UnixNano(), 36)
 		st.Phase, st.Started = PhaseBriefing, now
+		st.SpendLog = recentSpends(append(cur.SpendLog, st.SpendLog...), now)
 		*cur = st
 		return nil
 	})

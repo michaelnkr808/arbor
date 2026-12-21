@@ -280,6 +280,9 @@ func TestWAsksWithTheStrongerWordsAndStopsOnlyOnY(t *testing.T) {
 	if node.Outside || !node.Paused || node.ResumeID != "sid-1" || node.Process.ClaudePID != 0 || !node.Kept {
 		t.Errorf("node after the stop = %+v", node)
 	}
+	if node.AskedName != "proj" { // the tmux session it ran in
+		t.Errorf("asked name after the stop = %q, want proj", node.AskedName)
+	}
 	if !strings.Contains(h.notice, "only its Claude process ended") {
 		t.Errorf("notice = %q", h.notice)
 	}

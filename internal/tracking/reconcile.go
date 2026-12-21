@@ -1,5 +1,11 @@
 package tracking
 
+import (
+	"strings"
+
+	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
+)
+
 // This file is the poll's sync of one project's records: which record follows
 // which listing of the project's list, which listings need a record of their
 // own, and what becomes of every record no listing is bound to (the fate table). The tree is changed by the caller
@@ -9,6 +15,7 @@ package tracking
 // SyncRecord is one agent node of the project as the sync reads it.
 type SyncRecord struct {
 	Facts RecordFacts // its Project and Node name it
+	Asked string
 	// Key is its row key now ("" for none). ByKey is a node the tracking
 	// rule does not bind (a Codex agent, a crew worker): it follows the
 	// listing of its row key, as nodes always did.
@@ -36,6 +43,23 @@ type SyncRecord struct {
 	// folded): a node of no process (Keyed) comes back when its row key is
 	// listed again.
 	Ended bool
+	// Starting is a record some Arbor window is starting again right now (w,
+	// the heading's bring-back, :restart, R): the caller read that its start
+	// claim is held, in this window or in Arbor's home (agentops
+	// startclaim.go). Its new process can be listed before the start's
+	// answer writes it into the record.
+	Starting bool
+	// Paused is a record matched by its row key whose agent was stopped on
+	// purpose (w, p, or a :restart between its stop and its start). A listing
+	// of that key never gets a record of its own: from a poll that began
+	// before the pause was recorded, or while its stop is under way
+	// (PausedAfterPoll), it is the process just stopped; from a later poll, after Arbor started the record again since
+	// its pause (StartedSincePause: a start that answered an error after it
+	// had started it), it is the agent running again, and the paused record
+	// follows it; any other (a session run by hand under that name) is made a
+	// record of its own (Make), and the paused record stays paused. A start under way is
+	// Starting, which comes first.
+	Paused, PausedAfterPoll, StartedSincePause bool
 }
 
 // SyncListing is one row of the project's list.
@@ -48,11 +72,15 @@ type SyncListing struct {
 	ByKey bool
 	// TmuxKey is the row key ("tmux:<name>") the agent had while it was
 	// started in tmux and not listed yet, "" for none: a node made for that
-	// row, with no process recorded on it, is this listing's.
+	// row, with no process recorded on it, is this listing's. A row matched
+	// by its key carries its tmux name here too, for a start again to know
+	// its new process by (startingRecord).
 	TmuxKey string
 	// NoProc is a listing with no process to compare (no pid): it takes the
 	// node known by its tmux name even when that node records a process.
 	NoProc bool
+	// Conv is the conversation the listing shows ("" for none).
+	Conv string
 }
 
 // Step is what the sync does with one listing.
@@ -61,7 +89,7 @@ type Step int
 const (
 	Follow Step = iota // it is the process of Node: the node follows it
 	Make               // no record anywhere claims it: it gets a node of its own here
-	Skip               // its record is in another project, two records claim it, or it is a process an action of Arbor's just replaced
+	Skip               // its record is in another project, two records claim it, it is a process an action of Arbor's just replaced, or a start again of its record is under way
 )
 
 func (s Step) String() string { return [...]string{"follow", "make", "skip"}[s] }
@@ -136,13 +164,20 @@ func Reconcile(ix *Index, project string, records []SyncRecord, listings []SyncL
 			p.Listings[l.Key] = Match{Step: Skip} // a record may be its process: neither it nor a new node takes it yet
 		case !ok:
 			p.Listings[l.Key] = Match{Step: Make}
-			node := earlyNode(ix, project, records, l, followed)
+			starting := startingRecord(records, l)
+			node := ""
+			if !startingOwn(records, l) {
+				node = earlyNode(ix, project, records, l, followed)
+			}
 			if node == "" {
 				node = endedNode(records, l, followed)
 			}
-			if node != "" {
+			switch {
+			case node != "":
 				p.Listings[l.Key] = Match{Step: Follow, Node: node}
 				followed[node] = true
+			case starting:
+				p.Listings[l.Key] = Match{Step: Skip} // the start's answer writes its record a moment later
 			}
 		case from != project || ix.Replaced(l.ListID) || followed[node]:
 			p.Listings[l.Key] = Match{Step: Skip}
@@ -161,6 +196,10 @@ func Reconcile(ix *Index, project string, records []SyncRecord, listings []SyncL
 		if !l.ByKey {
 			continue
 		}
+		if name, ok := strings.CutPrefix(l.Key, "tmux:"); ok && ix.NameKept(name) {
+			p.Listings[l.Key] = Match{Step: Skip}
+			continue
+		}
 		var hit []string
 		for _, r := range records {
 			if r.Key != "" && r.Key == l.Key && r.Facts.Live && !followed[r.Facts.Node] {
@@ -175,6 +214,16 @@ func Reconcile(ix *Index, project string, records []SyncRecord, listings []SyncL
 			if node := endedNode(records, l, followed); node != "" {
 				p.Listings[l.Key] = Match{Step: Follow, Node: node}
 				followed[node] = true
+			} else if startingRecord(records, l) {
+				p.Listings[l.Key] = Match{Step: Skip}
+			} else if r, n := pausedRecord(records, l, followed); n > 0 {
+				switch {
+				case n > 1 || r.PausedAfterPoll:
+					p.Listings[l.Key] = Match{Step: Skip}
+				case r.StartedSincePause:
+					p.Listings[l.Key] = Match{Step: Follow, Node: r.Facts.Node}
+					followed[r.Facts.Node] = true
+				}
 			}
 		case 1:
 			p.Listings[l.Key] = Match{Step: Follow, Node: hit[0]}
@@ -233,6 +282,64 @@ func earlyNode(ix *Index, project string, records []SyncRecord, l SyncListing, f
 		hit = r.Facts.Node
 	}
 	return hit
+}
+
+// startingRecord reports whether listing l may be the new process of a
+// record a start again is bringing back (Starting): the record's answer is
+// written a moment later, and until then the listing gets no record of its
+// own. A second record would hold the agent's tmux name too, and its next
+// start would be pushed to name-N by its own process. The listing is the
+// start's when it shows the record's conversation, or runs under a name the
+// start may give it: the record's own, or another of its plain name's
+// (tmuxdesk.PlainName: name-2 to name-99; FreeName takes name-N, a start
+// again may go back to the plain name). A resume that started fresh, or
+// followed a /clear to a newer conversation, lists under another
+// conversation than the record's, so the name is needed. An unrecorded
+// listing of another agent of the same plain name only gets its record
+// later, once the claim is given back; nothing is bound or written for it
+// meanwhile.
+func startingRecord(records []SyncRecord, l SyncListing) bool {
+	name := strings.TrimPrefix(l.TmuxKey, "tmux:")
+	for _, r := range records {
+		if !r.Starting {
+			continue
+		}
+		if l.Conv != "" && l.Conv == r.Facts.Conv {
+			return true
+		}
+		if asked := tmuxdesk.SanitizeName(r.Asked); asked != "" {
+			if name != "" && (name == r.Facts.Pane.Session || name == asked || tmuxdesk.ClashPlainName(name, asked) != "") {
+				return true
+			}
+			continue
+		}
+		if name != "" && r.Facts.Pane.Session != "" && tmuxdesk.PlainName(name) == tmuxdesk.PlainName(r.Facts.Pane.Session) {
+			return true
+		}
+	}
+	return false
+}
+
+func pausedRecord(records []SyncRecord, l SyncListing, followed map[string]bool) (hit SyncRecord, n int) {
+	for _, r := range records {
+		if r.ByKey && r.Paused && r.Key != "" && r.Key == l.Key && !followed[r.Facts.Node] {
+			hit, n = r, n+1
+		}
+	}
+	return hit, n
+}
+
+func startingOwn(records []SyncRecord, l SyncListing) bool {
+	for _, r := range records {
+		switch {
+		case !r.Starting:
+		case l.Conv != "" && l.Conv == r.Facts.Conv:
+			return true
+		case r.Facts.Pane.Session != "" && l.TmuxKey == "tmux:"+r.Facts.Pane.Session:
+			return true
+		}
+	}
+	return false
 }
 
 // endedNode is an ended node of no process (a mirror, or a link Arbor keeps)

@@ -34,6 +34,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/michaelnkr808/arbor/internal/programs"
 )
 
 // The rules' defaults.
@@ -107,7 +109,39 @@ type Target struct {
 	ProjectID string `json:"project_id"` // the project it is listed in
 	// Outside is set on an agent Arbor did not start (found running in
 	// tmux): it is briefed and nudged like any other, but never paused.
-	Outside bool `json:"outside,omitempty"`
+	Outside bool   `json:"outside,omitempty"`
+	Runtime string `json:"runtime,omitempty"`
+}
+
+type Spend struct {
+	At      time.Time `json:"at"`
+	Dollars float64   `json:"dollars"`
+}
+
+const SpendWindow = 24 * time.Hour
+
+func SpentSince(log []Spend, now time.Time) float64 {
+	total := 0.0
+	for _, e := range log {
+		if now.Sub(e.At) < SpendWindow && !e.At.After(now.Add(time.Minute)) {
+			total += e.Dollars
+		}
+	}
+	return total
+}
+
+func recentSpends(log []Spend, now time.Time) []Spend {
+	var keep []Spend
+	for _, e := range log {
+		if now.Sub(e.At) < SpendWindow && !e.At.After(now.Add(time.Minute)) {
+			keep = append(keep, e)
+		}
+	}
+	return keep
+}
+
+func (t Target) Kind() programs.Kind {
+	return programs.ByRuntime(t.Runtime)
 }
 
 // State is one autopilot run, as saved in autopilot.json.
@@ -129,14 +163,17 @@ type State struct {
 	LastNudge   time.Time `json:"last_nudge,omitempty"`
 	CapSaid     bool      `json:"cap_said,omitempty"`
 	// The stop.
-	StopWhy  string    `json:"stop_why,omitempty"`
-	StopAt   time.Time `json:"stop_at,omitempty"`
-	Pause    bool      `json:"pause,omitempty"`    // the usage hard stop: pause after the wrap-up
-	PauseAt  time.Time `json:"pause_at,omitempty"` // when the pause became due
-	WrapSent time.Time `json:"wrap_sent,omitempty"`
-	Ended    time.Time `json:"ended,omitempty"`
-	EndWhy   string    `json:"end_why,omitempty"`
-	Resume   string    `json:"resume,omitempty"` // the conversation a paused agent resumes
+	StopWhy    string             `json:"stop_why,omitempty"`
+	StopAt     time.Time          `json:"stop_at,omitempty"`
+	Pause      bool               `json:"pause,omitempty"`    // the usage hard stop: pause after the wrap-up
+	PauseAt    time.Time          `json:"pause_at,omitempty"` // when the pause became due
+	WrapSent   time.Time          `json:"wrap_sent,omitempty"`
+	Ended      time.Time          `json:"ended,omitempty"`
+	EndWhy     string             `json:"end_why,omitempty"`
+	Resume     string             `json:"resume,omitempty"` // the conversation a paused agent resumes
+	SpendLog   []Spend            `json:"spend_log,omitempty"`
+	SpendSeen  map[string]float64 `json:"spend_seen,omitempty"`
+	SpendBased bool               `json:"spend_based,omitempty"`
 }
 
 // Active reports whether the run still needs watching.
@@ -208,7 +245,14 @@ func WrapUp(s State) string {
 		" Commit your work in progress to its branch (never main or master, never force, and never the decisions log), write the morning summary at the end of " + s.Log +
 		" (what got done, the pull requests, what you decided, what is left), then end your message with a line that says only " + DoneMarker + "."
 	if s.Pause {
-		text += " The week's usage is nearly used up, so Arbor pauses you when you finish this message; the owner resumes you later."
+		switch k := s.Target.Kind(); {
+		case k.IsCodex():
+			text += " Codex's weekly usage is nearly used up, so Arbor pauses you when you finish this message; the owner resumes you later."
+		case k.IsOpenCode():
+			text += " Tonight's OpenCode spending cap is reached, so Arbor pauses you when you finish this message; the owner resumes you later."
+		default:
+			text += " The week's usage is nearly used up, so Arbor pauses you when you finish this message; the owner resumes you later."
+		}
 	}
 	return text
 }
@@ -234,6 +278,8 @@ func Fingerprint(text string) string {
 
 // ErrNoTime means a word looked like a time but is not one.
 var ErrNoTime = errors.New("not a time")
+
+var ErrMaybeSent = errors.New("the typing failed after the paste, so the message may have been sent")
 
 var (
 	clock12   = regexp.MustCompile(`^(\d{1,2})(?::(\d{2}))?(am|pm)$`)

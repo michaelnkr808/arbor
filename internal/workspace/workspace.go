@@ -42,6 +42,7 @@ type Workspace struct {
 	// claimNotices is what the owner is to be told about the close-claims
 	// file (TakeCloseClaimNotices); guarded by mu.
 	claimNotices []string
+	skippedTrees sync.Map
 }
 
 // DefaultHome returns <user config dir>/arbor, the real home folder.

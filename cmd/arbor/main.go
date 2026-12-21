@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"os"
@@ -16,7 +17,9 @@ import (
 
 	"github.com/michaelnkr808/arbor/internal/app"
 	"github.com/michaelnkr808/arbor/internal/claudecode"
+	"github.com/michaelnkr808/arbor/internal/hooks"
 	"github.com/michaelnkr808/arbor/internal/keys"
+	"github.com/michaelnkr808/arbor/internal/llm/opencodep"
 	"github.com/michaelnkr808/arbor/internal/machines"
 	"github.com/michaelnkr808/arbor/internal/notify"
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
@@ -28,6 +31,11 @@ func main() {
 	// `arbor statusline` is the status line command of the Claude agents
 	// Arbor starts: it saves the usage figures. Also checked before the flags.
 	exitIfStatusLine(os.Args[1:])
+	exitIfCodexTurn(os.Args[1:])
+	exitIfAct(os.Args[1:])
+	// What a first start outside tmux found about its terminal, for the
+	// first-run offer (firstrun.go); nothing Arbor starts inherits it.
+	offerFrom := takeOfferEnv()
 	session := flag.String("session", "", "save this session to an explicit file instead of the project's own")
 	configDir := flag.String("config-dir", "", "Arbor's home folder: settings and all saved data (default: your user config folder, under arbor)")
 	noTmux := flag.Bool("no-tmux", false, "do not start inside tmux (the live view, which shows agents beside Arbor, needs tmux)")
@@ -62,17 +70,39 @@ func main() {
 			os.Exit(1)
 		}
 		os.Exit(runCheck(flag.Args()[1:], os.Stdout, os.Stderr, realCheckOps(home)))
-	case "specialist", "craft": // a lead asks the owner for a specialist or a new craft (specialist.go)
+	case "mcp": // the MCP servers Arbor hands to its Claude agents (mcp.go)
+		home, err := arborHome(*configDir)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "arbor mcp:", err)
+			os.Exit(1)
+		}
+		os.Exit(runMCP(flag.Args()[1:], os.Stdout, os.Stderr, realMCPOps(home)))
+	case "list": // the agents as lines or JSON, read-only (list.go)
+		os.Exit(runList(flag.Args()[1:], *configDir, os.Stdout, os.Stderr))
+	case "setup": // the checklist of existing Claude work to bring in (setup.go)
+		// The same PATH repair a plain start makes, so the checklist finds
+		// what Arbor itself would find.
+		_ = repairPath(append(startNeeds(os.Getenv), "claude"))
+		sys, err := realSetupSystem(*configDir)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "arbor setup:", err)
+			os.Exit(1)
+		}
+		os.Exit(runSetup(flag.Args()[1:], os.Stdout, os.Stderr, sys))
+	case "send":
+		home, err := arborHome(*configDir)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "arbor send:", err)
+			os.Exit(1)
+		}
+		os.Exit(runSend(flag.Args()[1:], os.Stdin, os.Stdout, os.Stderr, realRequestOps(home)))
+	case "specialist", "identity", "craft": // a lead asks the owner for a specialist or a new identity (specialist.go); "craft" is the old spelling of "identity"
 		home, err := arborHome(*configDir)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "arbor "+flag.Arg(0)+":", err)
 			os.Exit(1)
 		}
-		run := runSpecialist
-		if flag.Arg(0) == "craft" {
-			run = runCraft
-		}
-		os.Exit(run(flag.Args()[1:], os.Stdout, os.Stderr, realRequestOps(home)))
+		os.Exit(requestCommand(flag.Arg(0))(flag.Args()[1:], os.Stdout, os.Stderr, realRequestOps(home)))
 	}
 	selfArgs := os.Args[1:]
 	if flag.Arg(0) == "desk" {
@@ -102,8 +132,8 @@ func main() {
 			tmuxBin = found
 		}
 		cwd, _ := os.Getwd() // the same folder run uses to pick the project
-		start := selfStart{Args: selfArgs, NoTmux: *noTmux, Cwd: cwd, Exe: exe, Environ: os.Environ(),
-			LookPath: exec.LookPath, Tmux: realTmux(tmuxBin)}
+		start := mainSelfStart(selfArgs, *noTmux, cwd, exe, isTerminal(os.Stdin), isTerminal(os.Stdout))
+		start.Tmux = realTmux(tmuxBin)
 		plan, notice, refuse := start.plan()
 		tmuxNotice = notice
 		if refuse != "" {
@@ -113,12 +143,42 @@ func main() {
 		if plan != nil {
 			os.Exit(runTmux(plan))
 		}
+		start.mouseOn()
 	}
 
+	// The first time plain "arbor" runs in an unused Arbor home, with a
+	// person at the terminal: offer to bring existing Claude Code work in
+	// (firstrun.go). Here, in the process that runs the screen, so it is
+	// asked once; a first start outside tmux said in OfferEnv whether its
+	// own terminal had a person at it.
+	seedIfNew := seedIfNewInstall(*configDir)
+	if ok, relaunched := offerAllowed(offerFrom, flag.Args(), isTerminal(os.Stdin), isTerminal(os.Stdout)); ok {
+		if offerSetupOnFirstRun(*configDir, relaunched) {
+			os.Exit(130) // Ctrl-C at the question: nothing was written
+		}
+	}
+	seedIfNew()
 	if err := run(*session, *configDir, tmuxNotice); err != nil {
 		fmt.Fprintln(os.Stderr, "arbor:", err)
 		os.Exit(1)
 	}
+}
+
+func seedIfNewInstall(configDir string) func() {
+	home, err := arborHome(configDir)
+	if err != nil || !freshHome(home) {
+		return func() {}
+	}
+	return func() { _ = keys.SeedSettings(filepath.Join(home, "settings.json")) }
+}
+
+// mainSelfStart is the start inside tmux of plain arbor: its own arguments,
+// and, for the first-run offer, whether its input and output are a terminal
+// (handed to the Arbor it starts as OfferEnv). The caller adds the tmux.
+func mainSelfStart(args []string, noTmux bool, cwd, exe string, stdinTerminal, stdoutTerminal bool) selfStart {
+	return selfStart{Args: args, NoTmux: noTmux, Cwd: cwd, Exe: exe, Environ: os.Environ(),
+		Offer:    offerHandoff(stdinTerminal, stdoutTerminal),
+		LookPath: exec.LookPath}
 }
 
 // run builds the tree, runs the interface until the user quits, and reports
@@ -148,6 +208,7 @@ func run(sessionPath, configDir, startNote string) error {
 	defer model.StopClaude()
 	// Stop the other machines' reports: every ssh Arbor started ends with it.
 	defer model.StopMachines()
+	go opencodep.CleanLeftovers(context.Background(), "", "opencode")
 
 	// Ask the terminal for its own colours, once, right before bubbletea
 	// takes the keyboard (internal/ui/termask.go), and only when the answer
@@ -162,10 +223,17 @@ func run(sessionPath, configDir, startNote string) error {
 		ui.SetTerminalColours(answer.Colours)
 	}
 
-	// WithMouseCellMotion turns on mouse wheel events (trackpad scrolling).
+	// WithMouseCellMotion turns on mouse events: the wheel (trackpad
+	// scrolling) and clicks.
 	// WithAltScreen draws on a separate screen, so the terminal is restored
-	// when Arbor exits.
-	prog := tea.NewProgram(ui.StartModel(model, answer, time.Now), tea.WithAltScreen(), tea.WithMouseCellMotion())
+	// when Arbor exits. ui.Program adds Arbor's keyboard: a sequence Bubble
+	// Tea does not know (Shift+Enter as a key of its own, DA1's answer) is
+	// copied out of its input buffer, and, when stdin is a terminal, the next
+	// keys are not read into that buffer before the copy is made
+	// (ui/csimsg.go, ui/gatedinput.go).
+	out := ui.NewLockedOutput(os.Stdout)
+	model.ShowLogos(out)
+	prog := ui.Program(ui.StartModel(model, answer, time.Now), tea.WithAltScreen(), tea.WithMouseCellMotion(), tea.WithOutput(out))
 
 	// Bubbletea already turns SIGINT and SIGTERM into a clean return from Run.
 	// SIGHUP (the terminal window closing) is not covered, so forward it.
@@ -230,7 +298,7 @@ func buildModel(opts startOptions) (*app.Model, error) {
 	// written once. The Lead names the lead prompt file when there is one; a
 	// new user has none, and gets the starter Lead whose prompt is its body.
 	if _, err := ws.WriteRoleExamples(workspace.StarterLeadPromptFile(settings.LeadPrompt(), opts.userHome)); err != nil {
-		model.AddNotice("Could not write the example roles: " + err.Error())
+		model.AddNotice("Could not write the example identities: " + err.Error())
 	}
 	model.CheckRoles()
 	if opts.sessionPath != "" {
@@ -249,7 +317,15 @@ func buildModel(opts startOptions) (*app.Model, error) {
 	// The desk: finds which tmux session hosts each agent, starts agents in
 	// named tmux sessions and jumps into them. It removes the AI key
 	// variables from everything it runs.
-	model.EnableDesk(tmuxdesk.New())
+	desk := tmuxdesk.New()
+	desk.OpenCodeConfigDir = filepath.Join(ws.Home(), "opencode")
+	if exe, err := selfPath(); err == nil {
+		if abs, err := filepath.Abs(ws.Home()); err == nil {
+			desk.ReportExe, desk.ReportHome = reportExePath(exe, exec.LookPath, os.Args[0]), abs
+			tmuxdesk.MailRoot = filepath.Join(abs, workspace.MailDropDir)
+		}
+	}
+	model.EnableDesk(desk)
 	// Claude agents report the usage figures back through `arbor statusline`
 	// (internal/usagehook), writing to this same home.
 	if exe, err := selfPath(); err == nil {
@@ -261,8 +337,18 @@ func buildModel(opts startOptions) (*app.Model, error) {
 			}
 		}
 	}
+	// Arbor's MCP servers (mcp.json in its home) go to every Claude agent it
+	// starts, by file (internal/tmuxdesk mcp.go, docs/reference/mcp.md).
+	enableMCP(ws)
 	// The bell and macOS notifications for agents that need you.
 	model.EnableNotify(notify.New())
+	// The person's event hooks: the programs hooks.json in Arbor's home names
+	// (docs/reference/hooks.md). With no hooks.json nothing ever runs.
+	hookDir := ws.Home()
+	if abs, err := filepath.Abs(hookDir); err == nil {
+		hookDir = abs
+	}
+	model.EnableHooks(hooks.New(hookDir, hooks.CleanEnv()))
 	// The other computers saved in machines.json: one ssh each runs their
 	// `arbor report`, and the list shows their agents at its end.
 	model.EnableMachines(machines.NewFleet(machines.Config{}))

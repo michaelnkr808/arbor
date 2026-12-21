@@ -1,0 +1,73 @@
+package agentsview
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/michaelnkr808/arbor/internal/common"
+	"github.com/michaelnkr808/arbor/internal/programs"
+	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
+)
+
+func (m *State) StartGrokFresh(ctx context.Context, dir, name, id string) (tmuxdesk.Started, error) {
+	k := programs.ByID(programs.IDGrok)
+	if why := m.tmuxRefusalFor(k.Program); why != "" {
+		return tmuxdesk.Started{}, tmuxdesk.NothingStarted(errors.New(why))
+	}
+	if dir == "" || name == "" {
+		return tmuxdesk.Started{}, tmuxdesk.NothingStarted(errors.New("Arbor doesn't know the agent's folder or name"))
+	}
+	if !tmuxdesk.NamedSessionID(k, id) {
+		return tmuxdesk.Started{}, tmuxdesk.NothingStarted(errors.New("Arbor has no new session id for it"))
+	}
+	opts := tmuxdesk.StartOptions{Program: k.Program, Name: tmuxdesk.SanitizeName(name), Dir: dir, SessionID: id}
+	if st, ok := m.agents.Started[name]; ok {
+		opts.ProjectID = st.ProjectID
+	}
+	if opts.ProjectID == "" {
+		opts.ProjectID = m.projectOfDir(dir)
+	}
+	if opts.ProjectID == "" {
+		opts.ProjectID = m.roles.projectOfSession(opts.Name, "")
+	}
+	r, _ := m.roles.get(opts.Name)
+	launchBack(&opts, r.Model, r.Effort)
+	if r.Role != "" {
+		role, problem := m.host.ResolveAgentStart(r.Role)
+		if problem == "" && !programs.ByProgram(role.Program).IsGrok() {
+			problem = "it is not a " + k.Name + " identity now"
+		}
+		text := ""
+		if problem == "" {
+			var err error
+			if text, _, err = readPromptFor(k.Program, role.PromptFile); err != nil {
+				problem = "its prompt can't be read (" + common.CleanLine(err.Error(), 80) + ")"
+			}
+		}
+		if problem != "" {
+			return tmuxdesk.Started{}, tmuxdesk.NothingStarted(errors.New("its identity " + common.CleanLine(r.Role, 30) + " can't be used now: " + common.CleanLine(problem, 100)))
+		}
+		if text != "" {
+			opts.Args = []string{text}
+		}
+	}
+	asked, self := m.ownRecord(opts.ProjectID, opts.Name)
+	opts.Name = m.nameFreerAsked()(opts.Name, asked, startOwnerOf(opts.ProjectID, self))
+	m.backToPlainName(&opts, asked, self)
+	m.givenNamesAgain(&opts, asked, self)
+	ctx, cancel := context.WithTimeout(ctx, m.host.StartTimeout()+30*time.Second)
+	defer cancel()
+	briefedOpts, left := m.briefed(opts, "")
+	st, _, err := m.startAgain()(tmuxdesk.WithoutAttempt(ctx), briefedOpts, 0)
+	if err != nil {
+		return tmuxdesk.Started{}, fmt.Errorf("the agent did not start: %w", err)
+	}
+	m.holdRulesLeft(st.Pane, st.PID, left)
+	m.notes.add(name, notedOf(st), false)
+	if st.SessionID == "" {
+		st.SessionID = id
+	}
+	return st, nil
+}

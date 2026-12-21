@@ -8,7 +8,7 @@ import (
 )
 
 // Regression: :restart over an agent whose launch can't be carried over
-// (started by hand with --session-id) said "Restarted 2 agents" and
+// (started by hand as a Claude Code teammate) said "Restarted 2 agents" and
 // never named it. It counts as not restarted, named with the reason, in the
 // question and in the last notice.
 func TestRestartNamesAnAgentWhoseLaunchCantBeCarriedOver(t *testing.T) {
@@ -21,7 +21,7 @@ func TestRestartNamesAnAgentWhoseLaunchCantBeCarriedOver(t *testing.T) {
 		n.ClaudeID, n.AgentRuntime, n.Outside = name, tree.RuntimeClaude, true
 	}
 	r.h.restartRows = []RestartRow{restartRow("alpha", 101), restartRow("handref", 102)}
-	why := "it was started with --session-id, which Arbor can't pass on (Arbor decides which conversation an agent continues)"
+	why := "it was started with --teammate-mode, which Arbor can't pass on (it belongs to a team)"
 	r.h.launches = map[int]RestartLaunch{101: {Model: "fable"}}
 	r.h.launchWhy = map[int]string{102: why}
 	r.beginRestart(t)

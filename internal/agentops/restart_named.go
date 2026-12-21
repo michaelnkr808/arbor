@@ -13,11 +13,7 @@ import (
 // touched.
 func (m *State) BeginRestartOne(key string) tea.Cmd {
 	if m.fold != nil {
-		m.host.SetNotice("A pane is already open")
-		return nil
-	}
-	if !m.host.AgentsPolled() {
-		m.host.SetNotice("Arbor hasn't read the agent list yet; try again in a moment")
+		m.host.SetNotice(m.paneRefusal())
 		return nil
 	}
 	var rows []RestartRow
@@ -25,6 +21,10 @@ func (m *State) BeginRestartOne(key string) tea.Cmd {
 		if r.Key == key {
 			rows = append(rows, r)
 		}
+	}
+	if m.listNotReadFor(rows) {
+		m.host.SetNotice(agentListNotRead)
+		return nil
 	}
 	if len(rows) == 0 {
 		m.host.SetNotice("That agent is not on the list any more")

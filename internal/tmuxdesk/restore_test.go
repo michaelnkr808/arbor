@@ -248,6 +248,29 @@ func TestPlainName(t *testing.T) {
 	}
 }
 
+// ClashPlainName drops only a clash suffix on the name the agent was asked to
+// start under: never digits that are part of that name, and nothing when no
+// asked name is known.
+func TestClashPlainName(t *testing.T) {
+	for _, c := range []struct{ session, asked, want string }{
+		{"arb-2", "arb", "arb"},
+		{"arb-97", "arb-97", ""},
+		{"arb-97", "arb", "arb"}, // asked as arb, the 97th clash
+		{"arb-97-2", "arb-97", "arb-97"},
+		{"zed-97", "", ""},
+		{"arb", "arb", ""},
+		{"arb-2", "zed", ""},
+		{"my-agent-2", "my agent", "my-agent"}, // the asked name as typed, made a session name
+		{"x-2-2", "x", "x"},                    // a second clash: still goes back
+		{"arb-97-2-3", "arb-97", "arb-97"},
+		{"arb-97-2", "arb-9", ""},
+	} {
+		if got := ClashPlainName(c.session, c.asked); got != c.want {
+			t.Errorf("ClashPlainName(%q, %q) = %q, want %q", c.session, c.asked, got, c.want)
+		}
+	}
+}
+
 // Starting again goes back to the plain name only when no session has it,
 // else tries the name the agent had (reusing its leftover, also one in the
 // home folder), and only then picks a new name.

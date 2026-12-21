@@ -9,7 +9,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/michaelnkr808/arbor/internal/common"
-	"github.com/michaelnkr808/arbor/internal/keys"
+	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
 	"github.com/michaelnkr808/arbor/internal/ui"
 	"github.com/michaelnkr808/arbor/internal/workspace"
@@ -19,11 +19,13 @@ import (
 // then the question for its tmux session name, then the start.
 //
 // The idea in plain words: c asks "what flavor of agent?". It opens on one
-// default row (a plain Claude Code) and "More...". The full list is a few
-// lines that shape that default row: Identity (which role to start, if any; a
-// role is a job file with a backend, model and prompt, see roles.go), Model,
-// Effort and Permissions. Identity, Model and Effort each open a small pop-up
-// window on top of the picker (agents_menu.go). The top row is the only line
+// default row (a plain agent of the program last started, or the first one
+// installed) and "More...". The full list is a few lines that shape that
+// default row: Identity (which role to start, if any; a role is a job file
+// with a backend, model and prompt, see roles.go), Program, Model, Effort and
+// Permissions. The Model and Effort lines offer the program's own choices.
+// Identity, Model and Effort each open a small pop-up window on top of the
+// picker (agents_menu.go). The top row is the only line
 // that starts a tmux agent; everything below it decides how. "New identity..."
 // lives in the Identity pop-up (agents_menu.go), not here.
 
@@ -35,7 +37,7 @@ const LeadPromptVariable = "ARBOR_LEAD_PROMPT"
 type ChoiceKind int
 
 const (
-	ChoicePlain    ChoiceKind = iota // a plain Claude Code agent in tmux
+	ChoicePlain    ChoiceKind = iota // a plain agent of the Program line's program in tmux
 	choiceRole                       // a tmux agent set up by a role (an entry of the Identity pop-up)
 	choiceMore                       // "more…": opens the full list in place
 	choiceIdentity                   // "Identity: none": Enter opens the pop-up of roles
@@ -43,12 +45,8 @@ const (
 	choiceEffort                     // "Effort: default": Enter opens the pop-up of effort levels
 	choicePerms                      // "Permissions: ask": Enter or Tab switches ask and skip for the agent to start
 	choiceFlags                      // "Command": the claude command, then the owner's extra flags; Enter edits them
+	choiceProgram
 )
-
-// agentModelChoices are the models of the picker's Model pop-up, in order. ""
-// is Claude Code's own default, which is whatever the user has set up there.
-// "other…" is not in the list: the pop-up adds it last, and asks for a name.
-var agentModelChoices = append(slices.Clone(keys.ClaudeModels), "")
 
 // DefaultAgentModel is the model of the picker when no setting says another.
 const DefaultAgentModel = "sonnet"
@@ -88,19 +86,20 @@ type AgentChoice struct {
 	// project; c on another project's heading or row sets it (see
 	// pickerTarget in agents_projects.go).
 	Target startTarget
-	// Model is the model a Claude agent starts on; the picker sets it on every
+	// Model is the model the agent starts on; the picker sets it on every
 	// line (see agentPicker.Model). ModelSet says the owner changed it in this
 	// picker, and then it overrides the model a role names; when it
 	// is false a role that names a model keeps it.
 	Model    string
 	ModelSet bool
-	// Effort and EffortSet are the same for the --effort level ("" is no flag).
-	// Claude agents only: a Codex agent never gets it.
+	// Effort and EffortSet are the same for the effort level ("" is no flag),
+	// one of the program's own levels.
 	Effort    string
 	EffortSet bool
-	// Identity is the role the default row starts (nil: a plain Claude
-	// Code). It is a choiceRole line of agentPicker.Identities,
-	// carried on every line so the default row's label and start can read it.
+	// Identity is the role the default row starts (nil: a plain agent of
+	// the Program line's program). It is a choiceRole line of
+	// agentPicker.Identities, carried on every line so the default row's
+	// label and start can read it.
 	Identity *AgentChoice
 	// PickSkip is the picker's Permissions line: true starts the agent with
 	// the permission prompts skipped. Every line carries it, like Model.
@@ -113,6 +112,16 @@ type AgentChoice struct {
 	// Where is what Enter does with the start, for the default row's label:
 	// "new worktree" in a git repo, "project folder" elsewhere.
 	Where string
+	dir   string
+
+	startProgram   string
+	programMissing bool
+	programRefusal string
+	modelNote      string
+	modelShown     string
+	startModel     string
+	effortLevels   bool
+	from           *agentPicker
 }
 
 // roleChoice is the line for a role: an entry of the Identity pop-up, and what
@@ -162,13 +171,22 @@ func (c AgentChoice) rolePermsSkip() bool {
 func (c AgentChoice) Label() string {
 	switch c.Kind {
 	case ChoicePlain:
+		if c.programStart() {
+			return c.programLabel()
+		}
 		// the identity, model, effort and place are on the row, so nothing is
 		// a surprise at Enter
-		name := "Claude Code"
+		name := programName(c.startProgram)
 		if c.Identity != nil {
 			name = common.CleanLine(c.Identity.identityName(), 34)
 		}
 		label := name + " · " + modelWord(c.Model)
+		if k, ok := c.identityProgram(); ok && k.Limited() {
+			label = name + " · " + k.Name
+		}
+		if k, ok := c.identityProgram(); ok && (k.IsCodex() || k.IsOpenCode()) && c.Model == "" {
+			label = name + " · " + k.Name
+		}
 		if c.Effort != "" {
 			label += " · " + c.Effort
 		}
@@ -187,13 +205,33 @@ func (c AgentChoice) Label() string {
 		}
 		return "Identity: " + common.CleanLine(c.Identity.identityName(), 34)
 	case choiceModel:
+		if c.modelShown != "" {
+			return "Model: " + c.modelShown
+		}
 		return "Model: " + modelWord(c.Model)
 	case choiceEffort:
+		if k, ok := c.identityProgram(); ok && k.Limited() || c.runKind().Launch().EffortFlag == "" {
+			return "Effort: " + effortNotApplicable
+		}
+		if c.noEffortLevels() {
+			return "Effort: " + effortLevelsUnlisted
+		}
 		return "Effort: " + effortWord(c.Effort)
 	case choicePerms:
+		if c.onOpenCode() {
+			return "Permissions: " + programs.ByProgram(c.startProgram).Warning
+		}
+		if k := c.startsKind(); k.IsOpenCode() {
+			return "Permissions: " + k.Warning
+		}
 		return "Permissions: " + permsWord(c.PickSkip || c.rolePermsSkip())
 	case choiceFlags:
 		return "Command"
+	case choiceProgram:
+		if logo := ui.ProgramLogo(programIDNamed(c.shownProgram())); logo != "" {
+			return "Program: " + logo + " " + c.shownProgram()
+		}
+		return "Program: " + c.shownProgram()
 	case choiceRole:
 		label := common.CleanLine(c.Role.Name, 34)
 		if c.Depth > 0 {
@@ -211,31 +249,65 @@ func (c AgentChoice) Detail() string {
 		return ""
 	case choiceIdentity:
 		if c.Identity == nil {
-			return "plain Claude Code"
+			return "plain " + plainProgramName(c.startProgram)
 		}
 		return c.Identity.Detail()
 	case choiceModel:
+		if k, ok := c.identityProgram(); c.onOpenCode() || ok && k.Limited() || ok && k.IsCodex() && c.Model == "" || c.modelNote != "" {
+			return c.modelNote
+		}
 		if c.Identity != nil && c.Identity.identityModel() != "" {
 			return c.sourceNote(c.Identity.identityModel(), c.Model, c.ModelSet)
 		}
 		if c.Model == "" {
-			return "Claude Code's own"
+			return c.runKind().Name + "'s own"
 		}
 		return ""
 	case choiceEffort:
 		if c.Identity != nil && c.Identity.identityEffort() != "" {
 			return c.sourceNote(c.Identity.identityEffort(), c.Effort, c.EffortSet)
 		}
-		return "Claude only"
+		k, ok := c.identityProgram()
+		if !ok {
+			k = c.runKind()
+		}
+		if ok && k.Limited() || len(k.Launch().Efforts) == 0 && !c.listsEffortLevels(k) {
+			return k.Name
+		}
+		if c.Effort == "" {
+			return k.Name + "'s own"
+		}
+		return ""
 	case choicePerms:
+		k := c.runKind()
+		if c.programStart() && !k.AsksByDefault || c.startsKind().IsOpenCode() {
+			return "fixed"
+		}
+		if c.programStart() && k.Limited() {
+			if k.SkipFlag() == "" {
+				return "fixed"
+			}
+			return "skip = " + k.SkipFlag()
+		}
 		if c.rolePermsSkip() {
 			return "from " + common.CleanLine(c.Identity.identityName(), 24)
+		}
+		if k.IsCodex() {
+			return "skip = no approvals, no sandbox"
+		}
+		if k.Limited() {
+			if k.SkipFlag() == "" {
+				return "fixed"
+			}
+			return "skip = " + k.SkipFlag()
 		}
 		return "skip = no prompts"
 	case choiceFlags:
 		return c.commandWord()
+	case choiceProgram:
+		return c.programDetail()
 	case choiceMore:
-		return "identity · model · effort · permissions · command"
+		return "identity · program · model · effort · permissions · command"
 	case choiceRole:
 		if c.VariantOf != "" {
 			return "variant of " + common.CleanLine(c.VariantOf, 30)
@@ -278,14 +350,58 @@ func (m *State) identityFlags(p *agentPicker) {
 	p.Flags = tmuxdesk.JoinFlags(words)
 }
 
+// programOptions are the start options of a plain agent of the Program
+// line's program (any but Claude Code): its model, its effort and the
+// permissions choice when the program asks by default.
+func (c AgentChoice) programOptions() tmuxdesk.StartOptions {
+	k := programs.ByProgram(c.startProgram)
+	o := tmuxdesk.StartOptions{Program: c.startProgram, Model: c.Model}
+	if c.startModel != "" {
+		o.Model = c.startModel
+	}
+	if slices.Contains(k.Launch().Efforts, c.Effort) {
+		o.Effort = c.Effort
+	}
+	if k.AsksByDefault {
+		o.SkipPermissions = c.PickSkip
+	}
+	if !o.SkipPermissions {
+		o.Sandbox = k.Launch().AskSandbox
+	}
+	return o
+}
+
+// runKind is the program the choice starts: an identity's own (Codex or a
+// limited program) when it names one, else the Program line's.
+func (c AgentChoice) runKind() programs.Kind {
+	if k, ok := c.identityProgram(); ok {
+		return k
+	}
+	return pickerKind(c.startProgram)
+}
+
 // commandWord is the claude command the picker's start will run, shortened:
 // the program, the flags the Model, Effort and Permissions lines give, and an
 // ellipsis for the ones Arbor adds itself (the agent's name, its prompt, the
 // status line). The owner's extra flags are drawn after it, not here. A Codex
 // identity runs codex, which takes no extra flags.
 func (c AgentChoice) commandWord() string {
+	if c.programStart() {
+		o := c.programOptions()
+		o.Dir = c.dir
+		return strings.Join(tmuxdesk.PickerProgramWords(o, c.Where == "new worktree"), " ")
+	}
 	if c.Identity != nil && c.Identity.Role.Backend == workspace.BackendCodex {
 		return "codex …"
+	}
+	if c.Identity != nil && c.Identity.Role.Backend == workspace.BackendOpenCode {
+		return "opencode …"
+	}
+	if k := programs.ByID(backendOf(c.Identity)); k.Limited() {
+		if (c.PickSkip || c.Identity.Skip) && k.SkipFlag() != "" {
+			return k.Program + " " + k.SkipFlag() + " …"
+		}
+		return k.Program + " …"
 	}
 	words := []string{"claude"}
 	if c.Model != "" {
@@ -331,12 +447,49 @@ func (m *State) pickerSkip() bool {
 // Permissions line) on every line, so the default row's label and the start
 // read them from the line. Call it after any of them changes.
 func (m *State) syncPicker(p *agentPicker) {
+	p.fitEffort()
 	skip := m.pickerSkip()
+	missing := p.picksProgram() && m.programMissing(p.pickedProgram)
+	refusal := m.programProblem(p)
 	for _, list := range [][]AgentChoice{p.Choices, p.Full} {
 		for i := range list {
 			c := &list[i]
 			c.Model, c.ModelSet, c.Effort, c.EffortSet = p.Model, p.ModelSet, p.Effort, p.EffortSet
 			c.Identity, c.PickSkip, c.Flags, c.FlagsFrom = p.Identity, skip, p.Flags, p.FlagsFrom
+			c.startProgram, c.programMissing, c.programRefusal = p.pickedProgram, missing, refusal
+			if p.onOpenCode() {
+				c.Model, c.modelNote = p.OCModel, listedModelNote(p, p.OCModel)
+			} else if p.Identity == nil && p.listsModels() {
+				c.modelNote = listedModelNote(p, p.Model)
+			} else {
+				c.modelNote = ""
+			}
+			if k, ok := c.identityProgram(); ok && k.Limited() {
+				c.Model, c.modelNote = "", k.Name+"'s own"
+			}
+			if k, ok := c.identityProgram(); ok && k.IsCodex() && c.Identity.identityModel() == "" {
+				c.Model, c.modelNote = "", k.Name+"'s own"
+			}
+			if k := programs.ByProgram(p.pickedProgram); k.IsCodex() && p.Identity != nil && p.Identity.identityModel() == "" {
+				c.Model, c.modelNote = "", k.Name+"'s own"
+			}
+			if k := programs.ByID(backendOf(p.Identity)); k.IsOpenCode() && (p.pickedProgram == "" || p.onOpenCode()) {
+				c.Model, c.modelNote = p.Identity.identityModel(), ""
+				if c.Model == "" {
+					c.modelNote = k.Name + "'s own"
+				}
+			}
+			c.modelShown, c.startModel, c.effortLevels = "", "", false
+			if p.Identity == nil && p.modelsFor == p.pickedProgram {
+				_, _, _, _, c.effortLevels = p.catalogEfforts()
+				c.startModel = variantModel(p.models, c.Model, c.Effort)
+			}
+			if p.Identity == nil && programs.ByProgram(p.pickedProgram).Launch().ListedEfforts && c.startModel == "" {
+				c.Effort = ""
+			}
+			if lm, ok := p.listedModel(c.Model); ok && p.Identity == nil && !p.onOpenCode() && lm.Display != "" {
+				c.modelShown = common.CleanLine(lm.Display, 34)
+			}
 			if c.Kind == ChoicePlain { // the default row skips when its role does
 				c.Skip = p.Identity != nil && p.Identity.Skip
 			}
@@ -389,14 +542,30 @@ type agentPicker struct {
 	FlagsFrom string
 	// Identities are the roles the Identity pop-up lists (startsAsAgent), in the
 	// order it draws them (a variant right under its parent). Identity is the one
-	// chosen; nil means none, a plain Claude Code. It starts at none every
-	// time the picker opens.
+	// chosen; nil means none, a plain agent of the Program line's program. It
+	// starts at none every time the picker opens.
 	Identities []AgentChoice
 	Identity   *AgentChoice
 	// Menu is the pop-up window on top of the picker, nil when none is open.
 	Menu   *pickerMenu
 	Cursor int
 	Target startTarget // the project it starts in; zero is the open project
+
+	pickedProgram string
+	OCModel       string
+	starts, kept  map[string]programPick
+	Note          string
+	models        listedModels
+	modelsFor     string
+	parked        map[string]listedModels
+	fetches       int
+	epoch         int
+	fetchCtx      context.Context
+	fetchCancel   context.CancelFunc
+	cameBack      bool
+	armInputs     int
+	armKey        string
+	armPasted     bool
 }
 
 // agentPickerOpen reports whether the picker covers the app.
@@ -407,8 +576,10 @@ func (m *State) agentPickerOpen() bool { return m.agents.Picker != nil }
 // Personal.
 func (m *State) pickerRefusalFor(t startTarget) string {
 	switch {
-	case !m.claudeEnabled() || !m.claude.Available():
+	case !m.claudeEnabled():
 		return "Claude Code wasn't found on PATH, so an agent can't start"
+	case len(m.installedPrograms()) == 0:
+		return noProgramReason()
 	case t.Dir == "" && m.host.Project().IsPersonal():
 		return personalNoFolder
 	}
@@ -435,7 +606,7 @@ func (m *State) openPickerFor(target startTarget) tea.Cmd {
 	}
 	roles, _, err := m.host.Workspace().LoadRoles() // files that can't be loaded are shown in Settings
 	if err != nil {
-		m.host.SetNotice("Could not read the roles: " + err.Error())
+		m.host.SetNotice("Could not read the identities: " + err.Error())
 		return nil
 	}
 	choices := m.BuildChoices()
@@ -448,19 +619,22 @@ func (m *State) openPickerFor(target startTarget) tea.Cmd {
 		for i := range list {
 			list[i].Target = target
 			list[i].Where = where
+			list[i].dir = m.orOpen(target).Dir
 		}
 	}
 	m.markSkips(choices)
 	m.markSkips(identities)
 	p := &agentPicker{Full: choices, Identities: identities, Target: target}
 	p.DefaultModel, p.DefaultEffort = m.host.AgentModelSetting(), m.agentEffortSetting()
-	p.Model, p.Effort = p.DefaultModel, p.DefaultEffort
+	mem := m.pickerMemory()
+	p.pickStarts(mem)
 	// One default row and "more…": the first row is the right answer almost
 	// every time, so the picker should not look like a decision.
 	p.Choices = []AgentChoice{choices[0], {Kind: choiceMore}}
-	m.syncPicker(p)
+	cmd := m.cycleProgram(p, m.openingProgram(mem))
+	m.agents.Picker.stopFetches()
 	m.agents.Picker = p
-	return nil
+	return cmd
 }
 
 // effortSettingHost is the one question about the "New agent effort" setting.
@@ -485,7 +659,7 @@ func (m *State) agentEffortSetting() string {
 // Permissions).
 func (m *State) BuildChoices() []AgentChoice {
 	return []AgentChoice{
-		{Kind: ChoicePlain}, {Kind: choiceIdentity}, {Kind: choiceModel}, {Kind: choiceEffort}, {Kind: choicePerms}, {Kind: choiceFlags},
+		{Kind: ChoicePlain}, {Kind: choiceIdentity}, {Kind: choiceProgram}, {Kind: choiceModel}, {Kind: choiceEffort}, {Kind: choicePerms}, {Kind: choiceFlags},
 	}
 }
 
@@ -562,26 +736,46 @@ func (m *State) pickerView() ui.AgentPicker {
 			pc.Lead, pc.Enter = "", "↵ start"
 		case choiceFlags:
 			pc.Enter = "↵ edit flags"
+		case choiceProgram:
+			pc.Enter = "↵ next program"
 		case choiceIdentity, choiceModel, choiceEffort:
 			// the setting lines: a pop-up changes them
 		}
+		m.programLine(c, &pc)
+		pc.Detail = programKeysDetail(c, pc.Detail)
 		pc.Gap = i > 0 && isSettingKind(c.Kind) && !isSettingKind(p.Choices[i-1].Kind)
 		view.Choices = append(view.Choices, pc)
 	}
-	view.Perms = true
+	view.Perms = !p.onOpenCode()
 	view.Menu = m.menuView(p)
 	if p.Flags != "" { // flags the start would refuse (an identity's extra_flags) say why in the picker itself
 		if _, why := m.extraFlagWords(p.Flags); why != "" {
 			view.Note = why + " (Enter on Command edits them)"
 		}
 	}
+	view.Note = joinNotes(view.Note, m.programNote(p))
+	if why := p.listFailure(); why != "" && p.Cursor < len(p.Choices) && p.Choices[p.Cursor].Kind == choiceModel {
+		view.Note = joinNotes(view.Note, why)
+	}
+	view.Warning = p.warning()
 	return view
+}
+
+// keysDetail is what the Program line says of a program that keeps the
+// person's keys (programs.Launch.KeepsKeys) when it says nothing else.
+const keysDetail = "gets your API key variables"
+
+func programKeysDetail(c AgentChoice, detail string) string {
+	if c.Kind == choiceProgram && detail == "" && programs.ByID(programIDNamed(c.shownProgram())).Launch().KeepsKeys {
+		return keysDetail
+	}
+	return detail
 }
 
 // isSettingKind says a line shapes the agent to start instead of starting
 // something: the lines drawn apart from the start lines.
 func isSettingKind(k ChoiceKind) bool {
-	return k == choiceIdentity || k == choiceModel || k == choiceEffort || k == choicePerms || k == choiceFlags
+	return k == choiceIdentity || k == choiceProgram || k == choiceModel || k == choiceEffort || k == choicePerms || k == choiceFlags
 }
 
 // skipWarnWord is the part of a row's label drawn in the warning colour.
@@ -595,20 +789,26 @@ func skipWarnWord(c AgentChoice) string {
 // HandlePickerKey handles a key while the picker is open.
 func (m *State) HandlePickerKey(msg tea.KeyMsg) tea.Cmd {
 	p := m.agents.Picker
+	p.cameBack = false
 	if p.Menu != nil { // a pop-up is open on top of the picker: it takes every key
 		return m.menuKey(p, msg)
 	}
+	p.Note = ""
 	if cmd, used := m.pickerMotion(msg); used {
 		return cmd
 	}
 	switch msg.String() {
 	case "esc":
-		m.agents.Picker = nil
+		m.closePicker()
 	case "j", "down":
 		p.Cursor = min(p.Cursor+1, len(p.Choices)-1)
 	case "k", "up":
 		p.Cursor = max(p.Cursor-1, 0)
 	case "tab": // ask or skip permissions
+		if note := p.fixedNote(choicePerms); note != "" {
+			p.Note = note
+			return nil
+		}
 		m.togglePickerSkip(p)
 	case "enter":
 		return m.pickerEnter(p)
@@ -619,6 +819,10 @@ func (m *State) HandlePickerKey(msg tea.KeyMsg) tea.Cmd {
 // pickerEnter is Enter on the line under the cursor.
 func (m *State) pickerEnter(p *agentPicker) tea.Cmd {
 	choice := p.Choices[p.Cursor]
+	if note := p.fixedNote(choice.Kind); note != "" {
+		p.Note = note
+		return nil
+	}
 	switch choice.Kind {
 	case choicePerms: // switch in place; the picker stays open
 		m.togglePickerSkip(p)
@@ -630,9 +834,37 @@ func (m *State) pickerEnter(p *agentPicker) tea.Cmd {
 		m.openFlagsBox(p)
 		return nil
 	case choiceIdentity, choiceModel, choiceEffort: // a pop-up window opens on top of the picker
+		var cmd tea.Cmd
+		if choice.Kind == choiceModel {
+			if p.models.state == fetchFailed && !p.models.shown {
+				p.models.shown = true
+			} else {
+				cmd = m.fetchModels(p)
+			}
+		}
 		m.openMenu(p, choice.Kind)
-		return nil
+		return cmd
+	case choiceProgram:
+		return m.cycleProgram(p)
 	case ChoicePlain:
+		if why := m.programProblem(p); why != "" {
+			p.Note = why
+			m.host.SetNotice(why)
+			return nil
+		}
+		if choice.onOpenCode() && choice.programStart() {
+			choice.Model, choice.from = p.OCModel, p
+			m.armPicker(choice)
+			m.closePicker()
+			return m.chooseAgent(choice)
+		}
+		if choice.programStart() {
+			choice.Model, choice.ModelSet, choice.Effort, choice.EffortSet = p.Model, p.ModelSet, p.Effort, p.EffortSet
+			choice.PickSkip, choice.from = m.pickerSkip(), p
+			m.armPicker(choice)
+			m.closePicker()
+			return m.chooseAgent(choice)
+		}
 		if p.Identity != nil { // the default row starts the chosen role
 			chosen := *p.Identity
 			chosen.Target, chosen.Where = choice.Target, choice.Where
@@ -644,7 +876,11 @@ func (m *State) pickerEnter(p *agentPicker) tea.Cmd {
 	choice.Model, choice.ModelSet, choice.Effort, choice.EffortSet = p.Model, p.ModelSet, p.Effort, p.EffortSet
 	choice.PickSkip = m.pickerSkip()
 	choice.Flags = p.Flags // the Command line's flags go with a role too (the identity's own copy never carried them)
-	m.agents.Picker = nil
+	if choice.startsKind().IsOpenCode() {
+		choice.from = p
+		m.armPicker(choice)
+	}
+	m.closePicker()
 	return m.chooseAgent(choice)
 }
 
@@ -676,6 +912,8 @@ func (m *State) chooseAgent(c AgentChoice) tea.Cmd {
 		return nil // switches in HandlePickerKey, never chosen
 	case choiceFlags:
 		return nil // opens a text box in HandlePickerKey, never chosen
+	case choiceProgram:
+		return nil
 	case ChoicePlain, choiceRole:
 		// these start a tmux agent, below
 	}
@@ -686,12 +924,12 @@ func (m *State) chooseAgent(c AgentChoice) tea.Cmd {
 // pre-filled with the project folder's name.
 func (m *State) askAgentName(c AgentChoice) tea.Cmd {
 	if reason := m.pickerRefusalFor(c.Target); reason != "" {
-		m.host.SetNotice(reason)
-		return nil
+		return m.refuseBack(c, reason)
 	}
-	if reason := m.tmuxRefusal(); reason != "" {
-		m.host.SetNotice(reason)
-		return nil
+	if c.Kind != choiceRole {
+		if reason := m.tmuxRefusalFor(c.startProgram); reason != "" {
+			return m.refuseBack(c, reason)
+		}
 	}
 	// A role that can't start says so now, before the name is asked for.
 	if c.Kind == choiceRole {
@@ -708,14 +946,26 @@ func (m *State) askAgentName(c AgentChoice) tea.Cmd {
 	return m.host.OpenClaudePrompt(StageAgentName, m.generatedAgentName())
 }
 
-// AgentNameLabel is the label of the name question. In a git repo Enter starts
-// the agent in its own worktree and ^F in the project folder; elsewhere there
-// is only the folder.
-func (m *State) AgentNameLabel() string {
-	if c := m.agents.Prompt.agent; c != nil && isGitRepo(m.orOpen(c.Target).Dir) {
-		return "Name (↵ new worktree, ^F project folder): "
+// AgentNameLabel is the label of the name question's text box.
+func (m *State) AgentNameLabel() string { return "Name: " }
+
+// NamePromptView is the name question as the box that replaces the picker
+// draws it. In a git repo Enter starts the agent in its own worktree and ^F in
+// the project folder; elsewhere Enter starts it in the folder. Both apply to
+// every program, OpenCode included (acceptAgentNameIn does not look at it).
+func (m *State) NamePromptView() ui.NamePrompt {
+	view := ui.NamePrompt{Input: m.agents.Prompt.Input.View(), Warning: m.NameQuestionWarning(), Hints: ui.Hints("Esc cancel", "↵ start")}
+	if c := m.agents.Prompt.agent; c != nil {
+		where := m.orOpen(c.Target)
+		view.Where = "in " + ui.OneLine(common.DisplayPath(where.Dir, m.host.UserHome()))
+		if where.Name != "" {
+			view.Where = "Start in: " + ui.OneLine(where.Name) + "  " + ui.OneLine(common.DisplayPath(where.Dir, m.host.UserHome()))
+		}
+		if isGitRepo(where.Dir) {
+			view.Hints = ui.Hints("Esc cancel", "↵ new worktree", "^F project folder")
+		}
 	}
-	return "Name it: "
+	return view
 }
 
 // acceptAgentName takes the typed name and starts the agent in its own
@@ -733,10 +983,15 @@ func (m *State) acceptAgentNameIn(text string, inFolder bool) tea.Cmd {
 		m.host.SetNotice("A session name uses letters, digits, - and _, starts with a letter or digit, up to 41 characters")
 		return nil
 	}
+	if why := m.pasteRefusal(choice); why != "" {
+		m.host.SetNotice(why)
+		return nil
+	}
 	m.host.CloseClaudePrompt()
 	if choice == nil {
 		return nil
 	}
+	m.armPicker(*choice)
 	if inFolder {
 		return m.startAgent(*choice, name)
 	}
@@ -749,7 +1004,25 @@ func (m *State) acceptAgentNameIn(text string, inFolder bool) tea.Cmd {
 // model, effort, permission mode and skip flag (see resolveAgentStart). The
 // second result is the reason the agent can't start, or "".
 func (m *State) AgentOptions(c AgentChoice, name string) (tmuxdesk.StartOptions, string) {
+	opts, problem := m.agentOptions(c, name)
+	// Every fresh Claude start names its conversation after the tmux session it
+	// lands in (--name), so the Arbor name is the agent's name from the first
+	// minute and other agents message it by that name. A Codex start ignores it.
+	opts.NameAsSession = opts.Program != tmuxdesk.ProgramCodex && !programs.ByProgram(opts.Program).IsOpenCode() && !programs.ByProgram(opts.Program).Limited()
+	return opts, problem
+}
+
+func (m *State) agentOptions(c AgentChoice, name string) (tmuxdesk.StartOptions, string) {
 	dir := m.orOpen(c.Target).Dir
+	if c.Kind != choiceRole && c.startProgram != "" {
+		if ok, why := programs.ByProgram(c.startProgram).May(programs.StartPicker); !ok {
+			return tmuxdesk.StartOptions{}, why
+		}
+		opts := tmuxdesk.StartOptions{Program: c.startProgram, Name: name, Dir: dir}
+		pick := c.programOptions()
+		opts.Model, opts.Effort, opts.SkipPermissions, opts.Sandbox = pick.Model, pick.Effort, pick.SkipPermissions, pick.Sandbox
+		return opts, ""
+	}
 	if c.Kind != choiceRole {
 		opts := tmuxdesk.StartOptions{Name: name, Dir: dir, Model: c.Model, Args: tmuxdesk.WithClaudeEffort(nil, c.Effort), SkipPermissions: c.PickSkip}
 		flags, problem := m.extraFlagWords(c.Flags)
@@ -757,21 +1030,21 @@ func (m *State) AgentOptions(c AgentChoice, name string) (tmuxdesk.StartOptions,
 		return opts, problem
 	}
 	opts, problem := m.host.ResolveAgentStart(c.Role.Name)
-	if problem == "" && c.Flags != "" && opts.Program == tmuxdesk.ProgramCodex {
+	if problem == "" && c.Flags != "" && (opts.Program == tmuxdesk.ProgramCodex || programs.ByProgram(opts.Program).Limited() || programs.ByProgram(opts.Program).IsOpenCode()) {
 		return opts, "Extra flags are for Claude Code agents only. Clear them on the Command line to start " + common.CleanLine(c.Role.Name, 24)
 	}
 	if problem == "" {
 		opts.ExtraFlags, problem = m.extraFlagWords(c.Flags)
 	}
-	if c.PickSkip { // the picker's Permissions line turns skip on for a role too; it never turns it off
+	if c.PickSkip && !programs.ByProgram(opts.Program).IsOpenCode() { // the picker's Permissions line turns skip on for a role too; it never turns it off
 		opts.SkipPermissions = true
 		if opts.Program == tmuxdesk.ProgramCodex {
 			opts.Sandbox = "" // the Codex bypass flag and --sandbox can't be given together
 		}
 	}
 	opts.Name = name
-	opts.Dir = dir                             // resolveAgentStart sets no folder: the target project's
-	if opts.Program != tmuxdesk.ProgramCodex { // the Claude model and effort never go to Codex
+	opts.Dir = dir                                                                              // resolveAgentStart sets no folder: the target project's
+	if k := programs.ByProgram(opts.Program); !k.IsCodex() && !k.Limited() && !k.IsOpenCode() { // the Claude model and effort never go to Codex
 		// A line the owner changed in this picker wins over what the role
 		// names; one they left alone only fills in what it left empty.
 		if c.ModelSet || opts.Model == "" {
@@ -788,20 +1061,23 @@ func (m *State) AgentOptions(c AgentChoice, name string) (tmuxdesk.StartOptions,
 // Its result comes back as agentStartedMsg.
 func (m *State) startAgent(c AgentChoice, name string) tea.Cmd {
 	opts, problem := m.AgentOptions(c, name)
+	if problem == "" {
+		problem = m.pickedStartProblem(c)
+	}
 	if problem != "" {
-		m.host.SetNotice(problem)
-		return nil
+		return m.refuseBack(c, problem)
 	}
 	// A Codex agent has no prompt flag: its prompt is read now and typed in as
 	// the first message once the agent is up (see agents_codex.go).
 	first, cut, problem := takeCodexPrompt(&opts)
 	if problem != "" {
-		m.host.SetNotice(problem)
-		return nil
+		return m.refuseBack(c, problem)
 	}
+	m.rememberPick(c)
 	m.agents.StartingAgent = true
 	m.host.SetNotice("Starting " + common.CleanLine(name, common.MaxTitleRunes) + "...")
 	m.notePick(opts.Name)
+	m.notePickerBack(opts.Name, c)
 	return m.startAgentWith(opts, m.orOpen(c.Target).Id, first, cut, roleOf(c))
 }
 
@@ -817,13 +1093,18 @@ func roleOf(c AgentChoice) string {
 // permission mode, so a resume or restore can give it the identity's prompt
 // again (agents_lead.go). A plain start records nothing.
 func (msg AgentStartedMsg) withRole(role string, opts tmuxdesk.StartOptions) AgentStartedMsg {
+	msg.Effort = opts.Effort
 	if opts.Program != tmuxdesk.ProgramCodex {
 		msg.Flags = tmuxdesk.JoinFlags(opts.ExtraFlags) // a plain start keeps them too
 	}
-	if role == "" || opts.Program == tmuxdesk.ProgramCodex {
+	if role == "" {
 		return msg
 	}
-	msg.Role, msg.Permission = role, opts.Permission
+	msg.Role = role
+	if opts.Program == tmuxdesk.ProgramCodex {
+		return msg
+	}
+	msg.Permission = opts.Permission
 	for i, a := range opts.Args {
 		if a == "--effort" && i+1 < len(opts.Args) {
 			msg.Effort = opts.Args[i+1]
@@ -847,19 +1128,21 @@ func (m *State) startAgentAs(opts tmuxdesk.StartOptions, projectID, first string
 	identify := m.Identifier()
 	requested := opts.Name // the name the pick and an approval were saved under
 	opts.Name = m.freeName(opts.Name)
+	m.givenNames(&opts, requested)
 	opts.ProjectID = projectID // written to the tmux session, so a restarted Arbor knows it
 	return func() tea.Msg {
+		began := time.Now()
 		callCtx, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
-		brief := m.briefed
-		if asSpecialist {
-			brief = m.briefedAsSpecialist
-		}
-		st, err := start(callCtx, brief(opts, projectID))
+		briefedOpts, left, linesCut := m.briefedCut(opts, projectID, asSpecialist)
+		typed, typedLeft, typedCut := m.typedBriefed(opts, first, projectID, asSpecialist, false)
+		left, linesCut = firstText(left, typedLeft), firstText(linesCut, typedCut)
+		st, err := startNamed(callCtx, start, briefedOpts)
 		final := st.Name
-		msg := AgentStartedMsg{Name: final, Pane: st.Pane, PID: st.PID, Program: opts.Program, Skip: opts.SkipPermissions, Model: opts.Model, Dir: opts.Dir, ProjectID: projectID, FirstMessage: first, PromptCut: cut, Requested: requested, Err: err}.withRole(role, opts)
+		msg := AgentStartedMsg{RulesLeft: left, Name: final, Pane: st.Pane, PID: st.PID, Program: opts.Program, Skip: opts.SkipPermissions, Model: opts.Model, Dir: opts.Dir, ProjectID: projectID, FirstMessage: typed, PromptCut: cut, LinesCut: linesCut, Requested: requested, Err: err, Began: began}.withRole(role, opts)
 		if err == nil {
 			msg.Start, msg.Server = identify(callCtx, st.PID)
+			msg.Conv = st.SessionID
 		}
 		return msg
 	}
@@ -875,7 +1158,9 @@ func (m *State) HandleAgentStarted(msg AgentStartedMsg) tea.Cmd {
 	}
 	if msg.Err != nil {
 		m.host.SetNotice(m.host.StartFailure("agent", msg.Err))
-		return finish
+		back := m.backToPicker(msg)
+		m.remoteStarted(msg)
+		return tea.Batch(finish, back)
 	}
 	if msg.Wt != nil {
 		m.recordWorktreeStart(msg)
@@ -889,17 +1174,23 @@ func (m *State) HandleAgentStarted(msg AgentStartedMsg) tea.Cmd {
 	if msg.Wt != nil && msg.Dir == "" {
 		msg.Dir = msg.Wt.Path
 	}
-	m.agents.Started[msg.Name] = StartedAgent{At: time.Now(), Skip: msg.Skip, ProjectID: msg.ProjectID, Pane: msg.Pane, PID: msg.PID, Start: msg.Start, Server: msg.Server, Program: msg.Program, Model: msg.Model, Dir: msg.Dir, Role: msg.Role, Effort: msg.Effort, Permission: msg.Permission, Flags: msg.Flags}
+	delete(m.agents.backs, msg.Requested)
+	m.agents.Started[msg.Name] = StartedAgent{At: time.Now(), Began: msg.Began, Skip: msg.Skip, ProjectID: msg.ProjectID, Pane: msg.Pane, PID: msg.PID, Start: msg.Start, Server: msg.Server, Program: msg.Program, Model: msg.Model, Dir: msg.Dir, Role: msg.Role, Effort: msg.Effort, Permission: msg.Permission, Flags: msg.Flags, Asked: msg.Requested, Conv: msg.Conv}
 	m.host.LogEventIn(msg.ProjectID, "Agent "+common.Quoted(msg.Name)+" started") // filed under the project it was started for
-	m.host.SetNotice(StartedNotice(msg))
+	notice := StartedNotice(msg)
+	if msg.SpecialistRequest == "" {
+		notice = workspace.WithRulesLeft(notice, common.CleanLine(msg.Name, common.MaxTitleRunes), msg.RulesLeft)
+	}
+	m.host.SetNotice(notice)
 	if p, ok := m.agents.picks[msg.Requested]; ok {
 		delete(m.agents.picks, msg.Requested)
 		if msg.SpecialistRequest == "" && p.inputs == m.agents.inputs && p.key == m.agents.CursorKey {
 			m.pointAtStarted(msg.Name)
 		}
 	}
+	m.remoteStarted(msg)
 	if msg.FirstMessage != "" {
-		return tea.Batch(m.pollNow(), m.sendFirstMessageCmd(msg.Name, msg.FirstMessage, msg.PromptCut), finish)
+		return tea.Batch(m.pollNow(), m.sendFirstMessageCmd(msg.Name, msg.FirstMessage, msg.PromptCut, msg.LinesCut), finish)
 	}
 	return tea.Batch(m.pollNow(), finish)
 }
@@ -909,6 +1200,7 @@ func (m *State) HandleAgentStarted(msg AgentStartedMsg) tea.Cmd {
 type startPick struct {
 	key    string
 	inputs int
+	back   *agentPicker
 }
 
 // notePick records a start the user made with c (the picker's last step),
@@ -956,6 +1248,15 @@ func StartedNotice(msg AgentStartedMsg) string {
 		}
 		return out
 	}
+	if msg.PromptCut && msg.FirstMessage == "" && msg.LinesCut != "" {
+		return "Started " + name + " with only the start of its identity's prompt and without its " + msg.LinesCut + " (they did not fit); stuck? Enter shows it"
+	}
+	if msg.PromptCut && msg.FirstMessage == "" {
+		return "Started " + name + " with only the start of its identity's prompt (the rest did not fit); stuck? Enter shows it"
+	}
+	if msg.LinesCut != "" {
+		return "Started " + name + " with its whole identity prompt, but " + cutWords(msg.LinesCut) + " did not fit; stuck? Enter shows it"
+	}
 	return "Started " + name + "; stuck? Enter shows it"
 }
 
@@ -971,4 +1272,13 @@ func startedDetail(skip bool) string {
 		return "Started with permission prompts skipped. " + text
 	}
 	return "Started. " + text
+}
+
+func programIDNamed(name string) string {
+	for _, k := range programs.All() {
+		if k.Name == name {
+			return k.ID
+		}
+	}
+	return ""
 }

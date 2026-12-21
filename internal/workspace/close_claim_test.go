@@ -109,3 +109,17 @@ func TestARenewalBringsBackAMissingClaim(t *testing.T) {
 		t.Errorf("the claim did not come back: %+v", c)
 	}
 }
+
+// FindCloseClaim and ClosingAgent are one rule: a claim holds the agent in
+// its tmux session (any spelling of the name) or its pane.
+func TestFindCloseClaimMatchesBySessionOrPane(t *testing.T) {
+	claims := map[string]CloseClaim{"p/a": {Token: "t", Session: "lead.one", Pane: "%7"}}
+	for _, c := range []struct {
+		session, pane string
+		held          bool
+	}{{"lead-one", "", true}, {"", "%7", true}, {"other", "%8", false}, {"", "", false}} {
+		if _, ok := FindCloseClaim(claims, c.session, c.pane); ok != c.held {
+			t.Errorf("FindCloseClaim(%q, %q) = %v, want %v", c.session, c.pane, ok, c.held)
+		}
+	}
+}

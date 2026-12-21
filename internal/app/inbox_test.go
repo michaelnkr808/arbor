@@ -262,6 +262,9 @@ func newInboxPreviewEnv(t *testing.T, screen string) *previewEnv {
 	e.pollAndSettle(t)
 	oneOnAt(e.m, 100, 30)
 	feed(e.m, goView(e.m, common.ViewAgents)) // the selected agent's screen is read, as after any key
+	// The poll took the start row's agent (arbor-bg) off the list: the new
+	// start row has been on screen a while.
+	settledScreen(e.m)
 	return e
 }
 
@@ -300,6 +303,7 @@ func TestInboxKeysReachTheSameAgentAsTheList(t *testing.T) {
 		shown []string
 	}
 	run := func(fromList bool, screen string, keys func(e *previewEnv)) result {
+		t.Setenv("FAKE_TMUX_CAPDIR", "") // the one screen of the env, not an earlier run's pasteScreens
 		e := newInboxPreviewEnv(t, screen)
 		e.inTmux(t, "desk")
 		rec := &recShown{fakeShown: &fakeShown{}}
@@ -341,7 +345,7 @@ func TestInboxKeysReachTheSameAgentAsTheList(t *testing.T) {
 			e.key(string(ch))
 		}
 		e.m.View()
-		e.setScreen("\n────────────────────────────────\n❯ zz9\n────────────────────────────────\n  ? for shortcuts\n")
+		e.pasteScreens(t, "\n────────────────────────────────\n❯ zz9\n────────────────────────────────\n  ? for shortcuts\n")
 		e.key("enter")
 	}, func(r result) bool { return strings.Contains(strings.Join(r.sent, "\n"), " -- zz9") })
 	same("Enter", treeIdleScreen, func(e *previewEnv) { e.key("enter") }, func(r result) bool { return len(r.shown) == 1 && r.shown[0] == "%400" })
@@ -681,7 +685,7 @@ func TestInboxEveryKeyDoesSomething(t *testing.T) {
 			}
 		}
 	}
-	ctxOf := map[string]string{ui.HintInboxNeeds: "", ui.HintInboxPR: "pr:o/web#9", ui.HintInboxFlag: "flag:p:1"}
+	ctxOf := map[string]string{ui.HintInboxNeeds: "", ui.HintInboxPRNoLead: "pr:o/web#9", ui.HintInboxFlag: "flag:p:1"}
 	checked := 0
 	for _, k := range ui.KeysOf(ui.KeyInbox) {
 		for ctx, frag := range k.Bar {

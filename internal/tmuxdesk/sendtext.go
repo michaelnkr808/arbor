@@ -8,6 +8,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/michaelnkr808/arbor/internal/programs"
 )
 
 // This file types a message into a pane.
@@ -20,8 +22,11 @@ import (
 // input box (Codex's composer line, which starts with "›") is on screen.
 
 const (
-	// MaxSendBytes caps how much text SendText types, in bytes, so the tmux
-	// command (about 16 KB at most) can never be too long.
+	// MaxSendBytes caps how much text one tmux command carries as an argument,
+	// in bytes: SendText's send-keys, and a reply's set-buffer (a longer
+	// message of the reply box goes through load-buffer's standard input
+	// instead, answer.go). tmux 3.6b refuses a command of about 9,900 bytes
+	// ("command too long"), so 8,000 leaves room for the rest of the command.
 	MaxSendBytes = 8000
 	// composerLines is how many lines up from the bottom the composer is
 	// looked for.
@@ -59,6 +64,54 @@ func CleanSendText(text string) string {
 
 // CleanSendTextCut is CleanSendText that also says whether text was dropped
 // because of the cap.
+func CleanPromptLinesCut(text string) (cleaned string, cut bool) {
+	var lines []string
+	size, blank := 0, true
+	for _, raw := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
+		line, over := CleanSendTextCut(raw)
+		cut = cut || over
+		if line == "" {
+			blank = true
+			continue
+		}
+		sep := 0
+		if len(lines) > 0 {
+			sep = 1
+			if blank {
+				sep = 2
+			}
+		}
+		blank = false
+		room := MaxSendBytes - size - sep
+		if room <= 0 {
+			cut = true
+			break
+		}
+		if len(line) > room {
+			end := 0
+			for i := range line {
+				if i > room {
+					break
+				}
+				end = i
+			}
+			line, cut = strings.TrimRight(line[:end], " "), true
+		}
+		if line == "" {
+			break
+		}
+		if sep == 2 {
+			lines = append(lines, "")
+		}
+		lines = append(lines, line)
+		size += sep + len(line)
+		if cut {
+			break
+		}
+	}
+	return strings.Join(lines, "\n"), cut
+}
+
 func CleanSendTextCut(text string) (cleaned string, cut bool) {
 	var b strings.Builder
 	lastSpace := true // so the text does not start with a space
@@ -115,7 +168,12 @@ func (d *Desk) SendText(ctx context.Context, paneID, text string) error {
 
 // ComposerVisible reports whether a screen shows Codex's input line near the
 // bottom, with none of the screens that come before it.
-func ComposerVisible(screen string) bool {
+func ComposerVisible(screen string) bool { return composerVisibleIn(screen, composerLines) }
+
+// composerVisibleIn is ComposerVisible with the input line looked for in the
+// bottom window lines (at least composerLines): Codex's box grows with the
+// text in it, and its "›" stays on the box's first row.
+func composerVisibleIn(screen string, window int) bool {
 	var lines []string
 	for _, line := range strings.Split(screen, "\n") {
 		if line = strings.TrimSpace(line); line != "" {
@@ -129,7 +187,7 @@ func ComposerVisible(screen string) bool {
 			}
 		}
 	}
-	for _, line := range lines[max(0, len(lines)-composerLines):] {
+	for _, line := range lines[max(0, len(lines)-max(composerLines, window)):] {
 		if strings.HasPrefix(line, composerMark) && !menuChoice.MatchString(line) {
 			return true
 		}
@@ -152,7 +210,7 @@ func (d *Desk) SendFirstMessage(ctx context.Context, session, text string, wait 
 	}
 	target := Target{PaneID: pane, Session: session}
 	// The same refusal as for replies: never Arbor's own pane.
-	if err := d.checkTarget(ctx, target, ProgramCodex); err != nil {
+	if err := d.checkTarget(ctx, target, programs.ByProgram(ProgramCodex)); err != nil {
 		return err
 	}
 	deadline := time.Now().Add(wait)
@@ -162,7 +220,7 @@ func (d *Desk) SendFirstMessage(ctx context.Context, session, text string, wait 
 			return err
 		}
 		if ComposerVisible(screen) {
-			if err := d.checkTarget(ctx, target, ProgramCodex); err != nil {
+			if err := d.checkTarget(ctx, target, programs.ByProgram(ProgramCodex)); err != nil {
 				return err
 			}
 			return d.SendText(ctx, pane, text)

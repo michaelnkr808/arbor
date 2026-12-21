@@ -195,3 +195,85 @@ func TestStopStartedRefusesARespawnedPane(t *testing.T) {
 		t.Error("the guarded kill stopped a pane that runs another process")
 	}
 }
+
+func deadAgent(t *testing.T, d *Desk, run func(...string) string) Started {
+	t.Helper()
+	stand := filepath.Join(t.TempDir(), "agent.sh")
+	if err := os.WriteFile(stand, []byte("#!/bin/sh\nread a\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	d.ClaudeBin = stand
+	st, err := d.StartRecorded(context.Background(), StartOptions{Name: "kid", Dir: t.TempDir()})
+	if err != nil || st.Pane == "" {
+		t.Fatalf("start = %+v %v", st, err)
+	}
+	run("set-option", "-p", "-t", st.Pane, "remain-on-exit", "on")
+	run("send-keys", "-t", st.Pane, "Enter")
+	waitDead(t, run, st.Pane)
+	return st
+}
+
+func waitDead(t *testing.T, run func(...string) string, pane string) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); strings.TrimSpace(run("display-message", "-p", "-t", pane, "#{pane_dead}")) != "1"; time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("pane %s did not end", pane)
+		}
+	}
+}
+
+func TestStopStartedOnADeadAgentPane(t *testing.T) {
+	type change func(run func(...string) string, pane string)
+	cases := []struct {
+		name     string
+		change   change
+		closes   map[string]bool
+		byRawPID bool
+		says     string
+	}{
+		{"with Arbor's record", nil, map[string]bool{"as this tmux prints": true, "no pid shown": true}, false, ""},
+		{"no record on the pane", func(run func(...string) string, pane string) {
+			run("set-option", "-p", "-u", "-t", pane, pidOption)
+		}, map[string]bool{}, true, "it has no record of Arbor's from the start, and tmux does not name the agent's process"},
+		{"the record names another process", func(run func(...string) string, pane string) {
+			run("set-option", "-p", "-t", pane, pidOption, "999999|/|sh")
+		}, map[string]bool{}, false, "does not match that agent's process"},
+		{"respawned with another program that ended", func(run func(...string) string, pane string) {
+			run("respawn-pane", "-t", pane, "sh", "-c", "exit 0")
+			waitDead(t, run, pane)
+		}, map[string]bool{}, false, "does not match that agent's process"},
+	}
+	for _, shape := range []string{"as this tmux prints", "no pid shown"} {
+		for _, c := range cases {
+			t.Run(shape+"/"+c.name, func(t *testing.T) {
+				if shape == "no pid shown" {
+					was := rawPIDFormat
+					rawPIDFormat = livePIDFormat
+					t.Cleanup(func() { rawPIDFormat = was })
+				}
+				d, run := privateDesk(t)
+				st := deadAgent(t, d, run)
+				if c.change != nil {
+					c.change(run, st.Pane)
+				}
+				closes := c.closes[shape]
+				if c.byRawPID && shape == "as this tmux prints" {
+					closes = strings.TrimSpace(run("display-message", "-p", "-t", st.Pane, "#{pane_pid}")) == fmt.Sprint(st.PID)
+				}
+				got, err := d.StopStarted(context.Background(), st.Name, st.Pane, st.PID)
+				if closes {
+					if err != nil || got != Stopped || hasSessionNamed(run, st.Name) {
+						t.Fatalf("stop = %v %v, want the dead pane closed", got, err)
+					}
+					return
+				}
+				if !errors.Is(err, ErrNotStartedHere) || got != 0 || !strings.Contains(err.Error(), c.says) {
+					t.Fatalf("stop = %v %v, want a refusal that says %q", got, err, c.says)
+				}
+				if !paneListed(run, st.Pane) {
+					t.Fatal("the dead pane was closed")
+				}
+			})
+		}
+	}
+}

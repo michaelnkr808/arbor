@@ -210,7 +210,7 @@ func TestDOnAnAgentTheOwnerStartedAsksStronglyAndSignalsOnlyOnY(t *testing.T) {
 		t.Fatalf("no question; notice %q", h.notice)
 	}
 	prompt := st.StopPrompt()
-	for _, want := range []string{"Delete proj? y/n", "started outside Arbor", "only its Claude process ends", "your terminal stays"} {
+	for _, want := range []string{"Delete proj? y/n", "started outside Arbor", "only its agent process ends", "your terminal stays"} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("prompt lacks %q: %q", want, prompt)
 		}

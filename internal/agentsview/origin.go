@@ -97,9 +97,13 @@ func (m *State) journalOf() ([]tracking.JournalEntry, []string) {
 		case server == "":
 			server = r.server // tmux did not say at the start: the server of this run's polls
 		}
+		written := st.At
+		if !st.Began.IsZero() {
+			written = st.Began
+		}
 		entries = append(entries, tracking.JournalEntry{
 			Pane:    tracking.Pane{Server: server, Session: name, ID: st.Pane, First: tracking.Proc{PID: st.PID, Start: start}},
-			Written: st.At, Project: st.ProjectID,
+			Written: written, Project: st.ProjectID,
 		})
 		names = append(names, name)
 	}
@@ -112,6 +116,19 @@ func (m *State) journalOf() ([]tracking.JournalEntry, []string) {
 // they are taken to be on the one server this window polls (a server that
 // went away took the start record's session with it: forgetGoneAgents).
 const unknownServer = "(this window's tmux server)"
+
+func (f whoFacts) journalFor(listID string, pid int) []tracking.JournalEntry {
+	out := make([]tracking.JournalEntry, len(f.journal))
+	for i, j := range f.journal {
+		p := j.Pane
+		if p.Server == unknownServer {
+			p.Server = ""
+		}
+		j.Used = j.Used || pid != p.First.PID && (f.ix.StartHeld(p, listID) || f.ix.StartTaken(p, listID, j.Written))
+		out[i] = j
+	}
+	return out
+}
 
 // whoIs is whoOf with the facts as they are now.
 func (m *State) whoIs(s claudecode.Session) who { return m.whoOf(m.readWhoFacts(), s) }
@@ -134,7 +151,7 @@ func (m *State) whoOf(f whoFacts, s claudecode.Session) who {
 		}
 		sg.Proc.Start = p.Start
 	}
-	of := tracking.OriginFacts{OnServer: a.TmuxPanes[s.ID] != "", Journal: f.journal}
+	of := tracking.OriginFacts{OnServer: a.TmuxPanes[s.ID] != "", Journal: f.journalFor(s.ID, s.PID)}
 	rec, recognised := a.Recognised[s.ID]
 	if recognised {
 		of.Marks = rec.Marks
@@ -196,14 +213,17 @@ func (m *State) nameOf(w who, s claudecode.Session) string {
 	nf.AloneInHome = home != "" && !m.sharesTmuxSession(s.ID, home)
 	// The name Arbor started it under is the one it passed with --name: its
 	// tmux session's (NameAsSession).
-	started := ""
+	started, asked := "", ""
 	switch {
 	case w.journal != "":
-		started = w.journal
+		started, asked = w.journal, a.Started[w.journal].Asked
 	case w.marks != nil:
-		started = w.marks.Session
+		started, asked = w.marks.Session, w.marks.Asked
 	}
-	if s.NameByUser && s.Name != "" && !(w.startedByArbor() && arborsName(s.Name, home, started, w.record)) {
+	if w.record != nil && w.record.AskedName != "" {
+		asked = w.record.AskedName
+	}
+	if s.NameByUser && s.Name != "" && !(w.startedByArbor() && arborsName(s.Name, home, started, asked, w.record)) {
 		nf.OwnerNamed = s.Name // a /rename, or a --name the owner typed: never the --name Arbor passes
 	}
 	if w.record != nil {
@@ -229,11 +249,11 @@ func (m *State) nameOf(w who, s claudecode.Session) string {
 // without a clash suffix, the name it was asked to start under, or its
 // record's own name. (The --name an agent's owner gave it, tree.Node
 // AgentName, which Arbor passes again, is the owner's: NameOf row 1.)
-func arborsName(name, session, started string, record *tree.Node) bool {
+func arborsName(name, session, started, asked string, record *tree.Node) bool {
 	switch name {
 	case "":
 		return false
-	case session, tmuxdesk.PlainName(session), started:
+	case session, tmuxdesk.PlainNameAsked(session, asked), started:
 		return true
 	}
 	return record != nil && (name == record.Process.TmuxSession || name == recordName(record))
@@ -250,7 +270,7 @@ func recordName(n *tree.Node) string {
 	if n.Process.TmuxSession == "" {
 		return n.Title
 	}
-	if plain := tmuxdesk.PlainName(n.Process.TmuxSession); plain != n.Process.TmuxSession {
+	if plain := tmuxdesk.PlainNameAsked(n.Process.TmuxSession, n.AskedName); plain != n.Process.TmuxSession {
 		names := []string{n.Title}
 		if branch, ok := strings.CutPrefix(n.WorktreeBranch, "arbor/"); ok {
 			names = append([]string{branch}, names...)

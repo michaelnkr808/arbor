@@ -240,6 +240,30 @@ func TestFinishSuccessStopsRemovesAndFolds(t *testing.T) {
 	}
 }
 
+func TestFoldOfARestartStoppedAgentLeavesNoRestartRow(t *testing.T) {
+	r := newFoldRig(t, false)
+	r.child.ResumeID, r.child.StoppedByRestart = "sess-C1", true
+	r.open(t)
+	r.press(t, "y")
+	n := r.h.tree.Get(r.child.ID)
+	if n.Status != tree.StatusFolded || n.StoppedByRestart || !n.EndedByYou {
+		t.Errorf("node after the fold: %+v", n)
+	}
+	if got := r.st.RestoreNodes(); len(got) != 0 {
+		t.Errorf("R still offers %d folded agents", len(got))
+	}
+}
+
+func TestFinishOfARestartStoppedAgentLeavesNoRestartRow(t *testing.T) {
+	r := askedRig(t)
+	r.child.ResumeID, r.child.StoppedByRestart = "sess-C1", true
+	openFinish(t, r)
+	r.press(t, "y")
+	if n := r.h.tree.Get(r.child.ID); n.Status != tree.StatusFolded || n.StoppedByRestart {
+		t.Errorf("node after finishing: %+v", n)
+	}
+}
+
 func TestFinishRefusesATamperedBranchOrPath(t *testing.T) {
 	r := askedRig(t)
 	parentMerges(t, r)

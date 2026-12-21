@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/michaelnkr808/arbor/internal/llm"
+	"github.com/michaelnkr808/arbor/internal/procgroup"
 )
 
 // ProviderName is the ID of this provider.
@@ -114,7 +115,8 @@ func (p *Provider) run(ctx context.Context, req llm.Request, out chan<- llm.Even
 	// The prompt goes in on stdin; strings.NewReader is an in-memory reader.
 	cmd.Stdin = strings.NewReader(prompt)
 	cmd.WaitDelay = time.Second
-	if err := cmd.Start(); err != nil {
+	endGroup, err := procgroup.Start(cmd)
+	if err != nil {
 		pw.Close()
 		emitError(ctx, out, fmt.Errorf("could not start claude: %w", err))
 		return
@@ -125,6 +127,7 @@ func (p *Provider) run(ctx context.Context, req llm.Request, out chan<- llm.Even
 	go func() {
 		waitErr = cmd.Wait() // read only after <-exited, which orders it
 		pw.Close()           // lets the reader see end-of-file
+		endGroup()
 		close(exited)
 	}()
 

@@ -3,6 +3,7 @@ package app
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -168,6 +169,265 @@ func TestKeyBurstIntoTheReplyBoxIsText(t *testing.T) {
 	feed(e.m, cmd)
 	if got := strings.Join(e.m.agents.ReplyLines(), "\n"); !strings.Contains(got, "zz9") {
 		t.Errorf("the rest of the burst is not in the reply box: %q (notice %q, takes text %v)", got, e.m.notice, e.m.takesText())
+	}
+}
+
+// A user's bug: a burst with the word "esc" in it ("esc test", "hello esc
+// there") closed the reply box, as the word came as one key message whose
+// name is "esc". The box takes it as text, also when it was typed while r
+// looked at the screen.
+func TestKeyBurstWordNamedLikeAKeyIsTextInTheReplyBox(t *testing.T) {
+	e := newPreviewEnv(t)
+	e.answerable(t)
+	e.setScreen(treeIdleScreen)
+	oneOnAt(e.m, 100, 30)
+	e.pick(t, "arbor-live-one")
+	e.key("r")
+	if !e.m.agents.ReplyOpen() {
+		t.Fatalf("r did not open the reply box; notice %q", e.m.notice)
+	}
+	e.m.View()
+	space := tea.KeyMsg{Type: tea.KeySpace, Runes: []rune{' '}}
+	for _, k := range []tea.KeyMsg{burst("hello"), space, burst("esc"), space, burst("there"), space, burst("enter")} {
+		_, cmd := upd(e.m, k)
+		feed(e.m, cmd)
+	}
+	if got := replyText(e.m); !e.m.agents.ReplyOpen() || !strings.Contains(got, "hello esc there enter") {
+		t.Errorf("the reply box (open %v) holds %q, want hello esc there enter (notice %q)", e.m.agents.ReplyOpen(), got, e.m.notice)
+	}
+
+	s := newFoldScene(t, false, false, true)
+	replyReady(t)
+	s.m.View()
+	_, cmd := upd(s.m, burst("resc"))
+	feed(s.m, cmd)
+	if got := replyText(s.m); !s.m.agents.ReplyOpen() || !strings.Contains(got, "> esc") {
+		t.Errorf("r then esc in one read: the reply box (open %v) holds %q, want esc (notice %q)", s.m.agents.ReplyOpen(), got, s.m.notice)
+	}
+}
+
+// A plain paste of ":", Backspace and a letter closed the line on the
+// Backspace, and the letter ran on the list (c opened the start picker). A
+// Backspace with a key right behind it is part of the pasted text: it does
+// not close the empty line, and the rest goes on the line. Alone, it closes
+// the line as before.
+func TestLineBackspaceInsideAPasteKeepsTheLineOpen(t *testing.T) {
+	m := oneScene(t, 120, 30).m
+	m.letterHold = true
+	m.View()
+	var cmds []tea.Cmd
+	for _, k := range []tea.KeyMsg{keyMsg(":"), {Type: tea.KeyBackspace}, keyMsg("c")} {
+		_, c := m.Update(k)
+		cmds = append(cmds, c)
+	}
+	for _, c := range cmds {
+		feed(m, c)
+	}
+	if m.agents.PickerOpen() || !m.line.open() || m.line.text != "c" {
+		t.Errorf(": Backspace c in one paste: picker %v, line open %v with %q; want the line open with c", m.agents.PickerOpen(), m.line.open(), m.line.text)
+	}
+
+	m = oneScene(t, 120, 30).m
+	m.letterHold = true
+	m.View()
+	upd(m, keyMsg(":"))
+	_, c := m.Update(tea.KeyMsg{Type: tea.KeyBackspace})
+	feed(m, c)
+	if m.line.open() {
+		t.Errorf("Backspace alone on the empty line left it open")
+	}
+}
+
+// A burst with a carriage return inside the text ran the line on it, with
+// the rest of the text cut off and refused on the list. An Enter with a key
+// right behind it is part of the pasted text: the line runs nothing, takes
+// the rest, and says so. An Enter at the end of the read runs the line.
+func TestLineEnterInsideAPasteRunsNothing(t *testing.T) {
+	m := oneScene(t, 120, 30).m
+	m.letterHold = true
+	m.View()
+	var cmds []tea.Cmd
+	for _, k := range []tea.KeyMsg{keyMsg(":"), burst("abc"), {Type: tea.KeyEnter}, burst("def")} {
+		_, c := m.Update(k)
+		cmds = append(cmds, c)
+	}
+	for _, c := range cmds {
+		feed(m, c)
+	}
+	if strings.Contains(m.notice, "Unknown command") || !m.line.open() || m.line.text != "abcdef" {
+		t.Errorf(":abc Enter def in one read: line open %v with %q, notice %q; want the line open with abcdef", m.line.open(), m.line.text, m.notice)
+	}
+	if !strings.Contains(m.notice, "line break") {
+		t.Errorf("the line break was not said: notice %q", m.notice)
+	}
+
+	m = oneScene(t, 120, 30).m
+	m.letterHold = true
+	m.View()
+	upd(m, keyMsg(":"))
+	upd(m, burst("guide"))
+	_, c := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	feed(m, c)
+	if m.pageName() != "Guide" {
+		t.Errorf(":guide then Enter at the end of the read opened %q, want the Guide", m.pageName())
+	}
+}
+
+// A plain paste with a tab character in it completed the folder halfway
+// through the paste. A Tab with a key right behind it is part of the pasted
+// text and completes nothing; at the end of the read it completes.
+func TestLineTabInsideAPasteCompletesNothing(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "alpha"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	m := oneScene(t, 120, 30).m
+	m.letterHold = true
+	m.View()
+	var cmds []tea.Cmd
+	for _, k := range []tea.KeyMsg{keyMsg(":"), burst("project add " + dir + "/al"), {Type: tea.KeyTab}, burst("xyz")} {
+		_, c := m.Update(k)
+		cmds = append(cmds, c)
+	}
+	for _, c := range cmds {
+		feed(m, c)
+	}
+	if want := "project add " + dir + "/alxyz"; m.line.text != want {
+		t.Errorf("a tab inside the paste: the line holds %q, want %q", m.line.text, want)
+	}
+
+	m = oneScene(t, 120, 30).m
+	m.letterHold = true
+	m.View()
+	upd(m, keyMsg(":"))
+	upd(m, burst("project add "+dir+"/al"))
+	_, c := m.Update(tea.KeyMsg{Type: tea.KeyTab})
+	feed(m, c)
+	if !strings.Contains(m.line.text, "alpha") {
+		t.Errorf("Tab at the end of the read did not complete: the line holds %q", m.line.text)
+	}
+}
+
+// runReads gives Arbor each read in turn: its key messages, then the end of
+// its read (burstFlushMsg) when it started one. The ticks come last, as
+// every read arrived within the hold's moment of the one before.
+func runReads(m *Model, reads [][]tea.KeyMsg) {
+	var cmds []tea.Cmd
+	for _, read := range reads {
+		for _, k := range read {
+			_, c := m.Update(k)
+			m.View()
+			cmds = append(cmds, c)
+		}
+		if m.burstGroup.on {
+			_, c := m.Update(burstFlushMsg{seq: m.burstGroup.seq})
+			cmds = append(cmds, c)
+		}
+	}
+	for _, c := range cmds {
+		for _, next := range feed(m, c) {
+			feed(m, next)
+		}
+	}
+}
+
+// The review's case: a paste that opens the ":" (or "/") line itself, empties
+// it with Backspaces and goes on with a letter and Enter, in one read or split
+// across two reads at any point. The line never closes on a Backspace with
+// keys behind it, so no letter runs on the list: no picker, no name question,
+// no other question, the cursor where it was.
+func TestAPasteThatOpensTheLineNeverRunsItsLettersOnTheList(t *testing.T) {
+	bs := tea.KeyMsg{Type: tea.KeyBackspace}
+	enter := tea.KeyMsg{Type: tea.KeyEnter}
+	for _, open := range []string{":", "/"} {
+		for _, letter := range []string{"c", "d"} {
+			keys := []tea.KeyMsg{keyMsg(open), burst("ab"), bs, bs, bs, keyMsg(letter), enter}
+			splits := map[string][][]tea.KeyMsg{
+				"one read": {{burst(open + "ab"), bs, bs, bs, keyMsg(letter), enter}},
+			}
+			for p := 1; p < len(keys); p++ {
+				splits["split at "+strconv.Itoa(p)] = [][]tea.KeyMsg{keys[:p], keys[p:]}
+			}
+			for name, reads := range splits {
+				t.Run(open+letter+"/"+name, func(t *testing.T) {
+					m := oneScene(t, 120, 30).m
+					m.letterHold = true
+					m.View()
+					cursor := m.cursorID
+					runReads(m, reads)
+					if m.agents.PickerOpen() || m.agents.PromptOpen() || m.tv.ConfirmOpen() || m.cursorID != cursor {
+						t.Errorf("a key of the paste ran on the list: picker %v, prompt %v, question %v, cursor %s (was %s), line %v %q, notice %q",
+							m.agents.PickerOpen(), m.agents.PromptOpen(), m.tv.ConfirmOpen(), m.cursorID, cursor, m.line.open(), m.line.text, m.notice)
+					}
+				})
+			}
+		}
+	}
+}
+
+// A read that opens the line itself: a tab inside it completes nothing and a
+// line break inside it runs nothing (the rest goes on the line, and the
+// bottom line says so), as for a line that was already open.
+func TestAPasteThatOpensTheLineTakesTabAndLineBreakAsText(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "alpha"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	space := tea.KeyMsg{Type: tea.KeySpace, Runes: []rune{' '}}
+	m := oneScene(t, 120, 30).m
+	m.letterHold = true
+	m.View()
+	runReads(m, [][]tea.KeyMsg{{burst(":project"), space, burst("add"), space, burst(dir + "/al"), {Type: tea.KeyTab}, burst("xyz")}})
+	if want := "project add " + dir + "/alxyz"; !m.line.open() || m.line.text != want {
+		t.Errorf("a tab inside a read that opened the line: line %v %q, want %q", m.line.open(), m.line.text, want)
+	}
+
+	m = oneScene(t, 120, 30).m
+	m.letterHold = true
+	m.View()
+	runReads(m, [][]tea.KeyMsg{{burst(":guide"), {Type: tea.KeyEnter}, burst("jj")}})
+	if m.pageName() == "Guide" || !m.line.open() || m.line.text != "guidejj" || !strings.Contains(m.notice, "line break") {
+		t.Errorf("a line break inside a read that opened the line: page %q, line %v %q, notice %q", m.pageName(), m.line.open(), m.line.text, m.notice)
+	}
+
+	m = oneScene(t, 120, 30).m
+	m.letterHold = true
+	m.View()
+	runReads(m, [][]tea.KeyMsg{{burst(":guide"), {Type: tea.KeyEnter}}})
+	if m.pageName() != "Guide" {
+		t.Errorf(":guide and Enter as the read's last key opened %q, want the Guide", m.pageName())
+	}
+}
+
+func TestAPasteThatOpensTheLineNeverRunsIt(t *testing.T) {
+	bs := tea.KeyMsg{Type: tea.KeyBackspace}
+	for _, open := range []string{":", "/"} {
+		s := newCloseEnv(t)
+		s.m.letterHold = true
+		s.m.View()
+		runReads(s.m, [][]tea.KeyMsg{{burst(open + "ab"), bs, bs, bs, keyMsg("c"), {Type: tea.KeyEnter}}})
+		if s.m.closeAsking() || !s.m.line.open() || s.m.line.text != "c" || !strings.Contains(s.m.notice, "line break") {
+			t.Errorf("%s plain: question %v, line %v %q, notice %q; want the line open with c", open, s.m.closeAsking(), s.m.line.open(), s.m.line.text, s.m.notice)
+		}
+
+		s = newCloseEnv(t)
+		s.m.letterHold = true
+		s.m.View()
+		runReads(s.m, [][]tea.KeyMsg{{{Type: tea.KeyRunes, Runes: []rune(open + "ab\x7f\x7f\x7fc\r"), Paste: true}}})
+		if s.m.closeAsking() || s.m.line.open() {
+			t.Errorf("%s bracketed: question %v, line %v %q, notice %q", open, s.m.closeAsking(), s.m.line.open(), s.m.line.text, s.m.notice)
+		}
+	}
+}
+
+func TestEscInsideAReadDropsTheRest(t *testing.T) {
+	m := oneScene(t, 120, 30).m
+	m.letterHold = true
+	m.View()
+	cursor := m.cursorID
+	runReads(m, [][]tea.KeyMsg{{burst(":ab"), {Type: tea.KeyEsc}, burst("jj")}})
+	if !m.line.open() || m.line.text != "ab" || m.cursorID != cursor || !strings.Contains(m.notice, "Esc inside the paste") {
+		t.Errorf("line %v, cursor %s (was %s), notice %q", m.line.open(), m.cursorID, cursor, m.notice)
 	}
 }
 
@@ -506,7 +766,7 @@ func TestKeyBurstLongReplyBehindRInOneRead(t *testing.T) {
 	}
 }
 
-// The third review's case: Enter on a craft request starts the details' load,
+// The third review's case: Enter on an identity request starts the details' load,
 // and "yy" (or "ky") arrives in one read before the answer. The read is held
 // for burstGap; the answer lands meanwhile. It must count as come up by
 // itself (the keys were typed before it), so the held keys are held by
@@ -530,7 +790,7 @@ func TestKeyBurstHeldReadDoesNotAnswerWhatLandedMeanwhile(t *testing.T) {
 			settleInbox(m, c)
 		}
 		if _, err := os.Stat(m.ws.RolePath("stats.md")); err == nil {
-			t.Errorf("%q typed before the request's details came up installed the craft (notice %q)", keys, m.notice)
+			t.Errorf("%q typed before the request's details came up installed the identity (notice %q)", keys, m.notice)
 		}
 	}
 }
@@ -702,11 +962,11 @@ func TestKeyBurstALoneLetterStillRuns(t *testing.T) {
 	s.m.View()
 	s.m.Update(keyMsg("u"))
 	s.m.Update(tea.KeyMsg{Type: tea.KeyEsc})
-	if s.m.tv.AgentFoldOpen() {
-		t.Errorf("u then Esc: the fold is still open (notice %q)", s.m.notice)
-	}
-	if !strings.Contains(s.m.notice, "Not folded") {
+	if !s.m.tv.AgentFoldOpen() {
 		t.Errorf("u then Esc: u did not run before Esc (notice %q)", s.m.notice)
+	}
+	if s.m.notice != answerAloneNote {
+		t.Errorf("u then Esc: the Esc right behind the u that opened the fold was taken (notice %q)", s.m.notice)
 	}
 }
 

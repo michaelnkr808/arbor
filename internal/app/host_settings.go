@@ -1,10 +1,14 @@
 package app
 
 import (
+	"context"
 	"path/filepath"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/michaelnkr808/arbor/internal/agentops"
+	"github.com/michaelnkr808/arbor/internal/agentsview"
 	"github.com/michaelnkr808/arbor/internal/claudeagents"
 	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/keys"
@@ -65,6 +69,78 @@ func (h settingsHost) ResetMotion() { h.m.motion = motionState{} }
 
 func (h settingsHost) ReloadNotifyConfig() { h.m.reloadNotifyConfig() }
 
+func (h settingsHost) HookLastWords() map[string]string { return h.m.HookLastWords() }
+
+var _ settingsview.MCPCopyHost = settingsHost{}
+
+// CopyText copies a line to the tmux buffer, and to the clipboard when tmux's
+// set-clipboard allows (tmuxdesk CopyText), for the MCP tab's add lines.
+func (h settingsHost) CopyText(text string) string {
+	desk := h.m.agents.Desk()
+	if desk == nil || !desk.InTmux() {
+		return "Arbor can't copy here: it is not running in tmux"
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if err := desk.CopyText(ctx, text); err != nil {
+		return "Could not copy: " + common.CleanLine(err.Error(), 100)
+	}
+	return "Copied to the tmux buffer (and the clipboard, when tmux's set-clipboard is on)"
+}
+
+var _ settingsview.MCPAgentsHost = settingsHost{} // the MCP tab's questions about running agents
+
+// MCPOldAgents are the running Claude agents that keep an old list of
+// Arbor's MCP servers (agentsview mcp_old.go), for the MCP tab; fresh works
+// out again what each would get now (the list just changed).
+func (h settingsHost) MCPOldAgents(fresh bool) []settingsview.MCPAgent {
+	var old []agentsview.MCPOldAgent
+	if fresh {
+		old = h.m.agents.RefreshMCPOld()
+	} else {
+		old = h.m.agents.MCPOldAgents()
+	}
+	out := make([]settingsview.MCPAgent, len(old))
+	for i, a := range old {
+		out[i] = settingsview.MCPAgent{Key: a.Key, Name: a.Name, Project: a.Project, Label: a.Label}
+	}
+	return out
+}
+
+// MCPRestartPlan is what :restart would do now with these agents
+// (agentops restart_keys.go).
+func (h settingsHost) MCPRestartPlan(keys []string) ([]settingsview.MCPAgent, []settingsview.MCPLeft, string) {
+	restart, left, refuse := h.m.tv.PlanRestartKeys(keys)
+	picks := make([]settingsview.MCPAgent, len(restart))
+	for i, p := range restart {
+		picks[i] = settingsview.MCPAgent{Key: p.Key, Name: p.Name}
+	}
+	out := make([]settingsview.MCPLeft, len(left))
+	for i, l := range left {
+		out[i] = settingsview.MCPLeft{Name: l.Name, Why: l.Why}
+	}
+	return picks, out, refuse
+}
+
+// MCPRestart restarts exactly these agents now with :restart's steps, and
+// when that started, shows the agent list, where the :restart pane follows
+// the run.
+func (h settingsHost) MCPRestart(restart []settingsview.MCPAgent, gone []settingsview.MCPLeft) tea.Cmd {
+	picks := make([]agentops.RestartPick, len(restart))
+	for i, a := range restart {
+		picks[i] = agentops.RestartPick{Key: a.Key, Name: a.Name}
+	}
+	left := make([]agentops.RestartLeft, len(gone))
+	for i, g := range gone {
+		left[i] = agentops.RestartLeft{Name: g.Name, Why: g.Why}
+	}
+	cmd, started := h.m.tv.RestartKeysNow(picks, left)
+	if started {
+		h.m.showView(common.ViewAgents)
+	}
+	return cmd
+}
+
 // ClaudeAgentFolders are Claude Code's agent folders: the user's own, and the
 // folder of the project the Agents cursor is in (cursorProject) when it has
 // one (Personal has none). The Identities page only reads them.
@@ -96,6 +172,7 @@ func (m *Model) openSettings(settings keys.Settings, settingsPath string) {
 	m.keys = newKeySetup(settingsview.New(m.settingsHost(), settings, settingsPath))
 	// Arbor starts on the one screen (onescreen.go).
 	m.one.pct = settings.ListWidthPercent()
+	m.one.chosen = settings.ListWidth > 0
 	m.showView(common.ViewAgents)
 	m.homeAtStart() // every launch opens Home (home.go)
 }
@@ -143,7 +220,11 @@ func (m *Model) statusMessage() string {
 		return m.logNotice
 	}
 	if m.startNotice != "" {
+		m.startShown = true
 		return m.startNotice
+	}
+	if m.agents.OnlyOtherPrograms() {
+		return ""
 	}
 	return m.keys.ReadyNotice()
 }
@@ -182,6 +263,7 @@ func (m *Model) settingsRightPane(width, height int) string {
 
 // settingsLeftBody draws the Settings page's list.
 func (m *Model) settingsLeftBody(width, height int) string {
+	m.keys.BeforeFrame(m.settingsHost()) // drawn first: the rows of this frame, for both sides (settingsview mcp_old.go)
 	return m.keys.List(width, height)
 }
 
@@ -212,6 +294,11 @@ func (m *Model) settingsSideMotion(mo motion) tea.Cmd {
 // Settings page. On the Identities page n is "new role", even during a search (the
 // search ends).
 func (m *Model) settingsOwnsVimKey(key string) bool {
+	// "/" opens Settings' own search, which finds a setting on any tab; the
+	// Identities page keeps the list search.
+	if key == "/" && m.view == common.ViewSettings && !m.keys.OnRolesTab() {
+		return true
+	}
 	if key == "n" && m.view == common.ViewSettings && m.keys.OnRolesTab() {
 		m.motion.query = ""
 		return true
@@ -234,8 +321,8 @@ func (m *Model) settingsScroll(lines int) {}
 // settingsOnKey runs at the start of every key press: the user has seen the
 // startup notes.
 func (m *Model) settingsOnKey() {
-	if m.one.overlay != ovHome { // a key on Home keeps the notice until the list is reached
-		m.startNotice = ""
+	if m.one.overlay != ovHome && m.startShown { // a key on Home keeps the notice until the list is reached
+		m.startNotice, m.startShown = "", false
 	}
 }
 
@@ -245,7 +332,7 @@ func (m *Model) settingsOnKey() {
 // false for any other message.
 func (m *Model) settingsUpdate(msg tea.Msg) (tea.Cmd, bool) {
 	switch msg.(type) {
-	case settingsview.CodexStatusMsg, settingsview.RoleEditedMsg:
+	case settingsview.CodexStatusMsg, settingsview.RoleEditedMsg, settingsview.MCPMsg:
 		return m.keys.Update(m.settingsHost(), msg)
 	}
 	return nil, false

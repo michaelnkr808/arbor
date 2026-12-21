@@ -21,12 +21,12 @@ import (
 // The inbox's Requests group and retirement flags (inbox_requests.go): the
 // group's place, y starting the specialist through the start c uses (the
 // fake tmux and claude of newDeskEnv; no real Claude), n, the refusals, a
-// craft's install, and the idle flag with p.
+// identity's install, and the idle flag with p.
 
 const litRole = "---\nname: Literature\nkind: agent\nbackend: claudecode\nmodel: opus\neffort: high\npermission: plan\n---\nYou read papers.\n"
 
 // requestScene is the one screen with the scene's project led by "boss" and
-// a Literature craft in roles/.
+// a Literature identity in roles/.
 func requestScene(t *testing.T) *keyScene {
 	t.Helper()
 	sc := oneScene(t, 120, 40)
@@ -234,12 +234,12 @@ func TestYInstallsACraftAndRefusesANameClash(t *testing.T) {
 		t.Fatal(err)
 	}
 	openOn(m, "request:"+r.ID)
-	if !strings.Contains(oneScreenText(m), "new craft Stats, from boss's pane") {
-		t.Errorf("no craft line:\n%s", oneScreenText(m))
+	if !strings.Contains(oneScreenText(m), "new identity Stats, from boss's pane") {
+		t.Errorf("no identity line:\n%s", oneScreenText(m))
 	}
 	// y before the file was read installs nothing.
 	settleInbox(m, pressCmd(m, "y"))
-	if !strings.Contains(m.notice, "Open the craft's details first") {
+	if !strings.Contains(m.notice, "Open the identity's details first") {
 		t.Errorf("y before Enter: %q", m.notice)
 	}
 	// Enter shows the whole file in a panel, and y there installs it.
@@ -252,7 +252,7 @@ func TestYInstallsACraftAndRefusesANameClash(t *testing.T) {
 	if data, err := os.ReadFile(m.ws.RolePath("stats.md")); err != nil || string(data) != statsCraft {
 		t.Fatalf("roles/stats.md: %q %v (notice %q)", data, err, m.notice)
 	}
-	if !strings.Contains(m.notice, "Installed the craft Stats") {
+	if !strings.Contains(m.notice, "Installed the identity Stats") {
 		t.Errorf("notice %q", m.notice)
 	}
 
@@ -273,7 +273,7 @@ func TestYInstallsACraftAndRefusesANameClash(t *testing.T) {
 	}
 }
 
-// The details panel scrolls a long craft file.
+// The details panel scrolls a long identity file.
 func TestTheRequestPanelScrolls(t *testing.T) {
 	sc := requestScene(t)
 	m := sc.m
@@ -307,7 +307,7 @@ func mustSnap(t *testing.T, m *Model, id string) string {
 }
 
 // y approves what the owner saw: a draft edited after the details were
-// read, and a request whose craft was swapped after its line was read, are
+// read, and a request whose identity was swapped after its line was read, are
 // both refused.
 func TestYRefusesWhatChangedSinceTheOwnerLooked(t *testing.T) {
 	sc := requestScene(t)
@@ -350,7 +350,7 @@ func TestYRefusesWhatChangedSinceTheOwnerLooked(t *testing.T) {
 	m.inbox.Point("request:" + q.ID)
 	settleInbox(m, pressCmd(m, "y"))
 	if !strings.Contains(m.notice, "changed since you looked") {
-		t.Errorf("y on a swapped craft: %q", m.notice)
+		t.Errorf("y on a swapped identity: %q", m.notice)
 	}
 	if calls := sc.tmuxCallsNamed(t, "new-session"); len(calls) != 0 {
 		t.Errorf("something started: %v", calls)

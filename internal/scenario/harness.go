@@ -75,18 +75,27 @@ func Build(repo string) (Bins, func(), error) {
 			return Bins{}, nil, err
 		}
 	}
-	tmux, err := exec.LookPath("tmux")
+	b, err := BinsIn(dir)
 	if err != nil {
 		done()
-		return Bins{}, nil, fmt.Errorf("tmux is not installed: %w", err)
+		return Bins{}, nil, err
+	}
+	return b, done, nil
+}
+
+func BinsIn(dir string) (Bins, error) {
+	tmux, err := exec.LookPath("tmux")
+	if err != nil {
+		return Bins{}, fmt.Errorf("tmux is not installed: %w", err)
 	}
 	git, err := exec.LookPath("git")
 	if err != nil {
-		done()
-		return Bins{}, nil, fmt.Errorf("git is not installed: %w", err)
+		return Bins{}, fmt.Errorf("git is not installed: %w", err)
 	}
-	return Bins{Dir: dir, tmux: tmux, gitDir: filepath.Dir(git)}, done, nil
+	return Bins{Dir: dir, tmux: tmux, gitDir: filepath.Dir(git)}, nil
 }
+
+func (b Bins) Tmux() string { return b.tmux }
 
 // Desk is one test's private world.
 type Desk struct {
@@ -98,6 +107,7 @@ type Desk struct {
 	bins      Bins
 	socket    string
 	env       []string
+	watch     *watchdog
 	// Arbor is the pane Arbor runs in (StartArbor sets it).
 	Arbor string
 }
@@ -131,6 +141,9 @@ func New(t testing.TB, bins Bins) *Desk {
 		}
 	}
 	t.Cleanup(d.cleanup)
+	if d.watch, err = startWatchdog(root, bins.tmux); err != nil {
+		t.Fatalf("the desk's watchdog did not start: %v", err)
+	}
 	lang := "C.UTF-8"
 	if runtime.GOOS == "darwin" {
 		lang = "en_US.UTF-8"
@@ -158,6 +171,13 @@ func New(t testing.TB, bins Bins) *Desk {
 	if err := os.WriteFile(closeSkill, []byte("---\nname: close\ndescription: end the session\n---\nSave notes, commit, end with a summary.\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	// The first-run offer (cmd/arbor firstrun.go) would ask before every
+	// desk's first Arbor, from a scan that sees every process on the
+	// computer: the desk says no to it up front, by writing the answer a
+	// person who said n leaves in Arbor's home. FreshHome takes it away.
+	if err := os.WriteFile(filepath.Join(d.ArborHome, OfferFile), []byte("{\"answer\": \"no\", \"at\": \"2026-01-01T00:00:00Z\"}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	d.Git(d.Project, "init", "-q", "-b", "main")
 	if err := os.WriteFile(filepath.Join(d.Project, "README.md"), []byte("scenario project\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -165,6 +185,20 @@ func New(t testing.TB, bins Bins) *Desk {
 	d.Git(d.Project, "add", "README.md")
 	d.Git(d.Project, "commit", "-q", "-m", "init")
 	return d
+}
+
+// OfferFile is where Arbor remembers the answer to its first-run offer, in
+// its home (cmd/arbor firstrun.go, docs/reference/data-files.md).
+const OfferFile = "setup-offer.json"
+
+// FreshHome makes the desk's Arbor home an unused one again: it removes the
+// "no" New gave to the first-run offer, so the next Arbor may make it. Call
+// it before the desk's first Arbor starts.
+func (d *Desk) FreshHome() {
+	d.T.Helper()
+	if err := os.Remove(filepath.Join(d.ArborHome, OfferFile)); err != nil {
+		d.T.Fatal(err)
+	}
 }
 
 // Notifications is what the stand-in osascript and notify-send were asked to
@@ -188,17 +222,7 @@ func (d *Desk) Git(dir string, args ...string) string {
 
 // TmuxErr runs tmux on the desk's server.
 func (d *Desk) TmuxErr(args ...string) (string, error) {
-	cmd := exec.Command(d.bins.tmux, append([]string{"-u", "-L", d.socket, "-f", "/dev/null"}, args...)...)
-	cmd.Env = d.env
-	done := make(chan struct{})
-	timer := time.AfterFunc(15*time.Second, func() {
-		if cmd.Process != nil {
-			_ = cmd.Process.Kill()
-		}
-	})
-	defer func() { timer.Stop(); close(done) }()
-	out, err := cmd.CombinedOutput()
-	return strings.TrimRight(string(out), "\n"), err
+	return runTmux(d.bins.tmux, d.env, append([]string{"-u", "-L", d.socket, "-f", "/dev/null"}, args...)...)
 }
 
 // Tmux runs tmux on the desk's server and fails the test when it fails.
@@ -316,6 +340,132 @@ func (d *Desk) WaitText(pane string, texts ...string) string {
 // Timeout is how long a wait lasts by default.
 var Timeout = 30 * time.Second
 
+const baseTimeout = 30 * time.Second
+
+const (
+	quietPS     = 250 * time.Millisecond
+	quietTmux   = 25 * time.Millisecond
+	budgetLimit = 4.0
+)
+
+var budgetFactor = 1.0
+
+func Budget(d time.Duration) time.Duration { return time.Duration(float64(d) * budgetFactor) }
+
+type Machine struct {
+	PS        time.Duration
+	Processes int
+	Tmux      time.Duration
+	Load      float64
+	Cores     int
+}
+
+func (m Machine) Factor(limit float64) float64 {
+	f := 1.0
+	for _, x := range []float64{float64(m.PS) / float64(quietPS), float64(m.Tmux) / float64(quietTmux), m.Load / float64(max(m.Cores, 1))} {
+		f = max(f, x)
+	}
+	return min(f, max(limit, 1))
+}
+
+func SetBudget(factor float64) {
+	budgetFactor = factor
+	Timeout = Budget(baseTimeout)
+}
+
+func BudgetLimit(testTimeout time.Duration) float64 {
+	if testTimeout <= 0 {
+		return budgetLimit
+	}
+	return min(budgetLimit, float64(testTimeout)/float64(4*baseTimeout))
+}
+
+func LookAtMachine(tmux string) (Machine, error) {
+	m := Machine{Cores: runtime.NumCPU()}
+	var err error
+	if m.PS, m.Processes, err = timePS(); err != nil {
+		return m, err
+	}
+	if m.Tmux, err = timeTmux(tmux); err != nil {
+		return m, err
+	}
+	m.Load, err = loadAverage()
+	return m, err
+}
+
+func median(ds []time.Duration) time.Duration {
+	slices.Sort(ds)
+	return ds[len(ds)/2]
+}
+
+func timePS() (time.Duration, int, error) {
+	var took []time.Duration
+	n := 0
+	for range 3 {
+		start := time.Now()
+		out, err := exec.Command("ps", "-axww", "-o", "uid=,pid=,ppid=,tty=,lstart=,command=").Output()
+		if err != nil {
+			return 0, 0, fmt.Errorf("ps: %w", err)
+		}
+		took = append(took, time.Since(start))
+		n = strings.Count(string(out), "\n")
+	}
+	return median(took), n, nil
+}
+
+func timeTmux(tmux string) (time.Duration, error) {
+	dir, err := os.MkdirTemp(rootParent(), "arbprobe")
+	if err != nil {
+		return 0, err
+	}
+	defer os.RemoveAll(dir)
+	wd, err := startWatchdog(dir, tmux)
+	if err != nil {
+		return 0, err
+	}
+	defer wd.stop(Budget(10 * time.Second))
+	if err := os.MkdirAll(filepath.Join(dir, "sock"), 0o700); err != nil {
+		return 0, err
+	}
+	socket := filepath.Join(dir, "sock", "s")
+	conf := filepath.Join(dir, "tmux.conf")
+	if err := os.WriteFile(conf, []byte("set -s exit-empty off\n"), 0o600); err != nil {
+		return 0, err
+	}
+	env := tmuxEnv(dir)
+	if out, err := runTmux(tmux, env, "-S", socket, "-f", conf, "start-server"); err != nil {
+		return 0, fmt.Errorf("tmux start-server: %v: %s", err, out)
+	}
+	defer func() { _, _ = runTmux(tmux, env, "-S", socket, "kill-server") }()
+	var took []time.Duration
+	for range 3 {
+		start := time.Now()
+		if out, err := runTmux(tmux, env, "-S", socket, "show-options", "-s", "exit-empty"); err != nil {
+			return 0, fmt.Errorf("tmux show-options: %v: %s", err, out)
+		}
+		took = append(took, time.Since(start))
+	}
+	return median(took), nil
+}
+
+func loadAverage() (float64, error) {
+	if data, err := os.ReadFile("/proc/loadavg"); err == nil {
+		f := strings.Fields(string(data))
+		if len(f) > 0 {
+			return strconv.ParseFloat(f[0], 64)
+		}
+	}
+	out, err := exec.Command("sysctl", "-n", "vm.loadavg").Output()
+	if err != nil {
+		return 0, fmt.Errorf("load average: %w", err)
+	}
+	f := strings.Fields(strings.Trim(strings.TrimSpace(string(out)), "{}"))
+	if len(f) == 0 {
+		return 0, fmt.Errorf("load average: %q", out)
+	}
+	return strconv.ParseFloat(f[0], 64)
+}
+
 // Pane is one tmux pane.
 type Pane struct {
 	ID, Session, Command string
@@ -416,6 +566,16 @@ func (d *Desk) NoShortIDs() {
 	}
 }
 
+// NoSessionIDFlag makes the stand-in act as a Claude Code too old to know
+// --session-id: its --help leaves the flag out, and a start given it stops
+// at once with an error.
+func (d *Desk) NoSessionIDFlag() {
+	d.T.Helper()
+	if err := os.WriteFile(filepath.Join(d.Home, ".fakeclaude", "no-session-id"), nil, 0o644); err != nil {
+		d.T.Fatal(err)
+	}
+}
+
 // LaggingList makes the stand-in's list keep an ended process for a few
 // seconds after it exits, as Claude Code's list lags a stop.
 func (d *Desk) LaggingList() {
@@ -431,6 +591,25 @@ func (d *Desk) LaggingList() {
 func (d *Desk) SlowToList() {
 	d.T.Helper()
 	if err := os.WriteFile(filepath.Join(d.Home, ".fakeclaude", "slow-list"), nil, 0o644); err != nil {
+		d.T.Fatal(err)
+	}
+}
+
+// HideFromList keeps the stand-in agent called name off the list until
+// ShowInList, as a list that has not caught up with its new process yet:
+// Arbor shows an agent it started meanwhile by its tmux session alone
+// ("starting").
+func (d *Desk) HideFromList(name string) {
+	d.T.Helper()
+	if err := os.WriteFile(filepath.Join(d.Home, ".fakeclaude", "hide-list"), []byte(name+"\n"), 0o644); err != nil {
+		d.T.Fatal(err)
+	}
+}
+
+// ShowInList ends HideFromList.
+func (d *Desk) ShowInList() {
+	d.T.Helper()
+	if err := os.Remove(filepath.Join(d.Home, ".fakeclaude", "hide-list")); err != nil && !os.IsNotExist(err) {
 		d.T.Fatal(err)
 	}
 }
@@ -523,6 +702,62 @@ func (d *Desk) Dump() string {
 		keep = keep[len(keep)-15:]
 	}
 	fmt.Fprintf(&b, "---- claude calls (not agents) ----\n%s\n", strings.Join(keep, "\n"))
+	fmt.Fprintf(&b, "---- saved records ----\n%s", d.savedRecords())
+	fmt.Fprintf(&b, "---- daily log ----\n%s", d.dayLog(80))
+	return b.String()
+}
+
+func (d *Desk) dayLog(last int) string {
+	files, _ := filepath.Glob(filepath.Join(d.ArborHome, "log", "*.md"))
+	sort.Strings(files)
+	var lines []string
+	for _, f := range files {
+		data, err := os.ReadFile(f)
+		if err != nil {
+			continue
+		}
+		lines = append(lines, strings.Split(strings.TrimRight(string(data), "\n"), "\n")...)
+	}
+	if len(lines) > last {
+		lines = lines[len(lines)-last:]
+	}
+	return strings.Join(lines, "\n") + "\n"
+}
+
+func (d *Desk) savedRecords() string {
+	files, _ := filepath.Glob(filepath.Join(d.ArborHome, "projects", "*", "session.json"))
+	var b strings.Builder
+	for _, f := range files {
+		data, err := os.ReadFile(f)
+		if err != nil {
+			continue
+		}
+		var saved struct {
+			Nodes map[string]map[string]any `json:"nodes"`
+		}
+		if json.Unmarshal(data, &saved) != nil {
+			fmt.Fprintf(&b, "%s: unreadable\n", f)
+			continue
+		}
+		ids := make([]string, 0, len(saved.Nodes))
+		for id := range saved.Nodes {
+			ids = append(ids, id)
+		}
+		sort.Strings(ids)
+		for _, id := range ids {
+			n := saved.Nodes[id]
+			if n["tmux_session"] == nil && n["resume_id"] == nil {
+				continue
+			}
+			var parts []string
+			for _, k := range []string{"title", "status", "tmux_session", "asked_name", "resume_id", "agent_pid", "outside", "paused", "stopped_by_restart", "ended_by_you"} {
+				if v, ok := n[k]; ok {
+					parts = append(parts, fmt.Sprintf("%s=%v", k, v))
+				}
+			}
+			fmt.Fprintf(&b, "%s %s %s\n", filepath.Base(filepath.Dir(f)), id, strings.Join(parts, " "))
+		}
+	}
 	return b.String()
 }
 
@@ -538,97 +773,31 @@ func rootParent() string {
 	return "/tmp"
 }
 
-// cleanup kills the server and every process the desk started, and removes
-// the desk's folder (with its socket). The processes are the server and all
-// its descendants (Arbor, the agents, a shell an agent was wrapped in and
-// what runs below it), read before the server is killed, and anything whose
-// command line names the desk's folder. One still running five seconds after the
-// server is gone is killed outright and reported.
+// cleanup kills the desk's tmux servers and every process the desk started,
+// stops the desk's watchdog, and removes the desk's folder (with its
+// sockets). The processes are each server and all its descendants (Arbor,
+// the agents, a shell an agent was wrapped in and what runs below it) and
+// every process in their process groups (one that left its pane keeps its
+// group), read before the servers are killed (sweep). One still running a
+// while after the servers are gone, and still the same process (its start
+// time), is killed outright and reported.
 func (d *Desk) cleanup() {
-	tracked, err := d.deskProcesses()
+	grace := Budget(5 * time.Second)
+	left, err := sweep(d.Root, d.bins.tmux, grace)
 	if err != nil {
 		d.T.Errorf("cleanup could not list the desk's processes: %v", err)
 	}
-	_, _ = d.TmuxErr("kill-server")
-	alive := func() []int {
-		var left []int
-		for _, pid := range tracked {
-			if running(pid) {
-				left = append(left, pid)
-			}
-		}
-		more, _ := d.byRoot()
-		for _, pid := range more {
-			if running(pid) && !slices.Contains(left, pid) {
-				left = append(left, pid)
-			}
-		}
-		return left
-	}
-	deadline := time.Now().Add(5 * time.Second)
-	for len(alive()) > 0 && time.Now().Before(deadline) {
-		time.Sleep(50 * time.Millisecond)
-	}
-	if left := alive(); len(left) > 0 {
-		d.T.Errorf("processes still running five seconds after the desk's server was killed (now killed): %s", describe(left))
-		for _, pid := range left {
-			_ = syscall.Kill(pid, syscall.SIGKILL)
-		}
+	if len(left) > 0 {
+		d.T.Errorf("processes still running %s after the desk's servers were killed (now killed): %s", grace, strings.Join(left, "; "))
 	}
 	if os.Getenv("ARBOR_SCENARIO_KEEP") != "" {
 		d.T.Logf("kept the desk's folder %s (ARBOR_SCENARIO_KEEP)", d.Root)
-		return
+	} else {
+		_ = os.RemoveAll(d.Root)
 	}
-	_ = os.RemoveAll(d.Root)
-}
-
-// deskProcesses is the desk's tmux server, every process below it, and every
-// process whose command line names the desk's folder.
-func (d *Desk) deskProcesses() ([]int, error) {
-	pids, err := d.byRoot()
-	if err != nil {
-		return nil, err
+	if d.watch != nil && !d.watch.stop(Budget(10*time.Second)) {
+		d.T.Errorf("the desk's watchdog (pid %d) did not end after the desk did", d.watch.pid)
 	}
-	out, terr := d.TmuxErr("display-message", "-p", "#{pid}")
-	server, _ := strconv.Atoi(strings.TrimSpace(out))
-	if terr != nil || server <= 1 {
-		return pids, nil // no server (it never started, or is gone already)
-	}
-	table, err := parentTable()
-	if err != nil {
-		return nil, err
-	}
-	for pid := range table {
-		if pid == server || below(table, pid, server) {
-			if !slices.Contains(pids, pid) {
-				pids = append(pids, pid)
-			}
-		}
-	}
-	return pids, nil
-}
-
-// byRoot lists the processes whose command line names the desk's folder.
-func (d *Desk) byRoot() ([]int, error) {
-	out, err := exec.Command("ps", "-axo", "pid=,command=").Output()
-	if err != nil {
-		return nil, fmt.Errorf("ps: %w", err)
-	}
-	var pids []int
-	for _, l := range strings.Split(string(out), "\n") {
-		f := strings.Fields(l)
-		if len(f) < 2 {
-			continue
-		}
-		pid, err := strconv.Atoi(f[0])
-		if err != nil || pid == os.Getpid() {
-			continue
-		}
-		if strings.Contains(strings.Join(f[1:], " "), d.Root) {
-			pids = append(pids, pid)
-		}
-	}
-	return pids, nil
 }
 
 // parentTable maps every process to its parent.

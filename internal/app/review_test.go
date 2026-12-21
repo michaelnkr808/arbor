@@ -3,7 +3,9 @@ package app
 import (
 	"github.com/michaelnkr808/arbor/internal/agentsview"
 	"github.com/michaelnkr808/arbor/internal/review"
+	"github.com/michaelnkr808/arbor/internal/tree"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -19,6 +21,7 @@ import (
 	"github.com/michaelnkr808/arbor/internal/codexcli"
 	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/llm"
+	"github.com/michaelnkr808/arbor/internal/procgroup"
 	"github.com/michaelnkr808/arbor/internal/testkit"
 )
 
@@ -243,7 +246,7 @@ func TestPickerListsOnlyReviewRolesWithTheReviewerFirst(t *testing.T) {
 	if marks["Reviewer"] || marks["Quick"] {
 		t.Errorf("red marks = %v, want none", marks)
 	}
-	if out := e.m.View(); !strings.Contains(out, "Review with which role?") {
+	if out := e.m.View(); !strings.Contains(out, "Review with which identity?") {
 		t.Errorf("the picker is not drawn:\n%s", out)
 	}
 }
@@ -261,7 +264,7 @@ func TestPickerEscapeClosesAndNoReviewRolesIsAPlainNote(t *testing.T) {
 		}
 	}
 	feed(e.m, command(e.m, "review"))
-	if e.m.review != nil || !strings.Contains(e.m.notice, "No review roles") {
+	if e.m.review != nil || !strings.Contains(e.m.notice, "No review identities") {
 		t.Errorf("review %v, notice %q", e.m.review, e.m.notice)
 	}
 }
@@ -736,6 +739,95 @@ func TestAgentsViewReviewsATmuxAgentInAWorktree(t *testing.T) {
 	e.openPicker(t)
 	if got := e.m.review.Target; got.Branch != "agent-branch" || got.Dir != worktree {
 		t.Errorf("target = %+v, want the agent's worktree", got)
+	}
+}
+
+func TestAgentsViewReviewsAnAgentInAnArborWorktreeAgainstItsRecordedBase(t *testing.T) {
+	e := newReviewEnv(t)
+	worktree := filepath.Join(t.TempDir(), "worktrees", "p1", "fix-it")
+	git(t, e.repo, "branch", "recorded-base", "main")
+	git(t, e.repo, "worktree", "add", "-q", "-b", "arbor/fix-it", worktree, "feature")
+	writeFile(t, filepath.Join(worktree, "k.txt"), "new\n")
+	git(t, worktree, "add", ".")
+	git(t, worktree, "commit", "-q", "-m", "agent work")
+	e.m.agents.Inner().Worktrees = nil
+	e.m.agents.Inner().Sessions = []claudecode.Session{{ID: "s1", Name: "fix-it", Cwd: worktree, Kind: "interactive", State: claudecode.StateIdle}}
+	e.m.agents.Inner().TmuxNames = map[string]string{"s1": "work"}
+	n, err := e.m.projectStore.tree.AddAgentNode(tree.RootID, "fix-it", tree.NodeAgent, "claude:s1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n.ClaudeID, n.WorktreePath, n.WorktreeBranch, n.BaseBranch = "s1", worktree, "arbor/fix-it", "recorded-base"
+
+	e.openPicker(t)
+	if got := e.m.review.Target; got.Dir != worktree || got.Branch != "arbor/fix-it" || got.Base != "recorded-base" {
+		t.Errorf("target = %+v, want the Arbor worktree against its recorded base", got)
+	}
+}
+
+func TestShutdownEndsEveryRunAnArborStartedAndStartsNoMore(t *testing.T) {
+	e := newReviewEnv(t)
+	t.Cleanup(procgroup.ReopenForTest)
+	script := filepath.Join(t.TempDir(), "prog")
+	writeFile(t, script, "#!/bin/sh\n(trap '' TERM; exec sleep 300) &\necho $! > \"$0.child\"\nwait\n")
+	if err := os.Chmod(script, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(script)
+	procgroup.Own(cmd)
+	end, err := procgroup.Start(cmd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waited := make(chan struct{})
+	go func() { _ = cmd.Wait(); end(); close(waited) }()
+	var child int
+	for deadline := time.Now().Add(10 * time.Second); child == 0 && time.Now().Before(deadline); {
+		if data, err := os.ReadFile(script + ".child"); err == nil {
+			child, _ = strconv.Atoi(strings.TrimSpace(string(data)))
+		} else {
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+	if child == 0 {
+		t.Fatal("the stand-in never started its child")
+	}
+	t.Cleanup(func() { _ = syscall.Kill(child, syscall.SIGKILL) })
+	e.m.Shutdown()
+	<-waited
+	for until := time.Now().Add(10 * time.Second); syscall.Kill(child, 0) == nil && time.Now().Before(until); time.Sleep(5 * time.Millisecond) {
+	}
+	if syscall.Kill(child, 0) == nil {
+		t.Errorf("the child is still running after Shutdown (pid %d)", child)
+	}
+	if _, err := procgroup.Start(exec.Command("true")); err == nil {
+		t.Error("a program started after Shutdown")
+	}
+}
+
+func TestAgentsViewReviewsACodexAgentInAnArborWorktreeAgainstItsRecordedBase(t *testing.T) {
+	e := newReviewEnv(t)
+	worktree := filepath.Join(t.TempDir(), "worktrees", "p1", "cx-fix")
+	git(t, e.repo, "branch", "recorded-base", "main")
+	git(t, e.repo, "worktree", "add", "-q", "-b", "arbor/cx-fix", worktree, "feature")
+	writeFile(t, filepath.Join(worktree, "k.txt"), "new\n")
+	git(t, worktree, "add", ".")
+	git(t, worktree, "commit", "-q", "-m", "codex work")
+	e.m.agents.Inner().Worktrees = nil
+	e.m.agents.Inner().CodexPanes = []agentsview.CodexPane{{Name: "cx", State: agentsview.CodexIdle, Path: worktree}}
+	pointAtInjectedAgent(e.m)
+	row, ok := e.m.agents.CursorRow()
+	if !ok {
+		t.Fatal("no row")
+	}
+	n, err := e.m.projectStore.tree.AddAgentNode(tree.RootID, "cx", tree.NodeAgent, row.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n.AgentRuntime, n.WorktreePath, n.WorktreeBranch, n.BaseBranch = "codex", worktree, "arbor/cx-fix", "recorded-base"
+	e.openPicker(t)
+	if got := e.m.review.Target; got.Dir != worktree || got.Base != "recorded-base" {
+		t.Errorf("target = %+v, want the Arbor worktree against its recorded base", got)
 	}
 }
 

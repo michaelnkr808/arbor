@@ -66,6 +66,21 @@ func (m *State) RestorePane() error {
 	return m.sidebar.Restore(ctx)
 }
 
+func (m *State) KeysLook() func() (onArbor, ok bool) {
+	s, can := m.sidebar.(interface {
+		ArborHasKeys(ctx context.Context) (bool, error)
+	})
+	if !can || m.ShownPaneID() == "" {
+		return nil
+	}
+	return func() (bool, bool) {
+		ctx, cancel := context.WithTimeout(context.Background(), liveTimeout)
+		defer cancel()
+		on, err := s.ArborHasKeys(ctx)
+		return on, err == nil
+	}
+}
+
 // ShownPaneID is the id of the tmux pane shown beside Arbor, "" when none is.
 func (m *State) ShownPaneID() string {
 	if m.sidebar == nil {

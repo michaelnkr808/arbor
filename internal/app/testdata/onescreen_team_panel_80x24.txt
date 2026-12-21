@@ -7,12 +7,12 @@
 │ Each line comes from the summary model, once per agent. e changes a line     │
 │ (yours then stays); :team refresh asks the model again.                      │
 │                                                                              │
-│ • arbor-live-one (message it as one): no description yet                     │
-│ • bg-one (message it as bg-one): Finds and summarizes papers for the         │
-│   project's questions.                                                       │
-│ • needy (message it as needy): Plans the project and splits the work between │
-│   the agents.                                                                │
-│ • term (message it as term): no description yet                              │
+│ • arbor-live-one: no summary yet                                             │
+│ • bg-one: Finds and summarizes papers for the project's questions.           │
+│ • needy: Plans the project and splits the work between the agents.           │
+│ • term: no summary yet                                                       │
+│                                                                              │
+│                                                                              │
 │                                                                              │
 │                                                                              │
 │                                                                              │

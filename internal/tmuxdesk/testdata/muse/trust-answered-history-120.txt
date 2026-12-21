@@ -1,0 +1,20 @@
+Do you trust this workspace?
+Workspace: /private/tmp/claude-501/s/904020542473/scratchpad/musehome/work5
+
+Trusting allows project-local skills, rules, hooks, and plugin config to load before the model runs.
+Only trust this workspace when you trust its contents.
+⟩ 1  Trust and continue
+  2  Quit
+
+Use Up/Down or 1/2, then Enter. Esc quits.
+
+  Muse Code 1.4.28
+
+❯ hello short turn
+
+◆ echo: hello short turn
+
+── Voice input (⌥ + v to start) ────────────────────────────────────────────────────────────────────────────────────────
+❯ Type @ to search and insert workspace file paths
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  echo · ~/work5 · Launch overrides

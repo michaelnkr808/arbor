@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
 	"github.com/michaelnkr808/arbor/internal/tracking"
 )
@@ -47,4 +48,25 @@ func (d deskPauser) Pause(ctx context.Context, session, pane string, pid int) er
 		return errors.New("the agent had already ended")
 	}
 	return nil
+}
+
+func (d deskPauser) PauseProgram(ctx context.Context, program, session, pane string, pid int) error {
+	k := programs.ByProgram(program)
+	if program == "" || !k.Learns(programs.ConversationNamed) || !k.Quit().Set() {
+		return d.Pause(ctx, session, pane, pid)
+	}
+	if d.unknown != nil && d.unknown.has(session, pane, pid) {
+		return errors.New(tracking.UnknownIdentityWords)
+	}
+	if d.desk == nil || !d.desk.Available() {
+		return tmuxdesk.ErrNotInstalled
+	}
+	out, try, err := d.desk.QuitStarted(ctx, session, pane, pid, k.Quit())
+	switch {
+	case err != nil:
+		return err
+	case try.Quit, out == tmuxdesk.Stopped:
+		return nil
+	}
+	return errors.New("the agent had already ended")
 }

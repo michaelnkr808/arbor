@@ -12,12 +12,17 @@ import (
 // Esc closed that place.
 func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	m.agents.NoteUserInput() // a start landing after this key does not take the cursor (agentsview pointAtStarted)
+	m.agents.SetKeyPasted(m.keyPasted)
 	esc := msg.String() == "esc"
 	m.home.escFree = esc && m.escOpensHome()
 	held := m.homeBeforeKey()
 	onHome := m.one.overlay == ovHome && !m.helpOpen // the palette's line may be open over it
 	pageBefore := m.pageOpen()
+	countBefore, prefixBefore := m.motion.count, m.motion.prefix
 	model, cmd := m.routeKey(msg)
+	if countBefore != "" && m.motion.count == countBefore && m.motion.prefix == prefixBefore && !countDigit(msg.String(), true) {
+		m.motion.count = ""
+	}
 	m.home.escFree = false
 	if onHome && m.home.backTo == "" && m.one.overlay != ovHome && m.homePlaceOpen() {
 		// A place opened while Home showed (its own key, such as ",", or a
@@ -37,6 +42,7 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 // routeKey routes a key press to whichever pane has focus. Ctrl+C is
 // handled first because it quits from anywhere.
 func (m *Model) routeKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	m.agents.CheckSignInOffer(m.notice)
 	m.notice, m.flowNote = "", ""
 	m.settingsOnKey() // the startup notes have been seen
 	if msg.String() == "ctrl+c" {
@@ -51,6 +57,26 @@ func (m *Model) routeKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if m.oneHold(msg) { // nothing confirms what has not been drawn yet (onescreen_panel.go)
 		return m, nil
 	}
+	if m.notesHoldFirst() { // keys held after a diff that had them went away: before any offer or question (agentsview/diff_notes.go)
+		if lines, ok := shiftScrollLines(msg); ok {
+			m.scrollRight(lines)
+			return m, nil
+		}
+		cmd, _ := m.agents.HandleKey(msg)
+		return m, cmd
+	}
+	if cmd, used := m.remoteBoxKey(msg); used {
+		return m, cmd
+	}
+	if cmd, used := m.questionLineKey(msg); used {
+		return m, cmd
+	}
+	if cmd, used := m.answerAllKey(msg); used { // y answers the other agents that show the same question; any other key drops it (answerall.go)
+		return m, cmd
+	}
+	if cmd, used := m.projectAskKey(msg); used {
+		return m, cmd
+	}
 	if cmd, used := m.closeKey(msg); used { // :close's y/n, and Esc while it waits (close.go)
 		return m, cmd
 	}
@@ -62,6 +88,9 @@ func (m *Model) routeKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 	if model, cmd, ok := m.agentsPickerKey(msg); ok {
 		return model, cmd
+	}
+	if m.line.open() && m.reviewHasKeys() {
+		return m, m.handleLineKey(msg)
 	}
 	if model, cmd, ok := m.reviewKey(msg); ok { // the review picker, run and findings take every key (review.go)
 		return model, cmd
@@ -86,11 +115,27 @@ func (m *Model) routeKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m.handleTreeKey(msg)
 }
 
+// notesHoldFirst reports whether the keys are held after a diff that had
+// them went away, with no panel, key list, picker or typed line of the
+// shell's open over the list (those keep their own keys; the hold applies
+// when they close). The hold then takes every key before an offer or a
+// question could: Esc only ends it.
+func (m *Model) notesHoldFirst() bool {
+	return m.agents.NotesHoldNotice() != "" && !m.helpOpen && !m.switcherOpen() && !m.agentPickerOpen() &&
+		!m.reviewPickerOpen() && !m.reviewHasKeys() && (!m.oneOverlayOpen() || m.one.overlay == ovPipeline) && !m.line.open()
+}
+
 // handleTreeKey handles keys while the tree pane has focus.
 func (m *Model) handleTreeKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	// On another machine's row only moving, folding, s and Enter get through
-	// (remote_guard.go).
-	if m.refuseOnRemote(msg.String()) {
+	// (remote_guard.go), and r and A, which go to that machine (remote_act.go).
+	if m.chordRefusedOnRemote(msg.String()) {
+		return m, nil
+	}
+	if cmd, used := m.remoteActKey(msg); used {
+		return m, cmd
+	}
+	if m.refuseOnRemote(msg.String()) || m.refuseOnUnknownClaude(msg.String(), "") {
 		return m, nil
 	}
 	// Vim mode's motions come first (they do nothing when the setting is off).
@@ -101,6 +146,21 @@ func (m *Model) handleTreeKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	// A key vim mode did not use may still have started a timer (a digit).
 	model, cmd := m.handleLeftPaneKey(msg)
 	return model, tea.Batch(vimCmd, cmd)
+}
+
+func (m *Model) chordRefusedOnRemote(key string) bool {
+	if !m.Vim() || m.motion.prefix == "" || m.motion.chordEnd(key) {
+		return false
+	}
+	row, ok := m.agents.CursorRow()
+	if !ok || row.Remote == nil {
+		return false
+	}
+	m.motion.clear()
+	if key != "esc" {
+		m.notice = "That works on " + common.CleanLine(row.Remote.Machine, 30) + " itself."
+	}
+	return true
 }
 
 // nextUpKey is the key that jumps to the next agent that needs you (decision
@@ -167,13 +227,17 @@ func (m *Model) handleLeftPaneKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.closeOverlay()
 		return m, m.agents.FlipBack()
 	}
+	if msg.String() == hideListKey && (m.view != common.ViewSettings || m.oneOverlayView()) {
+		m.hideList()
+		return m, nil
+	}
 	// A key that used to do a rare action says where it went (palette.go).
 	if m.movedKeyNotice(msg.String()) {
 		return m, nil
 	}
 	// q quits; any other key that got this far does nothing.
 	if msg.String() == "q" {
-		return m.quit()
+		return m.quitOrAsk() // asks first while closes are under way (close_quit.go)
 	}
 	return m, nil
 }
@@ -208,19 +272,21 @@ func shiftScrollLines(msg tea.KeyMsg) (int, bool) {
 	return 0, false
 }
 
-// handleMouse reacts to mouse events. Only the wheel does anything: over the
-// right pane it scrolls it, whichever pane has keyboard focus. Over the
-// tree pane it does nothing for now. Clicks do nothing, and nothing here
-// changes focus.
-func (m *Model) handleMouse(msg tea.MouseMsg) {
+// handleMouse reacts to mouse events. A left click does what its key does
+// (mouse.go). The wheel, over the right pane, scrolls it, whichever pane has
+// keyboard focus. Nothing here changes focus.
+func (m *Model) handleMouse(msg tea.MouseMsg) tea.Cmd {
 	if msg.Action == tea.MouseActionPress {
 		m.agents.NoteUserInput()
 	}
+	if msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft {
+		return m.mouseClick(msg.X, msg.Y)
+	}
 	if m.switcherOpen() || m.agentPickerOpen() || m.reviewPickerOpen() || !m.overChatPane(msg.X, msg.Y) {
-		return
+		return nil
 	}
 	if msg.Action != tea.MouseActionPress {
-		return
+		return nil
 	}
 	switch msg.Button {
 	case tea.MouseButtonWheelUp:
@@ -230,6 +296,7 @@ func (m *Model) handleMouse(msg tea.MouseMsg) {
 	default:
 		// only the wheel scrolls; clicks and other buttons are ignored here
 	}
+	return nil
 }
 
 // overChatPane reports whether the screen cell (x, y) is inside the right
@@ -251,6 +318,10 @@ func (m *Model) scrollRight(lines int) {
 	case common.ViewSettings:
 		m.settingsScroll(lines)
 	case common.ViewAgents:
+		if m.agents.AnswerAllOn() { // the offer to answer them all: its list of agents (answerall.go)
+			m.agents.ScrollAnswerAll(lines)
+			return
+		}
 		if kind := m.onePanelKind(); m.oneShowing() && kind == panelTree {
 			m.treeScroll(lines) // a taller fold, ship or pause pane than the panel scrolls like the Tree's
 			return

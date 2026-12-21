@@ -348,8 +348,32 @@ func (m *State) agentsEnterHeading(head Row) tea.Cmd {
 		m.agentsFold("a")
 		return nil
 	}
-	best := -1
 	rows := m.agentRowsWith(false)
+	best := m.headingTarget(rows, head)
+	if best < 0 {
+		notice := "Nothing in " + common.CleanLine(head.Name, 40) + " that Arbor can open"
+		if m.headingIsEmpty(rows, head) {
+			notice += "; c starts an agent in it"
+		}
+		m.host.SetNotice(notice)
+		return nil
+	}
+	m.setFolded(rows[best].ProjectID, false) // and every project it sits in, up to this heading
+	m.PointAgentsAt(rows[best].Key)
+	return m.agentsEnter()
+}
+
+func (m *State) headingIsEmpty(rows []Row, head Row) bool {
+	for _, r := range rows {
+		if m.projectWithin(r.ProjectID, head.ProjectID) && !r.Head && !r.Header {
+			return false
+		}
+	}
+	return true
+}
+
+func (m *State) headingTarget(rows []Row, head Row) int {
+	best := -1
 	for i, r := range rows {
 		if !m.projectWithin(r.ProjectID, head.ProjectID) || r.Head || r.Header || r.Dim || r.Worker || !r.Selectable() {
 			continue
@@ -358,13 +382,7 @@ func (m *State) agentsEnterHeading(head Row) tea.Cmd {
 			best = i
 		}
 	}
-	if best < 0 {
-		m.host.SetNotice("Nothing in " + common.CleanLine(head.Name, 40) + " that Arbor can open")
-		return nil
-	}
-	m.setFolded(rows[best].ProjectID, false) // and every project it sits in, up to this heading
-	m.PointAgentsAt(rows[best].Key)
-	return m.agentsEnter()
+	return best
 }
 
 // workerMarker is the folder a Claude Code lead puts its workers' worktrees

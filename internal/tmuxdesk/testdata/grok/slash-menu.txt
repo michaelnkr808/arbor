@@ -1,0 +1,38 @@
+  main /p/t/work/grokproj                                                                       0 / 256k │ [Dashboard]
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────84─
+    ❯ /memory                            [new] Browse, view, and manage your memories
+      /quit                                    Quit the application
+      /tutorial                                Quick tips to get the most out of Grok Build
+      /settings                                Open the settings modal
+      /dashboard                               Open the Agent Dashboard
+      /workflows                               Browse installed workflows
+      /plugins                                 View plugins
+      /btw <question>                          Ask a side question without interrupting
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+  │ ❯ /                                                                                                              │
+  ╰───────────────────────────────────────────────────────────────────────────────────────── Grok 4.7 · auto-review ─╯
+
+  Enter:send  │  Opt+Enter:newline  │  Shift+Tab:mode  │  Ctrl+x:shortcuts                                   [unified]

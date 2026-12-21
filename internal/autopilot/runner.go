@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/michaelnkr808/arbor/internal/codexcli"
 	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/workspace"
 )
@@ -28,6 +30,7 @@ type Agent struct {
 	SessionID   string // its conversation id ("" when not known)
 	PID         int    // its Claude process (0 when not known)
 	LiveWorkers int    // crew workers of a lead still going: it waits on them, not on the owner
+	Busy        func() []string
 }
 
 // Deps is everything the runner reads and calls.
@@ -63,7 +66,10 @@ type Deps struct {
 	// at most every PRCheckEvery while the run goes, and once, with final
 	// set, when it ends. It must return at once (the round waits for it); the
 	// work goes on in the caller's own goroutine. nil asks for nothing.
-	OnPRs func(s State, final bool)
+	OnPRs         func(s State, final bool)
+	CodexLimits   func(ctx context.Context) (codexcli.Limits, error)
+	PauseAgent    func(ctx context.Context, t Target) error
+	OpenCodeSpend func(ctx context.Context, dir string) (map[string]float64, error)
 }
 
 // Config is what the runner reads from Settings each round.
@@ -71,6 +77,7 @@ type Config struct {
 	// HardCeiling is the weekly usage hard stop in percent (the Settings
 	// row, keys.Settings.HardStop). 0 is DefaultHardCeiling.
 	HardCeiling int
+	SpendCap    float64
 }
 
 // Report is what one round did and found.
@@ -121,6 +128,11 @@ type Runner struct {
 	// from it (no second brief, the nudge spacing and cap kept) and types
 	// nothing more until a write works.
 	unsaved, unsavedBase *State
+	codexAt              time.Time
+	codexWeek            *codexcli.Window
+	codexErr             string
+	blindSince           time.Time
+	blindSpans           []blindSpan
 }
 
 // NewRunner makes a runner; it holds no lock until a round finds an active
@@ -219,13 +231,13 @@ func (r *Runner) Tick(ctx context.Context, agents map[string]Agent, cfg Config) 
 	if s.Active() {
 		r.step(ctx, &s, agents, cfg, &rep)
 	}
-	if s == st {
+	if reflect.DeepEqual(s, st) {
 		r.unsaved, r.unsavedBase = nil, nil
 		return rep
 	}
 	saved, err := r.d.Store.Change(func(cur *State) error {
 		next := merge(st, s, *cur)
-		if next == *cur {
+		if reflect.DeepEqual(next, *cur) {
 			return errNoWrite
 		}
 		*cur = next
@@ -286,7 +298,7 @@ func (r *Runner) step(ctx context.Context, s *State, agents map[string]Agent, cf
 	now := r.now()
 	if s.Run != r.run { // a new run: nothing remembered about the last one counts
 		r.run, r.idleSince, r.lastTry, r.pauseTries, r.saidAsk, r.busySince, r.lastNote = s.Run, time.Time{}, time.Time{}, 0, false, time.Time{}, ""
-		r.lastPRs = now
+		r.lastPRs, r.blindSince, r.blindSpans = now, time.Time{}, nil
 	}
 	panes, err := r.d.Panes(ctx)
 	if err != nil {
@@ -298,11 +310,15 @@ func (r *Runner) step(ctx context.Context, s *State, agents map[string]Agent, cf
 	}
 	ag, seen := agents[s.Target.Pane]
 	if seen && changedAgent(s.Target, ag) {
-		r.end(s, now, "another Claude process or conversation runs in its pane now (nothing is typed into it)", rep)
+		r.end(s, now, "another agent process or conversation runs in its pane now (nothing is typed into it)", rep)
 		return
 	}
-	used, over := r.hardStop(ctx, now, cfg, rep)
-	hardWhy := fmt.Sprintf("the weekly usage is %.0f%%, at or above the hard stop of %d%%", used, cfg.HardCeiling)
+	hardWhy, over, blind := r.limit(ctx, s, now, cfg, rep)
+	if blind {
+		r.blind(ctx, s, ag, now, hardWhy, rep)
+		return
+	}
+	r.seeing(now)
 	timeUp := !s.Until.IsZero() && !now.Before(s.Until)
 	switch s.Phase {
 	case PhaseBriefing:
@@ -314,13 +330,12 @@ func (r *Runner) step(ctx context.Context, s *State, agents map[string]Agent, cf
 		case timeUp:
 			r.end(s, now, "the stop time came before the brief could be typed", rep)
 		case r.mayType(s, ag, seen, waitBusyBounded, now, rep):
-			if err := r.d.Send(ctx, s.Target, Brief(*s)); err != nil {
-				r.failed(now, "the brief", s, err, rep)
+			if !r.send(ctx, now, "the brief", s, Brief(*s), rep) {
 				return
 			}
 			s.Phase, s.Briefed, s.LastAtBrief = PhaseOn, now, Fingerprint(ag.Last)
 			r.typed() // the wrap-up gets a wait of its own
-			rep.Notes = append(rep.Notes, "Autopilot: "+s.Target.Name+" has its brief")
+			rep.Notes = append(rep.Notes, "Autopilot on for "+s.Target.Name+": it has its brief")
 		}
 	case PhaseOn:
 		r.askPRs(s, now)
@@ -380,6 +395,162 @@ func (r *Runner) hardStop(ctx context.Context, now time.Time, cfg Config, rep *R
 	return used, over
 }
 
+func (r *Runner) limit(ctx context.Context, s *State, now time.Time, cfg Config, rep *Report) (string, bool, bool) {
+	switch k := s.Target.Kind(); {
+	case k.IsCodex():
+		used, over := r.codexStop(ctx, now, cfg, rep)
+		return fmt.Sprintf("Codex's weekly usage is %d%%, at or above the hard stop of %d%%", used, cfg.HardCeiling), over, false
+	case k.IsOpenCode():
+		spent, err := r.spent(ctx, s, now)
+		if err != nil {
+			return "OpenCode's spending can't be read (" + common.CleanLine(err.Error(), 100) + "), so the nightly cap can't be kept", false, true
+		}
+		return fmt.Sprintf("OpenCode spent $%.2f under autopilot in the last 24 hours, at or above the nightly cap of $%.2f", spent, cfg.SpendCap), spent >= cfg.SpendCap, false
+	}
+	used, over := r.hardStop(ctx, now, cfg, rep)
+	return fmt.Sprintf("the weekly usage is %.0f%%, at or above the hard stop of %d%%", used, cfg.HardCeiling), over, false
+}
+
+const BlindFor = 2 * time.Minute
+
+const BlindWithin = 10 * time.Minute
+
+type blindSpan struct{ from, to time.Time }
+
+func (r *Runner) seeing(now time.Time) {
+	if !r.blindSince.IsZero() {
+		r.blindSpans = append(r.blindSpans, blindSpan{r.blindSince, now})
+		r.blindSince = time.Time{}
+	}
+}
+
+func (r *Runner) blindTotal(now time.Time) time.Duration {
+	from := now.Add(-BlindWithin)
+	var total time.Duration
+	add := func(a, b time.Time) {
+		if a.Before(from) {
+			a = from
+		}
+		if b.After(a) {
+			total += b.Sub(a)
+		}
+	}
+	var keep []blindSpan
+	for _, sp := range r.blindSpans {
+		if sp.to.After(from) {
+			keep = append(keep, sp)
+			add(sp.from, sp.to)
+		}
+	}
+	r.blindSpans = keep
+	if !r.blindSince.IsZero() {
+		add(r.blindSince, now)
+	}
+	return total
+}
+
+func (r *Runner) blind(ctx context.Context, s *State, ag Agent, now time.Time, why string, rep *Report) {
+	if r.blindSince.IsZero() {
+		r.blindSince = now
+		rep.Notes = append(rep.Notes, "Autopilot types nothing into "+s.Target.Name+" while "+why)
+	}
+	if r.blindTotal(now) < BlindFor {
+		return
+	}
+	if s.Briefed.IsZero() {
+		r.end(s, now, why+"; nothing was typed", rep)
+		return
+	}
+	s.Pause = true
+	if s.PauseAt.IsZero() {
+		s.PauseAt = now
+	}
+	if s.Phase != PhaseStopping {
+		s.Phase, s.StopAt, s.StopWhy = PhaseStopping, now, why
+		r.finish(ctx, s, ag, now, "; no wrap-up was typed", rep)
+		return
+	}
+	done := "; no wrap-up was typed, then "
+	if !s.WrapSent.IsZero() {
+		done = "; wrap-up message sent, then "
+	}
+	r.finish(ctx, s, ag, now, done+why, rep)
+}
+
+func (r *Runner) codexStop(ctx context.Context, now time.Time, cfg Config, rep *Report) (int, bool) {
+	if r.d.CodexLimits == nil {
+		return 0, false
+	}
+	if r.codexAt.IsZero() || now.Sub(r.codexAt) >= FreshFor || r.codexAt.After(now.Add(futureSlack)) {
+		r.codexAt, r.codexWeek = now, nil
+		l, err := r.d.CodexLimits(ctx)
+		switch {
+		case err != nil:
+			if why := common.CleanLine(err.Error(), 100); why != r.codexErr {
+				r.codexErr = why
+				rep.Notes = append(rep.Notes, "Autopilot: Codex's usage could not be read ("+why+"); its hard stop waits for a figure")
+			}
+		default:
+			if w := codexWeekOf(l); w != nil {
+				r.codexWeek, r.codexErr = w, ""
+			}
+		}
+	}
+	w := r.codexWeek
+	if w == nil || (!w.ResetsAt.IsZero() && w.ResetsAt.Before(now)) {
+		return 0, false
+	}
+	return w.UsedPercent, w.UsedPercent >= cfg.HardCeiling
+}
+
+const codexWeekMinutes = 6 * 24 * 60
+
+func codexWeekOf(l codexcli.Limits) *codexcli.Window {
+	for _, w := range []*codexcli.Window{l.Secondary, l.Primary} {
+		if w != nil && w.Minutes >= codexWeekMinutes {
+			c := *w
+			return &c
+		}
+	}
+	if l.Secondary != nil && l.Secondary.Minutes == 0 {
+		c := *l.Secondary
+		return &c
+	}
+	return nil
+}
+
+func (r *Runner) spent(ctx context.Context, s *State, now time.Time) (float64, error) {
+	s.SpendLog = recentSpends(s.SpendLog, now)
+	if r.d.OpenCodeSpend == nil {
+		return 0, errors.New("Arbor has no reader for OpenCode's costs")
+	}
+	costs, err := r.d.OpenCodeSpend(ctx, s.Target.Cwd)
+	if err != nil {
+		return 0, err
+	}
+	if !s.SpendBased {
+		s.SpendBased, s.SpendSeen = true, map[string]float64{}
+		for id, c := range costs {
+			s.SpendSeen[id] = c
+		}
+		return SpentSince(s.SpendLog, now), nil
+	}
+	if s.SpendSeen == nil {
+		s.SpendSeen = map[string]float64{}
+	}
+	d := 0.0
+	for id, c := range costs {
+		if c > s.SpendSeen[id] {
+			d += c - s.SpendSeen[id]
+			s.SpendSeen[id] = c
+		}
+	}
+	if d > 0 {
+		s.SpendLog = append(s.SpendLog, Spend{At: now, Dollars: d})
+	}
+	return SpentSince(s.SpendLog, now), nil
+}
+
 // paneThere reports whether the target's pane is still there, in its
 // session, with the first process recorded at the start.
 func paneThere(panes []Pane, t Target) bool {
@@ -436,7 +607,9 @@ func (r *Runner) mayType(s *State, ag Agent, seen bool, wait busyWait, now time.
 		return false
 	}
 	var busy []string
-	if r.d.Busy != nil && ag.PID > 0 {
+	if ag.Busy != nil {
+		busy = ag.Busy()
+	} else if r.d.Busy != nil && ag.PID > 0 {
 		busy = r.d.Busy(ag.PID)
 	}
 	if len(busy) == 0 {
@@ -473,6 +646,19 @@ func (r *Runner) failed(now time.Time, what string, s *State, err error, rep *Re
 		r.lastNote = note
 		rep.Notes = append(rep.Notes, note)
 	}
+}
+
+func (r *Runner) send(ctx context.Context, now time.Time, what string, s *State, text string, rep *Report) bool {
+	err := r.d.Send(ctx, s.Target, text)
+	switch {
+	case err == nil:
+		return true
+	case errors.Is(err, ErrMaybeSent):
+		rep.Notes = append(rep.Notes, "Autopilot: "+what+" for "+s.Target.Name+" may have been sent ("+common.CleanLine(err.Error(), 200)+"); Arbor does not type it again")
+		return true
+	}
+	r.failed(now, what, s, err, rep)
+	return false
 }
 
 // typed notes that a message went in: a later failure is said again.
@@ -516,8 +702,7 @@ func (r *Runner) nudge(ctx context.Context, s *State, ag Agent, seen bool, now t
 	case !r.mayType(s, ag, seen, waitWhileBusy, now, rep):
 		return
 	}
-	if err := r.d.Send(ctx, s.Target, Nudge(*s)); err != nil {
-		r.failed(now, "a nudge", s, err, rep)
+	if !r.send(ctx, now, "a nudge", s, Nudge(*s), rep) {
 		return
 	}
 	r.typed()
@@ -549,8 +734,7 @@ func (r *Runner) stopping(ctx context.Context, s *State, ag Agent, seen bool, no
 		case s.Pause && now.Sub(s.PauseAt) >= WrapWait:
 			r.finish(ctx, s, ag, now, "; the wrap-up message could not be typed in time (the agent stayed busy or showed a question)", rep)
 		case r.mayType(s, ag, seen, wrapWait(s), now, rep):
-			if err := r.d.Send(ctx, s.Target, WrapUp(*s)); err != nil {
-				r.failed(now, "the wrap-up message", s, err, rep)
+			if !r.send(ctx, now, "the wrap-up message", s, WrapUp(*s), rep) {
 				return
 			}
 			r.typed()
@@ -594,7 +778,11 @@ func (r *Runner) finish(ctx context.Context, s *State, ag Agent, now time.Time, 
 	if !r.holding() {
 		return // Arbor is quitting: the window that runs it next pauses it
 	}
-	if err := r.d.Pause(ctx, s.Target.Session, s.Target.Pane, s.Target.PanePID); err != nil {
+	pause := func() error { return r.d.Pause(ctx, s.Target.Session, s.Target.Pane, s.Target.PanePID) }
+	if r.d.PauseAgent != nil {
+		pause = func() error { return r.d.PauseAgent(ctx, s.Target) }
+	}
+	if err := pause(); err != nil {
 		r.pauseTries++
 		if r.pauseTries < PauseTries {
 			rep.Notes = append(rep.Notes, "Autopilot: could not pause "+s.Target.Name+" yet ("+common.CleanLine(err.Error(), 100)+")")
@@ -610,7 +798,7 @@ func (r *Runner) finish(ctx context.Context, s *State, ag Agent, now time.Time, 
 	s.Resume = resume
 	rep.Paused = &Paused{Session: s.Target.Session, Pane: s.Target.Pane, PID: s.Target.PanePID, Resume: resume}
 	note := "; paused (w on its row resumes it"
-	if resume != "" {
+	if resume != "" && s.Target.Kind().IsClaudeCode() {
 		note += ", or claude --resume " + resume + " in " + s.Target.Cwd
 	}
 	r.end(s, now, s.StopWhy+why+note+")", rep)

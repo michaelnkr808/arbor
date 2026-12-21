@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/michaelnkr808/arbor/internal/claudecode"
+	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/tokens"
 )
 
@@ -48,13 +49,13 @@ func tokenTargets(home, codex string, sessions []claudecode.Session, names map[s
 			continue
 		}
 		path := filepath.Join(dir, s.SessionID+".jsonl")
-		out = append(out, tokenTarget{Key: "claude:" + s.ID, Path: func() string { return path }, TextOnly: textOnly})
+		out = append(out, tokenTarget{Key: programs.ClaudeKey(s.ID), Path: func() string { return path }, TextOnly: textOnly})
 	}
 	for _, p := range panes {
 		if p.Path == "" {
 			continue
 		}
-		out = append(out, tokenTarget{Key: "codex:" + p.Name, Codex: true, Path: func() string {
+		out = append(out, tokenTarget{Key: programs.CodexKey(p.Name), Codex: true, Path: func() string {
 			_, path := CodexThread(codex, p.Path)
 			return path
 		}})
@@ -102,6 +103,9 @@ func readFiles(cache *tokens.Cache, targets []tokenTarget) (map[string]tokens.Fi
 // markTokens puts an agent's figure on its row: the count or percentage, the
 // "compacted" note, or the cold mark. No figure, nothing on the row.
 func (m *State) markTokens(row *Row) {
+	if name := m.agents.Models[row.Key]; name != "" {
+		row.ShownModel = name
+	}
 	fig, ok := m.agents.Tokens[row.Key]
 	if !ok {
 		return
@@ -111,7 +115,7 @@ func (m *State) markTokens(row *Row) {
 	row.Cold = fig.Cold(m.QuietNow(time.Time{}))
 	// An idle agent whose last message asked something probably waits for you.
 	// It is a guess, so it is shown as "asked?" and never as "needs you".
-	if fig.Asked && row.Rank == RankIdle && !row.Dim && !row.Warn && row.Runtime == runtimeClaude {
+	if fig.Asked && row.Rank == RankIdle && !row.Dim && !row.Warn && programs.IsClaudeKey(row.Key) {
 		row.Asked, row.State = true, "asked?"
 	}
 }

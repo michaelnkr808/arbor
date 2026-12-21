@@ -4,6 +4,8 @@ import (
 	"os"
 	"slices"
 	"strings"
+
+	"github.com/michaelnkr808/arbor/internal/programs"
 )
 
 // StrippedEnv lists the environment variables Arbor removes before it runs
@@ -25,6 +27,24 @@ func StrippedEnv() []string {
 	}
 }
 
+// ProgramStrippedEnv are the key variables of the program named program,
+// removed from its own start on top of StrippedEnv (its row's
+// programs.Launch.StripEnv).
+func ProgramStrippedEnv(program string) []string {
+	return programs.ByProgram(program).Launch().StripEnv
+}
+
+// AllKeyVariables are every key variable any start removes: StrippedEnv and
+// every row's programs.Launch.StripEnv, sorted, each once.
+func AllKeyVariables() []string {
+	names := StrippedEnv()
+	for _, k := range programs.All() {
+		names = append(names, k.Launch().StripEnv...)
+	}
+	slices.Sort(names)
+	return slices.Compact(names)
+}
+
 // Environ returns the current environment minus every StrippedEnv name, and
 // minus any name for which extra returns true (extra may be nil). The result
 // is never nil, so a program started with it as cmd.Env does not fall back to
@@ -40,4 +60,15 @@ func Environ(extra func(name string) bool) []string {
 		env = append(env, kv)
 	}
 	return env
+}
+
+func WithoutTmux(env []string) []string {
+	out := make([]string, 0, len(env))
+	for _, kv := range env {
+		name, _, _ := strings.Cut(kv, "=")
+		if name != "TMUX" && name != "TMUX_PANE" {
+			out = append(out, kv)
+		}
+	}
+	return out
 }

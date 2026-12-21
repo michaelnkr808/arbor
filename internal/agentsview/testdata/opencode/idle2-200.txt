@@ -1,0 +1,39 @@
+   Numbers 1 to 40               +
+     27
+     28                                                                                                                                                         Numbers 1 to 40
+     29
+     30                                                                                                                                                         Context
+     31                                                                                                                                                         10,064 tokens
+     32                                                                                                                                                         5% used
+     33
+     34
+     35
+     36
+     37
+     38
+     39
+     40
+     ok
+
+     Build · Big Pickle · 3.3s · 154.6 tok/s
+
+  ┃
+  ┃  Run this shell command and show the output: sleep 40; echo hi
+  ┃
+
+     + 1 command, 1 thought
+
+     Output:
+                                                                                                                                                                  ⬖ Getting started                ✕
+     hi
+                                                                                                                                                                    OpenCode includes free models so
+     The command waited 40 seconds, then printed hi.                                                                                                                you can start immediately.
+
+     Build · Big Pickle · 43.5s · 171.7 tok/s                                                                                                                       Connect from 75+ providers to
+                                                                                                                                                                    use other models, including
+  ┃                                                                                                                                                                 Claude, GPT, Gemini etc
+  ┃
+  ┃                                                                                                                                                                 Connect provider        /connect
+  ┃  Build · Big Pickle OpenCode
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  /private/tmp/claude-501/s/532658035533/scratchpad/oclook/proj1:main                                                            10.1K (5%)  ctrl+p commands    /…/53265…/scratchpad/oclook/proj1:main

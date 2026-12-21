@@ -59,3 +59,17 @@ func TestSelectedRowStaysInViewAtTinyHeights(t *testing.T) {
 		}
 	}
 }
+
+// A failed agent's row has the dot of an ended agent, in the colour of a
+// failure (not the idle circle of one that still runs).
+func TestAFailedRowHasTheEndedDot(t *testing.T) {
+	if dot, c := dotFor(OneIdle, "failed"); dot != "·" || c != ThemeKilled {
+		t.Errorf("failed: %q %v", dot, c)
+	}
+	if dot, c := dotFor(OneIdle, "done"); dot != "·" || c != ThemeDim {
+		t.Errorf("done: %q %v", dot, c)
+	}
+	if dot, _ := dotFor(OneIdle, "idle"); dot != "○" {
+		t.Errorf("idle: %q", dot)
+	}
+}

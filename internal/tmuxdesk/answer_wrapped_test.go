@@ -5,6 +5,8 @@ import (
 	"errors"
 	"os"
 	"testing"
+
+	"github.com/michaelnkr808/arbor/internal/programs"
 )
 
 // wrapScene is the owner's case: the agent's pane was relaunched by typing
@@ -32,7 +34,7 @@ func wrapScene(t *testing.T, job Job, jobErr error) *scene {
 
 func TestAWrappedForegroundClaudeIsAccepted(t *testing.T) {
 	sc := wrapScene(t, Job{PGID: 250, TPGID: 250, TTY: "ttys009"}, nil)
-	if err := sc.d.checkTarget(context.Background(), sc.claudeTarget(), ProgramClaude); err != nil {
+	if err := sc.d.checkTarget(context.Background(), sc.claudeTarget(), programs.ByProgram(ProgramClaude)); err != nil {
 		t.Fatalf("checkTarget: %v", err)
 	}
 	// Enter shows it beside Arbor.
@@ -80,7 +82,7 @@ func TestAShellPaneIsRefusedUnlessTheAgentIsItsForegroundJob(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			sc := wrapScene(t, c.job, c.err)
-			if err := sc.d.checkTarget(context.Background(), sc.claudeTarget(), ProgramClaude); !errors.Is(err, ErrNotAgent) {
+			if err := sc.d.checkTarget(context.Background(), sc.claudeTarget(), programs.ByProgram(ProgramClaude)); !errors.Is(err, ErrNotAgent) {
 				t.Fatalf("err = %v, want ErrNotAgent", err)
 			}
 			if _, err := sc.toggle(sc.claudeTarget(), ProgramClaude); !errors.Is(err, ErrNotAgent) {
@@ -103,23 +105,27 @@ func TestAShellPaneKeepsEveryOtherRefusal(t *testing.T) {
 		sc.srv.reload()
 		sc.srv.model.Panes[sc.srv.model.paneIdx(sc.claude)].TTY = ""
 		sc.srv.save()
-		if err := sc.d.checkTarget(context.Background(), sc.claudeTarget(), ProgramClaude); !errors.Is(err, ErrNotAgent) {
+		if err := sc.d.checkTarget(context.Background(), sc.claudeTarget(), programs.ByProgram(ProgramClaude)); !errors.Is(err, ErrNotAgent) {
 			t.Fatalf("err = %v", err)
 		}
 	})
 	t.Run("plain shell, agent elsewhere", func(t *testing.T) {
 		sc := wrapScene(t, fg, nil)
 		tg := Target{PaneID: sc.shell, Session: "plain", PID: 201}
-		if err := sc.d.checkTarget(context.Background(), tg, ProgramClaude); !errors.Is(err, ErrNotAgent) {
+		if err := sc.d.checkTarget(context.Background(), tg, programs.ByProgram(ProgramClaude)); !errors.Is(err, ErrNotAgent) {
 			t.Fatalf("err = %v", err)
 		}
 	})
-	t.Run("the shell itself", func(t *testing.T) {
+	t.Run("the shell itself, with no claude below it", func(t *testing.T) {
 		sc := wrapScene(t, fg, nil)
+		sc.procs[200] = 1
 		sc.d.ReadJob = func(context.Context, int) (Job, error) { return fg, nil }
+		sc.d.ReadArgs = func(context.Context, []int) (map[int]string, error) {
+			return map[int]string{201: "sleep 5", 200: "-zsh"}, nil
+		}
 		tg := sc.claudeTarget()
 		tg.PID = 200 // the pane's own process
-		if err := sc.d.checkTarget(context.Background(), tg, ProgramClaude); !errors.Is(err, ErrNotAgent) {
+		if err := sc.d.checkTarget(context.Background(), tg, programs.ByProgram(ProgramClaude)); !errors.Is(err, ErrNotAgent) {
 			t.Fatalf("err = %v", err)
 		}
 	})
@@ -128,7 +134,7 @@ func TestAShellPaneKeepsEveryOtherRefusal(t *testing.T) {
 		sc.d.ReadJob = func(context.Context, int) (Job, error) { return fg, nil }
 		tg := sc.claudeTarget()
 		tg.PID = 999
-		if err := sc.d.checkTarget(context.Background(), tg, ProgramClaude); !errors.Is(err, ErrNotAgent) {
+		if err := sc.d.checkTarget(context.Background(), tg, programs.ByProgram(ProgramClaude)); !errors.Is(err, ErrNotAgent) {
 			t.Fatalf("err = %v", err)
 		}
 	})
@@ -137,7 +143,7 @@ func TestAShellPaneKeepsEveryOtherRefusal(t *testing.T) {
 		sc.d.ReadArgs = func(context.Context, []int) (map[int]string, error) {
 			return map[int]string{201: "/usr/bin/vim notes.txt"}, nil
 		}
-		if err := sc.d.checkTarget(context.Background(), sc.claudeTarget(), ProgramClaude); !errors.Is(err, ErrNotAgent) {
+		if err := sc.d.checkTarget(context.Background(), sc.claudeTarget(), programs.ByProgram(ProgramClaude)); !errors.Is(err, ErrNotAgent) {
 			t.Fatalf("err = %v", err)
 		}
 		if _, err := sc.toggle(sc.claudeTarget(), ProgramClaude); !errors.Is(err, ErrNotAgent) {
@@ -147,14 +153,14 @@ func TestAShellPaneKeepsEveryOtherRefusal(t *testing.T) {
 	t.Run("pid gone from ps", func(t *testing.T) {
 		sc := wrapScene(t, fg, nil)
 		sc.d.ReadArgs = func(context.Context, []int) (map[int]string, error) { return map[int]string{}, nil }
-		if err := sc.d.checkTarget(context.Background(), sc.claudeTarget(), ProgramClaude); !errors.Is(err, ErrNotAgent) {
+		if err := sc.d.checkTarget(context.Background(), sc.claudeTarget(), programs.ByProgram(ProgramClaude)); !errors.Is(err, ErrNotAgent) {
 			t.Fatalf("err = %v", err)
 		}
 	})
 	t.Run("no ReadJob", func(t *testing.T) {
 		sc := wrapScene(t, fg, nil)
 		sc.d.ReadJob = nil
-		if err := sc.d.checkTarget(context.Background(), sc.claudeTarget(), ProgramClaude); !errors.Is(err, ErrNotAgent) {
+		if err := sc.d.checkTarget(context.Background(), sc.claudeTarget(), programs.ByProgram(ProgramClaude)); !errors.Is(err, ErrNotAgent) {
 			t.Fatalf("err = %v", err)
 		}
 	})
@@ -164,7 +170,7 @@ func TestAShellPaneKeepsEveryOtherRefusal(t *testing.T) {
 		p := &sc.srv.model.Panes[sc.srv.model.paneIdx(sc.codex)]
 		p.Cmd, p.TTY = "zsh", "/dev/ttys009"
 		sc.srv.save()
-		if err := sc.d.checkTarget(context.Background(), sc.codexTarget(), ProgramCodex); !errors.Is(err, ErrNotAgent) {
+		if err := sc.d.checkTarget(context.Background(), sc.codexTarget(), programs.ByProgram(ProgramCodex)); !errors.Is(err, ErrNotAgent) {
 			t.Fatalf("err = %v", err)
 		}
 	})
@@ -175,11 +181,22 @@ func TestIsClaudeArgs(t *testing.T) {
 		"claude --model haiku":                                        true,
 		"/Users/x/.local/bin/claude":                                  true,
 		"node /usr/lib/node_modules/@anthropic-ai/claude-code/cli.js": true,
-		"":               false,
-		"zsh launch.sh":  false,
-		"vim claude.md":  false,
-		"node server.js": false,
-		"claudex":        false,
+		"":                                     false,
+		"zsh launch.sh":                        false,
+		"vim claude.md":                        false,
+		"node server.js":                       false,
+		"claudex":                              false,
+		"/opt/real/claude.real --model sonnet": true,
+		"/opt/real/claude-original":            false,
+		"claude-code-router":                   false,
+		"claude.":                              false,
+		"claudette":                            false,
+		"claude-code --model sonnet":           true,
+		"node cli.js --model sonnet":           true,
+		"bun /opt/claude/run.js":               true,
+		"sh /home/me/wrap/claude --model x":    false,
+		"node":                                 false,
+		"nodejs /usr/lib/claude-code/cli.js":   true,
 	} {
 		if got := isClaudeArgs(line); got != want {
 			t.Errorf("isClaudeArgs(%q) = %v, want %v", line, got, want)

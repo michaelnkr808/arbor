@@ -9,9 +9,12 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/michaelnkr808/arbor/internal/programs"
 )
 
 // This file is the tmux part of bringing an agent back after a restart.
@@ -51,13 +54,17 @@ type leftoverLine struct {
 }
 
 // parseLeftoverLine reads one LeftoverFormat line; ok is false when it does
-// not have every field or its pid is not a number.
+// not have every field or its pid is not a number. A dead pane may print no
+// pid (tmux 3.8 does): its pid is then 0.
 func parseLeftoverLine(line string) (leftoverLine, bool) {
 	p := strings.SplitN(line, "\t", leftoverFieldCount)
 	if len(p) != leftoverFieldCount {
 		return leftoverLine{}, false
 	}
 	pid, err := strconv.Atoi(p[5])
+	if p[3] == "1" && p[5] == "" {
+		pid, err = 0, nil
+	}
 	if err != nil {
 		return leftoverLine{}, false
 	}
@@ -101,7 +108,8 @@ type LeftoverFacts struct {
 	Args    map[int]string // the command line of the pane's pid
 	// Recorded is the agent process Arbor recorded for this name (0 for none):
 	// a pane that still runs it is never the leftover.
-	Recorded int
+	Recorded     int
+	AgentSession bool
 }
 
 // CheckLeftover runs the leftover checks on what was read.
@@ -110,6 +118,9 @@ type LeftoverFacts struct {
 func CheckLeftover(f LeftoverFacts) (LeftoverPane, string) {
 	if f.Marked {
 		return LeftoverPane{}, "it carries Arbor's mark"
+	}
+	if f.AgentSession {
+		return LeftoverPane{}, "Arbor started an agent in it on this tmux server"
 	}
 	lines := strings.Split(strings.TrimRight(f.Panes, "\n"), "\n")
 	if len(lines) != 1 || lines[0] == "" {
@@ -215,6 +226,11 @@ func (d *Desk) Leftover(ctx context.Context, name, dir string, recorded int) (Le
 		return LeftoverPane{}, "", err
 	}
 	facts := LeftoverFacts{Panes: panes, Marked: strings.TrimSpace(mark) != "", Dir: dir, Home: leftoverHome(), Recorded: recorded}
+	own, err := d.tmux(ctx, d.Timeout, "show-options", "-q", "-t", "="+name+":")
+	if err != nil {
+		return LeftoverPane{}, "", err
+	}
+	facts.AgentSession = agentSession(own)
 	// The process facts of the one pane: its command line and the whole
 	// parent table (a child of the shell means something runs in it).
 	if pid := LeftoverPanePID(panes); pid > 1 {
@@ -230,6 +246,18 @@ func (d *Desk) Leftover(ctx context.Context, name, dir string, recorded int) (Le
 		lp.Print = fp
 	}
 	return lp, why, nil
+}
+
+var agentSessionOptions = []string{ProjectOption, FlagsOption, leftOption}
+
+func agentSession(options string) bool {
+	for _, line := range strings.Split(options, "\n") {
+		name, _, _ := strings.Cut(strings.TrimSpace(line), " ")
+		if slices.Contains(agentSessionOptions, name) {
+			return true
+		}
+	}
+	return false
 }
 
 // errLeftoverChanged means the leftover shell changed after it was checked,
@@ -272,12 +300,27 @@ var restoreBeforeRespawn, restoreAfterRespawn func()
 func (d *Desk) RestoreRecorded(ctx context.Context, o StartOptions, oldPID int) (Started, bool, error) {
 	name, err := checkStartOptions(&o)
 	if err != nil {
-		return Started{}, false, err
+		return Started{}, false, NothingStarted(err)
 	}
-	program, err := d.lookProgram(o.Program)
+	if k := programs.ByProgram(o.Program); k.Limited() && !k.Allows(programs.BringBack) {
+		return Started{}, false, NothingStarted(errors.New(k.Rule(programs.BringBack).Reason))
+	}
+	if k := startKind(o.Program); k.Learns(programs.ConversationNamed) && namedSession(o) == "" {
+		return Started{}, false, NothingStarted(errors.New("Arbor brings back " + k.Name + " only into a session it named, and none was given"))
+	}
+	program, err := d.programOf(&o)
 	if err != nil {
-		return Started{}, false, err
+		return Started{}, false, NothingStarted(err)
 	}
+	ctx = d.giveReport(ctx, o, program)
+	st, reused, err := d.restoreRecorded(ctx, o, name, program, oldPID)
+	d.dropReport(ctx, err)
+	return st, reused, err
+}
+
+// restoreRecorded is RestoreRecorded once the options are checked and the
+// report is made.
+func (d *Desk) restoreRecorded(ctx context.Context, o StartOptions, name, program string, oldPID int) (Started, bool, error) {
 	d.restoreMu.Lock() // never beside a sweep's check and kill (sweep.go)
 	defer d.restoreMu.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, d.StartTimeout)
@@ -286,7 +329,13 @@ func (d *Desk) RestoreRecorded(ctx context.Context, o StartOptions, oldPID int) 
 	if o.Again != "" && o.Again != name {
 		wanted = append(wanted, o.Again)
 	}
-	note, left, leftWhy := "", "", ""
+	note, left, leftWhy, keptOpen := "", "", "", false
+	finish := func(st Started) Started {
+		st.Note, st.Left, st.LeftWhy = leftNote(st.Name, note, left, leftWhy)
+		st.KeptOpen = keptOpen && st.Left != ""
+		st.SessionID = namedSession(o)
+		return st
+	}
 	for _, want := range wanted {
 		// Only the name Arbor recorded for this agent may reuse a pane: a
 		// shell under a plain name it never provably held may be the owner's
@@ -297,7 +346,7 @@ func (d *Desk) RestoreRecorded(ctx context.Context, o StartOptions, oldPID int) 
 			// the agent starts again in it when that shell is idle.
 			wp, why, found, err := d.wrapperLeft(ctx, want)
 			if err != nil {
-				return Started{}, false, err
+				return Started{}, false, NothingStarted(err)
 			}
 			if found && why == "" {
 				st, err := d.respawnWrapper(ctx, o, want, program, wp)
@@ -316,31 +365,79 @@ func (d *Desk) RestoreRecorded(ctx context.Context, o StartOptions, oldPID int) 
 				continue
 			}
 		}
+		if o.Again == "" && left == "" {
+			kept, err := d.keptOpenAfterStop(ctx, want)
+			if err != nil {
+				return Started{}, false, NothingStarted(err)
+			}
+			if kept {
+				note, left, keptOpen = "another pane keeps the tmux session "+want+" open, so Arbor left it alone and started the agent under another name", want, true
+				continue
+			}
+		}
 		// The checks run right before the respawn, so only milliseconds lie
 		// between proving the shell is empty and replacing it.
 		lp, why, err := d.Leftover(ctx, want, o.Dir, oldPID)
 		switch {
 		case err != nil:
-			return Started{}, false, err
+			return Started{}, false, NothingStarted(err)
 		case why == leftoverNoSession:
 			st, err := d.startRecordedAs(ctx, o, want, program)
-			st.Note, st.Left, st.LeftWhy = leftNote(st.Name, note, left, leftWhy)
+			st = finish(st)
 			return st, false, err
 		case why == "" && recorded && !o.NoLeftover:
 			st, err := d.respawnLeftover(ctx, o, want, program, lp)
 			if errors.Is(err, errLeftoverChanged) {
 				// Someone took the shell in between: leave it, start anew.
 				st, err = d.startRecordedAs(ctx, o, name, program)
-				st.Note, st.Left, st.LeftWhy = leftNote(st.Name, note, left, leftWhy)
+				st = finish(st)
 				return st, false, err
 			}
-			st.Note, st.Left, st.LeftWhy = leftNote(st.Name, note, left, leftWhy)
+			st = finish(st)
 			return st, err == nil, err
 		}
 	}
 	st, err := d.startRecordedAs(ctx, o, name, program)
-	st.Note, st.Left, st.LeftWhy = leftNote(st.Name, note, left, leftWhy)
+	st = finish(st)
 	return st, false, err
+}
+
+const leftOption = "@arbor-left"
+
+func (d *Desk) keptOpenAfterStop(ctx context.Context, name string) (bool, error) {
+	taken, err := d.hasSession(ctx, name)
+	if err != nil || !taken {
+		return false, err
+	}
+	mark, err := d.tmux(ctx, d.Timeout, "show-options", "-t", "="+name+":", "-qv", leftOption)
+	if err != nil {
+		return false, err
+	}
+	gone := strings.TrimSpace(mark)
+	if !paneIDRe.MatchString(gone) {
+		return false, nil
+	}
+	_, _ = d.tmux(ctx, d.Timeout, "set-option", "-u", "-t", "="+name+":", leftOption)
+	all, err := d.tmux(ctx, d.Timeout, "list-panes", "-a", "-F", "#{pane_id}")
+	if err != nil {
+		return false, err
+	}
+	if slices.Contains(strings.Fields(all), gone) {
+		return false, nil
+	}
+	own, err := d.tmux(ctx, d.Timeout, "list-panes", "-s", "-t", "="+name, "-F", "#{pane_id}\t#{"+pidOption+"}")
+	if err != nil {
+		return false, err
+	}
+	panes := 0
+	for _, line := range strings.Split(strings.TrimSpace(own), "\n") {
+		id, stamp, _ := strings.Cut(line, "\t")
+		if !paneIDRe.MatchString(id) || stamp != "" {
+			return false, nil
+		}
+		panes++
+	}
+	return panes > 0, nil
 }
 
 // leftNote is the note, the left session and the reason for a start that
@@ -397,17 +494,20 @@ func (d *Desk) wrapperLeft(ctx context.Context, name string) (wp wrapperPane, wh
 		return wrapperPane{}, "", false, err
 	}
 	out, err := d.tmux(ctx, d.Timeout, "list-panes", "-s", "-t", "="+name, "-F",
-		"#{pane_id}\t#{pane_pid}\t#{pane_current_command}\t"+wrapperPrint+"\t#{"+wrapperOption+"}")
+		"#{pane_id}\t"+livePIDFormat+"\t#{pane_current_command}\t"+wrapperPrint+"\t#{"+wrapperOption+"}\t#{pane_dead}")
 	if err != nil {
 		return wrapperPane{}, "", false, err
 	}
 	current, stamp := "", int64(0)
 	for _, line := range strings.Split(out, "\n") {
 		f := strings.Split(line, "\t")
-		if len(f) != 5 || f[4] == "" || !paneIDRe.MatchString(f[0]) {
+		if len(f) != 6 || f[4] == "" || !paneIDRe.MatchString(f[0]) {
 			continue
 		}
 		m := wrapperMarkPattern.FindStringSubmatch(f[4])
+		if m != nil && f[5] == "1" {
+			return wrapperPane{Pane: f[0], Mark: f[4]}, "has ended", true, nil
+		}
 		if m == nil || m[1] != f[1] {
 			continue
 		}
@@ -457,7 +557,7 @@ func (d *Desk) wrapperLeft(ctx context.Context, name string) (wp wrapperPane, wh
 // errLeftoverChanged.
 func (d *Desk) respawnWrapper(ctx context.Context, o StartOptions, name, program string, wp wrapperPane) (Started, error) {
 	if !ValidName(name) || !paneIDRe.MatchString(wp.Pane) || wp.PID <= 1 || !wrapperMarkPattern.MatchString(wp.Mark) {
-		return Started{}, fmt.Errorf("no usable record of the shell left in %s", name)
+		return Started{}, NothingStarted(fmt.Errorf("no usable record of the shell left in %s", name))
 	}
 	// Every value was validated above, so nothing can be injected into it.
 	cond := fmt.Sprintf("#{&&:#{==:#{session_name},%s},#{&&:#{==:#{pane_pid},%d},#{&&:#{==:#{%s},%s},#{==:%s,%s}}}}",
@@ -474,7 +574,7 @@ func (d *Desk) respawnWrapper(ctx context.Context, o StartOptions, name, program
 // returns errLeftoverChanged.
 func (d *Desk) respawnLeftover(ctx context.Context, o StartOptions, name, program string, lp LeftoverPane) (Started, error) {
 	if !ValidName(name) || !paneIDRe.MatchString(lp.Pane) || lp.PID <= 1 || !safePrint.MatchString(lp.Print) {
-		return Started{}, fmt.Errorf("no usable record of the leftover shell in %s", name)
+		return Started{}, NothingStarted(fmt.Errorf("no usable record of the leftover shell in %s", name))
 	}
 	// name, pane, pid and print were validated, so nothing can be injected
 	// into the format.
@@ -491,9 +591,14 @@ func (d *Desk) respawnIn(ctx context.Context, o StartOptions, name, program, pan
 	if o.childEnv() {
 		o.unset = d.serverEnvStrip(ctx)
 	}
-	args := startArgs(name, program, o)
+	o, err := d.besideOwnersOpenCode(ctx, o)
+	if err != nil {
+		return Started{}, NothingStarted(err)
+	}
+	o = d.withMail(o, name)
+	args := startArgsWith(name, program, o, givenOf(ctx))
 	command := args[indexOf(args, "--")+1:] // env, the key variables it removes, the program and its flags
-	respawn := append([]string{"respawn-pane", "-k", "-c", o.Dir, "-t", pane, "--"}, command...)
+	respawn := append(append(append([]string{"respawn-pane", "-k", "-c", o.Dir}, openCodeEnvArgs(startKind(o.Program).Launch(), o)...), "-t", pane, "--"), command...)
 	if restoreBeforeRespawn != nil {
 		restoreBeforeRespawn()
 	}
@@ -507,9 +612,15 @@ func (d *Desk) respawnIn(ctx context.Context, o StartOptions, name, program, pan
 	// aside).
 	token, err := respawnToken()
 	if err != nil {
-		return Started{}, err
+		return Started{}, NothingStarted(err)
 	}
 	then := tmuxCommand(respawn) + " ; " + tmuxCommand([]string{"set-option", "-p", "-F", "-t", pane, respawnOption, token + ":#{pane_pid}"})
+	// The pane's record of the MCP list goes in the same guarded step: the
+	// pane is used again, so the last agent's record must not show for the
+	// new one even for a poll (mcp.go).
+	then += " ; " + tmuxCommand(mcpOptionArgs(pane, o, args))
+	then += " ; " + tmuxCommand(mcpToolsArgs(pane, o, args))
+	then += " ; " + tmuxCommand([]string{"set-option", "-p", "-F", "-t", pane, pidOption, pidStampFormat})
 	if len(after) > 0 {
 		then += " ; " + tmuxCommand(after)
 	}
@@ -541,6 +652,8 @@ func (d *Desk) respawnIn(ctx context.Context, o StartOptions, name, program, pan
 		}
 	}
 	d.setFlagsOption(ctx, name, o)
+	d.setAskedOption(ctx, name, o)
+	d.rememberReport(pane, pid, givenOf(ctx).report)
 	return Started{Name: name, Pane: pane, PID: pid}, nil
 }
 
@@ -557,6 +670,28 @@ func PlainName(name string) string {
 		return name
 	}
 	return name[:i]
+}
+
+// ClashPlainName is the name a session may go back to on a later start: the
+// name it was asked to start under (asked, the record's own, made a session
+// name), when the session has that name with one or more of the "-2", "-3",
+// ... suffixes a clash adds (a second clash of x-2 gave x-2-2). It is "" when
+// the session runs under the asked name itself, when nothing was recorded as
+// asked (a record saved before Arbor kept it), and when the session is not
+// the asked name plus clash suffixes: "arb-97" asked as "arb-97" stays, "arb-2"
+// and "arb-2-2" asked as "arb" may go back to "arb".
+func ClashPlainName(session, asked string) string {
+	a := SanitizeName(asked)
+	if a == "" || a == session {
+		return ""
+	}
+	for s := session; PlainName(s) != s; {
+		s = PlainName(s)
+		if s == a {
+			return a
+		}
+	}
+	return ""
 }
 
 // leftoverHome is the user's home folder for the leftover checks ("" when it

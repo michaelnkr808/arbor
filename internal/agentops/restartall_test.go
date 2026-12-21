@@ -113,6 +113,14 @@ func TestARestartedAgentStaysArborsOwnAndIsSaved(t *testing.T) {
 	if a := loaded.Nodes[adopted.ID]; a != nil && !a.Kept {
 		t.Errorf("the adopted agent is not kept: %+v", a)
 	}
+	// Taken over: asked as the tmux session it ran in (asked_name), so a
+	// clash suffix a later start gets is dropped again.
+	if a := loaded.Nodes[adopted.ID]; a == nil || a.AskedName != "t-alpha" {
+		t.Errorf("the adopted agent's asked name: %+v", a)
+	}
+	if o := loaded.Nodes[own.ID]; o == nil || o.AskedName != "" {
+		t.Errorf("the agent Arbor started got an asked name it never had: %+v", o)
+	}
 }
 
 func restartRow(name string, pid int) RestartRow {
@@ -133,7 +141,7 @@ func ownRestartRow(r *foldRig) RestartRow {
 func (r *foldRig) beginRestart(t *testing.T) {
 	t.Helper()
 	r.h.polled = true
-	drain(t, r.st, r.st.BeginRestartAll())
+	drain(t, r.st, r.st.beginRestartAll(false))
 	if !r.st.AgentFoldOpen() || r.st.fold.Mode != modeRestartAll {
 		t.Fatalf("no :restart pane; notice %q", r.h.notice)
 	}
@@ -449,5 +457,29 @@ func TestRestartSkipsAnAgentWhoseLaunchCannotBeRead(t *testing.T) {
 		if c.PID == 102 {
 			t.Error("the agent that could not be read was stopped")
 		}
+	}
+}
+
+// :restart's plan leaves out the workers of a lead it does not list (a
+// session in one of the owner's own terminals, which this Arbor can't open):
+// they are that session's business. A listed lead's workers are still
+// counted as left alone. Only the plan does this: the rows stay for every
+// other command.
+func TestRestartLeavesOutTheWorkersOfALeadItDoesNotList(t *testing.T) {
+	r := newFoldRig(t, true)
+	lead := restartRow("lead", 101)
+	mine := RestartRow{Key: "worker:lead:w1", Name: "w1", ProjectID: "px", Project: "Proj X", Worker: true, LeadKey: lead.Key, State: "working"}
+	theirs := RestartRow{Key: "worker:term:t1", Name: "t1", ProjectID: "px", Project: "Proj X", Worker: true, LeadKey: "claude:term", State: "working"}
+	r.h.restartRows = []RestartRow{lead, mine, theirs}
+	r.beginRestart(t)
+	if got := r.st.fold.Restart.Workers; got != 1 {
+		t.Errorf("crew workers left alone = %d, want only the listed lead's 1", got)
+	}
+	// :restart on the project's heading leaves them out the same way.
+	r2 := newFoldRig(t, true)
+	r2.h.restartRows, r2.h.polled = []RestartRow{lead, mine, theirs}, true
+	drain(t, r2.st, r2.st.beginRestartProject("px", "Proj X", false))
+	if r2.st.fold == nil || r2.st.fold.Restart.Workers != 1 {
+		t.Errorf("the project's restart: fold %+v, notice %q", r2.st.fold, r2.h.notice)
 	}
 }

@@ -14,6 +14,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"github.com/michaelnkr808/arbor/internal/claudecode"
 )
 
 // Limits on what is read, so a strange or huge file can't use up memory.
@@ -28,6 +30,7 @@ const (
 	maxWorkers = 200
 	// maxQuestion is the longest question kept, in characters.
 	maxQuestion = 500
+	maxHead     = 32 << 10
 	// maxLeadScan is how much of the end of the lead's own transcript is read
 	// the first time (real ones are several MB after a day). After that only
 	// what was added since is read.
@@ -71,13 +74,15 @@ type Worker struct {
 	AgentType      string // which agent definition it ran as
 	WorktreePath   string // only when it ran in its own worktree (and it still exists)
 	WorktreeBranch string
-	Finished       bool // meta.json says it has ended
+	Finished       bool // meta.json says it has ended, or Stopped
+	Stopped        bool
 	// SpawnDepth is 1 for a worker the lead started. A larger number means a
 	// worker that another worker started. The files only carry the number:
 	// meta.json has no field naming the parent, so a deeper worker cannot be
 	// placed under its parent.
 	SpawnDepth int
 	Report     Report
+	Started    time.Time
 	// Handled is true when the report reached the lead and the lead has
 	// finished a turn since (it wrote a reply after it). It is only worked out
 	// for a BLOCKED report; see leadLog for how.
@@ -111,8 +116,10 @@ type metaEntry struct {
 }
 
 type tailEntry struct {
-	stamp  fileStamp
-	report Report
+	stamp   fileStamp
+	report  Report
+	start   time.Time
+	stopped bool
 }
 
 // candidates is a listing of the project folders whose names start with a
@@ -132,12 +139,13 @@ const settle = 2 * time.Second
 type Reader struct {
 	home string
 
-	mu    sync.Mutex
-	metas map[string]metaEntry  // by path
-	tails map[string]tailEntry  // by path (plus a marker when the worker is finished)
-	dirs  map[string]string     // session id -> the session's folder, when it was found by searching
-	cand  map[string]candidates // folder-name start -> project folders that start that way
-	logs  map[string]*leadLog   // by path: what was learned from a lead's own transcript
+	mu     sync.Mutex
+	metas  map[string]metaEntry  // by path
+	tails  map[string]tailEntry  // by path (plus a marker when the worker is finished)
+	dirs   map[string]string     // session id -> the session's folder, when it was found by searching
+	cand   map[string]candidates // folder-name start -> project folders that start that way
+	logs   map[string]*leadLog   // by path: what was learned from a lead's own transcript
+	starts map[string]time.Time
 	// touched is what the current round of reads used; Sweep drops the rest.
 	touched map[string]bool
 	reads   int   // how many files were actually opened (for tests)
@@ -155,6 +163,7 @@ func NewReader(home string) *Reader {
 		dirs:    map[string]string{},
 		cand:    map[string]candidates{},
 		logs:    map[string]*leadLog{},
+		starts:  map[string]time.Time{},
 		touched: map[string]bool{},
 	}
 }
@@ -192,6 +201,11 @@ func (r *Reader) Sweep() {
 	for k := range r.logs {
 		if !r.touched["log:"+k] {
 			delete(r.logs, k)
+		}
+	}
+	for k := range r.starts {
+		if !r.touched["start:"+k] {
+			delete(r.starts, k)
 		}
 	}
 	for k := range r.dirs {
@@ -298,12 +312,21 @@ func (r *Reader) Lead(sessionID, cwd string) Lead {
 // whose names start the same way are searched for the session's own
 // <sessionId>.jsonl instead.
 func (r *Reader) sessionDir(sessionID, cwd string) (string, bool) {
-	projects := filepath.Join(r.home, ".claude", "projects")
 	real := cwd
 	if resolved, err := filepath.EvalSymlinks(cwd); err == nil {
 		real = resolved
 	}
 	slug := Slug(real)
+	projects := ""
+	for _, root := range claudecode.ProjectsDirs(r.home) {
+		if projects == "" {
+			projects = root
+		}
+		if isDir(filepath.Join(root, slug)) {
+			projects = root
+			break
+		}
+	}
 	if len(slug) <= longSlug {
 		dir := filepath.Join(projects, slug, sessionID)
 		if isDir(dir) {
@@ -377,12 +400,61 @@ func (r *Reader) worker(subagents, id string) (w Worker, ok bool, err error) {
 		return Worker{}, false, err
 	}
 	w.ID = id
-	report, err := r.readReport(filepath.Join(subagents, "agent-"+id+".jsonl"), w.Finished)
+	report, start, stopped, err := r.readReport(filepath.Join(subagents, "agent-"+id+".jsonl"), w.Finished)
 	if err != nil {
 		return Worker{}, false, err
 	}
-	w.Report = report
+	w.Report, w.Started = report, start
+	if stopped {
+		w.Stopped, w.Finished = true, true
+	}
 	return w, true, nil
+}
+
+func (r *Reader) readStart(path string) time.Time {
+	r.mu.Lock()
+	at, hit := r.starts[path]
+	r.touched["start:"+path] = true
+	r.mu.Unlock()
+	if hit {
+		return at
+	}
+	data, err := readLimited(path, maxHead)
+	if errors.Is(err, os.ErrNotExist) {
+		return time.Time{}
+	}
+	r.mu.Lock()
+	r.reads++
+	r.bytes += int64(len(data))
+	r.mu.Unlock()
+	if err != nil {
+		return time.Time{}
+	}
+	if i := bytes.LastIndexByte(data, '\n'); i >= 0 {
+		at = firstStamp(data[:i])
+	}
+	r.mu.Lock()
+	r.starts[path] = at
+	r.mu.Unlock()
+	return at
+}
+
+func firstStamp(data []byte) time.Time {
+	for _, line := range bytes.Split(data, []byte("\n")) {
+		if !bytes.Contains(line, []byte(`"timestamp"`)) {
+			continue
+		}
+		var rec struct {
+			Timestamp string `json:"timestamp"`
+		}
+		if json.Unmarshal(bytes.TrimSpace(line), &rec) != nil || rec.Timestamp == "" {
+			continue
+		}
+		if when, err := time.Parse(time.RFC3339Nano, rec.Timestamp); err == nil && !when.IsZero() {
+			return when
+		}
+	}
+	return time.Time{}
 }
 
 // metaFile is the part of meta.json that is used. Other fields are ignored.
@@ -451,16 +523,16 @@ func (r *Reader) readMeta(path string) (w Worker, ok bool, err error) {
 
 // readReport reads the end of a worker's transcript, unless unchanged since
 // last time. A missing transcript is no report (it may not exist yet).
-func (r *Reader) readReport(path string, finished bool) (Report, error) {
+func (r *Reader) readReport(path string, finished bool) (report Report, start time.Time, stopped bool, err error) {
 	info, err := os.Stat(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return Report{}, nil
+		return Report{}, time.Time{}, false, nil
 	}
 	if err != nil {
-		return Report{}, fmt.Errorf("transcript: %w", err)
+		return Report{}, time.Time{}, false, fmt.Errorf("transcript: %w", err)
 	}
 	if !info.Mode().IsRegular() {
-		return Report{}, fmt.Errorf("transcript %s: not a regular file", filepath.Base(path))
+		return Report{}, time.Time{}, false, fmt.Errorf("transcript %s: not a regular file", filepath.Base(path))
 	}
 	stamp := fileStamp{info.ModTime(), info.Size()}
 	// Whether the worker has finished matters to the plain-text fallback, so
@@ -473,31 +545,38 @@ func (r *Reader) readReport(path string, finished bool) (Report, error) {
 	cached, hit := r.tails[key]
 	r.touched[key] = true
 	r.mu.Unlock()
+	r.mu.Lock()
+	r.touched["start:"+path] = true
+	r.mu.Unlock()
 	if hit && cached.stamp == stamp {
-		return cached.report, nil
+		return cached.report, cached.start, cached.stopped, nil
 	}
 	data, partial, err := readTail(path, info.Size(), maxTail)
 	if errors.Is(err, os.ErrNotExist) {
-		return Report{}, nil
+		return Report{}, time.Time{}, false, nil
 	}
 	r.mu.Lock()
 	r.reads++
 	r.bytes += int64(len(data))
 	r.mu.Unlock()
 	if err != nil {
-		return Report{}, fmt.Errorf("transcript: %w", err)
+		return Report{}, time.Time{}, false, fmt.Errorf("transcript: %w", err)
 	}
-	report, parsed := parseTail(data, partial, finished, info.Size()-int64(len(data)))
+	report, stopped, parsed := parseTail(data, partial, finished, info.Size()-int64(len(data)))
 	if len(bytes.TrimSpace(data)) > 0 && !parsed {
 		if time.Since(info.ModTime()) < settle {
-			return Report{}, nil // probably the first line is being written
+			return Report{}, time.Time{}, false, nil // probably the first line is being written
 		}
-		return Report{}, fmt.Errorf("transcript %s: no line could be read", filepath.Base(path))
+		return Report{}, time.Time{}, false, fmt.Errorf("transcript %s: no line could be read", filepath.Base(path))
+	}
+	start = firstStamp(data)
+	if partial {
+		start = r.readStart(path)
 	}
 	r.mu.Lock()
-	r.tails[key] = tailEntry{stamp, report}
+	r.tails[key] = tailEntry{stamp, report, start, stopped}
 	r.mu.Unlock()
-	return report, nil
+	return report, start, stopped, nil
 }
 
 // readLimited reads a file that is already known to be small.
@@ -534,10 +613,11 @@ func readTail(path string, size, max int64) (data []byte, partial bool, err erro
 
 // record is the part of one transcript line that is used.
 type record struct {
-	Type      string `json:"type"`
-	UUID      string `json:"uuid"`
-	Timestamp string `json:"timestamp"`
-	Message   struct {
+	Type                string `json:"type"`
+	UUID                string `json:"uuid"`
+	Timestamp           string `json:"timestamp"`
+	InterruptedBySystem bool   `json:"interruptedBySystem"`
+	Message             struct {
 		Content json.RawMessage `json:"content"`
 	} `json:"message"`
 }
@@ -560,8 +640,11 @@ type block struct {
 // report is the message of the last SubagentHandback call, unless the worker
 // wrote anything after it (then it is running again and has no report);
 // failing a handback, for a worker that has finished, the text of its last
-// assistant record. parsed is false when no line was valid JSON at all.
-func parseTail(data []byte, partial, finished bool, base int64) (report Report, parsed bool) {
+// assistant record. stopped is true when the last user or assistant record
+// is the harness's own interruption (the lead stopped the worker); a stopped
+// worker gets no plain-text report, as its last text was cut off. parsed is
+// false when no line was valid JSON at all.
+func parseTail(data []byte, partial, finished bool, base int64) (report Report, stopped, parsed bool) {
 	var handback, handbackID, lastText, lastTextID string
 	var handbackAt, lastTextAt time.Time
 	haveHandback, resumed := false, false
@@ -579,13 +662,21 @@ func parseTail(data []byte, partial, finished bool, base int64) (report Report, 
 		if !parsed && json.Valid(line) {
 			parsed = true
 		}
-		if !bytes.Contains(line, []byte(`"assistant"`)) {
-			continue // cheap filter: only assistant records matter
+		if !bytes.Contains(line, []byte(`"assistant"`)) && !bytes.Contains(line, []byte(`"user"`)) {
+			continue
 		}
 		var rec record
-		if json.Unmarshal(line, &rec) != nil || rec.Type != "assistant" {
-			continue // truncated or not ours
+		if json.Unmarshal(line, &rec) != nil {
+			continue
 		}
+		if rec.Type == "user" {
+			stopped = harnessInterruption(rec)
+			continue
+		}
+		if rec.Type != "assistant" {
+			continue
+		}
+		stopped = false
 		recordID := rec.UUID
 		if recordID == "" {
 			recordID = "@" + strconv.FormatInt(at, 10)
@@ -616,13 +707,31 @@ func parseTail(data []byte, partial, finished bool, base int64) (report Report, 
 	}
 	switch {
 	case resumed:
-		return Report{}, parsed
+		return Report{}, stopped, parsed
 	case haveHandback:
-		return reportFrom(handback, handbackID, handbackAt), parsed
-	case finished && lastText != "":
-		return reportFrom(lastText, "text:"+lastTextID, lastTextAt), parsed
+		return reportFrom(handback, handbackID, handbackAt), stopped, parsed
+	case finished && !stopped && lastText != "":
+		return reportFrom(lastText, "text:"+lastTextID, lastTextAt), stopped, parsed
 	}
-	return Report{}, parsed
+	return Report{}, stopped, parsed
+}
+
+func harnessInterruption(rec record) bool {
+	if !rec.InterruptedBySystem {
+		return false
+	}
+	var text string
+	var blocks []block
+	if json.Unmarshal(rec.Message.Content, &blocks) == nil {
+		for _, b := range blocks {
+			if b.Type == "text" {
+				text = b.Text
+			}
+		}
+	} else {
+		_ = json.Unmarshal(rec.Message.Content, &text)
+	}
+	return strings.HasPrefix(strings.TrimSpace(text), "[Request interrupted")
 }
 
 // reportFrom reads a report's words: the first line is DONE or BLOCKED, and a

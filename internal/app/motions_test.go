@@ -81,10 +81,10 @@ func TestStateMachineTable(t *testing.T) {
 		consumed bool
 		pending  string // what the status bar would show afterwards
 	}{
-		{"digit 1 is a plain view key", []string{"1"}, false, motionNone, false, ""},
-		{"digit 5 is a plain view key", []string{"5"}, false, motionNone, false, ""},
+		{"digit 1 starts a count", []string{"1"}, false, motionNone, true, "1"},
+		{"digit 5 starts a count", []string{"5"}, false, motionNone, true, "5"},
 		{"digit 0 does nothing here", []string{"0"}, false, motionNone, false, ""},
-		{"digit 7 does nothing here", []string{"7"}, false, motionNone, false, ""},
+		{"digit 7 starts a count", []string{"7"}, false, motionNone, true, "7"},
 		{"a digit then j is just j (no counts)", []string{"5", "j"}, false, motionDown, true, ""},
 		{"j", []string{"j"}, false, motionDown, true, ""},
 		{"down arrow", []string{"down"}, false, motionDown, true, ""},
@@ -263,7 +263,7 @@ func TestEscClosesTheSwitcherAfterAStrayDigitAndGStillGoesToTheBottom(t *testing
 	if m.switcher.cursor != len(m.switcher.projects)-1 {
 		t.Errorf("G after a digit: cursor %d of %d", m.switcher.cursor, len(m.switcher.projects))
 	}
-	pressK(m, "3", "esc")
+	pressK(m, "3", "esc", "esc")
 	if m.switcherOpen() {
 		t.Error("esc did not close the switcher after a digit")
 	}

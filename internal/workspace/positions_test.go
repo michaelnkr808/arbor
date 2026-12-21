@@ -95,7 +95,7 @@ func TestSpecialistMarkingAndRefusals(t *testing.T) {
 }
 
 // The prompt text of each position: the lead gets the lead prompt once, its
-// specialists named by the team file, the crafts with their files, its
+// specialists named by the team file, the identities with their files, its
 // rulebook and the report shape; a specialist gets its own lines and never
 // the lead prompt; anyone else keeps the reader's line.
 func TestPositionPromptText(t *testing.T) {
@@ -137,7 +137,7 @@ func TestPositionPromptText(t *testing.T) {
 		"Your specialists are the agents marked [specialist] in the team file at " + w.TeamPath(p.ID) + "; message each by the name on its line (read the file again when a message does not reach it).",
 		"- Experimenter: " + w.RolePath("exp.md"),
 		"- Literature: " + w.RolePath("lit.md"),
-		"read that craft's file first",
+		"read that identity's file first",
 		"Follow the \"Rules for the lead\" section of your brief.",
 		"DONE or BLOCKED, what changed, the check output, where the files are; at most about ten lines",
 		"You are the owner's one contact for this project.",
@@ -365,7 +365,7 @@ func TestPositionTextPointsToTheTeamFileNotMessageNames(t *testing.T) {
 // Position wins over identity: a specialist whose identity loads the lead
 // prompt (directly, or as a variant's prompt_file) gets the identity's own
 // lines only; the lead prompt is read at most 64 KiB; the Lead and Fold
-// identities are no crafts.
+// identities are never asked for as specialists.
 func TestSpecialistDropsTheLeadPromptOfItsIdentity(t *testing.T) {
 	w, p := briefProject(t)
 	writeRole(t, w, "lead.md", "---\nname: Lead\nkind: agent\nbackend: claudecode\n---\nx\n")
@@ -408,7 +408,7 @@ func TestSpecialistDropsTheLeadPromptOfItsIdentity(t *testing.T) {
 		t.Errorf("lead prompt not capped: %d bytes", len(lead))
 	}
 	if strings.Contains(lead, "- Lead:") || strings.Contains(lead, "- Fold:") || !strings.Contains(lead, "- Experimenter:") {
-		t.Errorf("crafts in:\n%s", lead[strings.Index(lead, "You can start"):])
+		t.Errorf("identities in:\n%s", lead[strings.Index(lead, "You can start"):])
 	}
 }
 

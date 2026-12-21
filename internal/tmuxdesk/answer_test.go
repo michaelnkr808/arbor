@@ -175,7 +175,6 @@ func TestUnrecognisedScreensOfferNothing(t *testing.T) {
 	cases := map[string]string{
 		"empty":                           "",
 		"idle claude":                     claudeIdle,
-		"ask-user-question":               claudeQuestion1,
 		"prompt words in text":            "I wrote: Do you want to proceed?\n 1. Yes\n 2. No\nEsc to cancel\nand then more output\n",
 		"answered prompt above":           claudeBashPrompt + "\n⎿ done\n❯ \n",
 		"one option":                      " Do you want to proceed?\n ❯ 1. Yes\n Esc to cancel · Tab to amend\n",
@@ -500,7 +499,7 @@ func TestReplyPastesThenEnter(t *testing.T) {
 	}
 	paste := got[0]
 	name := paste[2]
-	want := []string{"set-buffer", "-b", name, "--", `run it; [31mnow\;`, ";", "paste-buffer", "-p", "-d", "-b", name, "-t", "%7"}
+	want := append([]string{"set-buffer", "-b", name, "--", `run it; [31mnow\;`, ";"}, pasteGuardOf(name, false)...)
 	if !strings.HasPrefix(name, "arbor-reply-") || !reflect.DeepEqual(paste, want) {
 		t.Errorf("paste call %q\nwant %q", paste, want)
 	}

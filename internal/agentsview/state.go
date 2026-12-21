@@ -13,7 +13,8 @@ import (
 type State struct {
 	host Host
 	// keySeq is how many keys the host has had (SetKeySeq, agents_branch.go).
-	keySeq int
+	keySeq    int
+	keyPasted bool
 	// claude is nil until EnableClaude gives it one; then nothing talks to the claude program.
 	claude *claudecode.Client
 	agents agentsState
@@ -29,6 +30,13 @@ type State struct {
 	sidebar liveSidebar
 	// notify is the bell and macOS notifications (notify.go).
 	notify notifyState
+	// hooks are the person's event hooks (hooks.go).
+	hooks hooksState
+	// mcp is what the MCP list has put in the status bar (mcp.go).
+	mcp mcpNotice
+	// mcpOld is what the polls worked out about agents with an old MCP list
+	// (mcp_old.go).
+	mcpOld mcpOldState
 	// onAgentEvents are told what happened to the agents after each poll
 	// (the fan-out in notify.go).
 	onAgentEvents []common.AgentListener

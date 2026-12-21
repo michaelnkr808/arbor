@@ -11,8 +11,9 @@ import (
 	"github.com/michaelnkr808/arbor/internal/autopilot"
 	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/inboxview"
+	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
-	"github.com/michaelnkr808/arbor/internal/tree"
+	"github.com/michaelnkr808/arbor/internal/tokens"
 	"github.com/michaelnkr808/arbor/internal/workspace"
 )
 
@@ -22,8 +23,9 @@ import (
 // The idea in plain words: a lead that has worked for days while its brief
 // stayed the same gets one typed line asking it to update the brief, at most
 // once a day. "Worked" is what the retirement flags read for a specialist:
-// this window's stamps and the activity file, and the time its Claude
-// transcript last changed. The line goes in only through the autopilot's
+// this window's stamps and the activity file, and the last time its own
+// files show it at work (its Claude transcript, or another program's context
+// figure). The line goes in only through the autopilot's
 // checked path (autopilotSender: an idle lead at an empty input box, never
 // clearing the box; a paste left in the box blocks that pane, said once), and
 // never while an autopilot run owns that agent or a :close is working on it.
@@ -74,8 +76,8 @@ type leadTarget struct {
 func (m *Model) leadRows() []agentsview.RestartRow {
 	var out []agentsview.RestartRow
 	seen := map[string]bool{}
-	for _, r := range m.agents.RestartRows() {
-		if r.ProjectID == "" || r.Worker || r.NodeRow || r.Runtime != tree.RuntimeClaude || seen[r.ProjectID] {
+	for _, r := range m.driveRows() {
+		if r.ProjectID == "" || r.Worker || r.NodeRow || !programs.ByRuntime(r.Runtime).Allows(programs.Drive) || seen[r.ProjectID] {
 			continue
 		}
 		lead := m.agents.LeadOf(r.ProjectID)
@@ -88,6 +90,21 @@ func (m *Model) leadRows() []agentsview.RestartRow {
 	return out
 }
 
+const leadUndrivenNote = " Arbor did not start it, so Arbor can't nudge or drive it."
+
+func (m *Model) cursorUndriven() string {
+	row, ok := m.agents.CursorRow()
+	if !ok || row.Key == "" {
+		return ""
+	}
+	for _, r := range m.driveRows() {
+		if r.Key == row.Key && processUnknown(r) && programs.ByRuntime(r.Runtime).Allows(programs.Drive) {
+			return leadName(r)
+		}
+	}
+	return ""
+}
+
 // leadName is the name a lead row is the lead under (its tmux session, else
 // its name), as agentsview's leadAgentName.
 func leadName(r agentsview.RestartRow) string {
@@ -95,6 +112,27 @@ func leadName(r agentsview.RestartRow) string {
 		return r.TmuxName
 	}
 	return r.Name
+}
+
+func agentSeriesName(r agentsview.RestartRow, asked string) string {
+	name := leadName(r)
+	if asked == "" {
+		return tmuxdesk.PlainName(name)
+	}
+	if p := tmuxdesk.ClashPlainName(name, asked); p != "" {
+		return p
+	}
+	return name
+}
+
+func (m *Model) askedNameOf(r agentsview.RestartRow) string {
+	if n := m.tv.ClaudeNodeFor(r.ListID); n != nil && n.AskedName != "" {
+		return n.AskedName
+	}
+	if r.Outside {
+		return leadName(r)
+	}
+	return ""
 }
 
 // leadActive reports whether a lead row works now: working, needing you, or
@@ -117,6 +155,9 @@ func (m *Model) leadSend() func(ctx context.Context, t autopilot.Target, text st
 	}
 	if m.autopilot.sender == nil {
 		m.autopilot.sender = newAutopilotSender(d)
+		if m.ws != nil {
+			m.autopilot.sender.home = m.ws.Home()
+		}
 	}
 	return m.autopilot.sender.Send
 }
@@ -141,17 +182,27 @@ func (m *Model) leadKeepTick() tea.Cmd {
 	var seen []inboxview.LeadSeen
 	targets := map[string]leadTarget{}
 	for _, r := range rows {
-		seen = append(seen, inboxview.LeadSeen{Key: r.Key, Name: leadName(r), Plain: tmuxdesk.PlainName(leadName(r)), TmuxName: r.TmuxName, ProjectID: r.ProjectID,
-			Project: m.autopilotProjectName(r), Cwd: r.Cwd, SessionID: r.SessionID})
+		s := leadSeenOf(r, agentSeriesName(r, m.askedNameOf(r)), m.autopilotProjectName(r), m.agents.Inner().Tokens[r.Key])
+		s.Undriven = processUnknown(r)
+		seen = append(seen, s)
 		t, why := autopilotUsable(r, m.agents.OwnPane())
 		targets[r.Key] = leadTarget{target: t, usable: why == "", idle: r.State == "idle" && r.LiveWorkers == 0 && !r.Startup}
 	}
 	days := m.keys.settings.LeadBriefStaleAfter()
-	if m.closing.phase != closeNone {
-		delete(targets, m.closing.key) // :close types into it itself
+	for _, key := range m.closeKeys() {
+		delete(targets, key) // :close types into it itself (close_project.go: every close under way or queued)
 	}
 	ws, mem, userHome, send := m.ws, m.activityCopy(), m.userHome, m.leadSend()
 	return func() tea.Msg { return leadKeepRun(ws, seen, targets, mem, userHome, now, days, send) }
+}
+
+func leadSeenOf(r agentsview.RestartRow, plain, project string, fig tokens.Figure) inboxview.LeadSeen {
+	s := inboxview.LeadSeen{Key: r.Key, Name: leadName(r), Plain: plain, TmuxName: r.TmuxName, ProjectID: r.ProjectID,
+		Project: project, Cwd: r.Cwd, SessionID: r.SessionID, Runtime: r.Runtime, Seen: fig.LastActive}
+	if _, ok := fig.Percent(); ok {
+		s.Used, s.HasUsed = float64(fig.Tokens)/float64(fig.Window), true
+	}
+	return s
 }
 
 // leadKeepRun is the read and the nudges, off the UI thread.
@@ -180,9 +231,14 @@ func leadKeepRun(ws *workspace.Workspace, seen []inboxview.LeadSeen, targets map
 		if err != nil {
 			continue // another window types: a later read tries again
 		}
-		if ws.ClosingAgent(tg.target.Session, tg.target.Pane, now) {
-			lock.Release()
-			continue // a :close (in any window) holds it
+		// A claim file that can't be read holds nothing here, as for the row
+		// keys (closeHeldUnread): the nudge is one line typed into an idle
+		// lead, so it goes on; only a claim that is read silences it.
+		if claims, err := ws.CloseClaimsHealed(now); err == nil {
+			if _, held := workspace.FindCloseClaim(claims, tg.target.Session, tg.target.Pane); held {
+				lock.Release()
+				continue // a :close (in any window) holds it
+			}
 		}
 		// The day's nudge is recorded before anything is typed.
 		key := inboxview.NudgeKey(f.LeadSeen)
@@ -196,7 +252,7 @@ func leadKeepRun(ws *workspace.Workspace, seen []inboxview.LeadSeen, targets map
 		cancel()
 		lock.Release()
 		if err != nil {
-			if errors.Is(err, errPasteLeft) || errors.Is(err, tmuxdesk.ErrScreenChanged) {
+			if errors.Is(err, errPasteLeft) || errors.Is(err, tmuxdesk.ErrScreenChanged) || errors.Is(err, tmuxdesk.ErrPasteTried) {
 				// Text may be in the box: no retry today.
 				if errors.Is(err, errPasteLeft) {
 					out.left = append(out.left, tg.target.Pane)

@@ -10,6 +10,8 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/michaelnkr808/arbor/internal/claudecode"
+	"github.com/michaelnkr808/arbor/internal/common"
+	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
 )
 
@@ -63,7 +65,7 @@ func (m *State) probeTrust() tea.Cmd {
 	for _, name := range m.agents.startedNames() {
 		st := m.agents.Started[name]
 		flagged := st.Trust || st.Startup
-		if st.Pane == "" || (mapped[name] && !flagged) || time.Since(st.At) < trustProbeAfter || time.Since(st.ProbedAt) < trustReprobe {
+		if st.Pane == "" || st.Ended || programs.ByProgram(st.Program).IsOpenCode() || programs.ByProgram(st.Program).Limited() || (mapped[name] && !flagged) || time.Since(st.At) < trustProbeAfter || time.Since(st.ProbedAt) < trustReprobe {
 			continue
 		}
 		if !flagged && !st.ProbedAt.IsZero() && time.Since(st.At) > trustProbeUntil {
@@ -88,11 +90,37 @@ func (m *State) probeTrust() tea.Cmd {
 
 // handleTrustProbe keeps what the read found.
 func (m *State) handleTrustProbe(msg TrustProbeMsg) tea.Cmd {
-	if st, ok := m.agents.Started[msg.Name]; ok && !msg.Failed {
+	if st, ok := m.agents.Started[msg.Name]; ok && !msg.Failed && !st.Ended {
+		if msg.Trust && !st.Trust && startedIsClaude(st) {
+			m.trustReplacesStartNotice(msg.Name)
+		}
 		st.Trust, st.Startup = msg.Trust, msg.Startup
 		m.agents.Started[msg.Name] = st
 	}
 	return nil
+}
+
+func startedIsClaude(st StartedAgent) bool {
+	program := st.Program
+	if program == "" {
+		program = tmuxdesk.ProgramClaude
+	}
+	return programs.ByProgram(program).IsClaudeCode()
+}
+
+func (m *State) trustReplacesStartNotice(name string) {
+	const stuck = "stuck? Enter shows it"
+	shown := common.CleanLine(name, noticeNameRunes)
+	n := m.host.Notice()
+	rest, ok := strings.CutPrefix(n, "Started "+shown)
+	if !ok || !strings.HasPrefix(rest, ";") && !strings.HasPrefix(rest, " ") {
+		return
+	}
+	_, tail, found := strings.Cut(rest, stuck)
+	if !found {
+		return
+	}
+	m.host.SetNotice(shown + " is " + trustWaiting + tail)
 }
 
 // trustTarget is the pane to show for an unlisted agent whose pane showed the
@@ -102,7 +130,7 @@ func (m *State) trustTarget(row Row) (answerTarget, bool) {
 		return answerTarget{}, false
 	}
 	st, ok := m.agents.Started[row.TmuxName]
-	if !ok || !st.Trust || st.Pane == "" {
+	if !ok || !st.Trust || st.Ended || st.Pane == "" {
 		return answerTarget{}, false
 	}
 	program := st.Program

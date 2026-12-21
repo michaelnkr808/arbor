@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/michaelnkr808/arbor/internal/keys"
 )
@@ -170,19 +171,25 @@ func (g *Git) PRCreateIn(ctx context.Context, worktree, repo, head, base, title,
 	if !baseRe.MatchString(base) || strings.Contains(base, "..") {
 		return "", fmt.Errorf("%q is not a usable base branch", sanitize(base, 60))
 	}
-	title = sanitize(title, maxPRTitle)
+	title = prTitleText(title)
 	if title == "" {
 		return "", errors.New("the pull request title is empty")
 	}
-	if len(body) > maxPRBody {
-		body = body[:maxPRBody]
-	}
+	body = DefuseGitHubTextWithin(body, maxPRBody)
 	out, err := runGH(ctx, worktree, strings.NewReader(body),
 		"pr", "create", "--repo", repo, "--head", head, "--base", base, "--title", title, "--body-file", "-")
 	if err != nil {
 		return "", err
 	}
 	return lastLine(out), nil
+}
+
+func prTitleText(title string) string {
+	flat := sanitize(title, maxPRBody)
+	if utf8.RuneCountInString(flat) <= maxPRTitle {
+		return strings.TrimSpace(DefuseGitHubTextWithin(flat, maxPRTitle))
+	}
+	return strings.TrimSpace(DefuseGitHubTextWithin(flat, maxPRTitle-3)) + "..."
 }
 
 // prPlace checks the worktree, the repository and that the worktree is on the

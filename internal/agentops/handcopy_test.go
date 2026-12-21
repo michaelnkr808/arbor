@@ -287,7 +287,7 @@ func TestRestartSaysWhichAgentItLeftRunningForAnotherCopy(t *testing.T) {
 	r.h.restartRows = []RestartRow{own, held}
 	r.h.sessions = []claudecode.Session{{ID: "fa", SessionID: held.SessionID, PID: 101}, {ID: "fa-hand", SessionID: held.SessionID, PID: 555}}
 	r.beginRestart(t)
-	if q := "Restart 1 idle agent? y/n (each keeps its conversation; fa stays running: another copy of its conversation is open)"; r.h.notice != q {
+	if q := "Restart 1 idle agent? y/n (each keeps its conversation; fa stays running: another copy of its conversation is open; own)"; r.h.notice != q {
 		t.Errorf("question %q\nwant     %q", r.h.notice, q)
 	}
 	r.press(t, "y")

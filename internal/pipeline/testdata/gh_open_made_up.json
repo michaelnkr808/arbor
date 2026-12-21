@@ -1,0 +1,387 @@
+[
+ {
+  "number": 31,
+  "isDraft": false,
+  "headRefOid": "7f5a94033ae910c322e02df626ad1d6f454f34ae",
+  "commits": [
+   {
+    "oid": "c45988ab7c5bea9bef6705c90285aecb3f03a826",
+    "committedDate": "2026-01-03T09:10:00Z"
+   },
+   {
+    "oid": "fc285c07ca05e7ef78bad2b449a72c5c159be42b",
+    "committedDate": "2026-01-03T10:10:00Z"
+   },
+   {
+    "oid": "83c40505f2f0e895b342f593123460be9157c2a7",
+    "committedDate": "2026-01-03T11:10:00Z"
+   },
+   {
+    "oid": "7f5a94033ae910c322e02df626ad1d6f454f34ae",
+    "committedDate": "2026-01-03T12:10:00Z"
+   }
+  ],
+  "comments": [
+   {
+    "author": {
+     "login": "owner-login"
+    },
+    "authorAssociation": "OWNER",
+    "body": "Looked over the parser change; two small notes below.\n",
+    "createdAt": "2026-01-03T14:00:00Z",
+    "id": "IC_madeup0001"
+   }
+  ],
+  "reviews": [],
+  "statusCheckRollup": [
+   {
+    "__typename": "CheckRun",
+    "completedAt": "2026-01-03T12:05:00Z",
+    "conclusion": "FAILURE",
+    "name": "build",
+    "startedAt": "2026-01-03T12:01:00Z",
+    "status": "COMPLETED",
+    "workflowName": "ci"
+   },
+   {
+    "__typename": "CheckRun",
+    "completedAt": "2026-01-03T12:05:00Z",
+    "conclusion": "FAILURE",
+    "name": "lint",
+    "startedAt": "2026-01-03T12:01:00Z",
+    "status": "COMPLETED",
+    "workflowName": "ci"
+   }
+  ]
+ },
+ {
+  "number": 32,
+  "isDraft": false,
+  "headRefOid": "404fdeeeca213ac0f0cc37b39ed76e62c9b24574",
+  "commits": [
+   {
+    "oid": "404fdeeeca213ac0f0cc37b39ed76e62c9b24574",
+    "committedDate": "2026-01-04T09:10:00Z"
+   }
+  ],
+  "comments": [
+   {
+    "author": {
+     "login": "owner-login"
+    },
+    "authorAssociation": "OWNER",
+    "body": "Read the diff only, nothing run.",
+    "createdAt": "2026-01-04T11:30:00Z",
+    "id": "IC_madeup0002"
+   }
+  ],
+  "reviews": [],
+  "statusCheckRollup": [
+   {
+    "__typename": "CheckRun",
+    "completedAt": "2026-01-04T12:05:00Z",
+    "conclusion": "FAILURE",
+    "name": "build",
+    "startedAt": "2026-01-04T12:01:00Z",
+    "status": "COMPLETED",
+    "workflowName": "ci"
+   },
+   {
+    "__typename": "CheckRun",
+    "completedAt": "2026-01-04T12:05:00Z",
+    "conclusion": "FAILURE",
+    "name": "lint",
+    "startedAt": "2026-01-04T12:01:00Z",
+    "status": "COMPLETED",
+    "workflowName": "ci"
+   }
+  ]
+ },
+ {
+  "number": 33,
+  "isDraft": false,
+  "headRefOid": "43b9bad081c5fcee6d301522b707e99aeecc19bd",
+  "commits": [
+   {
+    "oid": "bf7f5cbe3d41523c4c1644d4b528b8519050527e",
+    "committedDate": "2026-01-05T09:10:00Z"
+   },
+   {
+    "oid": "13f16088bf09eb6e835eecc5346f315a6d8b20ae",
+    "committedDate": "2026-01-05T10:10:00Z"
+   },
+   {
+    "oid": "74a0d4837763a57013c12f8deb49a705ae9e38f0",
+    "committedDate": "2026-01-05T11:10:00Z"
+   },
+   {
+    "oid": "6922b5a9598b3c80a1764f0cc38f1751f7639d72",
+    "committedDate": "2026-01-05T12:10:00Z"
+   },
+   {
+    "oid": "65c3dd3c496934c2da01ef52b29033e5372de782",
+    "committedDate": "2026-01-05T13:10:00Z"
+   },
+   {
+    "oid": "43b9bad081c5fcee6d301522b707e99aeecc19bd",
+    "committedDate": "2026-01-05T14:10:00Z"
+   }
+  ],
+  "comments": [
+   {
+    "author": {
+     "login": "owner-login"
+    },
+    "authorAssociation": "OWNER",
+    "body": "First pass done on the new layout.\n",
+    "createdAt": "2026-01-05T15:00:00Z",
+    "id": "IC_madeup0003"
+   },
+   {
+    "author": {
+     "login": "owner-login"
+    },
+    "authorAssociation": "OWNER",
+    "body": "Second pass after the fixes: looks fine to me.\n",
+    "createdAt": "2026-01-05T17:20:00Z",
+    "id": "IC_madeup0004"
+   }
+  ],
+  "reviews": [],
+  "statusCheckRollup": [
+   {
+    "__typename": "CheckRun",
+    "completedAt": "2026-01-05T12:05:00Z",
+    "conclusion": "FAILURE",
+    "name": "build",
+    "startedAt": "2026-01-05T12:01:00Z",
+    "status": "COMPLETED",
+    "workflowName": "ci"
+   },
+   {
+    "__typename": "CheckRun",
+    "completedAt": "2026-01-05T12:05:00Z",
+    "conclusion": "FAILURE",
+    "name": "lint",
+    "startedAt": "2026-01-05T12:01:00Z",
+    "status": "COMPLETED",
+    "workflowName": "ci"
+   }
+  ]
+ },
+ {
+  "number": 34,
+  "isDraft": true,
+  "headRefOid": "e8e175bad7408a57ea22e4048d59f215c3dbed18",
+  "commits": [
+   {
+    "oid": "7c504eae475ac745fd37d90212e38b8c9835530a",
+    "committedDate": "2026-01-06T09:10:00Z"
+   },
+   {
+    "oid": "c90285a1f8b8d43b61057c4d0192d7ef000a90a9",
+    "committedDate": "2026-01-06T10:10:00Z"
+   },
+   {
+    "oid": "e8e175bad7408a57ea22e4048d59f215c3dbed18",
+    "committedDate": "2026-01-06T11:10:00Z"
+   }
+  ],
+  "comments": [
+   {
+    "author": {
+     "login": "owner-login"
+    },
+    "authorAssociation": "OWNER",
+    "body": "Went through the first commit, one question inline.\n",
+    "createdAt": "2026-01-06T10:00:00Z",
+    "id": "IC_madeup0005"
+   },
+   {
+    "author": {
+     "login": "owner-login"
+    },
+    "authorAssociation": "OWNER",
+    "body": "Rechecked after the follow-up commits.\n",
+    "createdAt": "2026-01-06T12:00:00Z",
+    "id": "IC_madeup0006"
+   },
+   {
+    "author": {
+     "login": "owner-login"
+    },
+    "authorAssociation": "OWNER",
+    "body": "Tried it by hand in a scratch setup: it behaves.\n",
+    "createdAt": "2026-01-06T13:30:00Z",
+    "id": "IC_madeup0007"
+   }
+  ],
+  "reviews": [],
+  "statusCheckRollup": [
+   {
+    "__typename": "CheckRun",
+    "completedAt": "2026-01-06T12:05:00Z",
+    "conclusion": "SKIPPED",
+    "name": "build",
+    "startedAt": "2026-01-06T12:01:00Z",
+    "status": "COMPLETED",
+    "workflowName": "ci"
+   },
+   {
+    "__typename": "CheckRun",
+    "completedAt": "2026-01-06T12:05:00Z",
+    "conclusion": "SKIPPED",
+    "name": "lint",
+    "startedAt": "2026-01-06T12:01:00Z",
+    "status": "COMPLETED",
+    "workflowName": "ci"
+   }
+  ]
+ },
+ {
+  "number": 35,
+  "isDraft": true,
+  "headRefOid": "8fba9f36a066a2723e621bface197287a48eb0ff",
+  "commits": [
+   {
+    "oid": "33f5735d74ded976c5aa5251633b168276f9f027",
+    "committedDate": "2026-01-07T09:10:00Z"
+   },
+   {
+    "oid": "1c05be86db3de375386f330faa13ff34789b912f",
+    "committedDate": "2026-01-07T10:10:00Z"
+   },
+   {
+    "oid": "fb94ba9eb165fe6ea4d31e04e8b5488718216066",
+    "committedDate": "2026-01-07T11:10:00Z"
+   },
+   {
+    "oid": "c5326fc796ee137741b312253b37ac6a82781c4d",
+    "committedDate": "2026-01-07T12:10:00Z"
+   },
+   {
+    "oid": "8fba9f36a066a2723e621bface197287a48eb0ff",
+    "committedDate": "2026-01-07T13:10:00Z"
+   }
+  ],
+  "comments": [
+   {
+    "author": {
+     "login": "owner-login"
+    },
+    "authorAssociation": "OWNER",
+    "body": "Notes on the draft so far.\n",
+    "createdAt": "2026-01-07T10:00:00Z",
+    "id": "IC_madeup0008"
+   },
+   {
+    "author": {
+     "login": "owner-login"
+    },
+    "authorAssociation": "OWNER",
+    "body": "Tried the draft by hand, two rough edges.\n",
+    "createdAt": "2026-01-07T11:00:00Z",
+    "id": "IC_madeup0009"
+   },
+   {
+    "author": {
+     "login": "owner-login"
+    },
+    "authorAssociation": "OWNER",
+    "body": "Another look after the rework.\n",
+    "createdAt": "2026-01-07T16:00:00Z",
+    "id": "IC_madeup0010"
+   }
+  ],
+  "reviews": [],
+  "statusCheckRollup": [
+   {
+    "__typename": "CheckRun",
+    "completedAt": "2026-01-07T12:05:00Z",
+    "conclusion": "SKIPPED",
+    "name": "build",
+    "startedAt": "2026-01-07T12:01:00Z",
+    "status": "COMPLETED",
+    "workflowName": "ci"
+   },
+   {
+    "__typename": "CheckRun",
+    "completedAt": "2026-01-07T12:05:00Z",
+    "conclusion": "SKIPPED",
+    "name": "lint",
+    "startedAt": "2026-01-07T12:01:00Z",
+    "status": "COMPLETED",
+    "workflowName": "ci"
+   }
+  ]
+ },
+ {
+  "number": 36,
+  "isDraft": true,
+  "headRefOid": "0c4a2f33175bd2643c286fc70ca51f1ce66ccca5",
+  "commits": [
+   {
+    "oid": "2281fe98c145ce631ee5aee6df6028b851909312",
+    "committedDate": "2026-01-08T09:10:00Z"
+   },
+   {
+    "oid": "3d9a24335b6c7bf7d24e36f3fecc81d3ce058b47",
+    "committedDate": "2026-01-08T10:10:00Z"
+   },
+   {
+    "oid": "0c4a2f33175bd2643c286fc70ca51f1ce66ccca5",
+    "committedDate": "2026-01-08T11:10:00Z"
+   }
+  ],
+  "comments": [
+   {
+    "author": {
+     "login": "helper-bot"
+    },
+    "authorAssociation": "NONE",
+    "body": "<!-- helper-bot:link -->\n",
+    "createdAt": "2026-01-08T09:00:00Z",
+    "id": "IC_madeup0011"
+   },
+   {
+    "author": {
+     "login": "owner-login"
+    },
+    "authorAssociation": "OWNER",
+    "body": "Second reader notes\n",
+    "createdAt": "2026-01-08T09:30:00Z",
+    "id": "IC_madeup0012"
+   },
+   {
+    "author": {
+     "login": "owner-login"
+    },
+    "authorAssociation": "OWNER",
+    "body": "Parked for now; keeping the draft open.\n",
+    "createdAt": "2026-01-08T10:00:00Z",
+    "id": "IC_madeup0013"
+   }
+  ],
+  "reviews": [],
+  "statusCheckRollup": [
+   {
+    "__typename": "CheckRun",
+    "completedAt": "2026-01-08T12:05:00Z",
+    "conclusion": "FAILURE",
+    "name": "build",
+    "startedAt": "2026-01-08T12:01:00Z",
+    "status": "COMPLETED",
+    "workflowName": "ci"
+   },
+   {
+    "__typename": "CheckRun",
+    "completedAt": "2026-01-08T12:05:00Z",
+    "conclusion": "FAILURE",
+    "name": "lint",
+    "startedAt": "2026-01-08T12:01:00Z",
+    "status": "COMPLETED",
+    "workflowName": "ci"
+   }
+  ]
+ }
+]

@@ -50,17 +50,7 @@ func TestRRightAfterReopening(t *testing.T) {
 	// the first key after it (read it first), so y is pressed again, as the
 	// owner would.
 	d.WaitText(pane, "Restore 1 agent? y/n")
-	for try := 0; strings.Contains(d.Screen(pane), "Restore 1 agent? y/n"); try++ {
-		if try == 10 {
-			t.Fatalf("y did not answer R's question\n%s", d.Dump())
-		}
-		d.Keys(pane, "y")
-		d.Wait("y to be taken or held", Timeout, func() bool {
-			s := d.Screen(pane)
-			return !strings.Contains(s, "Restore 1 agent? y/n") || strings.Contains(s, "not taken")
-		})
-		time.Sleep(time.Second)
-	}
+	answerAlone(d, pane, "y", "R's question to be answered", func(s string) bool { return !strings.Contains(s, "Restore 1 agent? y/n") })
 	waitSameConversation(d, name, old)
 	waitRow(d, pane, name, "idle")
 	noCopies(d, name)
@@ -72,11 +62,7 @@ func TestRRightAfterReopening(t *testing.T) {
 func startInFolder(d *Desk, pane, flags string) string {
 	d.T.Helper()
 	before := len(d.Agents())
-	d.Press(pane, "c", "the start picker", func(s string) bool { return strings.Contains(s, "Start an agent") })
-	d.Press(pane, "j", "the More line", func(s string) bool { return strings.Contains(s, "More") })
-	d.Keys(pane, "Enter")
-	d.WaitText(pane, "Command", "claude")
-	d.Keys(pane, "j", "j", "j", "j", "j")
+	openCommandLine(d, pane)
 	d.Press(pane, "Enter", "the extra flags box", func(s string) bool { return strings.Contains(s, "Extra flags for claude") })
 	d.Type(pane, flags)
 	d.Keys(pane, "Enter")
@@ -144,7 +130,7 @@ func TestAWaitingRIsDroppedByEsc(t *testing.T) {
 	d.WaitText(pane, "1 agent stopped by a restart") // read now (Home counts it)
 	d.Keys(pane, "Escape")
 	d.WaitScreen(pane, "the list again", onList)
-	waitRow(d, pane, name, "restart")
+	waitRow(d, pane, name, "stopped")
 	time.Sleep(4 * time.Second) // a poll or two more: still no question
 	if s := d.Screen(pane); strings.Contains(s, "y/n") {
 		t.Fatalf("a dropped R asked anyway\n%s", d.Dump())
@@ -196,13 +182,7 @@ func TestAWaitingRWithTheStartBoxOpenSaysPressRAgain(t *testing.T) {
 	}
 	d.Keys(pane, "R")
 	d.WaitText(pane, "Restore 1 agent? y/n")
-	for try := 0; strings.Contains(d.Screen(pane), "Restore 1 agent? y/n"); try++ {
-		if try == 10 {
-			t.Fatalf("y did not answer R's question\n%s", d.Dump())
-		}
-		d.Keys(pane, "y")
-		time.Sleep(time.Second)
-	}
+	answerAlone(d, pane, "y", "R's question to be answered", func(s string) bool { return !strings.Contains(s, "Restore 1 agent? y/n") })
 	waitSameConversation(d, name, old)
 	waitRow(d, pane, name, "idle")
 	noCopies(d, name)
@@ -229,7 +209,7 @@ func TestAWaitingRDoesNotAskInTheInbox(t *testing.T) {
 	}
 	d.Keys(pane, "Tab")
 	d.WaitScreen(pane, "the list", onList)
-	waitRow(d, pane, name, "restart")
+	waitRow(d, pane, name, "stopped")
 	d.WaitText(pane, "R restores")
 	if strings.Contains(d.Screen(pane), "y/n") {
 		t.Fatalf("R's question came up after the inbox\n%s", d.Dump())
@@ -276,8 +256,11 @@ func TestResumeNeverTakesTheOwnersShellInTheAgentsSession(t *testing.T) {
 	waitRow(d, pane, name, "idle") // its own name, not the session's (name-2)
 	time.Sleep(4 * time.Second)    // a poll or two: no row for the owner's shell under the agent's old name
 	s := d.Screen(pane)
-	if strings.Contains(s, " "+name+"-2 ") {
-		t.Errorf("the row shows the session's name %s-2, not the agent's\n%s", name, s)
+	if rows := rowsOf(s, name+"-2"); len(rows) != 0 {
+		t.Errorf("rows %q show the session's name %s-2, not the agent's\n%s", rows, name, s)
+	}
+	if !strings.Contains(s, "as "+name+"-2 (another pane keeps the tmux session "+name+" open)") {
+		t.Errorf("the notice does not say why the agent runs as %s-2\n%s", name, s)
 	}
 	if rows := rowsOf(s, name); len(rows) != 1 || !strings.Contains(rows[0], "idle") {
 		t.Errorf("rows of %s: %q, want the one agent, idle (no row for the owner's shell)", name, rows)

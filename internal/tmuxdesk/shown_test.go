@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/michaelnkr808/arbor/internal/programs"
 )
 
 // These tests recreate a user's two Arbor windows: window A ("winA")
@@ -77,11 +79,11 @@ func TestWindowBListsAnAgentShownBesideWindowAUnderItsName(t *testing.T) {
 // Window B types into it under the agent's name (/close of :close).
 func TestWindowBMayTypeIntoAnAgentShownBesideWindowA(t *testing.T) {
 	st, _, b, _ := twoWindows(t)
-	if err := b.checkTarget(context.Background(), Target{PaneID: st.Pane, Session: "wm", PID: st.PID}, ProgramClaude); err != nil {
+	if err := b.checkTarget(context.Background(), Target{PaneID: st.Pane, Session: "wm", PID: st.PID}, programs.ByProgram(ProgramClaude)); err != nil {
 		t.Fatalf("checkTarget from window B: %v", err)
 	}
 	// A third session's name is refused.
-	if err := b.checkTarget(context.Background(), Target{PaneID: st.Pane, Session: "other", PID: st.PID}, ProgramClaude); !errors.Is(err, ErrNotAgent) {
+	if err := b.checkTarget(context.Background(), Target{PaneID: st.Pane, Session: "other", PID: st.PID}, programs.ByProgram(ProgramClaude)); !errors.Is(err, ErrNotAgent) {
 		t.Fatalf("as another session: err = %v, want ErrNotAgent", err)
 	}
 }

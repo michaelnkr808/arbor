@@ -1,8 +1,10 @@
 package agentsview
 
 import (
+	"reflect"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/machines"
@@ -92,6 +94,24 @@ func (m *State) SyncRemote() {
 	if m.machines.read != nil {
 		m.machines.remote = m.machines.read()
 	}
+}
+
+func (m *State) RemoteChanged() bool {
+	if m.machines.read == nil {
+		return false
+	}
+	now := m.machines.read()
+	if len(now) != len(m.machines.remote) {
+		return true
+	}
+	for i, s := range now {
+		was := m.machines.remote[i]
+		s.At, was.At = time.Time{}, time.Time{}
+		if !reflect.DeepEqual(s, was) {
+			return true
+		}
+	}
+	return false
 }
 
 // RemoteStatus is the latest status of the machine called name.

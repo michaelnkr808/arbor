@@ -43,7 +43,11 @@ func windowSize(w, h int) tea.WindowSizeMsg { return tea.WindowSizeMsg{Width: w,
 // bottomLine is the last row of the screen.
 func bottomLine(m *Model) string {
 	lines := strings.Split(ansi.Strip(m.View()), "\n")
-	return strings.TrimRight(lines[len(lines)-1], " ")
+	var parts []string
+	for _, l := range lines[max(0, len(lines)-1-m.floatRows):] {
+		parts = append(parts, strings.TrimSpace(l))
+	}
+	return strings.TrimRight(strings.Join(parts, " "), " ")
 }
 
 func TestOneScreenEveryKeyInTheTableDoesSomething(t *testing.T) {

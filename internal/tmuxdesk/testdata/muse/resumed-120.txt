@@ -1,0 +1,18 @@
+  Muse Code 1.4.28
+
+  resumed session 01a286a5-e6bd-7522-90f9-08f98ffb5131
+
+❯ hello fork test
+
+◆ echo: hello fork test
+
+  session 01a286a5-e6bd-7522-90f9-08f98ffb5131 does not record a usable model for provider echo; using the provider
+  default model
+
+  warning: the previous run of this session ended abnormally around 2026-12-17 18:18 UTC-08:00 (no clean shutdown was
+  recorded). It was resumed cleanly.
+
+── Voice input (⌥ + v to start) ────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  echo · ~/work · Launch overrides

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -64,10 +65,10 @@ func (w *Workspace) LockProjectLog(id string) (*Lock, error) {
 // the restore's result is recorded; ErrLocked means another window is
 // restoring that conversation right now. The operating system drops it when
 // the window's process ends, so a window that dies mid-restore leaves no
-// claim behind.
+// claim behind. A window's look at the claim (RestoreClaimed) never makes it
+// fail.
 func (w *Workspace) LockRestore(conversation string) (*Lock, error) {
-	sum := sha256.Sum256([]byte(conversation))
-	path := filepath.Join(w.home, "restoring", hex.EncodeToString(sum[:12])+".lock")
+	path := w.restoreClaimPath(conversation)
 	if err := os.MkdirAll(filepath.Dir(path), dirMode); err != nil {
 		return nil, fmt.Errorf("create folder for %s: %w", path, err)
 	}
@@ -75,7 +76,7 @@ func (w *Workspace) LockRestore(conversation string) (*Lock, error) {
 	// taking the flock make sure the file is still the one on disk: another
 	// window may have deleted it between our open and our lock.
 	for try := 0; try < 5; try++ {
-		l, err := flockFor(path, 0, ErrLocked)
+		l, err := claimFlock(path)
 		if errors.Is(err, ErrLocked) && try < 3 {
 			// The folder's sweep may hold a stale file's lock for a moment;
 			// a real claim by another window outlasts these short tries.
@@ -98,6 +99,83 @@ func (w *Workspace) LockRestore(conversation string) (*Lock, error) {
 	}
 	return nil, fmt.Errorf("claim file %s keeps being replaced", path)
 }
+
+// restoreClaimPath is the file of a conversation's restore claim.
+func (w *Workspace) restoreClaimPath(conversation string) string {
+	sum := sha256.Sum256([]byte(conversation))
+	return filepath.Join(w.home, "restoring", hex.EncodeToString(sum[:12])+".lock")
+}
+
+// RestoreClaimed reports whether some Arbor window (this one included) holds
+// the restore claim of conversation right now. It is a look only: it never
+// makes the claim's file, never waits, and never takes the claim. It holds a
+// shared flock on the file for an instant (the one way to ask the operating
+// system whether an flock is held), and a claim that tries the file in that
+// instant waits it out instead of failing (claimFlock). A file a dead window
+// left is not locked, so it never reads as claimed.
+func (w *Workspace) RestoreClaimed(conversation string) bool {
+	path := w.restoreClaimPath(conversation)
+	for try := 0; try < 3; try++ {
+		f, err := os.Open(path) // no O_CREATE: no file, no claim
+		if err != nil {
+			return false
+		}
+		err = syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB)
+		if err != nil {
+			f.Close()
+			return errors.Is(err, syscall.EWOULDBLOCK) // an exclusive holder: a claim
+		}
+		held, herr := f.Stat()
+		syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		f.Close()
+		onDisk, derr := os.Stat(path)
+		if herr != nil || derr != nil || os.SameFile(held, onDisk) {
+			return false // free (or gone since): no claim
+		}
+		// The file was given back and made again since our open: look at the new one.
+	}
+	return false
+}
+
+// claimFlock takes the exclusive flock of a restore claim's file, never
+// waiting for a real holder: ErrLocked when another claim (or the sweep)
+// holds it. A holder that has it only shared is a look (RestoreClaimed),
+// which lets go at once: claimFlock waits that out, up to lookWait, so a look
+// never makes a claim fail. Looks hold the file for microseconds, so the
+// wait is that long in practice; the worst case is lookWait per try of
+// LockRestore, a few seconds in all, on the caller's thread. Two claims whose
+// shared tries kept meeting for the whole lookWait would both be refused (no
+// window restores the agent, the owner presses again): that takes lockstep
+// for a second, and errs on the safe side.
+func claimFlock(path string) (*Lock, error) {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, fileMode)
+	if err != nil {
+		return nil, fmt.Errorf("open %s: %w", path, err)
+	}
+	deadline := time.Now().Add(lookWait)
+	for {
+		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			return &Lock{file: f}, nil
+		}
+		if !errors.Is(err, syscall.EWOULDBLOCK) {
+			f.Close()
+			return nil, fmt.Errorf("lock %s: %w", path, err)
+		}
+		// Shared is free only when nobody holds it exclusive: then the
+		// holders are looks.
+		if syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB) != nil || time.Now().After(deadline) {
+			f.Close()
+			return nil, ErrLocked
+		}
+		syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// lookWait is how long a claim waits out looks that hold its file shared (a
+// look holds it for an instant; this is far longer).
+const lookWait = time.Second
 
 // restoreClaimFile is the name LockRestore gives a claim's file: 24 hex digits
 // and ".lock". The sweep touches nothing else in the folder.

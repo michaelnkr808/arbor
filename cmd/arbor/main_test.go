@@ -10,6 +10,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/michaelnkr808/arbor/internal/app"
+	"github.com/michaelnkr808/arbor/internal/procgroup"
 	"github.com/michaelnkr808/arbor/internal/tree"
 	"github.com/michaelnkr808/arbor/internal/workspace"
 )
@@ -327,6 +328,7 @@ func TestStartOpensOnHomeThenEnterShowsTheList(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(home, "settings.json"), []byte(`{"tour_seen": true}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(procgroup.ReopenForTest)
 	model := startOnHome(t, startOptions{configDir: home, root: folder(t)})
 	if view := model.View(); !strings.Contains(view, "all sessions by project") || !strings.Contains(view, "> agents") {
 		t.Fatalf("Arbor should start on Home with the cursor on Agents:\n%s", view)

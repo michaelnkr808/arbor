@@ -1,0 +1,4 @@
+ alpha
+   └ a ○ solo zzz · unkno… paused
+   └ b ○ boss              paused
+   └ c ○ encoder…-name ◆   paused

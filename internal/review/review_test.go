@@ -23,8 +23,15 @@ type fakeHost struct {
 	nextID   int
 	deps     Deps
 	provider llm.Provider
+	setting  string            // the model chosen in Settings, for every provider
+	settings map[string]string // when set: the model chosen in Settings, per provider (wins over setting)
+	efforts  []string          // the effort of each provider built
+	models   []string          // the model of each provider built
+	provErr  error             // what NewProvider fails with, nil for none
 	width    int
 	height   int
+	catalog  []string
+	claims   int
 }
 
 func newHost() *fakeHost { return &fakeHost{width: 60, height: 10} }
@@ -38,10 +45,27 @@ func (h *fakeHost) UserHome() string                { return "/home/x" }
 func (h *fakeHost) EditorSetting() string           { return "" }
 func (h *fakeHost) NextID() int                     { h.nextID++; return h.nextID }
 func (h *fakeHost) Deps() Deps                      { return h.deps }
-func (h *fakeHost) ModelSetting(string) string      { return "" }
-func (h *fakeHost) ClaudeMissing() error            { return errors.New("no claude") }
-func (h *fakeHost) CodexMissing() error             { return errors.New("no codex") }
-func (h *fakeHost) NewProvider(string, string, string) (llm.Provider, error) {
+func (h *fakeHost) ModelSetting(provider string) string {
+	if h.settings != nil {
+		return h.settings[provider]
+	}
+	return h.setting
+}
+func (h *fakeHost) CodexModels() []string { return h.catalog }
+func (h *fakeHost) ClaimCodexModels() bool {
+	h.claims++
+	return h.claims == 1
+}
+func (h *fakeHost) SetCodexModels(names []string) { h.catalog = names }
+func (h *fakeHost) ReleaseCodexModels()           { h.claims = 0 }
+func (h *fakeHost) ClaudeMissing() error          { return errors.New("no claude") }
+func (h *fakeHost) CodexMissing() error           { return errors.New("no codex") }
+func (h *fakeHost) NewProvider(_, model, effort string) (llm.Provider, error) {
+	if h.provErr != nil {
+		return nil, h.provErr
+	}
+	h.models = append(h.models, model)
+	h.efforts = append(h.efforts, effort)
 	return h.provider, nil
 }
 
@@ -54,9 +78,15 @@ func key(s string) tea.KeyMsg {
 		return tea.KeyMsg{Type: tea.KeyEsc}
 	case "enter":
 		return tea.KeyMsg{Type: tea.KeyEnter}
+	case "left":
+		return tea.KeyMsg{Type: tea.KeyLeft}
+	case "right":
+		return tea.KeyMsg{Type: tea.KeyRight}
 	}
 	return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(s)}
 }
+
+func tabKey() tea.KeyMsg { return tea.KeyMsg{Type: tea.KeyTab} }
 
 // run executes a command and returns its message.
 func run(t *testing.T, cmd tea.Cmd) tea.Msg {
@@ -93,7 +123,7 @@ func TestTargetErrorAndNoRolesAreNoticesAndOpenNoPicker(t *testing.T) {
 	}
 	h.ws = workspace.Open(t.TempDir()) // an Arbor home with no review roles
 	rv, _ = HandleTarget(h, nil, TargetMsg{Target: Target{Branch: "feature", Base: "main"}})
-	if rv != nil || !strings.Contains(h.notice, "No review roles") {
+	if rv != nil || !strings.Contains(h.notice, "No review identities") {
 		t.Errorf("no roles: state %v, notice %q", rv, h.notice)
 	}
 	open := &State{Phase: Picking}
@@ -184,7 +214,7 @@ func TestALogFailureIsNotedOnTheReview(t *testing.T) {
 }
 
 func TestXCancelsARunningReviewAndEscapeToo(t *testing.T) {
-	for _, k := range []string{"x", "esc"} {
+	for _, k := range []string{"x", "esc", "q"} {
 		h := newHost()
 		rv, _ := runningReview(t, h)
 		if _, closed := rv.HandleKey(h, key(k)); !closed || h.notice != "Review cancelled" {

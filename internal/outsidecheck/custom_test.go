@@ -6,11 +6,14 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/michaelnkr808/arbor/internal/keys"
+	"github.com/michaelnkr808/arbor/internal/procgroup"
 	"github.com/michaelnkr808/arbor/internal/review"
 	"github.com/michaelnkr808/arbor/internal/workspace"
 )
@@ -64,6 +67,45 @@ echo "- a.go: a bug"
 	if pwd, _ := os.ReadFile(filepath.Join(out, "pwd")); !strings.Contains(string(pwd), filepath.Base(dir)) {
 		t.Errorf("ran in %q, want %q", pwd, dir)
 	}
+}
+
+func TestQuittingEndsACustomCheckerAndItsChild(t *testing.T) {
+	t.Cleanup(procgroup.ReopenForTest)
+	out := t.TempDir()
+	t.Setenv("OUT", out)
+	script := standIn(t, "checker", "(trap '' TERM; exec sleep 300) &\necho $! > \"$OUT/child.tmp\"\nmv \"$OUT/child.tmp\" \"$OUT/child\"\nwait\n")
+	ended := make(chan error, 1)
+	go func() {
+		_, err := RunCommand(context.Background(), t.TempDir(), []string{script}, nil, "p")
+		ended <- err
+	}()
+	var child int
+	for deadline := time.Now().Add(10 * time.Second); child == 0 && time.Now().Before(deadline); {
+		if data, err := os.ReadFile(filepath.Join(out, "child")); err == nil {
+			child, _ = strconv.Atoi(strings.TrimSpace(string(data)))
+		} else {
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+	if child == 0 {
+		t.Fatal("the stand-in never started its child")
+	}
+	t.Cleanup(func() { _ = syscall.Kill(child, syscall.SIGKILL) })
+	procgroup.StopAll()
+	select {
+	case err := <-ended:
+		if err == nil {
+			t.Error("the checker reported success after the quit")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the checker was still running 10 seconds after the quit")
+	}
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		if errors.Is(syscall.Kill(child, 0), syscall.ESRCH) {
+			return
+		}
+	}
+	t.Errorf("the child of the checker is still running (pid %d)", child)
 }
 
 func TestRunCommandFailures(t *testing.T) {
@@ -269,7 +311,7 @@ func TestLongFindingsAreCut(t *testing.T) {
 	if err != nil || len([]rune(got)) > 65000 || !strings.Contains(got, "(cut: 123 more characters)") {
 		t.Errorf("auto review comment: %d runes, %v", len([]rune(got)), err)
 	}
-	if capFindings("short") != "short" {
+	if review.CapFindings("short") != "short" {
 		t.Error("short findings changed")
 	}
 }

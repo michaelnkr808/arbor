@@ -22,7 +22,11 @@ import (
 // and only the palette words that do not act on the row under the cursor.
 // Everything else says "That works on NAME itself." and does nothing. Both
 // lists say what may pass, so a key or a word added later is refused until it
-// is put here on purpose.
+// is put here on purpose. r, A and :close on another machine's agent row are
+// the exception: they go to that machine over ssh (remote_act.go), which acts
+// on its own agent with its own checks, and never reach a local action. So is
+// c on any of that machine's rows but its own heading: it asks that machine
+// what can start there and has its running desk start it (remote_start.go).
 //
 // A label never reads the row under the cursor: it shows whichever agent
 // holds it. That is this computer's agent through the local show, or another
@@ -71,7 +75,7 @@ func init() {
 // remoteVimKeys may pass too while vim mode is on: its motions only move the
 // cursor (l is Enter, which goes to openRemote) and / and n N search the list.
 var remoteVimKeys = map[string]bool{
-	"G": true, "g": true, "ctrl+d": true, "ctrl+u": true, "h": true, "l": true,
+	"G": true, "g": true, "ctrl+d": true, "ctrl+u": true, "ctrl+f": true, "ctrl+b": true, "{": true, "}": true, "h": true, "l": true,
 	"/": true, "n": true, "N": true,
 	"0": true, "1": true, "2": true, "3": true, "4": true, "5": true, "6": true, "7": true, "8": true, "9": true,
 }
@@ -83,9 +87,13 @@ var remoteVimKeys = map[string]bool{
 var remotePaletteWords = map[string]bool{
 	// Arbor's own screens and settings, the project list, the machines:
 	// none of them reads the row under the cursor.
-	"identities": true, "usage": true, "home": true, "guide": true,
+	"identities": true, "usage": true, "home": true, "guide": true, "mcp": true,
 	"project":   true,
 	"worktrees": true, "machines": true, "machine": true, "quit": true,
+	// The Pipeline page: read only; Enter there moves the cursor to a local
+	// agent's row, o opens a pull request in the browser.
+	"pipeline": true,
+	"search":   true,
 	// Every idle agent of this computer, after a question; never a remote
 	// row (the list it reads leaves the machines out).
 	"restart": true,
@@ -93,8 +101,7 @@ var remotePaletteWords = map[string]bool{
 	"sweep": true,
 	// Picks the agent under the cursor to type into: never from a remote row.
 	"autopilot": false,
-	// Closes the agent under the cursor: never a remote row.
-	"close": false,
+	"close":     true,
 
 	// These act on the agent or project under the cursor.
 	"adopt": false, "lead": false, "specialist": false,
@@ -105,20 +112,25 @@ var remotePaletteWords = map[string]bool{
 // it) or a palette word with its ":" in front. It returns true, with the
 // notice set, when the cursor is on another machine's row and what may not
 // run there.
+func (m *Model) refuseOnRemoteWord(word, arg string) bool {
+	if word == "close" && strings.TrimSpace(arg) != "" {
+		return false
+	}
+	return m.refuseOnRemote(":" + word)
+}
+
 func (m *Model) refuseOnRemote(what string) bool {
-	if m.view == common.ViewSettings {
-		return false // a panel opened from the palette (Settings, Identities) has the keys; it acts on no row
+	if m.rowGuardPasses(what) {
+		return false
 	}
 	row, ok := m.agents.CursorRow()
 	if !ok || row.Remote == nil {
 		return false
 	}
 	word, isWord := strings.CutPrefix(what, ":")
-	if !isWord && m.inboxShowing() {
-		// The inbox's keys act on its items, which are all this computer's:
-		// an agent's key first puts the cursor on that local agent's row
-		// (inbox.go), and the others are used up by the inbox.
-		return false
+	if isWord && word == "close" {
+		m.remoteCloseAsk(row)
+		return true
 	}
 	if isWord && word != "" {
 		if remotePaletteWords[word] {
@@ -131,12 +143,18 @@ func (m *Model) refuseOnRemote(what string) bool {
 		if m.Vim() && remoteVimKeys[what] {
 			return false
 		}
-		// The second key of a chord (za, gg) belongs to the chord, which
-		// takes it whatever it is: a fold, or never mind.
-		if m.motion.prefix != "" || m.agents.FoldPrefixPending() {
-			return false
-		}
 	}
 	m.notice = "That works on " + common.CleanLine(row.Remote.Machine, 30) + " itself."
+	m.motion.clear()
 	return true
+}
+
+func (m *Model) rowGuardPasses(what string) bool {
+	if m.view == common.ViewSettings {
+		return true
+	}
+	if word, isWord := strings.CutPrefix(what, ":"); isWord && word != "" {
+		return false
+	}
+	return m.inboxShowing() || m.motion.chordEnd(what) || m.agents.FoldPrefixPending()
 }

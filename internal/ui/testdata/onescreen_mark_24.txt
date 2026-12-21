@@ -1,0 +1,4 @@
+ alpha
+   └ a ○ solo    paused
+   └ b ○ boss    paused
+   └ c ○ enc…ame paused

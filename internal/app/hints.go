@@ -2,6 +2,7 @@ package app
 
 import (
 	"slices"
+	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -48,6 +49,13 @@ func (m *Model) helpFor() ui.HelpView {
 	if m.oneShowing() { // the one screen: the Agents keys and the ones it adds (onescreen.go)
 		v.Title = "the one screen"
 		v.Keys = ui.HelpKeysForOne(true)
+		if i := slices.IndexFunc(v.Keys, func(k ui.HelpKey) bool { return strings.Contains(k.Keys, "OF") }); i >= 0 {
+			back := ui.HelpKey{Keys: m.agents.FocusBackKey(), Does: "from an agent shown beside Arbor, back to the list (your tmux pane key)", Group: v.Keys[i].Group}
+			v.Keys = slices.Insert(v.Keys, i+1, back)
+		}
+		if m.one.overlay == ovNone && !m.inboxShowing() {
+			v.Legend = programLegend()
+		}
 		if m.one.overlay != ovNone { // the overlay panels: Esc, and the keys that work everywhere
 			v.Title = m.one.overlay.name()
 			v.Keys = ui.HelpKeysForOverlay(ui.KeyAll, true)
@@ -60,6 +68,15 @@ func (m *Model) helpFor() ui.HelpView {
 		}
 		if m.one.overlay == ovGuide {
 			v.Keys = ui.HelpKeysForOverlay(ui.KeyGuide, true)
+		}
+		if m.one.overlay == ovPipeline {
+			v.Keys = ui.HelpKeysForOverlay(ui.KeyPipeline, true)
+		}
+		if m.one.overlay == ovSearch {
+			v.Keys = ui.HelpKeysForOverlay(ui.KeySearch, true)
+		}
+		if m.one.overlay == ovUsage {
+			v.Keys = ui.HelpKeysForOverlay(ui.KeyUsage, true)
 		}
 		if m.inboxShowing() { // the inbox: its keys, and the ones that work everywhere (inbox.go)
 			v.Title = "the inbox"
@@ -78,13 +95,13 @@ func (m *Model) helpFor() ui.HelpView {
 		if c.args != "" {
 			name += " " + c.args
 		}
-		v.Keys = append(v.Keys, ui.HelpKey{Keys: name, Does: c.help})
+		v.Keys = append(v.Keys, ui.HelpKey{Keys: name, Does: c.help, Group: ui.HelpGroupPalette})
 	}
 	if m.oneShowing() && (m.one.overlay == ovNone || m.one.overlay == ovHome) { // the places Home's menu leaves out open from :, so they are listed here (identities is on the menu too; its word stays listed)
-		for _, word := range []string{"identities", "usage", "brief", "team", "machines"} {
+		for _, word := range []string{"identities", "usage", "brief", "team", "machines", "pipeline"} {
 			for _, c := range paletteCmds {
 				if c.name == word && !seen[word] {
-					v.Keys = append(v.Keys, ui.HelpKey{Keys: ":" + word, Does: c.help})
+					v.Keys = append(v.Keys, ui.HelpKey{Keys: ":" + word, Does: c.help, Group: ui.HelpGroupPalette})
 					seen[word] = true
 					break
 				}

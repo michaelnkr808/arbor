@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -51,7 +52,7 @@ func TestPlanSweepClosesOnlyAKnownQuietLeftover(t *testing.T) {
 	dir := t.TempDir()
 	f := sweepFacts(sweepLine("$1", "agent-a", dir, "%3", "500"))
 	it := onlyItem(t, PlanSweep(f, knownAt(dir, "agent-a")))
-	if !it.Auto || it.Kind != SweepShell || it.Name != "agent-a" || it.ID != "$1" {
+	if it.Auto || it.Kind != SweepShell || it.Name != "agent-a" || it.ID != "$1" {
 		t.Fatalf("known quiet leftover: %+v", it)
 	}
 }
@@ -132,6 +133,7 @@ func TestPlanSweepDeadPanes(t *testing.T) {
 	line := strings.Replace(sweepLine("$1", "agent-a", dir, "%3", "500"), "\t0\t%3", "\t1\t%3", 1)
 	line = strings.Replace(line, "\tzsh\t", "\tclaude\t", 1) + "claude"
 	f := sweepFacts(line)
+	f.Proven = map[string]int{"$1": 500}
 	if it := onlyItem(t, PlanSweep(f, knownAt(dir, "agent-a"))); !it.Auto || it.Kind != SweepDead {
 		t.Errorf("known dead session: %+v", it)
 	}
@@ -173,7 +175,13 @@ func TestLiveSweepClosesOnlyKnownEmptySessions(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	run("set-option", "-g", "remain-on-exit", "on")
-	run("new-session", "-d", "-s", "agent-dead", "sh", "-c", "exit 0")
+	dead, err := d.StartRecorded(ctx, StartOptions{Name: "agent-dead", Dir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Kill(dead.PID, syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
 	for i := 0; i < 50 && !strings.Contains(run("list-panes", "-t", "=agent-dead", "-F", "#{pane_dead}"), "1"); i++ {
 		time.Sleep(50 * time.Millisecond)
 	}
@@ -182,6 +190,7 @@ func TestLiveSweepClosesOnlyKnownEmptySessions(t *testing.T) {
 	// session vanished.
 	run("set-option", "-g", "remain-on-exit", "off")
 	known := knownAt(dir, "agent-a", "agent-busy", "agent-dead")
+	known.Agents["agent-dead"] = []KnownAgent{{Dir: dir, PID: dead.PID}}
 
 	// Records not all read: nothing is closed.
 	partial := known
@@ -211,8 +220,8 @@ func TestLiveSweepClosesOnlyKnownEmptySessions(t *testing.T) {
 	}
 	for _, name := range []string{"agent-a", "agent-dead"} {
 		it, ok := itemNamed(items, name)
-		if !ok || !it.Auto {
-			t.Fatalf("%s = %+v %v, want closed automatically", name, it, ok)
+		if !ok || it.Auto != (name == "agent-dead") {
+			t.Fatalf("%s = %+v %v, want closed automatically only when proven", name, it, ok)
 		}
 		closed, err := d.SweepClose(ctx, it)
 		if err != nil || !closed {
@@ -258,7 +267,7 @@ func TestLiveSweepLeavesASessionThatChangedBeforeTheKill(t *testing.T) {
 		t.Fatal(err)
 	}
 	it, ok := itemNamed(items, "agent-b")
-	if !ok || !it.Auto {
+	if !ok || it.Auto {
 		t.Fatalf("agent-b = %+v %v", it, ok)
 	}
 	run("respawn-pane", "-k", "-t", pane2, "sleep", "600")
@@ -331,5 +340,17 @@ func TestSweepCloseWaitsForARestore(t *testing.T) {
 	sweepBetweenReads = nil
 	if err != nil || !held {
 		t.Fatalf("the automatic pass read tmux without holding the desk (held %v, err %v)", held, err)
+	}
+}
+
+func TestSweepListTakesADeadPaneWithNoPID(t *testing.T) {
+	print := "$7/0/100/1/-/@7.100.1[%7..1.sh.--_]"
+	line := "$7\t100\t100\t\t" + print + "\tagent-dead\t0\t1\t1\t1\t%7\t\tsh\t/tmp\t"
+	s := parseSweepList(line)
+	if len(s) != 1 || s[0].Marked || len(s[0].Panes) != 1 || s[0].Panes[0].dead != "1" {
+		t.Fatalf("sessions = %+v", s)
+	}
+	if kind, ok := emptyKind(s[0], SweepFacts{}); !ok || kind != SweepDead {
+		t.Fatalf("kind = %v %v", kind, ok)
 	}
 }

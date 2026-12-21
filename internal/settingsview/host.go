@@ -36,6 +36,9 @@ type Host interface {
 	// The notifier belongs to the Agents state, so the page asks for it
 	// instead of reaching in.
 	ReloadNotifyConfig()
+	// HookLastWords is the last result of each event hook in words, by event
+	// word (the Agents state runs the hooks).
+	HookLastWords() map[string]string
 	// ClaudeAgentFolders are the folders Claude Code's agent files live in:
 	// the user's ~/.claude/agents and, with a project open, the project's
 	// .claude/agents. The Identities page only reads them.
@@ -64,4 +67,13 @@ type Workspace interface {
 	SaveNotify(cfg workspace.NotifyConfig) error
 	UpdateNotify(change func(*workspace.NotifyConfig)) (workspace.NotifyConfig, error)
 	SetMuted(name string, muted bool) (workspace.NotifyConfig, error)
+	// LoadHooks reads hooks.json; the page only shows it.
+	LoadHooks() workspace.HookConfig
+	// LoadMCP reads Arbor's MCP list (mcp.json), as a start does.
+	LoadMCP() workspace.MCPConfig
+	// ChangeMCP is the one way the list is changed, by the MCP tab as by
+	// arbor mcp (see workspace.ChangeMCP).
+	ChangeMCP(change func(doc *workspace.MCPDoc) error) error
+	// ListProjects are the projects, for where a server goes.
+	ListProjects() ([]workspace.Project, error)
 }

@@ -64,7 +64,11 @@ func (n *startNotes) add(name string, st startNoted, log bool) {
 		if n.why == nil {
 			n.why = map[string]startWhy{}
 		}
-		n.why[st.Name] = startWhy{why: "the shell left in its pane " + st.Why, at: now}
+		why := "the shell left in its pane " + st.Why
+		if st.KeptOpen {
+			why = "another pane keeps the tmux session " + st.Left + " open"
+		}
+		n.why[st.Name] = startWhy{why: why, at: now}
 	}
 }
 
@@ -97,6 +101,21 @@ func (m *State) StartNote(session string) string {
 	return w.why
 }
 
+func (n *startNotes) because(session, why string) {
+	if session == "" || why == "" {
+		return
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if _, ok := n.why[session]; ok {
+		return
+	}
+	if n.why == nil {
+		n.why = map[string]startWhy{}
+	}
+	n.why[session] = startWhy{why: why, at: startNoteNow()}
+}
+
 // take hands over the lines kept so far.
 func (n *startNotes) take() []string {
 	n.mu.Lock()
@@ -117,4 +136,11 @@ func (n *startNotes) takeLeft() []string {
 
 // startNoted is what add reads of a start: its name, its note, the session
 // it left to a shell and what was wrong with that shell.
-type startNoted struct{ Name, Note, Left, Why string }
+func notedOf(st tmuxdesk.Started) startNoted {
+	return startNoted{Name: st.Name, Note: st.Note, Left: st.Left, Why: st.LeftWhy, KeptOpen: st.KeptOpen}
+}
+
+type startNoted struct {
+	Name, Note, Left, Why string
+	KeptOpen              bool
+}

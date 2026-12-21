@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/michaelnkr808/arbor/internal/programs"
 )
 
 // The defaults of the settings that are not about a provider.
@@ -118,11 +120,15 @@ type Settings struct {
 	// It wins over the accent of whichever palette is in use.
 	Accent string `json:"accent,omitempty"`
 
+	ProgramMarks string `json:"program_marks,omitempty"`
+
 	// HardCeiling is the weekly usage percentage at or above which the
 	// autopilot's agent is paused (the usage hard stop). A file that leaves it
 	// out, or says 0, gets the default (see HardStop), or the queue_hard_ceiling
 	// an older Arbor saved when the file has one (see LoadSettings).
 	HardCeiling int `json:"hard_ceiling,omitempty"`
+
+	OpenCodeCapDollars int `json:"opencode_cap,omitempty"`
 
 	// TeamOff turns off the team file (on by default): no projects/<id>/team.md
 	// updates, no small-model line per agent, and no team lines in the
@@ -133,6 +139,8 @@ type Settings struct {
 	// longer closes empty sessions of known agents by itself; :sweep still
 	// lists and closes on y. See AutoSweep.
 	SweepOff bool `json:"sweep_off,omitempty"`
+
+	ArborToolsOff bool `json:"arbor_tools_off,omitempty"`
 
 	// RetireIdleDays is how many days a specialist may do nothing before the
 	// inbox offers to pause it (Settings row "Offer to retire idle
@@ -153,7 +161,7 @@ type Settings struct {
 	// off. See CodexChecksPerDay.
 	CodexChecks int `json:"codex_checks_per_day,omitempty"`
 	// CodexAutoReviewOff turns off the automatic review of the pull requests
-	// the autopilot opens (on by default).
+	// the autopilot opens.
 	CodexAutoReviewOff bool `json:"codex_auto_review_off,omitempty"`
 	// CodexReadOff turns off the once-a-day Codex read of each lead's
 	// decisions log (on by default).
@@ -171,6 +179,7 @@ type Settings struct {
 	// may still read (Settings row "Checker may read"), such as
 	// GEMINI_API_KEY; every other one is removed (CheckerEnviron).
 	OutsideCheckerEnv []string `json:"outside_checker_env,omitempty"`
+	UsagePins         []string `json:"usage_pins,omitempty"`
 
 	// FromFile is true when these settings were read from an existing file
 	// (not the defaults of a first run). It is not saved.
@@ -185,6 +194,7 @@ func DefaultSettings() Settings {
 		AgentModel:   DefaultAgentModel,
 		ContextWrap:  DefaultContextWrap, ContextClose: DefaultContextClose,
 		Vim: true, PollSeconds: DefaultPollSeconds, QuietMinutes: DefaultQuietMinutes, LeadPromptFile: DefaultLeadPromptFile,
+		CodexAutoReviewOff: true,
 	}
 }
 
@@ -195,6 +205,7 @@ func (s Settings) Clone() Settings {
 	s.Efforts = maps.Clone(s.Efforts)
 	s.OutsideCommand = slices.Clone(s.OutsideCommand)
 	s.OutsideCheckerEnv = slices.Clone(s.OutsideCheckerEnv)
+	s.UsagePins = slices.Clone(s.UsagePins)
 	// maps.Clone of a nil map is nil, and writing to a nil map panics.
 	if s.Models == nil {
 		s.Models = map[string]string{}
@@ -258,6 +269,18 @@ const (
 // theme file, else the terminal's own answer): when the setting says "kitty"
 // or "terminal".
 func (s Settings) UsesKittyTheme() bool { return s.Theme == ThemeKitty || s.Theme == ThemeTerminal }
+
+const (
+	ProgramMarksSymbols = "symbols"
+	ProgramMarksLetters = "letters"
+	ProgramMarksLogos   = "logos"
+)
+
+func (s Settings) ProgramLetters() bool { return s.ProgramMarks == ProgramMarksLetters }
+
+func (s Settings) ProgramLogos() bool {
+	return s.ProgramMarks == "" || s.ProgramMarks == ProgramMarksLogos
+}
 
 // AccentPresets are the accent colours the Settings page offers, by name.
 // Each is a mid tone, so it reads on Arbor's dark background and on the light
@@ -334,14 +357,15 @@ func (s Settings) NewAgentModel() string {
 }
 
 // ClaudeModels are the model names Claude Code takes as a short name, in the
-// order every list of them shows. It is the one source: the c picker's Model
-// pop-up, the Identities editor and the Settings Agent model row each add
-// their own extras ("default", "(none)", "other...") around it.
-var ClaudeModels = []string{"sonnet", "opus", "fable", "haiku"}
+// order every list of them shows, from Claude Code's row in the programs
+// table: the c picker's Model pop-up, the Identities editor and the Settings
+// Agent model row each add their own extras ("default", "(none)",
+// "other...") around it.
+var ClaudeModels = programs.ByID(programs.IDClaudeCode).Launch().Models.Fixed
 
-// AgentEffortLevels are the values `claude --effort` takes (checked against
-// `claude --help`). "" is not in the list: it means no flag.
-var AgentEffortLevels = []string{"low", "medium", "high", "xhigh", "max"}
+// AgentEffortLevels are the values `claude --effort` takes, from Claude
+// Code's row in the programs table. "" is not in the list: it means no flag.
+var AgentEffortLevels = programs.ByID(programs.IDClaudeCode).Launch().Efforts
 
 // NewAgentEffort is the --effort level for a new Claude agent, "" for none. A
 // word that is not a level (a hand-edited file) gives "" instead of a flag
@@ -360,9 +384,11 @@ func (s Settings) NewAgentEffort() string {
 var agentModelName = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._:@-]*$`)
 
 // ValidAgentModelName reports whether text (already trimmed) may be used as a
-// full model name for a new agent. Empty is not valid: "default" is the way to
-// pass no --model.
-func ValidAgentModelName(text string) bool { return agentModelName.MatchString(text) }
+// full model name for a new agent, at most programs.MaxModelName long. Empty
+// is not valid: "default" is the way to pass no --model.
+func ValidAgentModelName(text string) bool {
+	return len(text) <= programs.MaxModelName && agentModelName.MatchString(text)
+}
 
 // PermissionsSkip is the one value of DefaultPermissions that skips prompts.
 const PermissionsSkip = "skip"
@@ -423,11 +449,35 @@ func (s Settings) Model(provider string) string {
 // Effort returns the effort chosen for a provider ("" means its default).
 func (s Settings) Effort(provider string) string { return s.Efforts[provider] }
 
+func homeInUse(dir string) bool {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, e := range entries {
+		if e.Name() != ".DS_Store" {
+			return true
+		}
+	}
+	return false
+}
+
+func SeedSettings(path string) error {
+	if _, err := os.Stat(path); err == nil || !errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return SaveSettings(path, DefaultSettings())
+}
+
 // LoadSettings reads the settings file. A missing file gives the defaults.
 func LoadSettings(path string) (Settings, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return DefaultSettings(), nil
+		s := DefaultSettings()
+		if homeInUse(filepath.Dir(path)) {
+			s.CodexAutoReviewOff = false
+		}
+		return s, nil
 	}
 	if err != nil {
 		return Settings{}, err
@@ -439,6 +489,12 @@ func LoadSettings(path string) (Settings, error) {
 		return Settings{}, err
 	}
 	s.FromFile = true
+	var seen map[string]json.RawMessage
+	if json.Unmarshal(data, &seen) == nil {
+		if _, ok := seen["codex_auto_review_off"]; !ok {
+			s.CodexAutoReviewOff = false
+		}
+	}
 	// The one queue setting the autopilot still uses: an older Arbor saved
 	// the weekly hard stop as queue_hard_ceiling. It is the hard stop until
 	// the file has a hard_ceiling of its own; the other queue_ keys are ignored.
@@ -576,9 +632,20 @@ func (s Settings) LeadBriefStaleAfter() int {
 // AutoSweep reports whether the automatic tmux sweep is on (the default).
 func (s Settings) AutoSweep() bool { return !s.SweepOff }
 
+func (s Settings) ArborTools() bool { return !s.ArborToolsOff }
+
 // HardStop is the weekly usage hard stop in percent: the setting (1 to 100) or
 // the default.
 func (s Settings) HardStop() int { return ceiling(s.HardCeiling, DefaultHardCeiling) }
+
+const DefaultOpenCodeCap = 2
+
+func (s Settings) OpenCodeCap() float64 {
+	if s.OpenCodeCapDollars <= 0 {
+		return DefaultOpenCodeCap
+	}
+	return float64(s.OpenCodeCapDollars)
+}
 
 func ceiling(v, def int) int {
 	if v <= 0 {

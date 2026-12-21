@@ -16,6 +16,16 @@ func (s *State) Update(h Host, msg tea.Msg) (tea.Cmd, bool) {
 	case CodexStatusMsg: // the background Codex login check answered
 		s.HandleCodexStatus(msg)
 		return nil, true
+	case MCPMsg: // the MCP tab's background work answered (mcp.go)
+		switch mcp := msg.msg.(type) {
+		case mcpReadMsg: // the read of Claude Code's files
+			return s.handleMCPRead(h, mcp), true
+		case mcpListChangedMsg: // mcp.json changed elsewhere
+			s.handleMCPListChanged(h)
+		case mcpAddEnterMsg:
+			s.handleMCPAddEnter(h, mcp.seq)
+		}
+		return nil, true
 	case RoleEditedMsg: // the editor closed on a role file
 		s.HandleRoleEdited(h, msg)
 		return nil, true

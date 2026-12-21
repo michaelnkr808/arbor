@@ -115,7 +115,8 @@ type AgentPicker struct {
 	Menu *PickerMenu
 	// Note is a reason drawn whole (wrapped) in the warning colour under the
 	// list, such as why the Command line's flags would be refused.
-	Note string
+	Note    string
+	Warning string
 }
 
 // maxPickerWidth keeps the box readable on wide terminals.
@@ -135,13 +136,61 @@ func RenderAgentPicker(p AgentPicker, width, height int) string {
 	if p.Title != "" {
 		title, where = OneLine(p.Title), OneLine(p.Subtitle)
 	}
-	lines := []string{popLine(ThemeOn(ThemeDim).Render(where), innerW), popLine("", innerW)}
+	wrapW := max(1, innerW-popupSide)
+	var noteL, warnL []string
+	if p.Note != "" {
+		noteL = WrapText(OneLine(p.Note), wrapW)
+	}
+	if p.Warning != "" {
+		warnL = WrapText(OneLine(p.Warning), wrapW)
+	}
+	showWhere, hintGap := true, true
+	if p.Warning != "" {
+		inner := height - 2
+		fixed := func() int {
+			n := 1 + len(warnL) + 1
+			if hintGap {
+				n++
+			}
+			if showWhere {
+				n += 2
+			}
+			if len(noteL) > 0 {
+				n += 1 + len(noteL)
+			}
+			return n
+		}
+		room = min(room, inner-fixed())
+		if room < 1 {
+			showWhere = false
+			room = inner - fixed()
+		}
+		if room < 1 {
+			hintGap = false
+			room = inner - fixed()
+		}
+		for room < 1 && len(noteL) > 0 {
+			noteL = noteL[:len(noteL)-1]
+			if len(noteL) > 0 {
+				noteL[len(noteL)-1] = strings.TrimRight(noteL[len(noteL)-1], " ") + "…"
+			}
+			room = inner - fixed()
+		}
+		room = max(1, room)
+	}
+	var lines []string
+	if showWhere {
+		lines = append(lines, popLine(ThemeOn(ThemeDim).Render(where), innerW), popLine("", innerW))
+	}
 	start := 0
 	if p.Cursor >= room {
 		start = p.Cursor - room + 1
 	}
 	used := 0
 	for i := start; i < len(p.Choices) && used < room; i++ {
+		if p.Choices[i].Gap && i > start && used+2 > room {
+			break
+		}
 		if p.Choices[i].Gap && i > start {
 			lines = append(lines, popLine("", innerW))
 			used++
@@ -158,13 +207,19 @@ func RenderAgentPicker(p AgentPicker, width, height int) string {
 	if p.Perms && !strings.HasPrefix(enter, "↵/Tab") {
 		hint = append(hint, NewHint("Tab ask/skip permissions"))
 	}
-	if p.Note != "" {
-		lines = append(lines, popLine("", innerW)) // the whole reason: it wraps, never cut
-		for _, l := range WrapText(OneLine(p.Note), max(1, innerW-popupSide)) {
+	for _, block := range [][]string{noteL, warnL} {
+		if len(block) == 0 {
+			continue
+		}
+		lines = append(lines, popLine("", innerW))
+		for _, l := range block {
 			lines = append(lines, popLine(ThemeOn(ThemeNeeds).Render(l), innerW))
 		}
 	}
-	lines = append(lines, popLine("", innerW), ThemeHint(innerW, hint))
+	if hintGap {
+		lines = append(lines, popLine("", innerW))
+	}
+	lines = append(lines, ThemeHint(innerW, hint))
 	base := popupPlace(title, lines, innerW, width, height)
 	if p.Menu != nil {
 		return overlayCentered(base, renderPickerMenu(*p.Menu, width, height), width, height)

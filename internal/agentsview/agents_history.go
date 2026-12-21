@@ -11,6 +11,8 @@ import (
 
 	"github.com/michaelnkr808/arbor/internal/claudecode"
 	"github.com/michaelnkr808/arbor/internal/common"
+	"github.com/michaelnkr808/arbor/internal/programs"
+	"github.com/michaelnkr808/arbor/internal/tracking"
 	"github.com/michaelnkr808/arbor/internal/tree"
 	"github.com/michaelnkr808/arbor/internal/ui"
 	"github.com/michaelnkr808/arbor/internal/workspace"
@@ -49,16 +51,20 @@ const HistoryMaxFiles = 500
 
 // agentFacts is what the model knew about one agent at the last poll.
 type agentFacts struct {
-	SessionID   string // the Claude session id, "" for a Codex agent
-	Name        string
-	ProjectID   string
-	ProjectName string
-	Runtime     string
-	Started     time.Time
-	Dir         string // the worktree if it has one, else the folder it works in
-	InWorktree  bool
-	Background  bool // a session Arbor can manage: tmux or Codex
-	Working     bool // it was working at that poll (a new life starts when it is)
+	SessionID    string // the Claude session id, "" for a Codex agent
+	Name         string
+	ProjectID    string
+	ProjectName  string
+	Runtime      string
+	Started      time.Time
+	Dir          string // the worktree if it has one, else the folder it works in
+	InWorktree   bool
+	Background   bool // a session Arbor can manage: tmux or Codex
+	Working      bool // it was working at that poll (a new life starts when it is)
+	Conversation string
+	Process      string
+	PaneOnly     bool
+	Pane         string
 }
 
 // VerdictKey says which review a verdict line belongs to: a worktree folder
@@ -75,16 +81,18 @@ type PendingEnd struct {
 // historyState is everything the history remembers. All of it is memory; the
 // records themselves live in <home>/history.
 type historyState struct {
-	Known     map[string]agentFacts // by tmux session (else name), as of the start of the last poll
-	Verdicts  map[VerdictKey]string // a short review line, by folder and branch, until a record uses it
-	VerdictRV any                   // the review the verdict was last taken from (the shell's token for it)
-	Ends      map[string]PendingEnd // agents missing from the list, waiting to be believed
-	Recorded  map[string]bool       // agents that have a record since they last worked
-	LastPolls int                   // the poll count at the last flush
-	Pending   []tea.Cmd             // started at the end of Update
-	Today     []workspace.HistoryRecord
-	Day       string // the day `today` was read for
-	Open      bool   // the Recent group is unfolded (it starts folded)
+	Known           map[string]agentFacts // by tmux session (else name), as of the start of the last poll
+	Verdicts        map[VerdictKey]string // a short review line, by folder and branch, until a record uses it
+	VerdictRV       any                   // the review the verdict was last taken from (the shell's token for it)
+	Ends            map[string]PendingEnd // agents missing from the list, waiting to be believed
+	Recorded        map[string]bool       // agents that have a record since they last worked
+	RecordedProcess map[string]string
+	WorkingSeen     map[string]time.Time
+	LastPolls       int       // the poll count at the last flush
+	Pending         []tea.Cmd // started at the end of Update
+	Today           []workspace.HistoryRecord
+	Day             string // the day `today` was read for
+	Open            bool   // the Recent group is unfolded (it starts folded)
 }
 
 // HistoryDoneMsg is the answer to the command that finished a record: the
@@ -111,10 +119,17 @@ func (m *State) HistoryNow() time.Time {
 // starts a new life: it may get a record again.
 func (m *State) rememberHistory() {
 	h := &m.history
-	h.Known = m.collectFacts()
+	now := m.collectFacts()
+	m.notePaneEnds(now)
+	h.Known = now
 	for key, f := range h.Known {
 		if f.Working {
 			delete(h.Recorded, key)
+			delete(h.RecordedProcess, key)
+			if h.WorkingSeen == nil {
+				h.WorkingSeen = map[string]time.Time{}
+			}
+			h.WorkingSeen[key] = m.HistoryNow()
 		}
 	}
 }
@@ -127,7 +142,7 @@ func (m *State) collectFacts() map[string]agentFacts {
 	for _, s := range m.agents.Sessions {
 		tmux := m.tmuxNameOf(s.ID)
 		f := agentFacts{
-			SessionID: s.ID, Name: m.agentName(s), ProjectName: "Other", Runtime: runtimeClaude,
+			SessionID: s.ID, Conversation: s.SessionID, Process: processOf(s.PID, s.Started), Name: m.agentName(s), ProjectName: "Other", Runtime: runtimeClaude,
 			Started: s.Started, Dir: s.Cwd, Background: tmux != "",
 			Working: s.State == claudecode.StateWorking,
 		}
@@ -145,7 +160,7 @@ func (m *State) collectFacts() map[string]agentFacts {
 		}
 		f := agentFacts{
 			Name: common.CleanLine(p.Name, common.MaxTitleRunes), ProjectName: "Other", Runtime: runtimeCodex,
-			Started: p.Created, Dir: p.Path, Background: true, Working: p.State == CodexWorking,
+			Started: p.Created, Dir: p.Path, Background: true, Working: p.State == CodexWorking, Process: tmuxLifeOf(p.Created), Pane: p.PaneID,
 		}
 		if p.Found {
 			f.ProjectID, f.ProjectName = p.ProjectID, p.ProjectName
@@ -157,7 +172,76 @@ func (m *State) collectFacts() map[string]agentFacts {
 		}
 		facts[p.Name] = f
 	}
+	for _, list := range []struct {
+		panes   []CodexPane
+		runtime string
+	}{{m.agents.OpenCodePanes, programs.ByID(programs.IDOpenCode).Runtime}, {m.agents.BasicPanes, ""}} {
+		for _, p := range list.panes {
+			if claude[p.Name] {
+				continue
+			}
+			f := agentFacts{
+				Name: common.CleanLine(p.Name, common.MaxTitleRunes), ProjectName: "Other", Runtime: firstNonEmpty(p.Runtime, list.runtime),
+				Started: p.Created, Dir: p.Path, Background: true, Process: tmuxLifeOf(p.Created), PaneOnly: true, Pane: p.PaneID,
+				Working: countsScreen(programs.ByRuntime(p.Runtime)) && p.State == CodexWorking,
+			}
+			if p.Found {
+				f.ProjectID, f.ProjectName = p.ProjectID, p.ProjectName
+			}
+			facts[p.Name] = f
+		}
+	}
 	return facts
+}
+
+func (m *State) notePaneEnds(now map[string]agentFacts) {
+	h := &m.history
+	for key, f := range h.Known {
+		if _, still := now[key]; still || !f.PaneOnly || h.recorded(key, f) || movedPane(now, f) {
+			continue
+		}
+		if _, waiting := h.Ends[key]; waiting {
+			continue
+		}
+		if h.Ends == nil {
+			h.Ends = map[string]PendingEnd{}
+		}
+		h.Ends[key] = PendingEnd{facts: f, poll: m.agents.Polls}
+	}
+}
+
+func movedPane(now map[string]agentFacts, f agentFacts) bool {
+	if f.Pane == "" {
+		return false
+	}
+	for _, g := range now {
+		if g.Pane == f.Pane {
+			return true
+		}
+	}
+	return false
+}
+
+func (h *historyState) recorded(key string, f agentFacts) bool {
+	if !h.Recorded[key] {
+		return false
+	}
+	was := h.RecordedProcess[key]
+	return was == "" || f.Process == "" || was == f.Process
+}
+
+func processOf(pid int, started time.Time) string {
+	if pid <= 0 || started.IsZero() {
+		return ""
+	}
+	return "pid " + strconv.Itoa(pid) + " " + strconv.FormatInt(started.UnixMilli(), 10)
+}
+
+func tmuxLifeOf(created time.Time) string {
+	if created.IsZero() {
+		return ""
+	}
+	return "tmux " + strconv.FormatInt(created.UnixNano(), 10)
 }
 
 func firstNonEmpty(a, b string) string {
@@ -241,7 +325,7 @@ func (m *State) settleEnds() {
 	now := m.collectFacts()
 	for key, p := range h.Ends {
 		switch _, back := now[key]; {
-		case back:
+		case back || movedPane(now, p.facts):
 			delete(h.Ends, key)
 		case m.agents.Polls-p.poll+1 >= MissesToRemove:
 			how := m.endedHow(p.facts)
@@ -283,7 +367,7 @@ func (m *State) restartVerdictFor(f agentFacts) (stopped, undecided bool) {
 		return false, false
 	case n.StoppedByRestart:
 		return true, false
-	case n.Type != tree.NodeAgent || n.Outside || n.AgentRuntime == tree.RuntimeCodex:
+	case !tracking.BindsByProcess(n) || n.Outside || !programs.ByRuntime(n.AgentRuntime).Allows(programs.BringBack):
 		return false, false
 	case n.Process.TmuxSession == "" || n.Process.TmuxPID <= 0 || n.ResumeID == "":
 		return false, false
@@ -320,7 +404,7 @@ func (m *State) HistoryListener(events []common.AgentEvent) {
 	m.CaptureVerdict()
 	var now map[string]agentFacts
 	for _, ev := range events {
-		if ev.Kind != common.EventFinished && ev.Kind != common.EventEnded {
+		if ev.Kind != common.EventFinished && ev.Kind != common.EventEnded && ev.Kind != common.EventFailed {
 			continue
 		}
 		if now == nil {
@@ -340,9 +424,11 @@ func (m *State) HistoryListener(events []common.AgentEvent) {
 		switch {
 		case ev.Kind == common.EventFinished:
 			m.writeRecord(key, f, workspace.EndedFinished)
+		case ev.Kind == common.EventFailed:
+			m.writeRecord(key, f, workspace.EndedFailed) // the list said it failed: the failure, not a vanish
 		case listed:
 			m.writeRecord(key, f, m.endedHow(f)) // listed as stopped: no hiccup
-		case !m.history.Recorded[key]:
+		case !m.history.recorded(key, f):
 			// Gone from the list: wait to be sure (settleEnds).
 			if m.history.Ends == nil {
 				m.history.Ends = map[string]PendingEnd{}
@@ -357,17 +443,28 @@ func (m *State) HistoryListener(events []common.AgentEvent) {
 // is skipped until the agent is seen working again.
 func (m *State) writeRecord(key string, f agentFacts, how string) {
 	h := &m.history
-	if m.readOnly || h.Recorded[key] { // a headless report (headless.go) writes no history
+	if m.readOnly || h.recorded(key, f) { // a headless report (headless.go) writes no history
+		return
+	}
+	if how == workspace.EndedVanished && m.pausedAgent(key, f) {
+		delete(h.Ends, key)
 		return
 	}
 	if h.Recorded == nil {
 		h.Recorded = map[string]bool{}
 	}
 	h.Recorded[key] = true
+	if h.RecordedProcess == nil {
+		h.RecordedProcess = map[string]string{}
+	}
+	h.RecordedProcess[key] = f.Process
 	delete(h.Ends, key)
 	rec := workspace.HistoryRecord{
-		Name: f.Name, ProjectID: f.ProjectID, Project: f.ProjectName, Runtime: f.Runtime,
+		Name: f.Name, Conversation: f.Conversation, ProjectID: f.ProjectID, Project: f.ProjectName, Runtime: f.Runtime,
 		Started: f.Started, Ended: m.HistoryNow(), HowItEnded: how,
+	}
+	if f.Background {
+		rec.Tmux = key
 	}
 	candidates := map[string]string{} // review lines for this folder, by branch
 	for k, v := range h.Verdicts {
@@ -379,13 +476,13 @@ func (m *State) writeRecord(key string, f agentFacts, how string) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	h.Pending = append(h.Pending, finishRecord(ctx, m.host.Workspace(), rec, f.Dir, f.InWorktree, candidates))
+	h.Pending = append(h.Pending, finishRecord(ctx, m.host.Workspace(), rec, h.WorkingSeen[key], f.Dir, f.InWorktree, candidates))
 }
 
 // finishRecord is the command that fills in the branch, the number of changed
 // files and the review line (only for an agent in a worktree), then appends
 // the record.
-func finishRecord(ctx context.Context, ws *workspace.Workspace, rec workspace.HistoryRecord, dir string, inWorktree bool, verdicts map[string]string) tea.Cmd {
+func finishRecord(ctx context.Context, ws *workspace.Workspace, rec workspace.HistoryRecord, since time.Time, dir string, inWorktree bool, verdicts map[string]string) tea.Cmd {
 	return func() tea.Msg {
 		if inWorktree {
 			rec.Branch = WorktreeBranch(dir)
@@ -398,7 +495,8 @@ func finishRecord(ctx context.Context, ws *workspace.Workspace, rec workspace.Hi
 				rec.Files = -1
 			}
 		}
-		return HistoryDoneMsg{Rec: rec, Dir: dir, Err: ws.AppendHistory(rec)}
+		_, err := ws.AppendHistoryOnce(rec, since)
+		return HistoryDoneMsg{Rec: rec, Dir: dir, Err: err}
 	}
 }
 
@@ -436,16 +534,81 @@ func RecordKeys(recs []workspace.HistoryRecord) []string {
 	return keys
 }
 
+func (m *State) recentEnded(listed map[string][]Row) ([]workspace.HistoryRecord, []string) {
+	alive := m.aliveAgents(listed)
+	all := RecordKeys(m.history.Today)
+	seen := map[string]bool{}
+	var recs []workspace.HistoryRecord
+	var keys []string
+	for i, r := range m.history.Today {
+		who := recordAgent(r)
+		if who != "" && (seen[who] || alive[who]) {
+			continue
+		}
+		seen[who] = true
+		recs, keys = append(recs, r), append(keys, all[i])
+		if len(recs) == maxRecent {
+			break
+		}
+	}
+	return recs, keys
+}
+
+func recordAgent(r workspace.HistoryRecord) string {
+	switch {
+	case r.Conversation != "":
+		return conversationKey(r.Conversation)
+	case r.Tmux != "" && !r.Started.IsZero():
+		return lifeKey(r.ProjectID, r.Tmux, r.Started)
+	}
+	return ""
+}
+
+func conversationKey(id string) string { return "conversation\x00" + id }
+
+func lifeKey(projectID, tmux string, started time.Time) string {
+	return "life\x00" + projectID + "\x00" + tmux + "\x00" + strconv.FormatInt(started.UnixNano(), 10)
+}
+
+func (m *State) aliveAgents(listed map[string][]Row) map[string]bool {
+	alive := map[string]bool{}
+	for project, rows := range listed {
+		for _, r := range rows {
+			if r.Head || r.Header || r.WorkersGroup || r.FinishedGroup || r.Remote != nil || r.Key == "" {
+				continue
+			}
+			if r.TmuxName != "" && !r.Since.IsZero() {
+				alive[lifeKey(project, r.TmuxName, r.Since)] = true
+			}
+			if r.Session != nil && r.Session.SessionID != "" {
+				alive[conversationKey(r.Session.SessionID)] = true
+			}
+			t := m.treeOf(project)
+			if t == nil || r.NodeID == "" {
+				continue
+			}
+			if n := t.Get(r.NodeID); n != nil {
+				for _, c := range append([]string{n.ResumeID}, n.PrevResumeIDs...) {
+					if c != "" {
+						alive[conversationKey(c)] = true
+					}
+				}
+			}
+		}
+	}
+	return alive
+}
+
 // recentBlock is the Recent group at the end of the Agents list: a heading
-// that starts folded, then today's records, newest first (at most maxRecent).
-// It is left out when there are no records today. honorFolds false lays it
-// open (like the project blocks).
-func (m *State) recentBlock(honorFolds bool) []Row {
-	recs := m.history.Today
+// that starts folded, then today's agents that ended, newest first (at most
+// maxRecent), each with its project. It is left out when none has ended
+// today. listed is every project's rows, folded or not. honorFolds false lays
+// it open (like the project blocks).
+func (m *State) recentBlock(listed map[string][]Row, honorFolds bool) []Row {
+	recs, keys := m.recentEnded(listed)
 	if len(recs) == 0 {
 		return nil
 	}
-	recs = recs[:min(len(recs), maxRecent)]
 	open := m.history.Open || !honorFolds
 	mark := MarkFolded
 	if open {
@@ -457,13 +620,48 @@ func (m *State) recentBlock(honorFolds bool) []Row {
 	if !open {
 		return rows
 	}
-	keys := RecordKeys(recs)
 	for i, r := range recs {
-		row := Row{Key: keys[i], ProjectID: RecentKey, Rank: RankOther}
+		row := Row{Key: keys[i], ProjectID: RecentKey, Rank: RankOther, RecentRuntime: r.Runtime, RecentProject: r.Project}
 		row.AgentRow = ui.AgentRow{Name: r.Name, State: r.HowItEnded, Age: common.ShortAge(r.Ended), Dim: true}
 		rows = append(rows, row)
 	}
 	return rows
+}
+
+func (m *State) pausedAgent(key string, f agentFacts) bool {
+	if f.SessionID != "" {
+		if n := m.recordNode(f.ProjectID, f.SessionID); n != nil && n.Paused {
+			return true
+		}
+	}
+	if key == "" {
+		return false
+	}
+	for _, p := range m.host.ProjectTrees() {
+		if f.ProjectID != "" && p.ID != f.ProjectID {
+			continue
+		}
+		for _, n := range ui.AllNodes(p.Tree) {
+			if n.Type.IsAgent() && n.Paused && n.Process.TmuxSession == key {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func HowItEndedWords(how string) string {
+	switch how {
+	case workspace.EndedFinished:
+		return "it finished its work"
+	case workspace.EndedStopped:
+		return "you stopped it from Arbor"
+	case workspace.EndedVanished:
+		return "its program closed"
+	case workspace.EndedFailed:
+		return "it ended with an error"
+	}
+	return how
 }
 
 // recordFor finds the record a Recent row stands for.
@@ -490,7 +688,7 @@ func (m *State) recentDetail(row Row, width, height int) string {
 	}
 	add("Project", r.Project)
 	add("Runtime", r.Runtime)
-	add("Ended", r.HowItEnded)
+	add("Ended", HowItEndedWords(r.HowItEnded))
 	add("Branch", r.Branch)
 	switch {
 	case r.Branch == "":

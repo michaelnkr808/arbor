@@ -7,16 +7,49 @@
 // box, a permission question, the folder-trust question, "esc to interrupt"
 // while it works) in the shapes the captures in internal/tmuxdesk/testdata
 // show, and it keeps the files Arbor reads beside the real ones: the
-// "claude agents --json" list, the session card under ~/.claude/sessions and
-// the transcript under ~/.claude/projects. Everything lives under $HOME,
-// which the suite points at a temporary folder.
+// "claude agents --json" list, the session card under sessions/ and the
+// transcript under projects/ of the Claude folder, and it reads settings.json
+// there. The Claude folder is $CLAUDE_CONFIG_DIR when that is an absolute
+// path, else $HOME/.claude. Everything else lives under $HOME, which the
+// suite points at a temporary folder.
 //
 // What it does with typed messages:
 //   - a message with the word "permission" in it asks a permission question
 //     (1 and 2 allow, 3 says no, Esc cancels);
+//   - a message with the word "choose" in it asks Claude Code's plain choice
+//     question, the plugin question of
+//     internal/tmuxdesk/testdata/claude-plugin-choice.txt (a digit chooses
+//     and goes on, as the real one does: 1 "Not now", 2 "Turn it on",
+//     3 "Chat about this"; Esc cancels), with the session's named rule
+//     under it as in a session started with --name;
 //   - "/close" works for a moment and writes a closing summary;
+//   - a message with WORK-FOR-N in it (N a number) works N seconds; what is
+//     typed meanwhile goes into the input box (Enter does not send it then);
+//   - a message with WORK-UNTIL-WORD in it works, as WORK-FOR-N does, until
+//     the file $HOME/.fakeclaude/release/WORD exists;
 //   - "/exit" ends the program;
 //   - anything else works for a moment and answers "ok: <message>".
+//
+// A paste (a bracketed one) keeps its line breaks, and the input box shows it
+// the way Claude Code 2.1.337 does: up to 3 lines (and up to 800 characters)
+// as typed, the lines after the first under the "❯" line; from 4 lines, or
+// more than 800 characters, "[Pasted text #N +K lines]" in its place (K is the
+// number of line breaks; no "+K lines" for one line). The transcript gets a
+// short paste's text as it is, and a long one (the stand-in's) wrapped as
+// Claude Code wraps it: "\n\n<pasted_content id=\"ID\">\n" + text +
+// "\n</pasted_content id=\"ID\">\n". When $HOME/.fakeclaude/paste-delay holds a
+// number of milliseconds, the box is drawn with a paste only that long after
+// it came (a slow redraw, as of a big paste on a busy machine). The box never
+// scrolls (a narrow pane's box is tested on captures in internal/tmuxdesk).
+// A paste with the word WORK-ON-PASTE in it makes the screen
+// change before Enter: "esc to interrupt" shows above the box while the text
+// stays in it (Enter would still send it), so a sender that looks again before
+// Enter sees a working agent.
+//
+// --session-id ID starts the new conversation under that id, as Claude Code
+// does; an id that already has a transcript is refused. With
+// $HOME/.fakeclaude/no-session-id it acts as a Claude Code too old to know
+// the flag: --help leaves it out, and a start given it stops at once.
 //
 // The folder-trust question is asked when $HOME/.fakeclaude/ask-trust exists
 // and the folder is not yet in $HOME/.fakeclaude/trusted. When that file says
@@ -27,7 +60,7 @@
 // interactive start also appends its CLAUDE_CODE_* variables to
 // $HOME/.fakeclaude/env.log ("<pid> NAME=value", one line each), as Claude Code
 // would see them: the process environment, then the env block of
-// $HOME/.claude/settings.json over it, then the env block of --settings over
+// settings.json in the Claude folder over it, then the env block of --settings over
 // that.
 package main
 
@@ -45,13 +78,29 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 )
+
+// printHelp prints the part of claude's help Arbor reads: whether it knows
+// --session-id (left out with $HOME/.fakeclaude/no-session-id, as a Claude
+// Code too old for it would).
+func printHelp(state string) {
+	fmt.Println("Usage: claude [options] [command] [prompt]")
+	fmt.Println("")
+	fmt.Println("Options:")
+	fmt.Println("  -r, --resume [value]            Resume a conversation by session ID")
+	if _, err := os.Stat(filepath.Join(state, "no-session-id")); err != nil {
+		fmt.Println("  --session-id <uuid>             Use a specific session ID for the conversation (must be a valid UUID)")
+	}
+	fmt.Println("  --fork-session                  When resuming, create a new session ID instead of reusing the original")
+}
 
 func main() {
 	home, _ := os.UserHomeDir()
 	state := filepath.Join(home, ".fakeclaude")
 	_ = os.MkdirAll(filepath.Join(state, "live"), 0o755)
 	logCall(state, os.Args[1:])
+	os.Args = mcpConfig(state, os.Args) // mcp.go
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
 		case "agents":
@@ -61,6 +110,9 @@ func main() {
 			fmt.Println("2.1.999 (Claude Code)")
 			return
 		case "--warm-up":
+			return
+		case "--help", "-h":
+			printHelp(state)
 			return
 		case "stop", "rm", "logs", "--bg", "mcp", "plugin", "config", "update", "doctor":
 			fmt.Fprintln(os.Stderr, "fake claude: "+os.Args[1]+" is not supported")
@@ -104,7 +156,7 @@ func logEnv(home, state string, args []string) {
 			}
 		}
 	}
-	if data, err := os.ReadFile(filepath.Join(home, ".claude", "settings.json")); err == nil {
+	if data, err := os.ReadFile(filepath.Join(claudeDir(home), "settings.json")); err == nil {
 		overlay(data)
 	}
 	for i := 0; i+1 < len(args); i++ {
@@ -145,6 +197,18 @@ func alive(pid int) bool {
 	return pid > 1 && syscall.Kill(pid, 0) == nil
 }
 
+// hidden reports whether $HOME/.fakeclaude/hide-list names this agent (one
+// name a line), by its --name or its worktree folder (a resume may pass no
+// --name): a new one waits, neither listed nor drawn, and the list leaves
+// it out, until the test takes it off.
+func hidden(state, name string) bool {
+	data, err := os.ReadFile(filepath.Join(state, "hide-list"))
+	if err != nil || name == "" {
+		return false
+	}
+	return slices.Contains(strings.Split(strings.TrimSpace(string(data)), "\n"), name)
+}
+
 func listAgents(state string) {
 	files, _ := filepath.Glob(filepath.Join(state, "live", "*.json"))
 	out := []entry{}
@@ -155,6 +219,11 @@ func listAgents(state string) {
 		}
 		var e entry
 		if json.Unmarshal(data, &e) != nil {
+			continue
+		}
+		if hidden(state, e.Name) || hidden(state, filepath.Base(e.Cwd)) {
+			// A test holds this agent off the list (hide-list), as a list
+			// that has not caught up with its new process yet.
 			continue
 		}
 		if _, slow := os.Stat(filepath.Join(state, "slow-list")); slow == nil && time.Since(time.UnixMilli(e.StartedAt)) < 3*time.Second {
@@ -183,6 +252,7 @@ const (
 	modeIdle
 	modeBusy
 	modePermission
+	modeChoice
 )
 
 type agent struct {
@@ -200,6 +270,14 @@ type agent struct {
 	history     []string // drawn lines
 	pending     string   // the message the busy turn answers
 	pasting     bool
+	shown       string    // what the input box shows of input: a long paste is its stand-in
+	pasted      string    // the paste being read
+	pastes      int       // the stand-ins shown so far ("#N")
+	flash       bool      // "esc to interrupt" shows while idle (WORK-ON-PASTE)
+	carry       string    // the start of a paste mark or a character that the last read cut in two
+	sent        string    // what Enter writes to the transcript: input, a long paste wrapped
+	heldShown   string    // the box as drawn before the last paste, until holdUntil
+	holdUntil   time.Time // the last paste is drawn from then on (paste-delay)
 }
 
 func newID(n int) string {
@@ -220,7 +298,7 @@ func newAgent(home, state string, args []string) *agent {
 	}
 	a := &agent{home: home, state: state, cwd: cwd, started: time.Now(), shortID: newID(4)}
 	var first string
-	resume, fork, addDir := "", false, ""
+	resume, fork, addDir, given := "", false, "", ""
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		switch arg {
@@ -241,7 +319,12 @@ func newAgent(home, state string, args []string) *agent {
 				addDir = args[i+1]
 				i++
 			}
-		case "--session-id", "--permission-mode", "--model", "--append-system-prompt-file", "--settings", "--effort", "--worktree", "-w":
+		case "--session-id":
+			if i+1 < len(args) {
+				given = args[i+1]
+				i++
+			}
+		case "--permission-mode", "--model", "--append-system-prompt-file", "--settings", "--effort", "--worktree", "-w":
 			i++
 		default:
 			if !strings.HasPrefix(arg, "-") {
@@ -250,6 +333,21 @@ func newAgent(home, state string, args []string) *agent {
 		}
 	}
 	a.sessionID = uuid()
+	if given != "" {
+		// --session-id: the new conversation takes the id given, as Claude
+		// Code's does. An older Claude Code without the flag
+		// ($HOME/.fakeclaude/no-session-id) stops at once on it; one whose
+		// id already has a conversation refuses it.
+		if _, err := os.Stat(filepath.Join(state, "no-session-id")); err == nil {
+			fmt.Fprintln(os.Stderr, "error: unknown option '--session-id'")
+			os.Exit(1)
+		}
+		if _, err := os.Stat(a.transcript(given)); err == nil {
+			fmt.Fprintln(os.Stderr, "Error: Session ID "+given+" is already in use.")
+			os.Exit(1)
+		}
+		a.sessionID = given
+	}
 	if resume != "" {
 		a.loadHistory(resume)
 		if !fork {
@@ -303,8 +401,15 @@ func slug(path string) string {
 	return b.String()
 }
 
+func claudeDir(home string) string {
+	if d := os.Getenv("CLAUDE_CONFIG_DIR"); filepath.IsAbs(d) {
+		return d
+	}
+	return filepath.Join(home, ".claude")
+}
+
 func (a *agent) transcript(id string) string {
-	return filepath.Join(a.home, ".claude", "projects", slug(a.cwd), id+".jsonl")
+	return filepath.Join(claudeDir(a.home), "projects", slug(a.cwd), id+".jsonl")
 }
 
 func (a *agent) loadHistory(id string) {
@@ -348,7 +453,9 @@ func (a *agent) write(kind, text string) {
 	if kind == "user" {
 		line = map[string]any{"type": "user", "sessionId": a.sessionID, "cwd": a.cwd, "message": map[string]any{"role": "user", "content": text}}
 	} else {
-		line = map[string]any{"type": "assistant", "sessionId": a.sessionID, "cwd": a.cwd, "message": map[string]any{"role": "assistant", "content": []map[string]string{{"type": "text", "text": text}}}}
+		idBytes := make([]byte, 12)
+		_, _ = rand.Read(idBytes)
+		line = map[string]any{"type": "assistant", "sessionId": a.sessionID, "cwd": a.cwd, "message": map[string]any{"id": "msg_" + hex.EncodeToString(idBytes), "role": "assistant", "content": []map[string]string{{"type": "text", "text": text}}}}
 	}
 	b, _ := json.Marshal(line)
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
@@ -364,7 +471,7 @@ func (a *agent) livePath() string {
 }
 
 func (a *agent) cardPath() string {
-	return filepath.Join(a.home, ".claude", "sessions", strconv.Itoa(os.Getpid())+".json")
+	return filepath.Join(claudeDir(a.home), "sessions", strconv.Itoa(os.Getpid())+".json")
 }
 
 // publish writes the list entry and the session card for the current mode.
@@ -381,6 +488,8 @@ func (a *agent) publish() {
 		e.State, e.Status = "working", "busy"
 	case modePermission:
 		e.State, e.Status, e.WaitingFor = "blocked", "waiting", "permission prompt"
+	case modeChoice:
+		e.State, e.Status, e.WaitingFor = "blocked", "waiting", "dialog open"
 	default:
 		e.State, e.Status = "idle", "idle"
 	}
@@ -466,11 +575,12 @@ func (a *agent) cleanup() {
 	}
 	_ = os.Remove(a.cardPath())
 	stty("sane")
-	fmt.Print("\x1b[2J\x1b[H")
+	fmt.Print("\x1b[?2004l\x1b[2J\x1b[H")
 }
 
 func (a *agent) run() int {
 	stty("raw", "-echo")
+	fmt.Print("\x1b[?2004h") // bracketed paste, as Claude Code asks for it
 	sig := make(chan os.Signal, 4)
 	signal.Notify(sig, syscall.SIGWINCH, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGINT)
 	keys := make(chan []byte, 16)
@@ -487,6 +597,18 @@ func (a *agent) run() int {
 			}
 		}
 	}()
+	// Held by the test (hide-list): neither listed nor drawn yet, as a
+	// program still starting, until the test takes it off (at most a minute).
+	for end := time.Now().Add(time.Minute); time.Now().Before(end) && (hidden(a.state, a.name) || hidden(a.state, filepath.Base(a.cwd))); {
+		select {
+		case s := <-sig:
+			if s != syscall.SIGWINCH {
+				a.cleanup()
+				return 0
+			}
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
 	if a.pending != "" && a.mode == modeIdle {
 		a.submit(a.pending)
 	}
@@ -494,10 +616,15 @@ func (a *agent) run() int {
 	a.draw()
 	var done <-chan time.Time
 	if a.mode == modeBusy {
-		done = time.After(a.busyFor())
+		done = a.busyDone()
 	}
+	var redraw <-chan time.Time // a paste drawn late (paste-delay)
 	for {
 		select {
+		case <-redraw:
+			redraw = nil
+			a.draw()
+			continue
 		case s := <-sig:
 			if s == syscall.SIGWINCH {
 				a.draw()
@@ -515,7 +642,10 @@ func (a *agent) run() int {
 				return 0
 			}
 			if a.mode == modeBusy && done == nil {
-				done = time.After(a.busyFor())
+				done = a.busyDone()
+			}
+			if wait := time.Until(a.holdUntil); wait > 0 {
+				redraw = time.After(wait)
 			}
 			a.publish()
 			a.draw()
@@ -528,22 +658,69 @@ func (a *agent) run() int {
 	}
 }
 
+func (a *agent) busyDone() <-chan time.Time {
+	word, ok := releaseWord(a.pending)
+	if !ok {
+		return time.After(a.busyFor())
+	}
+	release := filepath.Join(a.state, "release", word)
+	ch := make(chan time.Time, 1)
+	go func() {
+		for {
+			if _, err := os.Stat(release); err == nil {
+				ch <- time.Now()
+				return
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+	}()
+	return ch
+}
+
+func releaseWord(message string) (string, bool) {
+	_, rest, ok := strings.Cut(message, "WORK-UNTIL-")
+	if !ok {
+		return "", false
+	}
+	end := strings.IndexFunc(rest, func(r rune) bool {
+		return (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '_'
+	})
+	if end < 0 {
+		end = len(rest)
+	}
+	return rest[:end], end > 0
+}
+
 func (a *agent) busyFor() time.Duration {
 	if a.pending == "/close" {
 		return 4 * time.Second
+	}
+	if _, rest, ok := strings.Cut(a.pending, "WORK-FOR-"); ok { // WORK-FOR-8: works 8 seconds
+		end := strings.IndexFunc(rest, func(r rune) bool { return r < '0' || r > '9' })
+		if end < 0 {
+			end = len(rest)
+		}
+		if n, err := strconv.Atoi(rest[:end]); err == nil && n > 0 {
+			return time.Duration(n) * time.Second
+		}
 	}
 	return 1500 * time.Millisecond
 }
 
 // handle reads one chunk of keys. It reports whether the program should end.
 func (a *agent) handle(b []byte) bool {
-	s := string(b)
+	s := a.carry + string(b)
+	a.carry = ""
 	for len(s) > 0 {
 		switch {
+		case len(s) >= 2 && len(s) < 6 && (strings.HasPrefix("\x1b[200~", s) || strings.HasPrefix("\x1b[201~", s)),
+			s[0] >= 0x80 && !utf8.FullRuneInString(s):
+			a.carry, s = s, "" // the rest comes with the next read
 		case strings.HasPrefix(s, "\x1b[200~"):
-			a.pasting, s = true, s[6:]
+			a.pasting, a.pasted, s = true, "", s[6:]
 		case strings.HasPrefix(s, "\x1b[201~"):
 			a.pasting, s = false, s[6:]
+			a.endPaste()
 		case strings.HasPrefix(s, "\x1b[A"), strings.HasPrefix(s, "\x1bOA"):
 			a.key("up")
 			s = s[3:]
@@ -562,7 +739,9 @@ func (a *agent) handle(b []byte) bool {
 			s = s[1:]
 		case s[0] == '\r' || s[0] == '\n':
 			if a.pasting {
-				a.input += " "
+				if !strings.HasPrefix(s, "\r\n") { // a CRLF is one break
+					a.pasted += "\n"
+				}
 			} else if a.key("enter") {
 				return true
 			}
@@ -573,19 +752,73 @@ func (a *agent) handle(b []byte) bool {
 			if r := []rune(a.input); len(r) > 0 {
 				a.input = string(r[:len(r)-1])
 			}
+			if r := []rune(a.shown); len(r) > 0 {
+				a.shown = string(r[:len(r)-1])
+			}
+			if r := []rune(a.sent); len(r) > 0 {
+				a.sent = string(r[:len(r)-1])
+			}
 			s = s[1:]
 		case s[0] == 0x15: // Ctrl-U
-			a.input = ""
+			a.input, a.shown, a.sent, a.flash = "", "", "", false
 			s = s[1:]
 		case s[0] < 0x20:
 			s = s[1:]
 		default:
 			r := []rune(s)
-			a.typed(r[0])
+			if a.pasting {
+				a.pasted += string(r[0])
+			} else {
+				a.typed(r[0])
+			}
 			s = string(r[1:])
 		}
 	}
 	return false
+}
+
+// endPaste puts a finished paste into the input box: as typed, or as Claude
+// Code's stand-in for a long one.
+func (a *agent) endPaste() {
+	text := a.pasted
+	a.pasted = ""
+	if a.mode != modeIdle {
+		for _, r := range text {
+			a.typed(r)
+		}
+		return
+	}
+	if b, err := os.ReadFile(filepath.Join(a.state, "paste-delay")); err == nil {
+		if ms, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil && ms > 0 {
+			a.heldShown, a.holdUntil = a.shown, time.Now().Add(time.Duration(ms)*time.Millisecond)
+		}
+	}
+	a.input += text
+	breaks := strings.Count(text, "\n")
+	if breaks >= 3 || len([]rune(text)) > 800 {
+		a.pastes++
+		stand := "[Pasted text #" + strconv.Itoa(a.pastes)
+		if breaks > 0 {
+			stand += " +" + strconv.Itoa(breaks) + " lines"
+		}
+		a.shown += stand + "]"
+		id := newID(2)
+		a.sent += "\n\n<pasted_content id=\"" + id + "\">\n" + text + "\n</pasted_content id=\"" + id + "\">\n"
+	} else {
+		a.shown += text
+		a.sent += text
+	}
+	if strings.Contains(text, "WORK-ON-PASTE") {
+		a.flash = true
+	}
+}
+
+// choiceAnswers is what the agent says after each digit of the choice
+// question.
+var choiceAnswers = map[rune]string{
+	'1': "Chose: Not now.",
+	'2': "Chose: Turn it on.",
+	'3': "Chose: Chat about this.",
 }
 
 func (a *agent) typed(r rune) {
@@ -601,9 +834,17 @@ func (a *agent) typed(r rune) {
 			a.write("assistant", "Not allowed, so I did nothing.")
 			a.mode = modeIdle
 		}
-	case modeIdle:
+	case modeChoice:
+		if words, ok := choiceAnswers[r]; ok {
+			a.history = append(a.history, "", "⏺ "+words)
+			a.write("assistant", words)
+			a.mode = modeIdle
+		}
+	case modeIdle, modeBusy: // typing while it works goes into the box too, as in Claude Code
 		a.input += string(r)
-	case modeTrust, modeBusy:
+		a.shown += string(r)
+		a.sent += string(r)
+	case modeTrust:
 	}
 }
 
@@ -646,20 +887,23 @@ func (a *agent) key(k string) bool {
 				a.submit(a.pending)
 			}
 		}
-	case modePermission:
+	case modePermission, modeChoice:
 		if k == "esc" {
 			a.history = append(a.history, "", "⏺ Cancelled.")
 			a.mode = modeIdle
 		}
 	case modeIdle:
 		if k == "enter" {
-			text := strings.TrimSpace(a.input)
-			a.input = ""
+			text, record := strings.TrimSpace(a.input), a.sent
+			a.input, a.shown, a.sent, a.flash, a.holdUntil = "", "", "", false, time.Time{}
 			if text == "/exit" || text == "/quit" {
 				return true
 			}
+			if !strings.Contains(record, "<pasted_content id=") {
+				record = text
+			}
 			if text != "" {
-				a.submit(text)
+				a.submitAs(text, record)
 			}
 		}
 	case modeBusy:
@@ -667,9 +911,20 @@ func (a *agent) key(k string) bool {
 	return false
 }
 
-func (a *agent) submit(text string) {
-	a.history = append(a.history, "", "❯ "+text)
-	a.write("user", text)
+func (a *agent) submit(text string) { a.submitAs(text, text) }
+
+// submitAs sends text, written to the transcript as record (a long paste in
+// its pasted_content tags).
+func (a *agent) submitAs(text, record string) {
+	a.history = append(a.history, "")
+	for i, line := range strings.Split(text, "\n") {
+		if i == 0 {
+			a.history = append(a.history, "❯ "+line)
+		} else {
+			a.history = append(a.history, "  "+line)
+		}
+	}
+	a.write("user", record)
 	a.pending = text
 	a.mode = modeBusy
 }
@@ -686,8 +941,10 @@ func (a *agent) finish() {
 		a.mode = modeIdle
 	case strings.Contains(strings.ToLower(text), "permission"):
 		a.mode = modePermission
+	case strings.Contains(strings.ToLower(text), "choose"):
+		a.mode = modeChoice
 	default:
-		a.history = append(a.history, "", "⏺ ok: "+text)
+		a.history = append(a.history, "", "⏺ ok: "+strings.ReplaceAll(text, "\n", " · "))
 		a.write("assistant", "ok: "+text)
 		a.mode = modeIdle
 	}
@@ -702,6 +959,26 @@ func rule(cols int, label string) string {
 		n = 8
 	}
 	return strings.Repeat("─", n) + " " + label + " ─"
+}
+
+// boxLines draws the input box's text: "❯ " before the first line, two
+// spaces before the others, each line wrapped at the width.
+func boxLines(text string, cols int) []string {
+	width := max(1, cols-2)
+	var out []string
+	for i, line := range strings.Split(text, "\n") {
+		lead := "  "
+		if i == 0 {
+			lead = "❯ "
+		}
+		r := []rune(line)
+		for len(r) > width {
+			out = append(out, lead+string(r[:width]))
+			r, lead = r[width:], "  "
+		}
+		out = append(out, lead+string(r))
+	}
+	return out
 }
 
 func (a *agent) draw() {
@@ -756,11 +1033,30 @@ func (a *agent) draw() {
 			"",
 			" Esc to cancel · Tab to amend",
 		}
+	case modeChoice:
+		bottom = []string{
+			rule(cols, ""),
+			" ☐ Plugins",
+			"│ Turn on the plugin notes@example-plugins?",
+			"│ It was installed while this session was open. This reloads your plugins, as /reload-plugins does.",
+			"❯ 1. Not now",
+			"  2. Turn it on",
+			rule(16, ""),
+			"  3. Chat about this",
+			"Enter to select · ↑/↓ to navigate · Esc to cancel",
+			rule(cols, a.name), // a named session's rule under the dialog, as Claude Code draws it
+		}
 	case modeBusy, modeIdle:
-		if a.mode == modeBusy {
+		if a.mode == modeBusy || a.flash {
 			bottom = append(bottom, "✻ Working… (esc to interrupt)", "")
 		}
-		bottom = append(bottom, rule(cols, a.name), "❯ "+a.input, rule(cols, ""), "  ⏸ manual mode on · ? for shortcuts")
+		bottom = append(bottom, rule(cols, a.name))
+		shown := a.shown
+		if time.Now().Before(a.holdUntil) {
+			shown = a.heldShown // the last paste is not drawn yet
+		}
+		bottom = append(bottom, boxLines(shown, cols)...)
+		bottom = append(bottom, rule(cols, ""), "  ⏸ manual mode on · ? for shortcuts")
 	}
 	top := []string{
 		" ▐▛███▛█   Claude Code v2.1.999 (fake)",

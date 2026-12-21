@@ -231,7 +231,7 @@ func TestPickerHasTheShapingLinesAndThePopUpListsTheRoles(t *testing.T) {
 	e.agentRoles(t)
 	e.writeRole(t, "careful.md", "---\nname: Careful\nkind: agent\nbackend: claudecode\n---\nBe careful.\n")
 	pressC(e.m)
-	want := []string{"Claude Code · sonnet · new worktree", "Identity: none", "Model: sonnet", "Effort: default", "Permissions: ask", "Command"}
+	want := []string{"Claude Code · sonnet · new worktree", "Identity: none", "Program: Claude Code", "Model: sonnet", "Effort: default", "Permissions: ask", "Command"}
 	if got := pickerLabels(e.m); strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Errorf("picker = %v\nwant     %v", got, want)
 	}
@@ -270,7 +270,7 @@ func TestPickerOpensFromTheAgentsViewToo(t *testing.T) {
 	if !e.m.agentPickerOpen() {
 		t.Errorf("c in the Agents view: notice %q", e.m.notice)
 	}
-	if got := pickerLabels(e.m); strings.Join(got, "|") != "Claude Code · sonnet · new worktree|Identity: none|Model: sonnet|Effort: default|Permissions: ask|Command" {
+	if got := pickerLabels(e.m); strings.Join(got, "|") != "Claude Code · sonnet · new worktree|Identity: none|Program: Claude Code|Model: sonnet|Effort: default|Permissions: ask|Command" {
 		t.Errorf("picker = %v", got)
 	}
 }
@@ -294,10 +294,10 @@ func TestStartOptionsPerRole(t *testing.T) {
 		label string
 		want  tmuxdesk.StartOptions
 	}{
-		{"Claude Code (plain)", tmuxdesk.StartOptions{Name: "n1", Dir: dir}},
-		{"Lead", tmuxdesk.StartOptions{Name: "n1", Dir: dir, PromptFile: prompt, ExtraEnv: marker}},
-		{"Lead (skip permissions)", tmuxdesk.StartOptions{Name: "n1", Dir: dir, PromptFile: prompt, SkipPermissions: true, ExtraEnv: marker}},
-		{"Tuned", tmuxdesk.StartOptions{Name: "n1", Dir: dir, Model: "claude-test-model", Permission: "plan"}},
+		{"Claude Code (plain)", tmuxdesk.StartOptions{Name: "n1", Dir: dir, NameAsSession: true}},
+		{"Lead", tmuxdesk.StartOptions{Name: "n1", Dir: dir, PromptFile: prompt, ExtraEnv: marker, NameAsSession: true}},
+		{"Lead (skip permissions)", tmuxdesk.StartOptions{Name: "n1", Dir: dir, PromptFile: prompt, SkipPermissions: true, ExtraEnv: marker, NameAsSession: true}},
+		{"Tuned", tmuxdesk.StartOptions{Name: "n1", Dir: dir, Model: "claude-test-model", Permission: "plan", NameAsSession: true}},
 	}
 	for _, c := range cases {
 		got, _ := e.m.agents.AgentOptions(byName[c.label], "n1")
@@ -337,7 +337,7 @@ func TestStartingASkipAgentSendsTheExactTmuxCallAndTagsTheRow(t *testing.T) {
 	if !reflect.DeepEqual(args[:len(head)], head) {
 		t.Errorf("tmux args start %q, want %q", args[:len(head)], head)
 	}
-	tail := []string{"ARBOR_LEAD_PROMPT=" + prompt, claude, "--dangerously-skip-permissions", "--model", "sonnet", "--append-system-prompt-file", prompt} // the picker's default model
+	tail := []string{"ARBOR_LEAD_PROMPT=" + prompt, claude, "--dangerously-skip-permissions", "--model", "sonnet", "--append-system-prompt-file", prompt, "--name", "arbor-live-x"} // the picker's default model; --name is the tmux session's
 	if got := args[len(args)-len(tail):]; !reflect.DeepEqual(got, tail) {
 		t.Errorf("tmux args end %q, want %q", got, tail)
 	}
@@ -461,6 +461,7 @@ func TestAgentStartRefusals(t *testing.T) {
 		missing := e.client()
 		missing.Bin = filepath.Join(e.dir, "nope")
 		e.m.EnableClaude(missing)
+		t.Setenv("PATH", e.dir)
 		pressC(e.m)
 		if e.m.agentPickerOpen() || !strings.Contains(e.m.notice, "wasn't found on PATH") {
 			t.Errorf("picker=%v notice=%q", e.m.agentPickerOpen(), e.m.notice)

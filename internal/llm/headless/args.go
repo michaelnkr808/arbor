@@ -205,7 +205,7 @@ func envFor(req llm.Request) []string {
 			env = append(withoutVar(env, codeModeVar), codeModeVar+"="+v)
 		}
 	}
-	return env
+	return keys.WithoutTmux(env)
 }
 
 // codeModeSettings is the --settings value that turns Code Mode on for a

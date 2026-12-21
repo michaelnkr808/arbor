@@ -196,7 +196,8 @@ type Request struct {
 	// Dir is the folder a forked Codex thread should run in (codex exec -C, which
 	// must come before "fork"), so the new thread is not recorded under Arbor's
 	// own folder. Only the Codex translator reads it, and only for a fork.
-	Dir string
+	Dir      string
+	Progress func(string)
 }
 
 // MCPServerName is the name of an MCP server Arbor once started for Claude

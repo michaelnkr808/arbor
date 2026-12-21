@@ -40,7 +40,7 @@ func TestOneScreenAgentActionsKeepTheirNoticesPromptsAndRefusals(t *testing.T) {
 		{name: "b on a heading", on: "head", key: "b", notice: "Move onto an agent first"},
 		{name: "u on a heading", on: "head", key: "u", notice: "Move onto an agent first"},
 		{name: "P on a heading", on: "head", key: "P", notice: "Move onto an agent first"},
-		{name: "w on a heading", on: "head", key: "w", notice: "Move onto an agent first"},
+		{name: "w on a heading asks about the whole project (pause_project_test.go)", on: "head", key: "w"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			setClaudeAvailable(t, false) // what each key did then: u and P can't copy the session

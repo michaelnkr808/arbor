@@ -84,10 +84,33 @@ func homeSelectedBG() lipgloss.Color {
 // mark, the big letters (for the small ones, then the plain word), the blank
 // rows; then the menu scrolls so the selected place is always on screen.
 func RenderHomePage(v HomeView, width, height int) []string {
+	lines, _ := RenderHomeSpots(v, width, height)
+	return lines
+}
+
+type HomeSpot struct{ Place, Foot int }
+
+func RenderHomeSpots(v HomeView, width, height int) ([]string, []HomeSpot) {
+	plan := homePlan(v, width, height)
+	lines := make([]string, len(plan))
+	spots := make([]HomeSpot, len(plan))
+	for i, l := range plan {
+		lines[i], spots[i] = l.text, HomeSpot{Place: l.place, Foot: l.foot}
+	}
+	return lines, spots
+}
+
+type homeLine struct {
+	text        string
+	place, foot int
+}
+
+func homePlan(v HomeView, width, height int) []homeLine {
 	left, cw := homeBlock(width)
 	pad := ThemeOn(ThemeText).Render(strings.Repeat(" ", left))
-	row := func(s string) string { return ThemePad(pad+s, width, "") }
-	blank := ThemePad("", width, "")
+	plain := func(s string) homeLine { return homeLine{text: s, place: -1, foot: -1} }
+	row := func(s string) homeLine { return plain(ThemePad(pad+s, width, "")) }
+	blank := plain(ThemePad("", width, ""))
 
 	type plan struct {
 		logo   LogoSize
@@ -113,8 +136,10 @@ func RenderHomePage(v HomeView, width, height int) []string {
 		}
 	}
 
-	var lines []string
-	lines = append(lines, RenderLogo(LogoFits(cw, pick.logo), left, width)...)
+	var lines []homeLine
+	for _, l := range RenderLogo(LogoFits(cw, pick.logo), left, width) {
+		lines = append(lines, plain(l))
+	}
 	if pick.blanks {
 		lines = append(lines, blank)
 	}
@@ -139,8 +164,10 @@ func RenderHomePage(v HomeView, width, height int) []string {
 	}
 	// The rule and the foot (the keys, or a question that needs its y/n) are
 	// never cut: a window too short for the rest loses the top first.
-	tail := []string{ThemePad(pad+ThemeOn(ThemeBorder).Render(strings.Repeat("─", cw)), width, "")}
-	tail = append(tail, v.Foot...)
+	tail := []homeLine{plain(ThemePad(pad+ThemeOn(ThemeBorder).Render(strings.Repeat("─", cw)), width, ""))}
+	for i, f := range v.Foot {
+		tail = append(tail, homeLine{text: f, place: -1, foot: i})
+	}
 	if len(tail) > height {
 		return tail[len(tail)-height:]
 	}
@@ -148,9 +175,9 @@ func RenderHomePage(v HomeView, width, height int) []string {
 		lines = lines[1:]
 	}
 	room := max(1, height-len(lines)-len(tail)-gap)
-	menu := make([]string, len(v.Places))
+	menu := make([]homeLine, len(v.Places))
 	for i, p := range v.Places {
-		menu[i] = ThemePad(pad+homePlaceRow(p, cw, i == v.Cursor), width, "")
+		menu[i] = homeLine{text: ThemePad(pad+homePlaceRow(p, cw, i == v.Cursor), width, ""), place: i, foot: -1}
 	}
 	top := 0
 	if v.Cursor >= room {
@@ -164,7 +191,7 @@ func RenderHomePage(v HomeView, width, height int) []string {
 	// A tall window gets a top margin of a quarter of its spare rows, so Home
 	// does not hug the top; a short one stays compact.
 	if spare := height - len(lines); spare > 0 {
-		margin := make([]string, spare/4)
+		margin := make([]homeLine, spare/4)
 		for i := range margin {
 			margin[i] = blank
 		}

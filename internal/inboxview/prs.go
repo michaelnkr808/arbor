@@ -17,6 +17,7 @@ import (
 	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/gitwork"
 	"github.com/michaelnkr808/arbor/internal/keys"
+	"github.com/michaelnkr808/arbor/internal/pipeline"
 )
 
 // This file reads the open pull requests of every project's GitHub
@@ -49,6 +50,12 @@ type PR struct {
 	CommentAt time.Time
 	ProjectID string // the project the pull request's files belong to ("" when none does)
 	Project   string // that project's name, or the repository's short name when none does
+	// HeadRef is the branch the pull request asks to merge (cleaned; it
+	// names a branch of the repository or of a fork: gh does not say which).
+	HeadRef string
+	// Draft is true while the pull request is a draft.
+	Draft bool
+	Pull  *pipeline.GHPull
 }
 
 // key is the dismiss key: the pull request and its newest comment, so a new
@@ -72,6 +79,30 @@ type PRResult struct {
 	// owner's setup (NoteUnreachable): the last good read's pull requests
 	// stay.
 	Failed bool
+	// Repos is the GitHub repository (owner/name) of each project whose
+	// folder's origin is one, by project id. It is worked out in the same
+	// read from the local git config (no gh call), and it is nil when the
+	// read ended before it got that far (gh missing, not logged in).
+	Repos map[string]string
+	// Unsure names (owner/name, lower case) each repository whose list
+	// failed or came back full (maxPRs: there may be more), so a branch with
+	// no pull request listed there may still have one. Full names the ones
+	// that came back full.
+	Unsure, Full map[string]bool
+
+	Flow          bool
+	Merged        []MergedPR
+	MergedFull    map[string]bool
+	MergedUnknown map[string]bool
+}
+
+type MergedPR struct {
+	Repo      string
+	Number    int
+	Title     string
+	HeadRef   string
+	ProjectID string
+	MergedAt  time.Time
 }
 
 // Items are the pull requests as inbox items.
@@ -94,10 +125,26 @@ func (r PRResult) Items() []Item {
 			ProjectID: p.ProjectID, Project: project,
 			Title: short + " " + p.Title,
 			Short: short, Detail: p.Title,
-			Line: p.Comment, When: when, URL: p.URL, Repo: p.Repo, Number: p.Number,
+			Line: stampWords(p.Comment), When: when, URL: p.URL, Repo: p.Repo, Number: p.Number,
 		})
 	}
 	return out
+}
+
+var stampKindWords = map[pipeline.StampKind]string{
+	pipeline.StampReview: "reviewed", pipeline.StampTest: "tested", pipeline.StampChecks: "checks", pipeline.StampReady: "ready",
+}
+
+var stampOutcomeWords = map[pipeline.Outcome]string{
+	pipeline.OutcomeClean: ": clean", pipeline.OutcomeFindings: ": findings", pipeline.OutcomePassed: ": passed", pipeline.OutcomeFailed: ": failed",
+}
+
+func stampWords(line string) string {
+	st, ok := pipeline.ParseStamp(line)
+	if !ok {
+		return line
+	}
+	return stampKindWords[st.Kind] + " #" + strconv.Itoa(st.Number) + stampOutcomeWords[st.Outcome]
 }
 
 // repoShortName is the part of owner/name after the slash.
@@ -143,6 +190,10 @@ type Poller struct {
 	Timeout, CallTimeout time.Duration
 	// Now is the clock (nil: time.Now).
 	Now func() time.Time
+
+	Flow bool
+
+	MergedSince time.Time
 }
 
 // The default limits of a read.
@@ -158,9 +209,9 @@ const (
 
 func (p Poller) now() time.Time {
 	if p.Now != nil {
-		return p.Now()
+		return p.Now().Round(0)
 	}
-	return time.Now()
+	return time.Now().Round(0)
 }
 
 // Poll reads the open pull requests of every project whose folder is a git
@@ -212,6 +263,7 @@ func (p Poller) Poll(ctx context.Context, projects []Project) PRResult {
 	}
 	var repos []*repo
 	byName := map[string]*repo{}
+	projectRepos := map[string]string{}
 	for _, pr := range projects {
 		if pr.Dir == "" || ctx.Err() != nil {
 			continue
@@ -220,6 +272,7 @@ func (p Poller) Poll(ctx context.Context, projects []Project) PRResult {
 		if name == "" {
 			continue
 		}
+		projectRepos[pr.ID] = name
 		r := byName[strings.ToLower(name)] // GitHub's names ignore case
 		if r == nil {
 			r = &repo{name: name}
@@ -233,7 +286,7 @@ func (p Poller) Poll(ctx context.Context, projects []Project) PRResult {
 		return unreachable
 	}
 	if len(repos) == 0 {
-		return PRResult{At: p.now()}
+		return PRResult{At: p.now(), Repos: projectRepos}
 	}
 	if _, err := call("auth", "status", "--hostname", "github.com"); err != nil {
 		if !errors.Is(err, errTooLong) && notLoggedIn(err.Error()) {
@@ -243,20 +296,37 @@ func (p Poller) Poll(ctx context.Context, projects []Project) PRResult {
 	}
 	var res PRResult
 	var failed []string
+	unsure, full := map[string]bool{}, map[string]bool{}
+	fields := PRFields
+	if p.Flow {
+		fields = PRFlowFields
+		res.Flow, res.MergedFull, res.MergedUnknown = true, map[string]bool{}, map[string]bool{}
+	}
 	for _, r := range repos {
 		out, err := call("pr", "list", "-R", r.name, "--state", "open", "--limit", strconv.Itoa(maxPRs),
-			"--json", "number,title,url,updatedAt,comments,files")
+			"--json", fields)
 		if errors.Is(err, errTooLong) {
 			return unreachable
 		}
 		if err != nil {
 			failed = append(failed, r.name+" ("+common.CleanLine(err.Error(), 80)+")")
+			unsure[strings.ToLower(r.name)] = true
 			continue
 		}
 		prs, files, err := parsePRs(out, r.name)
 		if err != nil {
 			failed = append(failed, r.name+" (its answer could not be read)")
+			unsure[strings.ToLower(r.name)] = true
 			continue
+		}
+		if len(prs) >= maxPRs {
+			unsure[strings.ToLower(r.name)], full[strings.ToLower(r.name)] = true, true
+		}
+		if p.Flow {
+			pulls := parseFlowPulls(out)
+			for i := range prs {
+				prs[i].Pull = pulls[prs[i].Number]
+			}
 		}
 		var places []place
 		if len(r.projects) > 1 {
@@ -274,12 +344,33 @@ func (p Poller) Poll(ctx context.Context, projects []Project) PRResult {
 			}
 		}
 		res.PRs = append(res.PRs, prs...)
+		if p.Flow {
+			merged, mfiles, err := p.mergedToday(call, r.name)
+			if err != nil {
+				res.MergedUnknown[strings.ToLower(r.name)] = true
+				continue
+			}
+			if len(merged) >= maxMerged {
+				res.MergedFull[strings.ToLower(r.name)] = true
+				merged, mfiles = merged[:maxMerged-1], mfiles[:maxMerged-1]
+			}
+			for i := range merged {
+				if len(r.projects) == 1 {
+					merged[i].ProjectID = r.projects[0].ID
+				} else {
+					merged[i].ProjectID, _ = projectOf(places, mfiles[i], r.name)
+				}
+			}
+			res.Merged = append(res.Merged, merged...)
+		}
 	}
 	if res.Note == "" && len(failed) > 0 {
 		res.Note = common.CleanLine(noteCouldNotBe+strings.Join(failed, ", "), 200)
 	}
 	sort.SliceStable(res.PRs, func(i, j int) bool { return res.PRs[i].Updated.After(res.PRs[j].Updated) })
 	res.At = p.now()
+	res.Repos = projectRepos
+	res.Unsure, res.Full = unsure, full
 	return res
 }
 
@@ -294,6 +385,152 @@ func notLoggedIn(text string) bool {
 		}
 	}
 	return false
+}
+
+// PRFields are the fields the one pr list call asks gh for, per pull request.
+// The Pipeline page reads headRefName and isDraft from the same answer.
+const PRFields = "number,title,url,updatedAt,comments,files,headRefName,isDraft"
+
+const (
+	PRFlowFields   = PRFields + ",headRefOid,commits,reviews,statusCheckRollup"
+	PRMergedFields = "number,title,mergedAt,headRefName,headRefOid,files"
+	maxMerged      = 11
+)
+
+func MergedSearch(now time.Time) string {
+	return MergedSearchSince(now, time.Time{})
+}
+
+func MergedSearchSince(now, since time.Time) string {
+	from := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	if !since.IsZero() && since.Before(from) {
+		from = since
+	}
+	return "merged:>=" + from.UTC().Format("2006-01-02T15:04:05") + "+00:00"
+}
+
+func (p Poller) mergedToday(call func(args ...string) ([]byte, error), repo string) ([]MergedPR, [][]string, error) {
+	out, err := call("pr", "list", "-R", repo, "--state", "merged", "--search", MergedSearchSince(p.now(), p.MergedSince),
+		"--limit", strconv.Itoa(maxMerged), "--json", PRMergedFields)
+	if err != nil {
+		return nil, nil, err
+	}
+	var list []struct {
+		Number      int       `json:"number"`
+		Title       string    `json:"title"`
+		MergedAt    time.Time `json:"mergedAt"`
+		HeadRefName string    `json:"headRefName"`
+		Files       []struct {
+			Path string `json:"path"`
+		} `json:"files"`
+	}
+	if err := json.Unmarshal(out, &list); err != nil {
+		return nil, nil, err
+	}
+	var merged []MergedPR
+	var files [][]string
+	for _, g := range list {
+		if g.Number <= 0 || g.MergedAt.IsZero() {
+			continue
+		}
+		merged = append(merged, MergedPR{Repo: repo, Number: g.Number, Title: common.CleanLine(g.Title, 200),
+			HeadRef: common.CleanLine(g.HeadRefName, 200), MergedAt: g.MergedAt})
+		var fs []string
+		for _, f := range g.Files {
+			fs = append(fs, f.Path)
+		}
+		files = append(files, fs)
+	}
+	return merged, files, nil
+}
+
+type flowPR struct {
+	Number     int    `json:"number"`
+	HeadRefOid string `json:"headRefOid"`
+	Commits    []struct {
+		Oid           string    `json:"oid"`
+		CommittedDate time.Time `json:"committedDate"`
+	} `json:"commits"`
+	Comments []struct {
+		AuthorAssociation string    `json:"authorAssociation"`
+		Body              string    `json:"body"`
+		CreatedAt         time.Time `json:"createdAt"`
+	} `json:"comments"`
+	Reviews []struct {
+		AuthorAssociation string    `json:"authorAssociation"`
+		State             string    `json:"state"`
+		SubmittedAt       time.Time `json:"submittedAt"`
+		Commit            struct {
+			Oid string `json:"oid"`
+		} `json:"commit"`
+	} `json:"reviews"`
+	StatusCheckRollup []pipeline.GHCheck `json:"statusCheckRollup"`
+}
+
+func parseFlowPulls(out []byte) map[int]*pipeline.GHPull {
+	var list []flowPR
+	if err := json.Unmarshal(out, &list); err != nil {
+		return nil
+	}
+	pulls := map[int]*pipeline.GHPull{}
+	for _, g := range list {
+		if g.Number <= 0 {
+			continue
+		}
+		pull := &pipeline.GHPull{Number: g.Number, HeadRefOid: commitID(g.HeadRefOid)}
+		for _, c := range g.Commits {
+			if oid := commitID(c.Oid); oid != "" {
+				pull.Commits = append(pull.Commits, pipeline.GHCommit{Oid: oid, CommittedDate: c.CommittedDate})
+			}
+		}
+		for _, c := range g.Comments {
+			pull.Comments = append(pull.Comments, pipeline.GHComment{AuthorAssociation: word(c.AuthorAssociation),
+				Body: stampLine(c.Body), CreatedAt: c.CreatedAt})
+		}
+		for _, r := range g.Reviews {
+			pull.Reviews = append(pull.Reviews, pipeline.GHReview{AuthorAssociation: word(r.AuthorAssociation), State: word(r.State),
+				SubmittedAt: r.SubmittedAt, Commit: pipeline.GHRef{Oid: commitID(r.Commit.Oid)}})
+		}
+		for _, c := range g.StatusCheckRollup {
+			pull.StatusCheckRollup = append(pull.StatusCheckRollup, pipeline.GHCheck{Typename: word(c.Typename),
+				Name: common.CleanLine(c.Name, 60), Context: common.CleanLine(c.Context, 60),
+				Status: word(c.Status), Conclusion: word(c.Conclusion), State: word(c.State)})
+		}
+		pulls[g.Number] = pull
+	}
+	return pulls
+}
+
+func commitID(s string) string {
+	if len(s) != pipeline.FullCommitLen {
+		return ""
+	}
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; !('0' <= c && c <= '9' || 'a' <= c && c <= 'f' || 'A' <= c && c <= 'F') {
+			return ""
+		}
+	}
+	return strings.ToLower(s)
+}
+
+func word(s string) string {
+	if len(s) > 40 {
+		return ""
+	}
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; !('A' <= c && c <= 'Z' || 'a' <= c && c <= 'z' || c == '_') {
+			return ""
+		}
+	}
+	return s
+}
+
+func stampLine(body string) string {
+	line, _, _ := strings.Cut(body, "\n")
+	if len(line) > pipeline.StampMaxLine+1 {
+		line = line[:pipeline.StampMaxLine+1]
+	}
+	return line
 }
 
 // errTooLong is a gh call that ran past its timeout.
@@ -313,6 +550,8 @@ type ghPR struct {
 	Files []struct {
 		Path string `json:"path"`
 	} `json:"files"`
+	HeadRefName string `json:"headRefName"`
+	IsDraft     bool   `json:"isDraft"`
 }
 
 // maxGHFiles is how many changed files gh lists for one pull request; a
@@ -379,7 +618,8 @@ func parsePRs(out []byte, repo string) ([]PR, [][]string, error) {
 		if g.Number <= 0 {
 			continue
 		}
-		p := PR{Repo: repo, Number: g.Number, Title: common.CleanLine(g.Title, 200), Updated: g.UpdatedAt}
+		p := PR{Repo: repo, Number: g.Number, Title: common.CleanLine(g.Title, 200), Updated: g.UpdatedAt,
+			HeadRef: common.CleanLine(g.HeadRefName, 200), Draft: g.IsDraft}
 		// gh was asked about this repository (-R), so the name in its
 		// address is GitHub's own spelling of it: another case, or the new
 		// name after a rename or a transfer. That name is kept; the address

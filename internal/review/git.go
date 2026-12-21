@@ -44,13 +44,27 @@ type Target struct {
 // is not a repository, one not on a branch, one on the base branch itself, and
 // one with no commits beyond the base. It runs in a Cmd, never in Update.
 func ResolveTarget(ctx context.Context, dir string) (Target, error) {
+	return ResolveTargetBase(ctx, dir, "")
+}
+
+// ResolveTargetBase is ResolveTarget with a base Arbor already recorded for
+// the folder. A recorded base that git no longer knows is ignored and the
+// usual base is looked for instead.
+func ResolveTargetBase(ctx context.Context, dir, recorded string) (Target, error) {
 	branch, err := claudecode.CurrentBranch(ctx, dir)
 	if err != nil {
 		return Target{}, err
 	}
-	base, err := claudecode.DefaultBase(ctx, dir)
-	if err != nil {
-		return Target{}, err
+	base := ""
+	if recorded != "" {
+		if _, err := GitOutput(ctx, dir, "rev-parse", "--verify", "--quiet", recorded+"^{commit}"); err == nil {
+			base = recorded
+		}
+	}
+	if base == "" {
+		if base, err = claudecode.DefaultBase(ctx, dir); err != nil {
+			return Target{}, err
+		}
 	}
 	t := Target{Dir: dir, Branch: branch, Base: base}
 	if branch == strings.TrimPrefix(base, "origin/") {

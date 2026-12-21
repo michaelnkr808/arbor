@@ -2,6 +2,34 @@ package tree
 
 import "testing"
 
+func TestFoldAgentClearsTheStoppedByRestartMark(t *testing.T) {
+	m := NewManager("Root")
+	n, _ := m.AddAgentNode(RootID, "done", NodeAgent, "")
+	n.ClaudeID, n.Kept, n.BranchKind = "D1", true, BranchAgent
+	n.WorktreePath, n.StoppedByRestart = "/h/worktrees/p1/done", true
+	if err := m.FoldAgent(n.ID, "it added b"); err != nil {
+		t.Fatal(err)
+	}
+	if n.StoppedByRestart {
+		t.Error("a folded agent is still stopped by a restart")
+	}
+}
+
+func TestAFoldedRecordSavedStoppedByARestartDoesNotAwaitOne(t *testing.T) {
+	m := NewManager("Root")
+	old, _ := m.AddAgentNode(RootID, "old", NodeAgent, "")
+	old.ClaudeID, old.Kept, old.Status, old.StoppedByRestart = "O1", true, StatusFolded, true
+	live, _ := m.AddAgentNode(RootID, "live", NodeAgent, "")
+	live.ClaudeID, live.Kept, live.StoppedByRestart = "L1", true, true
+	back := saveAndLoad(t, m)
+	if o := back.Nodes[old.ID]; o.Status != StatusFolded || !o.StoppedByRestart || o.AwaitsRestore() {
+		t.Errorf("folded record %+v awaits %v", o, o.AwaitsRestore())
+	}
+	if !back.Nodes[live.ID].AwaitsRestore() {
+		t.Error("a stopped record that is not folded does not await a restore")
+	}
+}
+
 // A folded agent branch is saved as a folded line with its summary, and the
 // tmux record of a live agent branch survives a save and load.
 func TestFoldedAgentBranchAndTmuxRecordSurviveASave(t *testing.T) {

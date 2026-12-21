@@ -49,6 +49,57 @@ func TestRestartCoversEveryProjectWithoutOpeningAny(t *testing.T) {
 	}
 }
 
+// :restart on a project's heading plans and restarts that project's agents
+// only; the other project's agent is neither in the plan nor in the pane.
+func TestRestartOnAHeadingCoversOnlyThatProject(t *testing.T) {
+	r := newFoldRig(t, true)
+	r.h.restartRows = []RestartRow{
+		inProject(restartRow("alpha", 101), "pa"),
+		inProject(restartRow("beta", 102), "pb"),
+		inProject(restartRow("gamma", 103), "pa"),
+	}
+	r.h.polled = true
+	drain(t, r.st, r.st.beginRestartProject("pa", "Proj A", false))
+	if !r.st.AgentFoldOpen() {
+		t.Fatalf("no pane; notice %q", r.h.notice)
+	}
+	view := r.st.AgentFoldView()
+	for _, want := range []string{"Restart 2 idle agents of Proj A?", "alpha", "gamma"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("pane lacks %q:\n%s", want, view)
+		}
+	}
+	if strings.Contains(view, "beta") || !strings.Contains(r.h.notice, "of Proj A? y/n") {
+		t.Errorf("another project's agent is in the pane, or the question lacks the project: %q\n%s", r.h.notice, view)
+	}
+	for _, p := range r.h.inProjects {
+		if p == "pb" {
+			t.Errorf("planned in pb too: %v", r.h.inProjects)
+		}
+	}
+	r.press(t, "y")
+	if len(r.h.outsideStops) != 2 || !strings.Contains(r.h.notice, "Restarted 2 agents") {
+		t.Errorf("stops %v notice %q", r.h.outsideStops, r.h.notice)
+	}
+}
+
+// A heading whose project has nothing to restart says so, and opens no pane.
+func TestRestartOnAHeadingWithNothingToRestart(t *testing.T) {
+	r := newFoldRig(t, true)
+	busy := inProject(restartRow("busy", 101), "pa")
+	busy.State = "working"
+	r.h.restartRows = []RestartRow{busy, inProject(restartRow("beta", 102), "pb")}
+	r.h.polled = true
+	drain(t, r.st, r.st.BeginRestartProject("pa", "Proj A"))
+	if r.st.AgentFoldOpen() || !strings.Contains(r.h.notice, "No agent of Proj A can be restarted") || !strings.Contains(r.h.notice, "busy: working right now") {
+		t.Errorf("pane %v notice %q", r.st.AgentFoldOpen(), r.h.notice)
+	}
+	drain(t, r.st, r.st.BeginRestartProject("pc", "Proj C"))
+	if r.st.AgentFoldOpen() || !strings.Contains(r.h.notice, "Proj C has no running agent") {
+		t.Errorf("empty project: pane %v notice %q", r.st.AgentFoldOpen(), r.h.notice)
+	}
+}
+
 // A project that can't be planned in (its lock can't be had) is said plainly
 // and the others still go.
 func TestRestartSaysPlainlyWhenAProjectCannotBePlanned(t *testing.T) {

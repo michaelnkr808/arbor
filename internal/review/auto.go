@@ -41,7 +41,7 @@ func RunOnce(ctx context.Context, h Host, t Target, role workspace.Role) (string
 		}
 		cmd = codexCmd(ctx, client, 0, role, t)
 	} else {
-		p, err := provider(h, role)
+		p, err := provider(h, role, nil)
 		if err != nil {
 			return "", err
 		}

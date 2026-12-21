@@ -1,7 +1,10 @@
 package agentsview
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -14,6 +17,7 @@ import (
 	"github.com/michaelnkr808/arbor/internal/claudecode"
 	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/gitwork"
+	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
 	"github.com/michaelnkr808/arbor/internal/tokens"
 	"github.com/michaelnkr808/arbor/internal/tracking"
@@ -72,6 +76,30 @@ func rollback(ctx context.Context, g gitOps, repoDir, worktree, branch, tip stri
 	return fmt.Errorf("%w; left behind: %s", cause, strings.Join(left, " and "))
 }
 
+func rollbackUnlessStarted(ctx context.Context, g gitOps, repoDir, worktree, branch, tip string, cause error) error {
+	if tmuxdesk.StartMayHaveRun(cause) {
+		return &keptWorktree{err: cause, folder: worktree, branch: branch}
+	}
+	return rollback(ctx, g, repoDir, worktree, branch, tip, cause)
+}
+
+type keptWorktree struct {
+	err            error
+	folder, branch string
+}
+
+func (k *keptWorktree) Error() string { return k.err.Error() }
+
+func (k *keptWorktree) Unwrap() error { return k.err }
+
+func keptNote(err error) string {
+	var k *keptWorktree
+	if !errors.As(err, &k) {
+		return ""
+	}
+	return ". If it did not start, its new worktree folder " + k.folder + " and branch " + k.branch + " were kept: remove them with git worktree remove and git branch -D"
+}
+
 // starter starts the tmux session and says which pane it made
 // (tmuxdesk.Desk.StartRecorded), so the agent can later be told apart from
 // another one that reuses its name.
@@ -93,6 +121,23 @@ func (m *State) branchGit() (gitOps, error) {
 	return g, nil
 }
 
+func startNamed(ctx context.Context, start starter, opts tmuxdesk.StartOptions) (tmuxdesk.Started, error) {
+	k := programs.ByProgram(opts.Program)
+	if !k.Learns(programs.ConversationNamed) || opts.Resume != "" || opts.SessionID != "" {
+		return start(ctx, opts)
+	}
+	id, err := tmuxdesk.NewNamedSessionID(k)
+	if err != nil {
+		return tmuxdesk.Started{}, tmuxdesk.NothingStarted(err)
+	}
+	opts.SessionID = id
+	st, err := start(ctx, opts)
+	if err == nil && st.SessionID == "" {
+		st.SessionID = id
+	}
+	return st, err
+}
+
 func (m *State) branchStart() starter {
 	if m.agents.startFn != nil {
 		return m.agents.startFn
@@ -108,6 +153,20 @@ func (m *State) StopStarted(ctx context.Context, name, pane string, pid int) (tm
 		return 0, tmuxdesk.ErrNotInstalled
 	}
 	return m.desk.StopStarted(ctx, name, pane, pid)
+}
+
+func (m *State) QuitStarted(ctx context.Context, name, pane string, pid int, q programs.Quit) (tmuxdesk.StopOutcome, tmuxdesk.QuitTry, error) {
+	if m.desk == nil {
+		return 0, tmuxdesk.QuitTry{}, tmuxdesk.ErrNotInstalled
+	}
+	return m.desk.QuitStarted(ctx, name, pane, pid, q)
+}
+
+func (m *State) QuitBlocked(ctx context.Context, name, pane string, pid int, q programs.Quit) string {
+	if m.desk == nil {
+		return tmuxdesk.ErrNotInstalled.Error()
+	}
+	return m.desk.QuitBlocked(ctx, name, pane, pid, q)
 }
 
 // PanesIn lists the tmux panes whose current folder is dir or inside it,
@@ -131,6 +190,8 @@ type branchPlan struct {
 	ForkID     string // the parent's session or thread id
 	Dir        string // the folder the parent works in
 	Model      string // Claude only: the model the parent used, "" when unknown
+	Role       string
+	ParentPane string
 	BaseHint   string // the parent's own base branch when it is a worktree agent
 	Project    workspace.Project
 	RepoDir    string // the project folder
@@ -154,6 +215,7 @@ type BranchSource struct {
 	Model   string
 	// Transcript is the path of a Claude agent's session file, "" when unknown.
 	Transcript string
+	Pane       string
 }
 
 var modelRe = regexp.MustCompile(`"model"\s*:\s*"([A-Za-z0-9][A-Za-z0-9._-]*)"`)
@@ -174,21 +236,57 @@ func transcriptModel(path string) string {
 	if _, err := f.ReadAt(buf, start); err != nil && len(buf) == 0 {
 		return ""
 	}
-	all := modelRe.FindAllSubmatch(buf, -1)
-	for i := len(all) - 1; i >= 0; i-- {
-		if name := string(all[i][1]); !strings.HasPrefix(name, "<") && name != "synthetic" {
+	lines := bytes.Split(buf, []byte("\n"))
+	if start > 0 && len(lines) > 0 {
+		lines = lines[1:]
+	}
+	for i := len(lines) - 1; i >= 0; i-- {
+		if name := lineModel(lines[i]); name != "" {
 			return name
 		}
 	}
 	return ""
 }
 
+type modelLine struct {
+	Type        string `json:"type"`
+	IsSidechain bool   `json:"isSidechain"`
+	AgentID     string `json:"agentId"`
+	Message     struct {
+		Model string `json:"model"`
+	} `json:"message"`
+	Payload struct {
+		Model string `json:"model"`
+	} `json:"payload"`
+}
+
+func lineModel(line []byte) string {
+	if !modelRe.Match(line) {
+		return ""
+	}
+	var l modelLine
+	if json.Unmarshal(line, &l) != nil {
+		return ""
+	}
+	name := ""
+	switch {
+	case l.Type == "assistant" && !l.IsSidechain && l.AgentID == "":
+		name = l.Message.Model
+	case l.Type == "turn_context":
+		name = l.Payload.Model
+	}
+	if !modelRe.MatchString(`"model":"`+name+`"`) || name == "synthetic" {
+		return ""
+	}
+	return name
+}
+
 // BranchSource finds what to fork for the agent with the row key.
 func (m *State) BranchSource(key string) BranchSource {
 	home := m.host.UserHome()
 	switch {
-	case strings.HasPrefix(key, "claude:"):
-		s := m.sessionByID(strings.TrimPrefix(key, "claude:"))
+	case programs.IsClaudeKey(key):
+		s := m.sessionByID(programs.ClaudeKeyIDOf(key))
 		if s == nil || s.SessionID == "" {
 			return BranchSource{Runtime: tree.RuntimeClaude}
 		}
@@ -199,13 +297,20 @@ func (m *State) BranchSource(key string) BranchSource {
 			out.Transcript = path
 		}
 		return out
-	case strings.HasPrefix(key, "codex:"):
-		name := strings.TrimPrefix(key, "codex:")
+	case programs.IsCodexKey(key):
+		name := programs.CodexKeyIDOf(key)
 		for _, p := range m.agents.CodexPanes {
 			if p.Name == name {
 				id, _ := CodexThread(codexHome(home), p.Path)
 				out := BranchSource{Runtime: tree.RuntimeCodex, Fork: id, Dir: p.Path}
 				return out
+			}
+		}
+	}
+	if k, name, ok := programs.OfKey(key); ok && k.Learns(programs.ConversationNamed) {
+		for _, p := range m.agents.OpenCodePanes {
+			if p.Name == name {
+				return BranchSource{Runtime: k.Runtime, Dir: p.Path, Pane: p.PaneID}
 			}
 		}
 	}
@@ -228,19 +333,7 @@ func (m *State) BranchHint(key string) string {
 }
 
 // nodeKey is the row key of an agent node (see agentops.agentKey).
-func nodeKey(n *tree.Node) string {
-	switch {
-	case n.LiveKey != "":
-		return n.LiveKey
-	case n.Type != tree.NodeAgent || n.ClaudeID == "":
-		return ""
-	case n.AgentRuntime == tree.RuntimeCodex:
-		return "codex:" + n.ClaudeID
-	case strings.HasPrefix(n.ClaudeID, "tmux:"): // started, not listed yet (addWorktreeNode)
-		return n.ClaudeID
-	}
-	return "claude:" + n.ClaudeID
-}
+func nodeKey(n *tree.Node) string { return tracking.RecordKey(n) }
 
 // ---- the questions of an agent branch ----
 
@@ -257,8 +350,24 @@ func (m *State) BeginAgentBranch(project workspace.Project, parent *tree.Node) t
 	case project.IsPersonal():
 		m.host.SetNotice("Personal has no folder, so a branch can't be made there")
 		return nil
+	case !programs.ByRuntime(parent.AgentRuntime).Allows(programs.Branch):
+		m.host.SetNotice(programs.ByRuntime(parent.AgentRuntime).Rule(programs.Branch).Reason)
+		return nil
 	}
 	src := m.BranchSource(key)
+	role := ""
+	if programs.ByRuntime(parent.AgentRuntime).Learns(programs.ConversationNamed) && src.Dir != "" {
+		src.Model, role = parent.AgentModel, parent.AgentRole
+		if !tmuxdesk.NamedSessionID(programs.ByRuntime(parent.AgentRuntime), parent.ResumeID) {
+			m.host.SetNotice(namedUnknown(programs.ByRuntime(parent.AgentRuntime)))
+			return nil
+		}
+		src.Fork = parent.ResumeID
+		if why := m.openCodeBusy(key); why != "" {
+			m.host.SetNotice(why)
+			return nil
+		}
+	}
 	if why := m.tmuxRefusalFor(programOf(src.Runtime)); why != "" {
 		m.host.SetNotice(why)
 		return nil
@@ -277,7 +386,7 @@ func (m *State) BeginAgentBranch(project workspace.Project, parent *tree.Node) t
 	}
 	plan := &branchPlan{
 		ParentID: parent.ID, ParentKey: key, ParentName: common.CleanLine(firstText(parent.ClaudeName, parent.Title), 60),
-		Runtime: src.Runtime, ForkID: src.Fork, Dir: src.Dir, Model: src.Model, BaseHint: parent.BaseBranch,
+		Runtime: src.Runtime, ForkID: src.Fork, Dir: src.Dir, Model: src.Model, Role: role, ParentPane: src.Pane, BaseHint: parent.BaseBranch,
 		Project: project, RepoDir: project.Path, Outside: parent.Outside,
 	}
 	cmd := m.host.OpenClaudePrompt(StageBranchInstruction, "")
@@ -302,11 +411,54 @@ func (m *State) branchHeader(plan *branchPlan, parent *tree.Node, src BranchSour
 	return h
 }
 
-func programOf(runtime string) string {
-	if runtime == tree.RuntimeCodex {
-		return tmuxdesk.ProgramCodex
+func programOf(runtime string) string { return programs.ByRuntime(runtime).Program }
+
+type promptFiles struct {
+	path           string
+	new, newSource bool
+}
+
+func (m *State) newPromptFiles(projectID, name string) promptFiles {
+	ws := m.host.Workspace()
+	if ws == nil || projectID == "" {
+		return promptFiles{}
 	}
-	return tmuxdesk.ProgramClaude
+	path := ws.BriefPromptPath(projectID, name)
+	_, err := os.Lstat(path)
+	_, serr := os.Lstat(workspace.PromptSourceOf(path))
+	return promptFiles{path: path, new: errors.Is(err, os.ErrNotExist), newSource: errors.Is(serr, os.ErrNotExist)}
+}
+
+func (p promptFiles) drop(used string) {
+	if p.path == "" || used != p.path {
+		return
+	}
+	if p.new {
+		_ = os.Remove(p.path)
+	}
+	if p.newSource {
+		_ = os.Remove(workspace.PromptSourceOf(p.path))
+	}
+}
+
+func (m *State) openCodeBusy(key string) string {
+	_, name, ok := programs.OfKey(key)
+	if !ok {
+		return ""
+	}
+	for _, p := range m.agents.OpenCodePanes {
+		if p.Name != name {
+			continue
+		}
+		switch p.NotIdle {
+		case "", tmuxdesk.OpenCodeDraftWhy:
+			return ""
+		case tmuxdesk.OpenCodeWorkingWhy:
+			return "OpenCode is working right now, so the agent is not branched; branch it once it is idle"
+		}
+		return "The agent is not branched while it is not idle at its box (" + p.NotIdle + "); branch it once it is idle"
+	}
+	return "Arbor can't find that agent's conversation yet, so it can't be branched"
 }
 
 // branchSnapshotMsg is the snapshot step finished.
@@ -531,6 +683,12 @@ func (m *State) startBranch(plan *branchPlan) tea.Cmd {
 		m.host.SetNotice(why)
 		return nil
 	}
+	if plan.ParentPane != "" {
+		if why := m.openCodeBusy(plan.ParentKey); why != "" {
+			m.host.SetNotice(why)
+			return nil
+		}
+	}
 	g, err := m.branchGit()
 	if err != nil {
 		m.host.SetNotice("Branch not started: " + err.Error())
@@ -538,6 +696,7 @@ func (m *State) startBranch(plan *branchPlan) tea.Cmd {
 	}
 	start, ctx, timeout := m.branchStart(), m.agents.Ctx, m.host.StartTimeout()
 	identify, free := m.Identifier(), m.nameFreer()
+	taken := m.takenAs(tracking.NameHolder{})
 	m.agents.StartingAgent = true
 	m.host.SetNotice("Starting the branch...")
 	return func() tea.Msg {
@@ -554,25 +713,37 @@ func (m *State) startBranch(plan *branchPlan) tea.Cmd {
 			msg.Err = err
 			return msg
 		}
+		asked := tmuxdesk.SanitizeName(slug) // the name asked for, before a record's hold may change it (tree.Node.AskedName)
 		opts := tmuxdesk.StartOptions{
-			Program: programOf(plan.Runtime), Name: free(tmuxdesk.SanitizeName(slug), false), Dir: wt, Model: plan.Model,
+			Program: programOf(plan.Runtime), Name: free(asked, false), Asked: asked, Dir: wt, Model: plan.Model, Taken: taken,
 			ProjectID: plan.Project.ID, // its session's tag, as startInWorktree gives it
-			Fork:      &tmuxdesk.ForkOptions{From: plan.ForkID, Instruction: plan.Instr},
+			Fork:      &tmuxdesk.ForkOptions{From: plan.ForkID, Instruction: plan.Instr, Pane: plan.ParentPane},
 			// The forked conversation would carry its parent's name ("q2" twice
 			// in the list, in :restart and in the log): it is named after its
 			// own tmux session, as every start again is (nameAsAgent).
 			NameAsSession: true,
 		}
-		if plan.Runtime == tree.RuntimeCodex {
+		if opts.Name != asked {
+			opts.SeriesOf = asked
+		}
+		if programs.ByRuntime(plan.Runtime).IsCodex() {
 			opts.Model = ""
 		}
-		st, err := start(cctx, m.briefed(opts, plan.Project.ID))
+		m.openCodeIdentityBack(&opts, plan.Role)
+		made := m.newPromptFiles(plan.Project.ID, opts.Name)
+		briefedOpts, _ := m.briefed(opts, plan.Project.ID)
+		st, err := startNamed(cctx, start, briefedOpts)
 		if err != nil {
-			// never started: take the folder and the new branch back
-			msg.Err, msg.Requested = rollback(cctx, g, plan.RepoDir, wt, branch, plan.Snap.Commit, err), opts.Name
+			if tmuxdesk.StartedNothing(err) {
+				made.drop(briefedOpts.PromptFile)
+			}
+			msg.Err, msg.Requested = rollbackUnlessStarted(cctx, g, plan.RepoDir, wt, branch, plan.Snap.Commit, err), asked
 			return msg
 		}
-		msg.Name, msg.Requested, msg.Runtime, msg.Model = st.Name, opts.Name, plan.Runtime, opts.Model
+		msg.Name, msg.Requested, msg.Runtime, msg.Model, msg.Conv = st.Name, asked, plan.Runtime, opts.Model, st.SessionID
+		if programs.ByRuntime(plan.Runtime).Learns(programs.ConversationNamed) {
+			msg = msg.withRole(plan.Role, opts)
+		}
 		msg.Snapshot, msg.SnapWarn = plan.Snap.At.Format("15:04:05"), strings.Join(plan.Snap.Warnings, "; ")
 		msg.Wt = &WorktreeMade{
 			Path: wt, Branch: branch, Base: plan.Base, ForkPoint: plan.Snap.Commit,
@@ -692,14 +863,12 @@ func addWorktreeNodeIn(t *tree.Manager, persist func(), msg AgentStartedMsg) {
 	if parent == "" || t.Get(parent) == nil {
 		parent = tree.RootID
 	}
-	node, err := t.AddAgentNode(parent, w.Title, tree.NodeAgent, "tmux:"+msg.Name)
+	node, err := t.AddAgentNode(parent, w.Title, tree.NodeAgent, "")
 	if err != nil {
 		return
 	}
-	node.Kept, node.AgentRuntime, node.ClaudeName = true, msg.Runtime, w.Title
-	if node.AgentRuntime == "" {
-		node.AgentRuntime = tree.RuntimeClaude
-	}
+	node.Kept, node.AgentRuntime, node.ClaudeName = true, recordWord(msg.Runtime), w.Title // "" is Claude Code's "claude"
+	node.AskedName = msg.Requested                                                         // the name it was asked to start under (tree.Node.AskedName)
 	node.BranchKind, node.WorktreePath, node.WorktreeBranch = w.Kind, w.Path, w.Branch
 	node.BaseBranch, node.ForkPoint = w.Base, w.ForkPoint
 	tracking.WriteProcess(node, tracking.Written{Pane: tracking.Pane{Server: w.Server, Session: msg.Name, ID: w.Pane, First: tracking.Proc{PID: w.PID, Start: w.Start}}, At: time.Now()})
@@ -708,8 +877,12 @@ func addWorktreeNodeIn(t *tree.Manager, persist func(), msg AgentStartedMsg) {
 	// would lose it. Until then its id is its tmux key (agentops.agentKey reads
 	// it back as that key after a reload); a Codex agent's id is its tmux name.
 	node.ClaudeID = "tmux:" + msg.Name
-	if node.AgentRuntime == tree.RuntimeCodex {
-		node.ClaudeID = msg.Name
+	if !tracking.BindsByProcess(node) {
+		node.ClaudeID = msg.Name // known by its row key, the tmux name (a Codex agent)
+	}
+	node.LiveKey = tracking.RecordKey(node)
+	if programs.ByRuntime(node.AgentRuntime).Learns(programs.ConversationNamed) {
+		node.ResumeID = msg.Conv
 	}
 	if w.ParentNodeID != "" {
 		node.ParentAgentID = w.ParentNodeID
@@ -757,6 +930,8 @@ func AskedKeySeq(msg tea.Msg) (int, bool) {
 		return msg.keySeq, true
 	case ReplyProbeMsg:
 		return msg.keySeq, true
+	case PreviewMsg:
+		return msg.keySeq, msg.asked
 	}
 	return 0, false
 }
@@ -804,11 +979,18 @@ func (m *State) handleWhereReady(msg whereReadyMsg) tea.Cmd {
 
 func (m *State) answerWhere(key string) tea.Cmd {
 	plan := m.agents.Prompt.where
+	if plan != nil && key != "esc" {
+		if why := m.pasteRefusal(&plan.Choice); why != "" {
+			m.host.SetNotice(why)
+			return nil
+		}
+	}
 	m.host.CloseClaudePrompt()
 	m.agents.Prompt.Question, m.agents.Prompt.where = "", nil
 	if plan == nil {
 		return nil
 	}
+	m.armPicker(plan.Choice)
 	switch {
 	case key == "f":
 		return m.startAgent(plan.Choice, plan.Name)
@@ -824,9 +1006,11 @@ func (m *State) answerWhere(key string) tea.Cmd {
 func (m *State) startAgentInWorktree(plan *wherePlan) tea.Cmd {
 	c, name := plan.Choice, plan.Name
 	opts, problem := m.AgentOptions(c, name)
+	if problem == "" {
+		problem = m.pickedStartProblem(c)
+	}
 	if problem != "" {
-		m.host.SetNotice(problem)
-		return nil
+		return m.refuseBack(c, problem)
 	}
 	requested := opts.Name            // the name the pick was saved under
 	opts.Name = m.freeName(opts.Name) // never the tmux name a record holds or keeps (case "name kept by a restart row" in agent-tracking.md)
@@ -835,6 +1019,7 @@ func (m *State) startAgentInWorktree(plan *wherePlan) tea.Cmd {
 		m.host.SetNotice(problem)
 		return nil
 	}
+	m.rememberPick(c)
 	g, err := m.branchGit()
 	if err != nil {
 		m.host.SetNotice(err.Error())
@@ -843,8 +1028,10 @@ func (m *State) startAgentInWorktree(plan *wherePlan) tea.Cmd {
 	target := m.orOpen(c.Target)
 	repoDir, start, ctx, timeout := target.Dir, m.branchStart(), m.agents.Ctx, m.host.StartTimeout()
 	identify := m.Identifier()
+	m.givenNames(&opts, requested)
 	m.agents.StartingAgent = true
 	m.notePick(opts.Name)
+	m.notePickerBack(requested, c)
 	m.host.SetNotice("Starting " + common.CleanLine(name, common.MaxTitleRunes) + " in a new worktree...")
 	return func() tea.Msg {
 		cctx, cancel := context.WithTimeout(ctx, timeout+time.Minute)
@@ -855,12 +1042,16 @@ func (m *State) startAgentInWorktree(plan *wherePlan) tea.Cmd {
 			msg.Err = err
 			return msg
 		}
-		wt, branch, st, err := startInWorktree(cctx, g, start, repoDir, target.Id, slug, plan.Base, m.briefed(opts, target.Id))
+		briefedOpts, left, linesCut := m.briefedCut(opts, target.Id, false)
+		typed, typedLeft, typedCut := m.typedBriefed(opts, first, target.Id, false, false)
+		left, msg.LinesCut, msg.FirstMessage = firstText(left, typedLeft), firstText(linesCut, typedCut), typed
+		wt, branch, st, err := startInWorktree(cctx, g, start, repoDir, target.Id, slug, plan.Base, briefedOpts)
 		if err != nil {
 			msg.Err = err
 			return msg
 		}
-		msg.Name, msg.Runtime = st.Name, opts.Program
+		msg.RulesLeft = left
+		msg.Name, msg.Runtime, msg.Conv = st.Name, opts.Program, st.SessionID
 		msg.Wt = &WorktreeMade{Path: wt, Branch: branch, Base: plan.Base, Title: name, Pane: st.Pane, PID: st.PID}
 		msg.Wt.Start, msg.Wt.Server = identify(cctx, st.PID)
 		if opts.Program == "" {
@@ -885,10 +1076,9 @@ func startInWorktree(ctx context.Context, g gitOps, start starter, repoDir, proj
 	// wrapper script running claude --resume in the worktree) only in a
 	// session with its project's tag (agents_repair.go launchedForAgent).
 	opts.ProjectID = projectID
-	st, err = start(ctx, opts)
+	st, err = startNamed(ctx, start, opts)
 	if err != nil {
-		// never started: take the folder and the new branch back
-		return "", "", tmuxdesk.Started{}, rollback(ctx, g, repoDir, wt, branch, base, err)
+		return "", "", tmuxdesk.Started{}, rollbackUnlessStarted(ctx, g, repoDir, wt, branch, base, err)
 	}
 	return wt, branch, st, nil
 }

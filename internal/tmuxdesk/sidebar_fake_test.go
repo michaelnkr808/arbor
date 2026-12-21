@@ -217,7 +217,7 @@ func (m *fakeModel) expand(format string, p fakePane) string {
 	var b strings.Builder
 	for i := 0; i < len(format); i++ {
 		if format[i] == '#' && i+1 < len(format) && format[i+1] == '{' {
-			end := strings.IndexByte(format[i:], '}')
+			end := matchingBrace(format[i:])
 			if end < 0 {
 				b.WriteString(format[i:])
 				break
@@ -231,14 +231,50 @@ func (m *fakeModel) expand(format string, p fakePane) string {
 	return b.String()
 }
 
+func matchingBrace(s string) int {
+	depth := 0
+	for j := 0; j < len(s); j++ {
+		switch s[j] {
+		case '{':
+			depth++
+		case '}':
+			depth--
+			if depth == 0 {
+				return j
+			}
+		}
+	}
+	return -1
+}
+
+func topComma(s string) int {
+	depth := 0
+	for j := 0; j < len(s); j++ {
+		switch s[j] {
+		case '{':
+			depth++
+		case '}':
+			depth--
+		case ',':
+			if depth == 0 {
+				return j
+			}
+		}
+	}
+	return -1
+}
+
 func (m *fakeModel) value(name string, p fakePane, w *fakeWin) string {
 	if cond, rest, ok := strings.Cut(strings.TrimPrefix(name, "?"), ","); ok && strings.HasPrefix(name, "?") {
 		// #{?name,yes,no}: yes when the value is set and not "0".
-		yes, no, _ := strings.Cut(rest, ",")
-		if v := m.value(cond, p, w); v != "" && v != "0" {
-			return yes
+		yes, no := rest, ""
+		if c := topComma(rest); c >= 0 {
+			yes, no = rest[:c], rest[c+1:]
 		}
-		return no
+		if v := m.value(cond, p, w); v != "" && v != "0" {
+			return m.expand(yes, p)
+		}
+		return m.expand(no, p)
 	}
 	if strings.HasPrefix(name, "@") {
 		return p.Opts[name]
@@ -447,12 +483,50 @@ func (m *fakeModel) condition(target, cond string) bool {
 	if !ok {
 		return false
 	}
-	body := strings.TrimSuffix(strings.TrimPrefix(cond, "#{==:"), "}")
-	c := strings.LastIndex(body, ",")
-	if c < 0 {
-		return false
+	v := m.evalCond(cond, m.Panes[i])
+	return v != "" && v != "0"
+}
+
+func (m *fakeModel) evalCond(s string, p fakePane) string {
+	for _, op := range []string{"==", "||", "&&"} {
+		prefix := "#{" + op + ":"
+		if !strings.HasPrefix(s, prefix) || !strings.HasSuffix(s, "}") {
+			continue
+		}
+		body := s[len(prefix) : len(s)-1]
+		depth, c := 0, -1
+		for j := 0; j < len(body); j++ {
+			switch body[j] {
+			case '{':
+				depth++
+			case '}':
+				depth--
+			case ',':
+				if depth == 0 && c < 0 {
+					c = j
+				}
+			}
+		}
+		if c < 0 {
+			return "0"
+		}
+		a, b := m.evalCond(body[:c], p), m.evalCond(body[c+1:], p)
+		truth := func(x string) bool { return x != "" && x != "0" }
+		r := false
+		switch op {
+		case "==":
+			r = a == b
+		case "||":
+			r = truth(a) || truth(b)
+		case "&&":
+			r = truth(a) && truth(b)
+		}
+		if r {
+			return "1"
+		}
+		return "0"
 	}
-	return m.expand(body[:c], m.Panes[i]) == body[c+1:]
+	return m.expand(s, p)
 }
 
 // run does one command; errText is not empty when it fails.

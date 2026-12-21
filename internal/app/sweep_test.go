@@ -28,7 +28,7 @@ func writeSession(t *testing.T, home, id, body string) {
 
 const oneAgentSession = `{"root_id":"r","active_node_id":"r","nodes":{
 "r":{"id":"r","children_ids":["a"]},
-"a":{"id":"a","claude_name":"the planner","tmux_session":"agent-a","worktree_path":"/w/a","tmux_pid":42,"children_ids":[]}}}`
+"a":{"id":"a","claude_name":"the planner","tmux_session":"agent-a","tmux_pane":"%3","worktree_path":"/w/a","tmux_pid":42,"agent_pid":42,"children_ids":[]}}}`
 
 func TestReadSweepKnownReadsEveryProject(t *testing.T) {
 	home := t.TempDir()
@@ -77,8 +77,76 @@ func TestSweepDisplayNameAloneIsOnlyOffered(t *testing.T) {
 	if auto, listed := got["the-planner"]; !listed || auto {
 		t.Errorf("the-planner: listed %v, auto %v; want offered only", listed, auto)
 	}
-	if !got["agent-a"] {
-		t.Errorf("the recorded name was not closed by itself: %+v", items)
+	if auto, listed := got["agent-a"]; !listed || auto {
+		t.Errorf("the recorded name's idle shell was not only offered: %+v", items)
+	}
+}
+
+func sweepFacts(dir string) tmuxdesk.SweepFacts {
+	line := "$1\t100\t100\t\t$1/0/100/1/-/@1.100.1[%3.500.0.zsh.--_]\twork\t0\t1\t1\t0\t%3\t500\tzsh\t" + dir + "\t\n"
+	return tmuxdesk.SweepFacts{List: line, Parents: map[int]int{500: 1}, Args: map[int]string{500: "-zsh"},
+		Now: time.Unix(100, 0).Add(time.Hour), Quiet: tmuxdesk.SweepQuiet}
+}
+
+func sweepRecord(fields string) string {
+	return `{"root_id":"r","active_node_id":"r","nodes":{"r":{"id":"r","children_ids":["a"]},"a":{"id":"a","type":"agent_link",` + fields + `,"children_ids":[]}}}`
+}
+
+func TestASessionOfAnAdoptedAgentIsNeverClosedByItself(t *testing.T) {
+	dir := t.TempDir()
+	records := map[string]string{
+		"paused after w": `"paused":true,"kept":true,"tmux_session":"work","claude_cwd":"` + dir + `"`,
+		"running":        `"outside":true,"tmux_session":"work","tmux_pane":"%3","tmux_pid":500,"claude_pid":900,"claude_start":"S","claude_cwd":"` + dir + `"`,
+		"ended":          `"status":"killed","tmux_session":"work","tmux_pane":"%3","tmux_pid":500,"claude_cwd":"` + dir + `"`,
+		"ended by you":   `"ended_by_you":true,"tmux_session":"work","tmux_pane":"%3","tmux_pid":500,"claude_cwd":"` + dir + `"`,
+	}
+	for name, rec := range records {
+		home := t.TempDir()
+		writeSession(t, home, "p1", sweepRecord(rec))
+		k := readSweepKnown(home)
+		if len(k.Agents["work"]) != 0 {
+			t.Errorf("%s: the session counts as one Arbor made: %+v", name, k.Agents)
+		}
+		for _, it := range tmuxdesk.PlanSweep(sweepFacts(dir), k) {
+			if it.Auto {
+				t.Errorf("%s: %s is marked for automatic closing", name, it.Name)
+			}
+		}
+	}
+}
+
+func TestSweepSaysWhoseRecordHoldsTheNameOfAnOwnersSession(t *testing.T) {
+	dir := t.TempDir()
+	held := "the agent planner, which is not running, is recorded with this tmux session's name; y closes only this tmux session"
+	cases := []struct {
+		name, record, want string
+	}{
+		{"a paused adopted agent holds it", `"title":"planner","paused":true,"kept":true,"tmux_session":"work","claude_cwd":"` + dir + `"`, held},
+		{"the row name differs from the session name", `"title":"planner","paused":true,"kept":true,"tmux_session":"work","claude_name":"other","claude_cwd":"` + dir + `"`, held},
+		{"an agent a restart stopped holds it", `"title":"planner","stopped_by_restart":true,"kept":true,"tmux_session":"work","claude_cwd":"` + dir + `"`, held},
+		{"nobody knows it", `"title":"planner","paused":true,"kept":true,"tmux_session":"other","claude_cwd":"` + dir + `"`,
+			"no agent Arbor knows has this name"},
+	}
+	for _, c := range cases {
+		home := t.TempDir()
+		writeSession(t, home, "p1", sweepRecord(c.record))
+		items := tmuxdesk.PlanSweep(sweepFacts(dir), readSweepKnown(home))
+		if len(items) != 1 || items[0].Auto || items[0].Why != c.want {
+			t.Errorf("%s: items = %+v, want why %q", c.name, items, c.want)
+		}
+	}
+}
+
+func TestASessionOfAnAgentArborStartedStillClosesByItselfWhilePaused(t *testing.T) {
+	dir := t.TempDir()
+	home := t.TempDir()
+	writeSession(t, home, "p1", sweepRecord(`"paused":true,"kept":true,"tmux_session":"work","tmux_pane":"%3","tmux_pid":42,"agent_pid":42,"agent_start":"S","claude_cwd":"`+dir+`"`))
+	f := sweepFacts(dir)
+	f.List = strings.Replace(f.List, "\t0\t%3", "\t1\t%3", 1)
+	f.Proven = map[string]int{"$1": 42}
+	items := tmuxdesk.PlanSweep(f, readSweepKnown(home))
+	if len(items) != 1 || !items[0].Auto {
+		t.Errorf("items = %+v, want work closed by itself", items)
 	}
 }
 

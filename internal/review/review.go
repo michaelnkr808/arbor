@@ -34,6 +34,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -42,6 +44,8 @@ import (
 	"github.com/michaelnkr808/arbor/internal/keys"
 	"github.com/michaelnkr808/arbor/internal/llm"
 	"github.com/michaelnkr808/arbor/internal/llm/headless"
+	"github.com/michaelnkr808/arbor/internal/llm/opencodep"
+	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/workspace"
 )
 
@@ -76,6 +80,16 @@ type Host interface {
 	// program is not installed.
 	ClaudeMissing() error
 	CodexMissing() error
+	// CodexModels is the model list read from Codex, nil until it arrives and
+	// when the read failed.
+	CodexModels() []string
+	// ClaimCodexModels is true once per Arbor run: the first caller starts the
+	// read.
+	ClaimCodexModels() bool
+	// SetCodexModels keeps the list that was read.
+	SetCodexModels(names []string)
+	// ReleaseCodexModels lets the next picker start the read again.
+	ReleaseCodexModels()
 }
 
 // reviewAsk is the sentence that ends the message sent to a model.
@@ -106,11 +120,18 @@ type State struct {
 	// The picker.
 	Roles  []workspace.Role
 	Cursor int
+	Models []ModelRow       // the model choice of each role, same order as Roles
+	Switch []ProviderChoice // the provider choice of each role, same order
 
 	// The running review.
-	Role   workspace.Role
-	ID     int
-	Cancel context.CancelFunc
+	Role  workspace.Role
+	Model string // the model word the running or shown review used
+	// Provider is the plain name of the provider this one review was switched
+	// to in the picker ("Codex"), "" when it ran on the role's own.
+	Provider string
+	ID       int
+	Cancel   context.CancelFunc
+	Progress string
 
 	// The result. Findings is kept in memory only.
 	Findings string
@@ -191,11 +212,15 @@ type EditedMsg struct{ Err error }
 
 // TargetCmd looks at a folder's branch in a command (git calls never run
 // inside Update). The picker opens when the TargetMsg comes back.
-func TargetCmd(dir string) tea.Cmd {
+func TargetCmd(dir string) tea.Cmd { return TargetCmdBase(dir, "") }
+
+// TargetCmdBase is TargetCmd for a folder whose base Arbor recorded ("" for
+// none).
+func TargetCmdBase(dir, base string) tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), TargetTimeout)
 		defer cancel()
-		t, err := ResolveTarget(ctx, dir)
+		t, err := ResolveTargetBase(ctx, dir, base)
 		return TargetMsg{Target: t, Err: err}
 	}
 }
@@ -212,10 +237,13 @@ func HandleTarget(h Host, cur *State, msg TargetMsg) (*State, tea.Cmd) {
 	}
 	roles := Roles(h.Workspace())
 	if len(roles) == 0 {
-		h.Notice("No review roles. Add one in Settings, Roles tab (n, then 3)")
+		h.Notice("No review identities. Add one in Settings, Identities page (n, then 3)")
 		return nil, nil
 	}
-	return &State{Phase: Picking, Target: msg.Target, Roles: roles}, nil
+	rows, choices := providerChoices(h, roles)
+	rv := &State{Phase: Picking, Target: msg.Target, Roles: roles, Models: rows, Switch: choices}
+	rv.refreshProblem(h)
+	return rv, rv.readCodexModels(h)
 }
 
 // Roles are the roles of kind review, the built-in Reviewer first.
@@ -257,8 +285,19 @@ func providerID(backend string) string {
 	switch backend {
 	case workspace.BackendClaudeCode:
 		return keys.ClaudeCode
+	case workspace.BackendOpenCode:
+		return programs.IDOpenCode
 	}
 	return ""
+}
+
+var errOpenCodeMissing = errors.New("OpenCode isn't installed (the opencode program was not found on PATH)")
+
+func providerName(id string) string {
+	if id == programs.IDOpenCode {
+		return programs.ByID(id).Name
+	}
+	return keys.DisplayName(id)
 }
 
 // IsLinkedWorktree reports whether dir is a linked git worktree: its ".git" is
@@ -282,6 +321,18 @@ func (rv *State) HasKeys() bool { return rv != nil }
 // reason (shown as a notice, and put in *reason when that is not nil) and the
 // picker stays open.
 func (rv *State) Start(h Host, role workspace.Role, reason *string) tea.Cmd {
+	return rv.start(h, role, nil, reason)
+}
+
+// choice is what the picker chose for one review: the provider (a backend
+// word) and the model on it, "" for no -m.
+type choice struct{ backend, model string }
+
+// start is Start with an optional choice made in the picker (nil: the role's
+// own, exactly as before the picker could choose). A choice on another
+// provider runs the role's identity there: its name and (for Claude Code) its
+// prompt, but not its effort, whose words differ between providers.
+func (rv *State) start(h Host, role workspace.Role, chosen *choice, reason *string) tea.Cmd {
 	refuse := func(text string) tea.Cmd {
 		h.Notice(text)
 		if reason != nil {
@@ -295,42 +346,73 @@ func (rv *State) Start(h Host, role workspace.Role, reason *string) tea.Cmd {
 	ctx, cancel := context.WithCancel(context.Background())
 	id, target := h.NextID(), rv.Target
 
+	run, switched := role, chosen != nil && chosen.backend != role.Backend
+	if switched {
+		run.Backend, run.Effort = chosen.backend, ""
+	}
+	var model *string // the model chosen for this review, nil for the role's own
+	if chosen != nil {
+		model = &chosen.model
+	}
 	var cmd tea.Cmd
-	if role.Backend == workspace.BackendCodex {
+	if run.Backend == workspace.BackendCodex {
 		client := h.Deps().CodexClient()
 		if !client.Available() {
 			cancel()
 			return refuse(h.CodexMissing().Error())
 		}
-		cmd = codexCmd(ctx, client, id, role, target)
+		if model != nil {
+			run.Model = *model
+		}
+		cmd = codexCmd(ctx, client, id, run, target)
 	} else {
-		p, err := provider(h, role)
+		p, err := provider(h, run, model)
 		if err != nil {
 			cancel()
 			return refuse(common.CleanLine(err.Error(), 160))
 		}
-		cmd = headlessCmd(ctx, p, id, systemPrompt(h, role), target)
+		cmd = headlessCmd(ctx, p, id, systemPrompt(h, run), target)
 	}
-	rv.Phase, rv.Role, rv.ID, rv.Cancel = Running, role, id, cancel
-	h.Notice("Reviewing with " + common.CleanLine(role.Name, 30) + "...")
+	shown := ResolvedModel(h, role)
+	if model != nil {
+		shown = *model
+	}
+	rv.Model = common.CleanLine(ModelWord(shown), MaxModelText) // an identity file's text, cleaned once where it is kept; the screen clips by width, the comment uses it whole
+	rv.Provider = ""
+	if switched {
+		rv.Provider = common.BackendName(run.Backend)
+	}
+	rv.Phase, rv.Role, rv.ID, rv.Cancel, rv.Progress = Running, role, id, cancel, ""
+	h.Notice("Reviewing with " + common.CleanLine(role.Name, 30) + " (" + rv.label(", ") + ")...")
 	return cmd
 }
 
-// provider builds the provider a non-Codex review role runs on.
-func provider(h Host, role workspace.Role) (llm.Provider, error) {
-	id := providerID(role.Backend)
-	name := keys.DisplayName(id)
-	model := role.Model
-	if model == "" {
-		model = h.ModelSetting(id)
+// label is the model as shown, with the provider before it when this review
+// was switched to another one: "Codex, gpt-6-luna" (sep ", ") or
+// "Codex · gpt-6-luna" (sep " · ").
+func (rv *State) label(sep string) string {
+	if rv.Provider == "" {
+		return rv.Model
 	}
-	if model == "" {
-		model = keys.DefaultModel(id)
+	return rv.Provider + sep + rv.Model
+}
+
+// provider builds the provider a non-Codex review role runs on.
+// chosen, when not nil, is the model picked for this one review: it replaces
+// the role's own, and "" passes no model of its own to the provider.
+func provider(h Host, role workspace.Role, chosen *string) (llm.Provider, error) {
+	id := providerID(role.Backend)
+	name := providerName(id)
+	model := ResolvedModel(h, role)
+	if chosen != nil {
+		model = *chosen
 	}
 	p, err := h.NewProvider(id, model, role.Effort)
 	switch {
 	case errors.Is(err, headless.ErrNotInstalled):
 		return nil, h.ClaudeMissing()
+	case errors.Is(err, opencodep.ErrNotInstalled):
+		return nil, errOpenCodeMissing
 	case err != nil:
 		return nil, fmt.Errorf("Could not start %s: %v", name, err)
 	}
@@ -366,19 +448,111 @@ func codexCmd(ctx context.Context, client *codexcli.Client, id int, role workspa
 // headlessCmd builds the diff and sends it, as one request, to the provider
 // with the role's prompt as the system prompt.
 func headlessCmd(ctx context.Context, p llm.Provider, id int, system string, t Target) tea.Cmd {
-	return func() tea.Msg {
-		diff, _, err := BuildDiff(ctx, t)
-		if err != nil {
-			return DoneMsg{ID: id, Err: err}
+	results := make(chan DoneMsg, 1)
+	notes := &latestNote{ready: make(chan struct{}, 1)}
+	var wait tea.Cmd
+	wait = func() tea.Msg {
+		select {
+		case msg := <-results:
+			return msg
+		case <-notes.ready:
+			return ProgressMsg{ID: id, Text: notes.take(), next: wait}
 		}
-		req := llm.Request{
-			System:       system,
-			Conversation: llm.FromHistory([]llm.Turn{{Role: string(llm.RoleUser), Text: message(diff)}}),
-			OneShot:      true, // no saved session is left behind
-		}
-		text, err := collectReply(ctx, p.Stream(ctx, req))
-		return DoneMsg{ID: id, Text: text, Err: err}
 	}
+	return func() tea.Msg {
+		go func() { results <- runHeadless(ctx, p, id, system, t, notes) }()
+		return wait()
+	}
+}
+
+func runHeadless(ctx context.Context, p llm.Provider, id int, system string, t Target, notes *latestNote) DoneMsg {
+	limit := TimeLimit
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	diff, _, err := BuildDiff(ctx, t)
+	if err != nil {
+		return DoneMsg{ID: id, Err: err}
+	}
+	req := llm.Request{
+		System:       system,
+		Conversation: llm.FromHistory([]llm.Turn{{Role: string(llm.RoleUser), Text: message(diff)}}),
+		OneShot:      true,
+		Progress:     notes.put,
+	}
+	text, err := collectReply(ctx, p.Stream(ctx, req))
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		err = gaveUp(limit, notes.last())
+	}
+	return DoneMsg{ID: id, Text: text, Err: err}
+}
+
+var TimeLimit = 20 * time.Minute
+
+type ProgressMsg struct {
+	ID   int
+	Text string
+	next tea.Cmd
+}
+
+func (rv *State) HandleProgress(msg ProgressMsg) tea.Cmd {
+	if rv == nil || rv.Phase != Running || rv.ID != msg.ID {
+		return nil
+	}
+	rv.Progress = common.CleanLine(msg.Text, 300)
+	return msg.next
+}
+
+type latestNote struct {
+	mu    sync.Mutex
+	text  string
+	seen  string
+	ready chan struct{}
+}
+
+func (n *latestNote) put(text string) {
+	n.mu.Lock()
+	n.text, n.seen = text, text
+	n.mu.Unlock()
+	select {
+	case n.ready <- struct{}{}:
+	default:
+	}
+}
+
+func (n *latestNote) take() string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.text
+}
+
+func (n *latestNote) last() string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.seen
+}
+
+func gaveUp(limit time.Duration, last string) error {
+	msg := "The review gave up after " + plainDuration(limit) + " without an answer and stopped the reviewer."
+	if last != "" {
+		msg += " The last word from it: " + common.CleanLine(last, 300)
+	}
+	return errors.New(msg)
+}
+
+func plainDuration(d time.Duration) string {
+	switch {
+	case d >= time.Minute && d%time.Minute == 0:
+		if d == time.Minute {
+			return "1 minute"
+		}
+		return fmt.Sprintf("%d minutes", int(d/time.Minute))
+	case d >= time.Second && d%time.Second == 0:
+		if d == time.Second {
+			return "1 second"
+		}
+		return fmt.Sprintf("%d seconds", int(d/time.Second))
+	}
+	return d.String()
 }
 
 // message is the user message: the diff, then the request.
@@ -396,7 +570,7 @@ func (rv *State) HandleDone(h Host, msg DoneMsg) tea.Cmd {
 	if rv.Cancel != nil {
 		rv.Cancel() // releases the context's resources
 	}
-	rv.Phase, rv.Cancel = Shown, nil
+	rv.Phase, rv.Cancel, rv.Progress = Shown, nil, ""
 	rv.Note = msg.Note
 	h.Notice("Review finished") // replaces "Reviewing with ..."
 	if msg.Err != nil {
@@ -428,3 +602,5 @@ func (rv *State) Close() {
 		_ = os.Remove(rv.TmpFile)
 	}
 }
+
+func (rv *State) QuestionOpen() bool { return rv != nil && rv.Asking != 0 }

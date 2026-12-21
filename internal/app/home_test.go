@@ -85,6 +85,8 @@ func TestHomeEveryPlaceOpens(t *testing.T) {
 		"Inbox":      func(m *Model) bool { return m.inbox.Open },
 		"Projects":   func(m *Model) bool { return m.switcherOpen() },
 		"Usage":      func(m *Model) bool { return m.one.overlay == ovUsage },
+		"Pipeline":   func(m *Model) bool { return m.one.overlay == ovPipeline },
+		"Search":     func(m *Model) bool { return m.one.overlay == ovSearch },
 	}
 	places := homePlaces()
 	if len(places) != len(opened) {
@@ -461,7 +463,7 @@ func TestGuideNamesOnlyKeysAndCommandsThatExist(t *testing.T) {
 		}
 	}
 	// The check itself catches a key that does not exist.
-	if guideKeyUnknown("Y", false) == "" || guideKeyUnknown(":nosuchword", false) == "" || guideKeyUnknown("[", false) == "" {
+	if guideKeyUnknown("Y", false) == "" || guideKeyUnknown(":nosuchword", false) == "" || guideKeyUnknown("|", false) == "" {
 		t.Error("guideKeyUnknown lets a missing key through")
 	}
 }
@@ -714,7 +716,7 @@ func TestHomeMenuListsIdentitiesAfterSettings(t *testing.T) {
 	if !ok || id != idx["Settings"]+1 {
 		t.Fatalf("Home menu order: Identities at %d (ok %v), Settings %d", id, ok, idx["Settings"])
 	}
-	if p := homePlaces()[id]; p.key != ":identities" || p.does != "agent roles and crafts" {
+	if p := homePlaces()[id]; p.key != ":identities" || p.does != "agent identities" {
 		t.Errorf("Identities row: key %q, does %q", p.key, p.does)
 	}
 }

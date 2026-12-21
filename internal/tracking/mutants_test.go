@@ -5,14 +5,49 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
 
 // mutants are small changes to the rule, one condition each (found in review): every one must make some test of this package fail, so no condition
+// (file is relative to this package; "../workspace/requests.go" works too)
 // of a table is left that no test pins. A new condition gets a mutant here
 // and a case that kills it.
 var mutants = []struct{ file, old, new string }{
+	{"reconcile.go", "			case starting:", "			case false && starting:"},
+	{"record.go", "keep := from.Process.ReplacedPID > 1 &&", "keep := false &&"},
+	{"record.go", " && claudeOf(from).Same(claudeOf(to))", ""},
+	{"record.go", "claudeOf(from).Same(claudeOf(to))", "claudeOf(from).PID == claudeOf(to).PID"},
+	{"record.go", " && to.Process.ReplacedPID == 0", ""},
+	{"record.go", " && sameStand(from, to)", ""},
+	{"record.go", "return Current(a) == Current(b) && ", "return "},
+	{"record.go", "a.Paused == b.Paused && ", ""},
+	{"record.go", " && a.StoppedByRestart == b.StoppedByRestart", ""},
+	{"record.go", "	CarryReplaced(dst, &was)", "	_ = was"},
+	{"starting.go", "return o.LiveKey == \"tmux:\"+o.Process.TmuxSession && ", "return "},
+	{"starting.go", "f.Process.TmuxSession == o.Process.TmuxSession &&\n", "\n"},
+	{"starting.go", "f.Process.TmuxPane == o.Process.TmuxPane && ", ""},
+	{"starting.go", " && claudeOf(o).Same(claudeOf(f))", ""},
+	{"starting.go", "claudeOf(o).Same(claudeOf(f))", "claudeOf(o).PID == claudeOf(f).PID"},
+	{"reconcile.go", "			if !startingOwn(records, l) {", "			if true {"},
+	{"reconcile.go", "			if !startingOwn(records, l) {", "			if !starting {"},
+	{"reconcile.go", "		case !r.Starting:\n", "		case false:\n"},
+	{"reconcile.go", "		case l.Conv != \"\" && l.Conv == r.Facts.Conv:", "		case false:"},
+	{"reconcile.go", "		case r.Facts.Pane.Session != \"\" && l.TmuxKey == \"tmux:\"+r.Facts.Pane.Session:", "		case false:"},
+	{"reconcile.go", "		case r.Facts.Pane.Session != \"\" && l.TmuxKey == \"tmux:\"+r.Facts.Pane.Session:", "		case r.Facts.Pane.Session != \"\" && tmuxdesk.PlainName(l.TmuxKey) == \"tmux:\"+tmuxdesk.PlainName(r.Facts.Pane.Session):"},
+	{"reconcile.go", "ok && ix.NameKept(name) {", "ok && false && ix.NameKept(name) {"},
+	{"index.go", "		if r.KeepsName && r.Pane.Session != \"\" {", "		if r.Pane.Session != \"\" {"},
+	{"record.go", "KeepsName: HoldsName(n) && !LiveClaim(n),", "KeepsName: !LiveClaim(n),"},
+	{"record.go", "KeepsName: HoldsName(n) && !LiveClaim(n),", "KeepsName: HoldsName(n),"},
+	{"reconcile.go", "		if !r.Starting {\n			continue", "		if false {\n			continue"},
+	{"reconcile.go", `		if l.Conv != "" && l.Conv == r.Facts.Conv {`, `		if false {`},
+	{"reconcile.go", `		if l.Conv != "" && l.Conv == r.Facts.Conv {`, `		if l.Conv == r.Facts.Conv {`},
+	{"reconcile.go", "tmuxdesk.PlainName(name) == tmuxdesk.PlainName(r.Facts.Pane.Session)", "tmuxdesk.PlainName(name) != \"\" && name == r.Facts.Pane.Session"},
+	// The two "not empty" guards of the name match matter only together
+	// (with one dropped, the other still keeps an empty name from matching).
+	{"reconcile.go", `if name != "" && r.Facts.Pane.Session != "" && tmuxdesk.PlainName`, `if tmuxdesk.PlainName`},
+	{"reconcile.go", "tmuxdesk.PlainName(name) == tmuxdesk.PlainName(r.Facts.Pane.Session)", "tmuxdesk.PlainName(name) == r.Facts.Pane.Session"},
 	{"reconcile.go", `Moving: ix.Replacing(project, n) || r.WrittenAfterPoll,`, `Moving: ix.Replacing(project, n),`},
 	{"reconcile.go", `		case !ok && ix.Undecided(l.ListID):`, `		case false:`},
 	{"reconcile.go", `Bound: bound && !r.ByKey && !r.HereOnly,`, `Bound: bound && !r.ByKey,`},
@@ -25,17 +60,17 @@ var mutants = []struct{ file, old, new string }{
 			}`},
 	{"reconcile.go", `if fate := FateOf(probe); fate != Missing {`, `if fate := FateOf(probe); fate == Running {`},
 	{"index.go", `return noted && old.Known() && start == old.Start`, `return noted && old.Known()`},
-	{"index.go", `return noted && old.Known() && start == old.Start`, `return old.Known() && start == old.Start`},
+	{"index.go", `return noted && old.Known() && start == old.Start`, `return (noted || !noted) && old.Known() && start == old.Start`},
 	{"index.go", `if (v.Row == "2" || v.Row == "1") && provablyReplaced(r, s, ps) {`, `if v.Row == "2" || v.Row == "1" {`},
 	{"index.go", `if (v.Row == "2" || v.Row == "1") && provablyReplaced(r, s, ps) {`, `if v.Row == "2" && provablyReplaced(r, s, ps) {`},
-	{"index.go", `if start, known = lookup(ps, s.Proc.PID); known && start == "" {`, `if start, known = lookup(ps, s.Proc.PID); false {`},
+	{"index.go", `if start, known = lookup(ps, s.Proc.PID); known && start == "" {`, `if start, known = lookup(ps, s.Proc.PID); false && known {`},
 	{"index.go", `		if r.Pane.ID == "" || r.Pane.ID != s.Pane.ID {
 			return false
 		}`, `		if r.Pane.ID == "" {
 			return false
 		}`},
-	{"index.go", `return ok && !bound && !r.Live`, `return ok && !bound`},
-	{"index.go", `		if k != recordKey(project, node) {`, `		if true {`},
+	{"index.go", `return ok && !bound && !r.Live`, `return ok && !bound && (r.Live || !r.Live)`},
+	{"index.go", `		if k != recordKey(project, node) {`, `		if k == k {`},
 	{"index.go", `		return r.Claude.Same(p)`, `		return r.Claude.PID == p.PID`},
 	{"index.go", `if !ok && len(ix.conflicts[listID]) == 0 {`, `if false {`},
 	{"index.go", `		if len(replacedBy) == 1 {`, `		if len(replacedBy) >= 1 {`},
@@ -95,7 +130,7 @@ var mutants = []struct{ file, old, new string }{
 		return Verdict{Unknown, "7"}
 	case running == r.Claude.Start:`},
 	{"binds.go", `	case running == r.Claude.Start:
-		return Verdict{No, "5b"}`, `	case false:
+		return Verdict{No, "5b"}`, `	case false && running == r.Claude.Start:
 		return Verdict{No, "5b"}`},
 	{"binds.go", `		if v.Answer == Yes && (!known || proc.Start == "") {`, `		if false {`},
 	{"binds.go", `		r.Pane.ID != "" && s.Pane.ID == r.Pane.ID && r.Pane.Session != "" && s.Pane.Session == r.Pane.Session`, `		r.Pane.ID != "" && s.Pane.ID == r.Pane.ID && r.Pane.Session != ""`},
@@ -109,7 +144,7 @@ var mutants = []struct{ file, old, new string }{
 `, `		r.Pane.SamePlace(s.Pane)
 `},
 	{"binds.go", `	if !same || r.Conv != "" && !r.inConversation(s.Conv) {`, `	if !same {`},
-	{"binds.go", `	return conv != "" && (conv == r.Conv || slices.Contains(r.Convs, conv))`, `	return conv != "" && conv == r.Conv`},
+	{"binds.go", `	return conv != "" && (conv == r.Conv || slices.Contains(r.Convs, conv))`, `	return conv != "" && (conv == r.Conv || slices.Contains(r.Convs[:0], conv))`},
 	{"facts.go", `func (p Pane) SamePlace(o Pane) bool {
 	return p.Server != "" && p.ID != "" && p.Server == o.Server && p.ID == o.ID`, `func (p Pane) SamePlace(o Pane) bool {
 	return p.Server != "" && p.ID != "" && p.ID == o.ID`},
@@ -175,13 +210,15 @@ var mutants = []struct{ file, old, new string }{
 	{"binds.go", `	case !r.Direct && s.Pane.First.Same(r.Pane.First):`, `	case s.Pane.First.Same(r.Pane.First):`},
 	{"binds.go", `	case !r.Direct && s.Pane.First.Same(r.Pane.First):`, `	case !r.Direct && s.Pane.First.PID == r.Pane.First.PID:`},
 	// The name table (names.go, agent-tracking.md, "Names a record keeps").
-	{"names.go", `	return n != nil && n.Type == tree.NodeAgent && n.Process.TmuxSession != "" && !n.EndedByYou &&`, `	return n != nil && n.Type == tree.NodeAgent && n.Process.TmuxSession != "" &&`},
-	{"names.go", `		n.Status != tree.StatusKilled && n.Status != tree.StatusFolded`, `		n.Status != tree.StatusFolded`},
-	{"names.go", `		if h != self {`, `		if false {`},
+	{"../tree/names.go", `session != "" && !endedByYou && status`, `session != "" && status`},
+	{"../tree/names.go", `!endedByYou && status != StatusKilled && status != StatusFolded`, `!endedByYou && status != StatusFolded`},
+	{"names.go", `		if h != self {`, `		if false && h != self {`},
 	{"names.go", `func (b NameBook) FreeAgain(name string) bool { return len(b[name]) <= 1 }`, `func (b NameBook) FreeAgain(name string) bool { return true }`},
 	{"names.go", `			if !containsHolder(b[name], h) {`, `			if true {`},
 	{"names.go", `	if name == "" || free(name) {`, `	if name == "" {`},
-	{"names.go", `		if cand := plain + "-" + strconv.Itoa(i); free(cand) {`, `		if cand := plain + "-" + strconv.Itoa(i); true {`},
+	{"names.go", `		if cand := base + "-" + strconv.Itoa(i); free(cand) {`, `		if cand := base + "-" + strconv.Itoa(i); true {`},
+	{"names.go", `	if p := tmuxdesk.ClashPlainName(name, asked); p != "" {`, `	if p := tmuxdesk.PlainName(name); p != "" {`},
+	{"names.go", `	if p := tmuxdesk.ClashPlainName(name, asked); p != "" {`, `	if p := tmuxdesk.ClashPlainName(name, asked); false && p != "" {`},
 	{"names.go", `		if json.Unmarshal(data, &file) != nil {
 			return book, false
 		}`, `		if json.Unmarshal(data, &file) != nil {
@@ -192,8 +229,66 @@ var mutants = []struct{ file, old, new string }{
 	{"index.go", `		return r.Claude.PID == p.PID && r.Pane.ID == s.Pane.ID && r.Pane.Session == s.Pane.Session`, `		return r.Claude.PID == p.PID`},
 	{"record.go", `	return n != nil && LiveClaim(n) && !n.Outside && n.Process.ProcUnknown && n.Process.AgentPID > 1 && n.Process.AgentStart == ""`, `	return n != nil && LiveClaim(n) && !n.Outside && n.Process.AgentPID > 1 && n.Process.AgentStart == ""`},
 	{"record.go", `	return n != nil && LiveClaim(n) && !n.Outside && n.Process.ProcUnknown && n.Process.AgentPID > 1 && n.Process.AgentStart == ""`, `	return n != nil && !n.Outside && n.Process.ProcUnknown && n.Process.AgentPID > 1 && n.Process.AgentStart == ""`},
+	// Which records and listings the rule binds by process (kinds.go).
+	{"kinds.go", "	return programs.ByRuntime(runtime).Tracking == programs.TrackByProcess", "	return programs.ByRuntime(runtime).Tracking != programs.TrackNone"},
+	{"kinds.go", "	return n != nil && n.Type == tree.NodeAgent && ListsByProcess(n.AgentRuntime)", "	return n != nil && ListsByProcess(n.AgentRuntime)"},
+	{"kinds.go", `	case k.IsClaudeCode() && strings.HasPrefix(n.ClaudeID, "tmux:"):`, `	case strings.HasPrefix(n.ClaudeID, "tmux:"):`},
+	{"record.go", "	if learn {", "	if false {"},
+	{"record.go", "	if learn {", "	if true {"},
+	{"record.go", "return listed.Known() && listed.PID != first.PID && ", "return listed.PID != first.PID && "},
+	{"record.go", "return listed.Known() && listed.PID != first.PID && ", "return listed.Known() && "},
+	{"record.go", " && qualifying == 1 && ", " && qualifying >= 1 && "},
+	{"record.go", " && qualifying == 1 && ", " && qualifying <= 1 && "},
+	{"record.go", "(startConv == \"\" || conv == startConv)", "true"},
+	{"record.go", "(startConv == \"\" || conv == startConv)", "(conv == startConv)"},
+	{"index.go", "		if r.Pane.ID != \"\" && r.Pane.First.PID > 1 {", "		if r.Pane.First.PID > 1 {"},
+	{"index.go", "		if r.Pane.ID != \"\" && r.Pane.First.PID > 1 {", "		if r.Pane.ID != \"\" {"},
+	{"index.go", "		if bound && r.Project == b.Project && r.Node == b.Node {", "		if bound && r.Project == b.Project && r.Node == b.Node && false {"},
+	{"index.go", "		if bound && r.Project == b.Project && r.Node == b.Node {", "		if bound && r.Node == b.Node {"},
+	{"index.go", "		if bound && r.Project == b.Project && r.Node == b.Node {", "		if bound && r.Project == b.Project {"},
+	{"index.go", "r.Pane.ID == p.ID && r.Pane.First.PID == p.First.PID && ", "r.Pane.First.PID == p.First.PID && "},
+	{"index.go", "r.Pane.ID == p.ID && r.Pane.First.PID == p.First.PID && ", "r.Pane.ID == p.ID && "},
+	{"index.go", " && agree(r.Pane.First.Start, p.First.Start) && ", " && "},
+	{"index.go", " && agree(r.Pane.Server, p.Server) {", " {"},
+	{"index.go", "func agree(a, b string) bool { return a == \"\" || b == \"\" || a == b }", "func agree(a, b string) bool { return a == b }"},
+	{"record.go", "	if listed.PID == w.Pane.First.PID && w.Pane.First.Start == \"\" {", "	if w.Pane.First.Start == \"\" {"},
+	{"record.go", "	if listed.PID == w.Pane.First.PID && w.Pane.First.Start == \"\" {", "	if listed.PID == w.Pane.First.PID {"},
+	{"kinds.go", "programs.ByRuntime(n.AgentRuntime).Tracking == programs.TrackNone", "programs.ByRuntime(n.AgentRuntime).Tracking != programs.TrackByProcess"},
+	{"kinds.go", "return n != nil && n.Type == tree.NodeAgent && programs.ByRuntime", "return n != nil && programs.ByRuntime"},
+	{"index.go", "	if asked.IsZero() {", "	if false {"},
+	{"index.go", "r.Pane.ID == p.ID && agree(r.Pane.Server, p.Server) && !r.Written", "agree(r.Pane.Server, p.Server) && !r.Written"},
+	{"index.go", " && agree(r.Pane.Server, p.Server) && !r.Written", " && !r.Written"},
+	{"index.go", "!r.Written.Before(asked.Add(-time.Second))", "!r.Written.Before(asked)"},
+	{"index.go", "!r.Written.Before(asked.Add(-time.Second)) && ", ""},
+	{"index.go", "!(bound && r.Node == b.Node && r.Project == b.Project)", "true"},
+	{"index.go", "!(bound && r.Node == b.Node && r.Project == b.Project)", "!(bound && r.Node == b.Node)"},
+	{"index.go", "!(bound && r.Node == b.Node && r.Project == b.Project)", "!(bound && r.Project == b.Project)"},
 	// The origin table's marks (origin.go): every one must hold.
 	{"origin.go", `	return m.Project != "" && m.KnownProject && m.OnlyArborFlags && m.PromptFiles == 1 && m.PromptForSession && m.AloneInConv`, `	return m.Project != "" && m.KnownProject && m.OnlyArborFlags && m.PromptForSession && m.AloneInConv`},
+	{"copies.go", "\treturn BindsByProcess(n) &&\n", "\treturn true &&\n"},
+	{"copies.go", "\t\tCurrent(n) &&\n", "\t\ttrue &&\n"},
+	{"copies.go", "\t\tn.StoppedByRestart &&\n", "\t\ttrue &&\n"},
+	{"copies.go", "\t\t!n.Paused &&\n", "\t\ttrue &&\n"},
+	{"copies.go", "\t\t!n.Outside &&\n", "\t\ttrue &&\n"},
+	{"copies.go", "\t\tlen(n.ChildrenIDs) == 0 &&\n", "\t\ttrue &&\n"},
+	{"copies.go", "\t\tn.ResumeID != \"\" &&\n", "\t\ttrue &&\n"},
+	{"copies.go", "\t\tn.ClaudeID != \"\" &&\n", "\t\ttrue &&\n"},
+	{"copies.go", "\t\tp.TmuxSession != \"\" &&\n", "\t\ttrue &&\n"},
+	{"copies.go", "\t\tp.TmuxPane != \"\" &&\n", "\t\ttrue &&\n"},
+	{"copies.go", "\t\tp.ProcServer != \"\" &&\n", "\t\ttrue &&\n"},
+	{"copies.go", "\t\tp.TmuxPID > 1 &&\n", "\t\ttrue &&\n"},
+	{"copies.go", "\t\tp.AgentPID == p.TmuxPID &&\n", "\t\ttrue &&\n"},
+	{"copies.go", "\t\tp.ProcAt > 0 &&\n", "\t\ttrue &&\n"},
+	{"copies.go", "\t\tp.ReplacedPID == 0\n}", "\t\ttrue\n}"},
+	{"copies.go", "claimed(g[0].ResumeID) || ", ""},
+	{"copies.go", " || anyPointed(g, pointed)", ""},
+	{"copies.go", "if n.Process.ProcAt > kept.Process.ProcAt {", "if n.Process.ProcAt >= kept.Process.ProcAt {"},
+	{"copies.go", "if n.Process.ProcAt > kept.Process.ProcAt {", "if n.Process.ProcAt < kept.Process.ProcAt {"},
+	{"copies.go", "\tdelete(fields, \"proc_at\")\n", "\n"},
+	{"copies.go", "if err := keepRemoved(path, project, copies, time.Now()); err != nil {", "if err := keepRemoved(path, project, copies, time.Now()); false && err != nil {"},
+	{"copies.go", "if err := log(text); err != nil {", "if err := log(text); false && err != nil {"},
+	{"copies.go", "\t\tif kept[project+\"\\x00\"+string(record)] {", "\t\tif false && kept[project+\"\\x00\"+string(record)] {"},
+	{"copies.go", "if len(old) > 0 && old[len(old)-1] != '\\n' {", "if false {"},
 }
 
 // TestEveryMutantIsCaught runs this package's tests once per mutant, with
@@ -221,7 +316,7 @@ func TestEveryMutantIsCaught(t *testing.T) {
 			t.Errorf("mutant %d: %s no longer has (exactly once) %q", i, m.file, m.old)
 			continue
 		}
-		mutated := filepath.Join(tmp, m.file)
+		mutated := filepath.Join(tmp, strconv.Itoa(i)+"-"+filepath.Base(m.file))
 		if err := os.WriteFile(mutated, []byte(strings.Replace(string(src), m.old, m.new, 1)), 0o644); err != nil {
 			t.Fatal(err)
 		}

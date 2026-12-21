@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # The check every task runs before it says "done". It runs, in
-# order: gofmt (must print nothing, tracked and new files), go vet, the exhaustive analyzer (every
+# order: the public export's private-string scan (on the committed tree; skipped
+# in the public copy, which has no export script), gofmt (must print nothing,
+# tracked and new files), go vet, the exhaustive analyzer (every
 # switch over a named state type handles all its cases or has a commented
 # default), then the race tests with every AI key variable unset so a test can
 # never reach a real provider, and last the scenario suite (internal/scenario:
@@ -39,6 +41,9 @@ esac
 # want NAME: true when no --only was given or it names this part.
 want() { [ -z "$only" ] || [ "$only" = "$1" ]; }
 
+start_load="$({ cat /proc/loadavg 2>/dev/null || sysctl -n vm.loadavg 2>/dev/null; } | tr -d '{}' | awk 'NF { print $1; exit }')"
+start_load="${start_load:-0}"
+
 # Pinned on purpose: the newest release at the time of writing that works with
 # this repo's Go version. Change it deliberately, not by accident.
 EXHAUSTIVE_VERSION="v0.17.1"
@@ -67,6 +72,26 @@ cleanup() {
 trap cleanup EXIT
 
 if want unit; then
+# The public export's private-string scan (ticket ids of the private tracker,
+# names, home paths), run on the committed tree: scripts/export-public.sh
+# builds the public copy of HEAD into a folder of this run's own (removed by
+# the trap above, passed or failed; it never commits or pushes) and refuses
+# with its own list of hits. It exports HEAD, so edits not yet committed are
+# not scanned: commit before the check, or a hit shows up only afterwards.
+# The public copy does not contain scripts/export-public.sh, so there the step
+# is skipped (with one line saying so) instead of failing.
+step="public export scan"
+if [ -f scripts/export-public.sh ]; then
+	echo "== public export scan (scripts/export-public.sh on HEAD)"
+	# The script lists its hits on stdout; show them only when it fails.
+	if ! export_out="$(bash scripts/export-public.sh "$sockets/public-export" 2>&1)"; then
+		echo "$export_out" >&2
+		exit 1
+	fi
+else
+	echo "== public export scan: skipped (not in this copy)"
+fi
+
 step="gofmt"
 echo "== gofmt"
 # Tracked files plus new files not yet added to git (but not ignored ones, so
@@ -128,8 +153,15 @@ step="go test -race"
 echo "== go test -race (AI key variables unset)"
 # Every package but the scenario suite, which has a step of its own below.
 pkgs="$(go list ./... | grep -v '/internal/scenario$')"
+cores="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)"
+unit_timeout="$(awk -v c="$cores" -v l="$start_load" 'BEGIN { f = l / (c / 2); if (f < 1) f = 1; t = int(15 * f + 0.999); if (t > 60) t = 60; print t }')"
+if [ "$unit_timeout" -gt 15 ]; then
+	echo "unit tests: -timeout ${unit_timeout}m (load $start_load on $cores cores; -timeout 15m on a quiet machine)"
+else
+	echo "unit tests: -timeout ${unit_timeout}m (load $start_load on $cores cores)"
+fi
 # shellcheck disable=SC2086 # one word per package
-env "${unset_keys[@]}" go test -race $pkgs
+env "${unset_keys[@]}" go test -race -timeout "${unit_timeout}m" $pkgs
 step="no real claude or codex (go test -race)"
 no_real_ai
 fi
@@ -141,11 +173,35 @@ if want scenarios; then
 step="scenarios"
 echo "== scenarios (internal/scenario)"
 # Its desks are made under this run's folder, so the trap above stops their
-# servers even when a test hangs; -timeout makes a hang fail in minutes (15:
+# servers even when a test hangs; -timeout makes a hang fail in minutes (25:
 # a slower CI runner needs several times the minute or two a laptop does).
-# go test's own parallelism (the core count) is kept: more scenarios at once
-# than cores starves them on a small runner.
-env "${unset_keys[@]}" ARBOR_SCENARIO_ROOT="$sockets" go test -race -count=1 -timeout 15m ./internal/scenario
+# At most 6 scenarios run at once (fewer on a machine with fewer cores: more
+# scenarios at once than cores starves them on a small runner; and on a
+# machine already busy when this script started (a load average above half
+# the cores, read before the first step), no more than the cores it leaves
+# idle, at least 2, with -timeout raised to match, said on the line before the
+# run). Each scenario
+# runs stand-in claudes that start and end all the time, and every desk's
+# Arbor sees them all: its look before a resume (setupscan ConversationHolder)
+# can't read the folder of one that ended between the process list and that
+# look, counts it as unclear, and refuses after 8 s of such looks. That look
+# was fixed in #187, but the cap stays: without it (go test's default, 12 on a
+# 12-core Mac) the first scenarios-only run still failed
+# (TestStartAgainKeepsItsOwnName timed out after 30s waiting for a row to say
+# idle). It costs about a minute and a half (about 4 minutes become 5 to 6).
+cores="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)"
+parallel=$((cores < 6 ? cores : 6))
+load="$start_load"
+busy_parallel="$(awk -v c="$cores" -v l="$load" -v p="$parallel" 'BEGIN { n = p; if (l > c / 2) n = int(c - l + 0.5); if (n < 2) n = 2; if (n > p) n = p; print n }')"
+timeout=25
+if [ "$busy_parallel" -lt "$parallel" ]; then
+	timeout=$(((25 * parallel + busy_parallel - 1) / busy_parallel))
+	echo "scenarios: -parallel $busy_parallel -timeout ${timeout}m (load $load on $cores cores; -parallel $parallel -timeout 25m on a quiet machine)"
+	parallel="$busy_parallel"
+else
+	echo "scenarios: -parallel $parallel -timeout ${timeout}m (load $load on $cores cores)"
+fi
+env "${unset_keys[@]}" ARBOR_SCENARIO_ROOT="$sockets" go test -race -count=1 -timeout "${timeout}m" -parallel "$parallel" ./internal/scenario
 step="no real claude or codex (scenarios)"
 no_real_ai
 fi

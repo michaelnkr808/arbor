@@ -50,7 +50,11 @@ func TestANotificationGoesToTheStandInNotifier(t *testing.T) {
 	// worker appears after both.
 	time.Sleep(12 * time.Second)
 	fakeWorker(d, lead, "blk1", true, "BLOCKED\nQuestion: which color?")
-	d.Wait("the blocked worker's notification in the stand-in log", 60*time.Second, func() bool {
+	d.Wait("the blocked worker's notification in the stand-in log", Budget(60*time.Second), func() bool {
 		return strings.Contains(d.Notifications(), "blk1")
 	})
+	// A home with no hooks.json runs no hook: not even hooks.lock is made.
+	if _, err := os.Stat(filepath.Join(d.ArborHome, "hooks.lock")); err == nil {
+		t.Error("hooks.lock was made in a home with no hooks.json")
+	}
 }

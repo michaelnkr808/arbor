@@ -3,6 +3,7 @@ package agentsview
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,6 +13,8 @@ import (
 	"time"
 
 	"github.com/michaelnkr808/arbor/internal/claudecode"
+	"github.com/michaelnkr808/arbor/internal/common"
+	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
 	"github.com/michaelnkr808/arbor/internal/tracking"
 	"github.com/michaelnkr808/arbor/internal/tree"
@@ -31,11 +34,25 @@ import (
 // StoppedByRestartWords is the state word of an agent stopped by a restart.
 const StoppedByRestartWords = "stopped by restart"
 
+const UnseenWords = "state unknown"
+
+const LookingWords = "looking"
+
+func IsLookingRow(row Row) bool { return row.NodeID != "" && row.State == LookingWords }
+
+func LookingWhy(row Row, what string) string {
+	if !IsLookingRow(row) {
+		return ""
+	}
+	return common.CleanLine(firstText(row.Name, row.TmuxName), 30) + ": Arbor is still looking for this agent, so " + what + " did nothing; try again in a moment"
+}
+
 // restoreState is what the poll read for restores, and whether the bottom
 // line's "N agents stopped by a restart" was answered. All memory only.
 type restoreState struct {
-	starts    map[string]string      // each listed terminal session's process start, by list id
-	pidStarts map[int]string         // start times of the recorded agent processes still running
+	starts    map[string]string // each listed terminal session's process start, by list id
+	pidStarts map[int]string    // start times of the recorded agent processes still running
+	exact     map[int]claudecode.ExactStart
 	repairs   map[string]repairFound // stale records the last poll found the new process of, by repairKey (project and node id)
 	tried     map[string]time.Time   // candidates that were refused, and when (agents_repair.go)
 	asked     map[int]bool           // the recorded pids the last poll read cleanly (nil: ps gave no clean answer)
@@ -49,8 +66,9 @@ type restoreState struct {
 
 // RefreshNameClaims reads every listed project's agent records again into
 // the name table (tracking.Names: which records hold or keep which tmux
-// names). It runs on every poll and when a project is opened
-// (internal/app/host_tree.go).
+// names). It runs at the end of every message a window handles
+// (AfterUpdate) but the theme and jump-request timers, on every poll and when
+// a project is opened (internal/app/host_tree.go).
 func (m *State) RefreshNameClaims() {
 	b := tracking.NameBook{}
 	unknown := map[string]bool{}
@@ -97,22 +115,61 @@ func (u *unknownProcs) has(session, pane string, pid int) bool {
 // it. A start again of an agent under its own name (again) may take a name
 // one record holds, its own; a new agent only a name no record holds. When a
 // session file can't be read, which names are kept can't be told, and the
-// name stays as asked: the start never waits on it.
+// name stays as asked: the start never waits on it. A name that is taken
+// gives name-2, name-3, ... on the name itself (tracking.FreeName): never on
+// a shape-cut "plain" name.
 func (m *State) nameFreer() func(name string, again bool) string {
+	f := m.nameFreerAsked()
+	return func(name string, again bool) string {
+		if again {
+			return f(name, "", nameOwner{again: true})
+		}
+		return f(name, "", nameOwner{})
+	}
+}
+
+type nameOwner struct {
+	again, known bool
+	project      string
+	self         tracking.NameHolder
+}
+
+func startOwnerOf(project string, self tracking.NameHolder) nameOwner {
+	return nameOwner{again: true, known: project != "", project: project, self: self}
+}
+
+// nameFreerAsked is nameFreer for a start again that knows its record's asked
+// name (a taken name-2 asked as name gives name-3, not name-2-2); owner says
+// whose record it is, and a holder in another project always counts.
+func (m *State) nameFreerAsked() func(name, asked string, owner nameOwner) string {
 	names, home := &m.agents.restore.names, ""
 	if ws := m.host.Workspace(); ws != nil {
 		home = ws.Home()
 	}
-	return func(name string, again bool) string {
+	return func(name, asked string, owner nameOwner) string {
 		book, sure := nameBook(names, home)
 		if !sure || name == "" {
 			return name
 		}
 		free := func(n string) bool { return book.Free(n, tracking.NameHolder{}) }
-		if again {
+		switch {
+		case owner.again && owner.known && owner.self != (tracking.NameHolder{}):
+			free = func(n string) bool { return book.Free(n, owner.self) }
+		case owner.again && owner.known:
+			free = func(n string) bool {
+				held := 0
+				for _, h := range book[n] {
+					if h.Project != owner.project {
+						return false
+					}
+					held++
+				}
+				return held <= 1
+			}
+		case owner.again:
 			free = book.FreeAgain
 		}
-		return tracking.FreeName(name, free)
+		return tracking.FreeName(name, asked, free)
 	}
 }
 
@@ -137,30 +194,50 @@ func (m *State) NameFree(name string, self tracking.NameHolder) bool {
 	return sure && book.Free(name, self)
 }
 
-// nameClaimed reports whether a record of any project holds or keeps name
-// (or a session file can't be read, so it may be kept).
-func (m *State) nameClaimed(name string) bool {
+// nameClaimed reports whether a record of any project but self holds or
+// keeps name (or a session file can't be read, so it may be kept).
+func (m *State) nameClaimed(name string, self tracking.NameHolder) bool {
 	book, sure := nameBook(&m.agents.restore.names, m.host.Workspace().Home())
-	return !sure || !book.Free(name, tracking.NameHolder{})
+	return !sure || !book.Free(name, self)
 }
 
-// backToPlainName makes a start again of an agent that lives as name-2 go back
-// to its plain name: Name becomes the plain name and Again the name it had, so
-// tmuxdesk.Desk.RestoreRecorded tries the plain one first (only when no session
-// has it) and the old one second. The plain name is left alone when another
-// agent of any project holds or keeps it (a paused one, or one stopped by a
-// restart whose leftover shell waits under it), and when the number is
-// part of the agent's own name rather than a clash: its worktree folder has the
-// same name (a branch called name-2).
-func (m *State) backToPlainName(o *tmuxdesk.StartOptions) {
-	plain := tmuxdesk.PlainName(o.Name)
+// backToPlainName makes a start again of an agent that lives as name-2 only
+// because the name it was asked to start under was taken go back to that
+// name: Name becomes the asked name and Again the name it had, so
+// tmuxdesk.Desk.RestoreRecorded tries the asked one first (only when no session
+// has it) and the old one second. asked is the record's own
+// (tree.Node.AskedName): the name is never cut by its shape, so digits the
+// person or the lead put in it ("arb-97") stay, and a record saved before
+// Arbor kept the asked name keeps its name as it is. The asked name is left
+// alone too when another agent of any project holds or keeps it (a paused one,
+// or one stopped by a restart whose leftover shell waits under it). self is
+// the agent's own record (ownRecord): never a claim against it, under
+// whatever name the name table or a session file last saw it.
+func (m *State) backToPlainName(o *tmuxdesk.StartOptions, asked string, self tracking.NameHolder) {
+	plain := tmuxdesk.ClashPlainName(o.Name, asked)
 	switch {
-	case plain == o.Name:
-	case filepath.Base(o.Dir) == o.Name:
-	case m.nameClaimed(plain):
+	case plain == "":
+	case m.nameClaimed(plain, self):
 	default:
 		o.Name, o.Again = plain, o.Name
 	}
+}
+
+// ownRecord is the record of project's agent under tmux session name, read
+// in one look at the records the last Update left: the name it was asked to
+// start under (tree.Node.AskedName) and the record itself (project and node).
+// The asked name is "" when that project has no such record or the project is
+// not known: never another project's record of the same session name. The
+// record is the zero holder then too, and when two records of the project
+// share the session name, since either could be the agent's. It is for the
+// starts again whose caller passes only a name through the host (w's
+// ResumeAgent and ResumePaused, :close's StartFresh); a restore passes the
+// node's own (RestoreSpec).
+func (m *State) ownRecord(project, session string) (string, tracking.NameHolder) {
+	if project == "" {
+		return "", tracking.NameHolder{}
+	}
+	return m.roles.recordUnder(project, session)
 }
 
 // startAgain is how a stopped agent is started again (a restore, :restart, w
@@ -222,7 +299,7 @@ func (m *State) SetRestoreStart(f func(ctx context.Context, o tmuxdesk.StartOpti
 
 // take keeps what one successful poll read.
 func (r *restoreState) take(msg ClaudePollMsg) {
-	r.starts, r.pidStarts = msg.Starts, msg.PIDStarts
+	r.starts, r.pidStarts, r.exact = msg.Starts, msg.PIDStarts, msg.Exact
 	if msg.RepairsRead { // a poll whose tmux read failed judges no record
 		r.repairs, r.tried = msg.Repairs, msg.RepairTried
 	} else {
@@ -352,10 +429,11 @@ func processStarts(ps claudecode.ProcStartFunc, pids []int) (starts map[int]stri
 
 // ownFacts fills in, for an agent Arbor started that is listed in a tmux pane,
 // what the Tree matches its node by and saves for a restore: its process and
-// start time, its conversation, folder and pane.
+// start time, its conversation, folder, pane and the pane's first process.
 func (m *State) ownFacts(e *TreeEntry, s claudecode.Session) {
 	e.PID, e.ProcStart, e.SessionID, e.Cwd = s.PID, m.agents.restore.starts[s.ID], s.SessionID, s.Cwd
-	e.Pane = m.agents.TmuxPanes[s.ID]
+	e.Pane, e.PanePID = m.agents.TmuxPanes[s.ID], m.agents.PanePIDs[s.ID]
+	e.PaneStart = m.agents.PaneStarts[e.PanePID]
 }
 
 // LiveProcess is a running agent process as a record holds it
@@ -421,7 +499,8 @@ func (m *State) ProcessGone(pid int, start string) (gone, known bool) {
 
 // restoreCount is how many agents of the listed projects are stopped by a
 // restart, as R would offer them: a project another window holds right now
-// is left out (R says it is not offered).
+// is left out (R says it is not offered), and so is a record whose program
+// is not installed.
 func (m *State) restoreCount() int {
 	count := 0
 	for _, p := range m.host.ProjectTrees() {
@@ -429,7 +508,10 @@ func (m *State) restoreCount() int {
 			continue
 		}
 		for _, n := range p.Tree.State().Nodes {
-			if n.Type == tree.NodeAgent && n.StoppedByRestart {
+			// As R offers them: never a record of a program Arbor does not
+			// bring back (agentops.BringBackRefusal).
+			if n.AwaitsRestore() && programs.ByRuntime(n.AgentRuntime).Allows(programs.BringBack) && tracking.SharedFolderRefusal(n) == "" && !unknownNamed(n) &&
+				m.ProgramMissing(programs.ByRuntime(n.AgentRuntime)) == "" {
 				count++
 			}
 		}
@@ -465,11 +547,17 @@ type RestoreSpec struct {
 	Role, Effort, Permission string
 	Flags                    string // the owner's extra flags for claude (tree.Node.AgentFlags)
 	OwnerName                string // the --name the owner gave it (tree.Node.AgentName), "" for none
+	AskedName                string // the name it was asked to start under (tree.Node.AskedName), "" for none
 	Skip                     bool
 	OldPID                   int
 	OldStart                 string
 	OldPane                  string // the pane Arbor recorded, which a w resume or :restart stopped ("" when not known)
 	ProjectID                string
+	FreshID                  string // the id a fresh start gives its new conversation (--session-id), "" for none
+	Node                     string
+	NoConversation           bool
+	FoundSince               time.Time
+	Ended                    []string
 }
 
 // Restored is where a restored agent runs now; Reused says the leftover shell
@@ -480,6 +568,8 @@ type Restored struct {
 	PID        int
 	Reused     bool
 	Fresh      bool
+	// NewID is the id the fresh start gave its new conversation (FreshID).
+	NewID string
 }
 
 // errNoTranscript is resumeSession's answer for a conversation Claude Code
@@ -487,11 +577,32 @@ type Restored struct {
 // spoken to since. There is nothing to continue, and nothing to lose.
 var errNoTranscript = errors.New("Claude Code has no transcript of that conversation in any folder, so it can't be resumed")
 
-// RestoreRefusal says why no restore can start now ("" when one can): tmux or
-// claude is missing, or an agent is still starting.
+// RestoreRefusal says why no restore can start now ("" when one can): tmux is
+// missing, an agent is still starting, or no program the programs table brings
+// back is installed (Claude Code's reason when none is). Each restore checks
+// its own program again (RestoreAgent).
 func (m *State) RestoreRefusal() string {
-	if why := m.tmuxRefusalFor(tmuxdesk.ProgramClaude); why != "" {
-		return why
+	claude := m.tmuxRefusalFor(tmuxdesk.ProgramClaude)
+	if claude == "" {
+		return ""
+	}
+	for _, k := range programs.All() {
+		if !k.IsClaudeCode() && k.Allows(programs.BringBack) && m.tmuxRefusalFor(k.Program) == "" {
+			return ""
+		}
+	}
+	return claude
+}
+
+// programRefusal is why k's program can't start a restored agent ("" when it
+// can). For Claude Code only its being installed is asked here: tmux and a
+// start under way are RestoreRefusal's, before the restore is offered.
+func (m *State) programRefusal(k programs.Kind) string {
+	if !k.IsClaudeCode() {
+		return m.tmuxRefusalFor(k.Program)
+	}
+	if m.desk != nil && m.desk.Available() && !programOnPath(m.desk.ClaudeBin) {
+		return m.tmuxRefusalFor(k.Program)
 	}
 	return ""
 }
@@ -506,43 +617,141 @@ func (m *State) RestoreRefusal() string {
 // is provably empty (tmuxdesk.Desk.RestoreRecorded); otherwise it starts as
 // name-2. It may block: call it from a command.
 func (m *State) RestoreAgent(ctx context.Context, spec RestoreSpec) (Restored, error) {
-	if spec.Runtime != "" && spec.Runtime != tree.RuntimeClaude {
-		return Restored{}, errors.New("only Claude Code agents are restored")
+	k := programs.ByRuntime(spec.Runtime)
+	if !k.Allows(programs.BringBack) {
+		return Restored{}, tmuxdesk.NothingStarted(errors.New(k.Rule(programs.BringBack).Reason))
 	}
-	// The conversation must belong to the folder, and nothing may run it now.
-	id, err := m.resumeSession(tree.RuntimeClaude, spec.ID, spec.Dir)
-	fresh := errors.Is(err, errNoTranscript)
-	if err != nil && !fresh {
-		return Restored{}, err
+	if why := m.programRefusal(k); why != "" {
+		return Restored{}, tmuxdesk.NothingStarted(errors.New(why))
 	}
-	if fresh {
+	newAgain := spec.NoConversation && !k.IsClaudeCode()
+	var id string
+	fresh := newAgain
+	if !newAgain {
+		// The conversation must belong to the folder, and nothing may run it now.
+		var err error
+		var found *foundOnDisk
+		if !spec.FoundSince.IsZero() {
+			found = &foundOnDisk{since: spec.FoundSince, ended: spec.Ended}
+		}
+		id, err = m.resumeConversation(k.Runtime, spec.ID, spec.Dir, spec.ID != "" && tmuxdesk.Reported(ctx) == spec.ID, found)
+		fresh = errors.Is(err, errNoTranscript)
+		if err != nil && !fresh {
+			return Restored{}, tmuxdesk.NothingStarted(err)
+		}
+	}
+	newID := ""
+	if fresh && !newAgain {
 		id = "" // nothing to continue: start it fresh, the rest as recorded
+		// under a new id when the caller made one (never one given before)
+		// and claude takes the flag (SessionIDKnown)
+		if spec.FreshID != "" && SessionIDKnown(ctx, m.desk) {
+			newID = spec.FreshID
+		}
 	}
 	if why := m.recordedStillRuns(spec.OldPID, spec.OldStart); why != "" {
-		return Restored{}, errors.New(why)
+		return Restored{}, tmuxdesk.NothingStarted(errors.New(why))
 	}
-	opts := tmuxdesk.StartOptions{Program: tmuxdesk.ProgramClaude, Name: tmuxdesk.SanitizeName(spec.Name),
+	opts := tmuxdesk.StartOptions{Program: k.Program, Name: tmuxdesk.SanitizeName(spec.Name),
 		Dir: spec.Dir, Resume: id, SkipPermissions: spec.Skip, Model: spec.Model, ProjectID: spec.ProjectID}
-	m.giveRoleBack(&opts, roleRecord{Role: spec.Role, Effort: spec.Effort, Permission: spec.Permission, Model: spec.Model, Flags: spec.Flags})
+	opts.SessionID = newID
+	if k.IsClaudeCode() {
+		m.giveRoleBack(&opts, roleRecord{Role: spec.Role, Effort: spec.Effort, Permission: spec.Permission, Model: spec.Model, Flags: spec.Flags})
+	} else {
+		launchBack(&opts, spec.Model, spec.Effort)
+		m.openCodeIdentityBack(&opts, spec.Role)
+	}
+	m.keepRecordedMode(&opts, id, spec.Dir)
+	typed := ""
+	if newAgain {
+		first, err := m.identityAgain(k, spec.Role)
+		if err != nil {
+			return Restored{}, tmuxdesk.NothingStarted(err)
+		}
+		if k.FirstPrompt == programs.PromptTyped {
+			typed = first
+		} else if first != "" && k.FirstPrompt == programs.PromptArg {
+			opts.Args = []string{first}
+		}
+	}
 	start := m.agents.restore.fn
 	if start == nil {
 		if m.desk == nil {
-			return Restored{}, tmuxdesk.ErrNotInstalled
+			return Restored{}, tmuxdesk.NothingStarted(tmuxdesk.ErrNotInstalled)
 		}
 		start = m.desk.RestoreRecorded
 	}
-	opts.Name = m.nameFreer()(opts.Name, true) // its own name, unless another record holds it too (agent-tracking.md, "Names a record keeps")
+	asked := spec.AskedName // the node's: "" for a record saved before it was kept, which keeps its name
+	_, self := m.ownRecord(spec.ProjectID, opts.Name)
+	if spec.Node != "" && spec.ProjectID != "" {
+		self = tracking.NameHolder{Project: spec.ProjectID, Node: spec.Node}
+	}
+	opts.Name = m.nameFreerAsked()(opts.Name, asked, startOwnerOf(spec.ProjectID, self)) // its own name, unless another record holds it too (agent-tracking.md, "Names a record keeps")
 	had := opts.Name
-	m.backToPlainName(&opts)
-	nameAsAgent(&opts, spec.OwnerName)
+	m.backToPlainName(&opts, asked, self)
+	m.givenNamesAgain(&opts, asked, self)
+	if k.IsClaudeCode() {
+		nameAsAgent(&opts, spec.OwnerName)
+	}
 	ctx, cancel := context.WithTimeout(ctx, m.host.StartTimeout()+30*time.Second)
 	defer cancel()
-	st, reused, err := start(ctx, m.briefedKeeping(opts, spec.ID), spec.OldPID)
+	briefedOpts, left := m.briefedKeeping(opts, spec.ID)
+	if newAgain {
+		briefedOpts, left = m.briefed(opts, "")
+	}
+	if typed != "" {
+		rules, lines, typedLeft, _ := m.projectParts(opts, "", m.TeamOn(), false)
+		left = firstText(left, typedLeft)
+		typed, _ = joinPromptParts(typed, rules, lines)
+	}
+	st, reused, err := start(ctx, briefedOpts, spec.OldPID)
 	if err != nil {
-		return Restored{}, errors.New("the agent did not start: " + err.Error())
+		return Restored{}, fmt.Errorf("the agent did not start: %w", err)
 	}
 	m.carryPositions(opts.Dir, had, st.Name)
-	return Restored{Name: st.Name, Pane: st.Pane, PID: st.PID, Reused: reused, Fresh: fresh}, nil
+	m.holdRulesLeft(st.Pane, st.PID, left)
+	if typed != "" {
+		if err := m.typeCodexPrompt(ctx, st.Name, typed); err != nil {
+			m.setRoleNote(common.CleanLine(st.Name, 20) + " started without its " + common.CleanLine(spec.Role, 20) + " identity: its prompt was not typed (" + common.CleanLine(err.Error(), 80) + ")")
+		}
+	}
+	return Restored{Name: st.Name, Pane: st.Pane, PID: st.PID, Reused: reused, Fresh: fresh, NewID: newID}, nil
+}
+
+func (m *State) identityAgain(k programs.Kind, role string) (string, error) {
+	if role == "" || k.FirstPrompt != programs.PromptTyped && k.FirstPrompt != programs.PromptArg {
+		return "", nil
+	}
+	got, problem := m.host.ResolveAgentStart(role)
+	if problem == "" && programs.ByProgram(got.Program).ID != k.ID {
+		problem = "it is not " + strings.ToLower(k.Article()) + " " + k.Name + " identity now"
+	}
+	text := ""
+	if problem == "" {
+		var err error
+		if text, _, err = readPromptFor(k.Program, got.PromptFile); err != nil {
+			problem = "its prompt can't be read (" + common.CleanLine(err.Error(), 80) + ")"
+		}
+	}
+	if problem != "" {
+		return "", errors.New("its identity " + common.CleanLine(role, 30) + " can't be used now: " + common.CleanLine(problem, 100))
+	}
+	return text, nil
+}
+
+func (m *State) ProcessReader() func(pids []int) (map[int]string, map[int]bool) {
+	_, ps := m.cardOps()
+	return func(pids []int) (map[int]string, map[int]bool) { return processStarts(ps, pids) }
+}
+
+func (m *State) PaneOwnersReader() func(ctx context.Context) (map[int]tmuxdesk.PaneOwner, error) {
+	desk := m.desk
+	return func(ctx context.Context) (map[int]tmuxdesk.PaneOwner, error) {
+		if desk == nil {
+			return nil, tmuxdesk.ErrNotInstalled
+		}
+		return desk.PaneOwnerInfo(ctx)
+	}
 }
 
 // recordedStillRuns says why the recorded process might still be the agent
@@ -574,17 +783,21 @@ func (m *State) NoteRestarted(spec RestoreSpec, res Restored) {
 	if res.Name == "" {
 		return
 	}
+	m.settleRulesLeft(res.Name, res.Pane, res.PID)
 	if m.agents.Started == nil {
 		m.agents.Started = map[string]StartedAgent{}
 	}
 	// Skip is the caller's, from this very agent's own node (spec.Skip), never
 	// from a record found by name: another agent may have left one under it.
 	skip := spec.Skip
-	if old := tmuxdesk.SanitizeName(spec.Name); old != res.Name && res.Name == tmuxdesk.PlainName(old) {
-		// It went back to its own plain name: the record Arbor kept under the
-		// name it had (name-2) is this agent's, and goes. Under any other name
-		// (name-3, because another agent now has the name), the record under
-		// the old name is that other agent's and is left alone.
+	old := tmuxdesk.SanitizeName(spec.Name)
+	asked := spec.AskedName // the node's, from every caller
+	if old != res.Name && res.Name == tmuxdesk.ClashPlainName(old, asked) {
+		// It went back to the name it was asked to start under: the record
+		// Arbor kept under the name it had (name-2) is this agent's, and goes.
+		// Under any other name (name-3, because another agent now has the
+		// name), the record under the old name is that other agent's and is
+		// left alone.
 		delete(m.agents.Started, old)
 	} else if st, ok := m.agents.Started[old]; ok && old != res.Name && spec.OldPane != "" && st.Pane == spec.OldPane {
 		// It started again under another name while its own was held by a
@@ -594,5 +807,5 @@ func (m *State) NoteRestarted(spec RestoreSpec, res Restored) {
 		delete(m.agents.Started, old)
 	}
 	m.agents.Started[res.Name] = StartedAgent{At: time.Now(), Skip: skip, ProjectID: spec.ProjectID,
-		Pane: res.Pane, PID: res.PID, Program: tmuxdesk.ProgramClaude, Model: spec.Model, Dir: spec.Dir, Role: spec.Role, Effort: spec.Effort, Permission: spec.Permission, Flags: spec.Flags}
+		Pane: res.Pane, PID: res.PID, Program: programOf(spec.Runtime), Model: spec.Model, Dir: spec.Dir, Role: spec.Role, Effort: spec.Effort, Permission: spec.Permission, Flags: spec.Flags}
 }

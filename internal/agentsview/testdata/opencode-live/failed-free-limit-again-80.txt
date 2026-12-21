@@ -1,0 +1,23 @@
+ • New session                   +
+
+  ┃
+  ┃  Answer with one word: ping
+  ┃
+
+     You've used today's free messages. They reset at 1:40 PM.
+     Upgrade to OpenCode Go → /connect · Switch model → /models
+
+     Build · MiMo-V2.6-Flash Free · 248ms
+
+
+
+
+
+
+
+  ┃
+  ┃  Answer with one word: ping
+  ┃
+  ┃  Build · MiMo-V2.6-Flash Free OpenCode
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  /…/proj-…/work:arbor/work-agent  shift+tab agents  ctrl+p commands

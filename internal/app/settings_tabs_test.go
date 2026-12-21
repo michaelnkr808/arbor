@@ -36,7 +36,8 @@ func goTab(t *testing.T, m *Model, tab settingsview.Tab) {
 		m.View()
 	}
 	for i := 0; i < int(settingsview.TabCount) && m.keys.Tab() != tab; i++ {
-		press(m, "]")
+		_, cmd := m.Update(keyMsg("]"))
+		feed(m, cmd)
 	}
 	if m.keys.Tab() != tab {
 		t.Fatalf("could not reach tab %d", tab)
@@ -58,8 +59,8 @@ func TestBracketsTabAndShiftTabSwitchTheTabsAndWrap(t *testing.T) {
 		key  string
 		want settingsview.Tab
 	}{
-		{"]", settingsview.TabBackends}, {"tab", settingsview.TabNotify}, {"]", settingsview.TabTheme}, {"]", settingsview.TabGeneral},
-		{"[", settingsview.TabTheme}, {"[", settingsview.TabNotify}, {"shift+tab", settingsview.TabBackends},
+		{"]", settingsview.TabBackends}, {"tab", settingsview.TabNotify}, {"]", settingsview.TabTheme}, {"]", settingsview.TabMCP}, {"]", settingsview.TabGeneral},
+		{"[", settingsview.TabMCP}, {"[", settingsview.TabTheme}, {"[", settingsview.TabNotify}, {"shift+tab", settingsview.TabBackends},
 	}
 	for _, s := range steps {
 		if s.key == "shift+tab" {
@@ -124,7 +125,7 @@ func TestEachTabKeepsItsCursorAndReopeningStartsOnGeneral(t *testing.T) {
 func TestGeneralTabHasTheFourGeneralRowsOnly(t *testing.T) {
 	e := settingsEnv(t)
 	text := pageText(e.m)
-	for _, want := range []string{"General", "Vim:", "Poll:", "Editor:", "Lead prompt:"} {
+	for _, want := range []string{"General", "Vim:", "Refresh every:", "Editor:", "Lead prompt:"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("General tab lacks %q:\n%s", want, text)
 		}
@@ -378,7 +379,7 @@ func TestEveryTabFitsAt80x24And120x40(t *testing.T) {
 				view := e.m.View()
 				assertFits(t, view, size[0], size[1])
 				plain := ansi.Strip(view)
-				if !strings.Contains(plain, []string{"General", "Backends", "Notifications", "Theme"}[tab]) {
+				if !strings.Contains(plain, []string{"General", "Backends", "Notifications", "Theme", "MCP"}[tab]) {
 					t.Errorf("%dx%d tab %d row %d: tab name missing:\n%s", size[0], size[1], tab, i, plain)
 				}
 				// Identities has its own page: the strip never names it.

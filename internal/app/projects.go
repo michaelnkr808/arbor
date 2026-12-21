@@ -75,7 +75,7 @@ func (m *Model) AddNotice(text string) {
 	if m.startNotice != "" {
 		text = m.startNotice + "; " + text
 	}
-	m.startNotice = text
+	m.startNotice, m.startShown = text, false
 }
 
 // ProjectID is the id of the window's own project, or "" without one.
@@ -85,36 +85,8 @@ func (m *Model) ProjectID() string { return m.project.ID }
 func (m *Model) projectName() string { return m.project.Name }
 
 // IsHomeOrRoot reports whether path is the user's home folder or the root
-// folder "/". Arbor opens Personal there instead of a project. Folders are
-// compared with os.SameFile, not by spelling, because the same folder can be
-// written several ways (on macOS /users/me and /Users/me are one folder).
-func IsHomeOrRoot(path, userHome string) bool {
-	return sameFile(path, userHome) || sameFile(path, "/")
-}
-
-// sameFile reports whether two paths are the same existing folder or file.
-func sameFile(a, b string) bool {
-	if a == "" || b == "" {
-		return false
-	}
-	infoA, errA := os.Stat(a)
-	infoB, errB := os.Stat(b)
-	return errA == nil && errB == nil && os.SameFile(infoA, infoB)
-}
-
-// insideGitDir reports whether any part of the path is a ".git" folder. The
-// path is resolved first, so a link into a .git folder is caught too.
-func insideGitDir(path string) bool {
-	if resolved, err := workspace.CanonicalPath(path); err == nil {
-		path = resolved
-	}
-	for _, part := range strings.Split(filepath.ToSlash(path), "/") {
-		if part == ".git" {
-			return true
-		}
-	}
-	return false
-}
+// folder "/" (workspace.IsHomeOrRoot). Arbor opens Personal there.
+func IsHomeOrRoot(path, userHome string) bool { return workspace.IsHomeOrRoot(path, userHome) }
 
 // insideFolder reports whether path is root or lies below it. Both are
 // resolved first, so links and different spellings of one folder match.
@@ -133,19 +105,8 @@ func insideFolder(path, root string) bool {
 }
 
 // FolderRefusal explains, in plain words, why a folder can't be a project, or
-// returns "" when it can. Home and "/" are refused (Personal is for those),
-// and so is anything inside a .git folder.
-func FolderRefusal(path, userHome string) string {
-	switch {
-	case sameFile(path, userHome):
-		return "That is your home folder. Use Personal for things that are not about one folder."
-	case sameFile(path, "/"):
-		return "That is the top-level folder of the computer, which is too big to be a project."
-	case insideGitDir(path):
-		return "That is inside a .git folder, which is git's own data, not a project."
-	}
-	return ""
-}
+// returns "" when it can (workspace.FolderRefusal).
+func FolderRefusal(path, userHome string) string { return workspace.FolderRefusal(path, userHome) }
 
 // removeProject takes a project off the list (its data stays on disk). Any
 // project but Personal may go, the one this window was started in too: that

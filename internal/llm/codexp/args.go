@@ -215,7 +215,7 @@ func isRemoved(kv string) bool {
 // that asks for it (an agent fold), else the plain one.
 func envFor(req llm.Request) []string {
 	if req.ChildEnv {
-		return keys.ChildEnviron()
+		return keys.WithoutTmux(keys.ChildEnviron())
 	}
-	return cleanEnv()
+	return keys.WithoutTmux(cleanEnv())
 }

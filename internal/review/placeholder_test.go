@@ -18,7 +18,7 @@ func TestReviewRoleWithAPlaceholderLineIsRefused(t *testing.T) {
 		"agent":      workspace.RolePlaceholder + ", or delete the text.",
 	} {
 		r := workspace.Role{Name: "Rev", Kind: workspace.RoleReview, Backend: workspace.BackendCodex, Prompt: body}
-		if got := Refusal(r); !strings.Contains(got, "edit the role's prompt first") {
+		if got := Refusal(r); !strings.Contains(got, "edit the identity's prompt first") {
 			t.Errorf("%s: Refusal = %q", name, got)
 		}
 	}

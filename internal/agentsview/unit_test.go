@@ -34,6 +34,7 @@ type fakeHost struct {
 	notice      string
 	view        common.ViewKind
 	logs        []string
+	logProjects []string              // the project id of each LogEventIn line
 	home        string                // the user's home folder; "" in most tests
 	nodes       map[string]*tree.Node // ClaudeNodeFor, by session list id
 	stages      []PromptStage         // every question OpenClaudePrompt opened
@@ -50,8 +51,11 @@ func (h *fakeHost) ProjectName() string             { return h.project.Name }
 func (h *fakeHost) UserHome() string                { return h.home }
 func (h *fakeHost) View() common.ViewKind           { return h.view }
 func (h *fakeHost) LogEvent(text string) error      { h.logs = append(h.logs, text); return nil }
-func (h *fakeHost) LogEventIn(_, text string) error { return h.LogEvent(text) }
-func (h *fakeHost) ShowView(v common.ViewKind)      { h.view = v }
+func (h *fakeHost) LogEventIn(project, text string) error {
+	h.logProjects = append(h.logProjects, project)
+	return h.LogEvent(text)
+}
+func (h *fakeHost) ShowView(v common.ViewKind) { h.view = v }
 
 func (h *fakeHost) PollSetting() (time.Duration, bool) { return 0, false }
 func (h *fakeHost) TeamSetting() bool                  { return h.team }
@@ -322,10 +326,21 @@ func TestHistoryWritesOneRecordPerLife(t *testing.T) {
 	}
 }
 
+// A failure is recorded as failed even when the agent is no longer listed
+// by the time the facts are read: the event itself says it failed.
+func TestHistoryRecordsAFailureOfAnAgentNoLongerListed(t *testing.T) {
+	s, _, _, _ := newState(t)
+	s.history.Known = map[string]agentFacts{"worker": {Name: "worker", ProjectName: "alpha", Background: true, SessionID: "s1"}}
+	s.HistoryListener([]common.AgentEvent{{Kind: common.EventFailed, Name: "worker", Tmux: "worker"}})
+	if len(s.history.Pending) != 1 || !s.history.Recorded["worker"] || len(s.history.Ends) != 0 {
+		t.Errorf("%d records queued, waiting ends %+v; want the record written at once, not a vanish to wait for", len(s.history.Pending), s.history.Ends)
+	}
+}
+
 func TestRegistrationOrderAndOneEmitPerPoll(t *testing.T) {
 	s, _, _, _ := newState(t)
-	if len(s.onAgentEvents) != 2 {
-		t.Fatalf("%d listeners, want notify and history", len(s.onAgentEvents))
+	if len(s.onAgentEvents) != 3 {
+		t.Fatalf("%d listeners, want notify, history and the hooks", len(s.onAgentEvents))
 	}
 	var order []string
 	s.onAgentEvents = []common.AgentListener{

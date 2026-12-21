@@ -112,8 +112,12 @@ func TestRestartVerdictOnlyHoldsBackWhatTheTreeCouldMark(t *testing.T) {
 			s, _, n := vanishedRig(t)
 			mutate(n)
 			believeEnds(s)
-			if len(s.history.Pending) != 1 {
-				t.Errorf("%d records, want the usual 1", len(s.history.Pending))
+			want := 1
+			if name == "paused" {
+				want = 0
+			}
+			if len(s.history.Pending) != want {
+				t.Errorf("%d records, want %d", len(s.history.Pending), want)
 			}
 		})
 	}

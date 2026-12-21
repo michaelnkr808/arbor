@@ -65,10 +65,14 @@ type tmuxRun struct {
 
 // selfStart is everything planTmuxStart needs. Tests fill in the fakes.
 type selfStart struct {
-	Args     []string // Arbor's own arguments (os.Args[1:]), passed through unchanged
-	NoTmux   bool     // the --no-tmux flag
-	Cwd      string   // the folder Arbor starts in ("" when unknown)
-	Exe      string   // the absolute path of this Arbor binary
+	Args   []string // Arbor's own arguments (os.Args[1:]), passed through unchanged
+	NoTmux bool     // the --no-tmux flag
+	Cwd    string   // the folder Arbor starts in ("" when unknown)
+	Exe    string   // the absolute path of this Arbor binary
+	// Offer is what this start found about its own terminal for the
+	// first-run offer ("ask" or "skip", firstrun.go), handed to the Arbor
+	// it starts in tmux as OfferEnv; "" hands nothing.
+	Offer    string
 	Environ  []string // os.Environ()
 	LookPath func(string) (string, error)
 	// Tmux runs one tmux command and returns its output (has-session and
@@ -165,6 +169,9 @@ func (s selfStart) arborCommand() []string {
 	cmd := []string{envProgram}
 	for _, key := range keys.StrippedEnv() {
 		cmd = append(cmd, "-u", key)
+	}
+	if s.Offer != "" {
+		cmd = append(cmd, OfferEnv+"="+s.Offer)
 	}
 	cmd = append(cmd, s.Exe)
 	return append(cmd, s.Args...)
@@ -456,6 +463,19 @@ func utf8Locale(environ []string) bool {
 // nothing); "=arbor:" is the session's current window, matched exactly.
 // has-session, attach-session and list-panes -s take "=arbor" as is.
 func optionTarget(name string) string { return "=" + name + ":" }
+
+func (s selfStart) mouseOn() {
+	pane := getenv(s.Environ, "TMUX_PANE")
+	if pane == "" || s.Tmux == nil {
+		return
+	}
+	out, err := s.Tmux(s.cmd("display-message", "-p", "-t", pane, "#{session_name}")...)
+	name := strings.TrimSpace(out)
+	if err != nil || name == "" || !s.isArborSession(name) {
+		return
+	}
+	_, _ = s.Tmux(s.cmd("set-option", "-t", optionTarget(name), "mouse", "on")...)
+}
 
 func (s selfStart) hasSession(name string) bool {
 	_, err := s.Tmux(s.cmd("has-session", "-t", "="+name)...)

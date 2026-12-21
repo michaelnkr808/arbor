@@ -70,7 +70,7 @@ type RecordFacts struct {
 	// and keys on it go to the record.
 	Replacing Proc
 	// Claude is the agent's claude process, once known: at the start for a
-	// direct start, at the first binding for a wrapped one.
+	// direct start or a wrapper's, at the first binding for a reused shell.
 	Claude Proc
 	// Pane is the pane Arbor started it in, with that pane's first process as
 	// tmux and ps gave it at the start.
@@ -104,8 +104,9 @@ type RecordFacts struct {
 	// ListID, its list key, and only by a listing no record with a process
 	// binds (Index.Build). ListID is set for every node: a listing with no
 	// process (no pid) can be matched only by it.
-	Keyed  bool
-	ListID string
+	Keyed     bool
+	ListID    string
+	KeepsName bool
 }
 
 // PS answers a process's start time from the poll's ps read: known is false

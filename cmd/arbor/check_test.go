@@ -13,6 +13,7 @@ import (
 	"github.com/michaelnkr808/arbor/internal/codexcli"
 	"github.com/michaelnkr808/arbor/internal/keys"
 	"github.com/michaelnkr808/arbor/internal/outsidecheck"
+	"github.com/michaelnkr808/arbor/internal/procgroup"
 	"github.com/michaelnkr808/arbor/internal/workspace"
 )
 
@@ -85,6 +86,7 @@ func (c *missingCodex) Exec(context.Context, codexcli.ExecOptions) (codexcli.Res
 
 func newCheckRig(t *testing.T, settings keys.Settings) *checkRig {
 	t.Helper()
+	procgroup.ReopenForTest()
 	home, ghDir := t.TempDir(), t.TempDir()
 	gh := filepath.Join(ghDir, "gh")
 	if err := os.WriteFile(gh, []byte(standInGH), 0o755); err != nil {

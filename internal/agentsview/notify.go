@@ -2,6 +2,7 @@ package agentsview
 
 import (
 	"context"
+	"slices"
 	"sort"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/michaelnkr808/arbor/internal/claudecode"
 	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/notify"
+	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/workspace"
 )
 
@@ -45,6 +47,9 @@ type notifyState struct {
 	Cfg       workspace.NotifyConfig // the last notify.json that was read
 	Pending   []common.AgentEvent    // queued, sent at the end of Update
 	CodexPrev common.AgentSet        // the Codex agents seen at the last poll
+	// Screens is what the last poll read on the screens of the agents other
+	// than Codex (settleScreens).
+	Screens map[string]screenRead
 }
 
 // The fan-out. The diff below says what happened; what to do
@@ -60,6 +65,7 @@ func (m *State) registerAgentListeners() {
 	m.onAgentEvents = []common.AgentListener{
 		m.notifyListener,  // notify.go: the bell and the macOS notification
 		m.HistoryListener, // agents_history.go: one record per finished agent
+		m.hooksListener,   // hooks.go: the person's own programs (hooks.json)
 	}
 }
 
@@ -105,7 +111,8 @@ func (m *State) agentsSeen() (common.AgentSet, bool) {
 	return snap, m.agents.Polled
 }
 
-// codexSeen records the Codex agents as the model knows them right now. It is
+// codexSeen records the Codex agents, and the agents of every other program
+// whose screen states count (countsScreen), as the model knows them right now. It is
 // kept apart from agentsSeen because handlePoll stores the Codex answer
 // before it takes the Claude snapshot; the notifications therefore keep their
 // own copy of the last Codex snapshot (notifyState.codexPrev).
@@ -114,7 +121,12 @@ func (m *State) codexSeen() common.AgentSet {
 	claude := m.claudeTmuxNames()
 	for _, p := range m.agents.CodexPanes {
 		if !claude[p.Name] { // a session that hosts a Claude agent is that agent
-			snap["codex:"+p.Name] = common.AgentSnap{Name: common.CleanLine(p.Name, common.MaxTitleRunes), Tmux: p.Name, State: CodexAsState(p.State), Codex: true}
+			snap[programs.CodexKey(p.Name)] = common.AgentSnap{Name: common.CleanLine(p.Name, common.MaxTitleRunes), Tmux: p.Name, State: CodexAsState(p.State), Codex: true}
+		}
+	}
+	for _, p := range slices.Concat(m.agents.OpenCodePanes, m.agents.BasicPanes) {
+		if k := programs.ByRuntime(p.Runtime); !claude[p.Name] && countsScreen(k) {
+			snap[k.RowKey(p.Name)] = common.AgentSnap{Name: common.CleanLine(p.Name, common.MaxTitleRunes), Tmux: p.Name, State: CodexAsState(p.State), Codex: true}
 		}
 	}
 	return snap
@@ -140,16 +152,21 @@ func CodexAsState(state CodexState) claudecode.State {
 // working mark makes a later idle count as a finish.
 const stateStarting claudecode.State = "starting"
 
-// hasEnded reports whether a session has ended.
+// hasEnded reports whether a session has ended: done, stopped, or failed
+// (ended with an error).
 func hasEnded(s claudecode.State) bool {
-	return s == claudecode.StateDone || s == claudecode.StateStopped
+	return s == claudecode.StateDone || s == claudecode.StateStopped || s == claudecode.StateFailed
 }
 
 // DiffAgents compares two snapshots and says what changed that the user
 // should hear about:
 //   - an agent that was there before and now needs you;
 //   - an agent in a tmux session that is now done or stopped, or has gone
-//     from the list after being seen.
+//     from the list after being seen;
+//   - an agent in a tmux session that failed (ended with an error).
+//
+// Each agent ends once: done, stopped or failed after another of them, or
+// leaving the list after it, says nothing more.
 //
 // Agents new in next are not reported: Arbor cannot tell "just started" from
 // "the list hiccuped", and a new agent's first wait shows up next poll.
@@ -162,7 +179,7 @@ func DiffAgents(prev, next common.AgentSet) []common.AgentEvent {
 			continue
 		}
 		if now.Codex {
-			events = append(events, diffCodex(was, now)...)
+			events = append(events, diffCodex(id, was, now)...)
 			continue
 		}
 		tmux := now.Tmux
@@ -171,13 +188,16 @@ func DiffAgents(prev, next common.AgentSet) []common.AgentEvent {
 		}
 		switch {
 		case now.State == claudecode.StateNeedsYou && was.State != claudecode.StateNeedsYou:
-			events = append(events, common.AgentEvent{Kind: common.EventNeedsYou, Text: now.Name + " needs you", Name: now.Name, Tmux: tmux})
+			events = append(events, common.AgentEvent{Kind: common.EventNeedsYou, Text: now.Name + " needs you", Name: now.Name, Tmux: tmux, Key: rowKeyOf(id)})
 		case tmux != "" && hasEnded(now.State) && !hasEnded(was.State):
-			kind := common.EventFinished
+			kind, text := common.EventFinished, now.Name+" finished"
 			if now.State == claudecode.StateStopped {
 				kind = common.EventEnded
 			}
-			events = append(events, common.AgentEvent{Kind: kind, Text: now.Name + " finished", Name: now.Name, Tmux: tmux})
+			if now.State == claudecode.StateFailed {
+				kind, text = common.EventFailed, now.Name+" failed"
+			}
+			events = append(events, common.AgentEvent{Kind: kind, Text: text, Name: now.Name, Tmux: tmux, Key: rowKeyOf(id)})
 		}
 	}
 	// The tmux sessions that still hold a running Claude agent. /clear and
@@ -195,7 +215,7 @@ func DiffAgents(prev, next common.AgentSet) []common.AgentEvent {
 		// An agent that had already ended said "finished" once; vanishing
 		// from the list later must not say it again.
 		if _, still := next[id]; !still && was.Tmux != "" && !hasEnded(was.State) && !running[was.Tmux] {
-			events = append(events, common.AgentEvent{Kind: common.EventEnded, Text: was.Name + " finished", Name: was.Name, Tmux: was.Tmux})
+			events = append(events, common.AgentEvent{Kind: common.EventEnded, Text: was.Name + " finished", Name: was.Name, Tmux: was.Tmux, Key: rowKeyOf(id)})
 		}
 	}
 	return events
@@ -204,14 +224,71 @@ func DiffAgents(prev, next common.AgentSet) []common.AgentEvent {
 // diffCodex is diffAgents for one Codex agent: it needs you when it just
 // started asking for an approval, and it finished when it went from working
 // to idle (its answer is on screen).
-func diffCodex(was, now common.AgentSnap) []common.AgentEvent {
+func diffCodex(id string, was, now common.AgentSnap) []common.AgentEvent {
 	switch {
 	case now.State == claudecode.StateNeedsYou && was.State != claudecode.StateNeedsYou:
-		return []common.AgentEvent{{Kind: common.EventNeedsYou, Text: now.Name + " needs you", Name: now.Name, Tmux: now.Tmux}}
+		return []common.AgentEvent{{Kind: common.EventNeedsYou, Text: now.Name + " needs you", Name: now.Name, Tmux: now.Tmux, Key: id}}
 	case now.State == claudecode.StateIdle && was.State == claudecode.StateWorking:
-		return []common.AgentEvent{{Kind: common.EventFinished, Text: now.Name + " finished", Name: now.Name, Tmux: now.Tmux}}
+		return []common.AgentEvent{{Kind: common.EventFinished, Text: now.Name + " finished", Name: now.Name, Tmux: now.Tmux, Key: id}}
 	}
 	return nil
+}
+
+// screenGapPolls is how many polls in a row a screen may be unreadable before
+// the state read before the gap no longer stands for it.
+const screenGapPolls = 3
+
+// screenRead is what one poll read on an agent's screen, for settleScreens:
+// whether it read idle, and for how many polls in a row it read nothing.
+type screenRead struct {
+	idle bool
+	gap  int
+}
+
+// settleScreens evens out, in next, the states read from the screens of the
+// agents other than Codex, so a flicker says nothing:
+//   - a screen that reads nothing (a box half drawn, a dialog over the status
+//     row) keeps the state of the poll before for up to screenGapPolls polls
+//     in a row, so a question that comes back after a short gap is the same
+//     question, and working, a gap, then idle is still a finish; a working or
+//     idle read in between ends a question at once, so a new one rings;
+//   - after working, idle counts only at its second read in a row, so a
+//     short pause between two steps of a session does not say "finished";
+//     until then working stands.
+func (n *notifyState) settleScreens(prev, next common.AgentSet) {
+	reads := map[string]screenRead{}
+	for id, now := range next {
+		if programs.IsCodexKey(id) {
+			continue
+		}
+		last, read := n.Screens[id], screenRead{}
+		was, seen := prev[id]
+		if now.State == stateStarting {
+			read.gap = last.gap + 1
+			if seen && read.gap <= screenGapPolls {
+				now.State = was.State
+			}
+		}
+		if now.State == claudecode.StateIdle {
+			read.idle = true
+			if !last.idle && seen && was.State == claudecode.StateWorking {
+				now.State = was.State
+			}
+		}
+		reads[id] = read
+		next[id] = now
+	}
+	n.Screens = reads
+}
+
+// rowKeyOf is the Agents list's row key of a snapshot id: the id of an agent
+// whose screen is read (Codex, OpenCode) is already its key
+// ("<program>:<tmux name>"), a Claude session's is its id.
+func rowKeyOf(id string) string {
+	if k, _, ok := programs.OfKey(id); ok && !k.IsClaudeCode() {
+		return id
+	}
+	return programs.ClaudeKey(id)
 }
 
 // sortedIDs lists the ids of an agentSet in order, so events come out in a steady order.
@@ -226,20 +303,31 @@ func sortedIDs(s common.AgentSet) []string {
 
 // ---- queueing and sending ----
 
-// queueAgentEvents is called after a poll was taken in. prev is what the
-// model knew before it, and hadPolled whether any poll had worked then. The
-// very first successful poll says nothing (there is nothing to compare).
-// It returns what it found; handlePoll gives it, with the quiet events, to
-// every listener once (see emitAgentEvents).
+// queueAgentEvents is called after a poll whose Claude Code list was taken
+// in. prev is what the model knew before it, and hadPolled whether any such
+// poll had worked then. The very first one says nothing about Claude agents
+// (there is nothing to compare). It returns what it found, the screen-read
+// agents' events included (screenEvents); handlePoll gives it, with the quiet
+// events, to every listener once (see emitAgentEvents).
 func (m *State) queueAgentEvents(prev common.AgentSet, hadPolled bool) []common.AgentEvent {
-	nextCodex := m.codexSeen()
-	prevCodex := m.notify.CodexPrev
-	m.notify.CodexPrev = nextCodex // remembered whether or not anything is sent
+	screens := m.screenEvents()
 	if !hadPolled {
-		return nil
+		return screens
 	}
 	next, _ := m.agentsSeen()
-	return append(DiffAgents(prev, next), DiffAgents(prevCodex, nextCodex)...)
+	return append(DiffAgents(prev, next), screens...)
+}
+
+// screenEvents compares the Codex agents, and the other agents whose screen
+// states count, with the last poll and says what changed. handlePoll calls it
+// on every poll, whatever Claude Code's list did, so these agents ring the
+// same when Claude Code fails, lists nothing or is not installed.
+func (m *State) screenEvents() []common.AgentEvent {
+	next := m.codexSeen()
+	prev := m.notify.CodexPrev
+	m.notify.settleScreens(prev, next)
+	m.notify.CodexPrev = next
+	return DiffAgents(prev, next)
 }
 
 // queue keeps the events that pass the rules: notifications on, past the
@@ -254,23 +342,34 @@ func (m *State) queue(events []common.AgentEvent) {
 	if !n.Cfg.Enabled {
 		return
 	}
-	// An agent in another pane of Arbor's session can be answered like any
-	// other, so it notifies like any other. Only when tmux does not say which
-	// pane is Arbor's is the whole session left out (any pane of it could be
-	// Arbor; Arbor itself is never an agent with events).
-	own := ""
-	if m.ownPane() == "" {
-		own = m.agents.OwnSession
-	}
+	own := m.ownSessionToSkip()
 	for _, ev := range events {
 		switch {
-		case own != "" && ev.Tmux == own:
-		case ev.Name != "" && n.Cfg.IsMuted(ev.Name):
+		case m.heldBack(ev, own):
 		case ev.Kind == common.EventQuiet && !n.Cfg.QuietNotices:
 		default:
 			n.Pending = append(n.Pending, ev)
 		}
 	}
+}
+
+// ownSessionToSkip is the tmux session whose events are left out, "" for
+// none. An agent in another pane of Arbor's session can be answered like any
+// other, so it notifies like any other. Only when tmux does not say which
+// pane is Arbor's is the whole session left out (any pane of it could be
+// Arbor; Arbor itself is never an agent with events).
+func (m *State) ownSessionToSkip() string {
+	if m.ownPane() == "" {
+		return m.agents.OwnSession
+	}
+	return ""
+}
+
+// heldBack reports whether an event is kept from the bell and the hooks
+// alike: one in the session left out (ownSessionToSkip), or of a muted agent
+// (notify.json, as last read).
+func (m *State) heldBack(ev common.AgentEvent, own string) bool {
+	return own != "" && ev.Tmux == own || ev.Name != "" && m.notify.Cfg.IsMuted(ev.Name)
 }
 
 // FlushNotify turns the queued events into commands, one per event, and
@@ -314,7 +413,7 @@ func (m *State) agentsToggleMute() {
 	case row.TmuxName != "":
 		name = common.CleanLine(row.TmuxName, common.MaxTitleRunes)
 	default:
-		m.host.SetNotice(":mute mutes notifications for a Claude Code agent. This row is not one")
+		m.host.SetNotice(":mute mutes notifications for an agent. This row is not one")
 		return
 	}
 	// Decided and saved under notify.json's lock, on the file as it is now

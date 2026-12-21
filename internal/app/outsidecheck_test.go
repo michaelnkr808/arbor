@@ -116,6 +116,7 @@ func standIns(m *Model, prs, trees string, claude bool) (*outsidecheck.Env, *rev
 func TestAutopilotPullRequestGetsOneReviewPerHeadAndNotOthers(t *testing.T) {
 	l := newLeadEnv(t)
 	m := l.m
+	m.keys.settings.CodexAutoReviewOff = false
 	useCodex(t, &stubCodex{})
 	started := time.Date(2026, 11, 26, 18, 0, 0, 0, time.UTC)
 	prs := `[{"number":7,"headRefName":"feat","headRefOid":"aaa","url":"https://github.com/o/r/pull/7","createdAt":"2026-11-26T20:00:00Z","isCrossRepository":false},
@@ -300,6 +301,7 @@ func TestDecisionsReadAndReviewsShareTheCapAndAreSwitchedBySettings(t *testing.T
 func TestAutopilotAsksAreBounded(t *testing.T) {
 	l := newLeadEnv(t)
 	m := l.m
+	m.keys.settings.CodexAutoReviewOff = false
 	useCodex(t, &stubCodex{})
 	env, _ := standIns(m, "[]", "", true)
 	m.outsideSync()

@@ -136,14 +136,16 @@ func TestOneScreenRStartsASilentAgentFresh(t *testing.T) {
 	screenOf(m) // the question is drawn before y counts
 	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("y")})
 	runRestoreCmds(m, cmd)
-	if len(asked) != 1 || asked[0].Resume != "" || asked[0].Name != "silent" || asked[0].Dir != n.ClaudeCwd || asked[0].Model != "haiku" {
+	if len(asked) != 1 || asked[0].Resume != "" || asked[0].Name != "silent" || asked[0].Dir != n.ClaudeCwd || asked[0].Model != "haiku" || asked[0].SessionID == "" || asked[0].SessionID == "conv-silent" {
 		t.Fatalf("the restore asked tmux for %+v; notice %q", asked, m.notice)
 	}
 	if n.StoppedByRestart || n.Process.TmuxPane != "%9" || n.Process.TmuxPID != 9 {
 		t.Errorf("node after the restore: %+v; notice %q", n, m.notice)
 	}
-	if n.ResumeID != "" || !slices.Contains(n.PrevResumeIDs, "conv-silent") {
-		t.Errorf("the empty conversation was not set aside: %q %q", n.ResumeID, n.PrevResumeIDs)
+	// The empty conversation is set aside, and the new one is known at once
+	// by the new id the start gave it.
+	if n.ResumeID != asked[0].SessionID || n.GivenID != asked[0].SessionID || !slices.Contains(n.PrevResumeIDs, "conv-silent") {
+		t.Errorf("the empty conversation was not set aside for the new one: %q %q %q", n.ResumeID, n.GivenID, n.PrevResumeIDs)
 	}
 	if !strings.Contains(m.notice, "started fresh") {
 		t.Errorf("notice %q", m.notice)

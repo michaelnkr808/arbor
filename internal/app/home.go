@@ -75,6 +75,8 @@ func homePlaces() []homePlace {
 		{homeAgents, "Esc", "all sessions by project", func(m *Model) tea.Cmd { return nil }},
 		{"Inbox", "Tab", "requests, pull requests, and flags", func(m *Model) tea.Cmd { return m.inboxOpen() }},
 		{"Projects", ":project", "project workspaces", paletteWord("project")},
+		{"Pipeline", ":pipeline", "work in flight, step by step", paletteWord("pipeline")},
+		{"Search", ":search", "find what was said, in every conversation", paletteWord("search")},
 		{"Guide", ":guide", "getting started", func(m *Model) tea.Cmd { return m.openGuide(true) }},
 		{"Settings", ",", "preferences", func(m *Model) tea.Cmd {
 			if m.hold.elsewhere {
@@ -83,7 +85,7 @@ func homePlaces() []homePlace {
 			}
 			return m.openOverlay(ovSettings)
 		}},
-		{"Identities", ":identities", "agent roles and crafts", paletteWord("identities")},
+		{"Identities", ":identities", "agent identities", paletteWord("identities")},
 		{"Usage", ":usage", "session usage", paletteWord("usage")},
 	}
 }
@@ -121,17 +123,22 @@ func (m *Model) homeView() ui.HomeView {
 	v := ui.HomeView{Cursor: m.home.cursor, Needs: "nothing needs you"}
 	// What Arbor says about itself: that Claude Code is not ready (c is off) is
 	// the more important, then agents a restart stopped (R restores them).
-	if r := m.keys.ReadyNotice(); strings.HasPrefix(r, "Claude Code is not ready") {
+	if r := m.keys.ReadyNotice(); strings.HasPrefix(r, "Claude Code is not ready") && !m.agents.OnlyOtherPrograms() {
 		v.Notes = append(v.Notes, r)
 	}
-	if n := m.agents.StatusNote(); n != "" {
-		v.Notes = append(v.Notes, n)
+	status := m.agents.StatusNote()
+	restore := m.agents.RestoreNote()
+	names := m.needsNames()
+	if status != "" && (status != restore || len(names) > 0) {
+		v.Notes = append(v.Notes, status)
 	}
-	if n := m.closeHomeNote(); n != "" {
-		v.Notes = append(v.Notes, n)
-	}
-	if names := m.needsNames(); len(names) > 0 {
+	switch {
+	case len(names) > 0:
 		v.Needs, v.NeedsYou = needsLine(names, max(10, min(78, m.width-4)-2)), true
+	case restore != "" && status == restore:
+		v.Needs, v.NeedsYou = restore, true
+	case m.tv.RestoreUnread():
+		v.Needs = ""
 	}
 	for _, p := range homePlaces() {
 		v.Places = append(v.Places, ui.HomePlace{Name: p.name, Key: p.key, Does: p.does})
@@ -240,9 +247,17 @@ func (m *Model) homePanelKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 		m.closeOverlay()
 		return nil, false
 	default:
-		return m.panelLabelKey(key)
+		return m.homeOtherKey(key)
 	}
 	return nil, true
+}
+
+func (m *Model) homeOtherKey(key string) (tea.Cmd, bool) {
+	if key == "c" {
+		m.notice = "c starts an agent on the list: Enter on agents, or Esc"
+		return nil, true
+	}
+	return m.panelLabelKey(key)
 }
 
 // panelLabelKey is an agent label pressed in Home or the Guide: it closes the
@@ -322,7 +337,7 @@ func (m *Model) homeBack() bool {
 func (m *Model) escOpensHome() bool {
 	return m.oneLabelsReach() && !m.inbox.Open && m.agents.LabelWaiting() == "" && !m.agents.IsShown() &&
 		!m.one.record && !m.agents.DiffShown() && m.motion.prefix == "" && !m.motion.searching(m.view) &&
-		m.closing.phase != closeTyping && m.closing.phase != closeWaiting
+		!m.closeEscBusy()
 }
 
 // homeBeforeKey runs before every key: it drops the mark when the place

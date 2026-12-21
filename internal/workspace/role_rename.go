@@ -82,7 +82,7 @@ func (w *Workspace) RenameRole(file, newFile, newName string) error {
 // there) and then removes the old file and its prompt copy.
 func (w *Workspace) moveRoleFile(target, file, newFile, text string) error {
 	if filepath.Base(newFile) != newFile || !strings.HasSuffix(newFile, ".md") {
-		return fmt.Errorf("%q is not a role file name", newFile)
+		return fmt.Errorf("%q is not an identity file name", newFile)
 	}
 	if err := w.ensureDirInsideHome(w.RolesDir()); err != nil {
 		return err

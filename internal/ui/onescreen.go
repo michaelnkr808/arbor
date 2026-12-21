@@ -102,6 +102,20 @@ type OneRow struct {
 	// Lead marks the agent that is its project's lead (it keeps the brief): a
 	// small accent diamond after its name.
 	Lead bool
+	// Held marks an agent with a message held for it (r while it worked;
+	// agentsview/held.go): a pencil after its name, dim (HeldDraft) when
+	// the message is not sent until r, Enter (older than a day, or the agent
+	// changed).
+	Held, HeldDraft bool
+	// OldMCP marks a Claude agent that keeps an old list of Arbor's MCP
+	// servers until it is restarted (agentsview/mcp_old.go): a dim mark after
+	// its name.
+	OldMCP bool
+	// Mark is a short faint word after the name (a record of a program Arbor
+	// does not know: "zzz · unknown program"). It is cut with "…" when the
+	// row is narrow and left out before the name is cut; "" for none.
+	Mark    string
+	Program ProgramBadge
 	// Faint draws the whole agent row dim: another machine's agent from a
 	// report that is not fresh, or one of that machine's own terminals.
 	Faint bool
@@ -161,11 +175,49 @@ type OneList struct {
 	// HideSummaries draws no dim line under any row (the catch-up and the
 	// selected row's last-said line), so every agent takes one line.
 	HideSummaries bool
+	Top           *int
+	Place         string
 }
 
 // RenderOneList draws the list rows into exactly Height lines of Width columns.
 // It scrolls so the selected row (and the summary under it) stays in view.
 func RenderOneList(l OneList) []string {
+	plan, start := oneListPlan(l)
+	if l.Top != nil {
+		*l.Top = start
+	}
+	lw := letterCols(l.Rows) // as wide as the widest label, so the names line up
+	var lines []string
+	for _, p := range plan[start:] {
+		if len(lines) == l.Height {
+			break
+		}
+		r := l.Rows[p.row]
+		r.letterW = lw
+		switch p.part {
+		case oneLineCatch:
+			lines = append(lines, renderOneCatch(r, l.Width))
+		case oneLineUnder:
+			lines = append(lines, renderOneUnder(r.Under, LevelIndent(r.Level, l.Width)+lw-1, l.Width))
+		default:
+			lines = append(lines, renderOneRow(r, l.Width))
+		}
+	}
+	for len(lines) < l.Height {
+		lines = append(lines, ThemePad("", l.Width, ""))
+	}
+	return lines
+}
+
+const (
+	oneLineRow = iota
+	oneLineCatch
+	oneLineUnder
+)
+
+type oneListLine struct{ row, part int }
+
+func oneListPlan(l OneList) (plan []oneListLine, start int) {
 	// The catch-up lines go under every agent when they all fit with the rows,
 	// and otherwise only under the selected one, so a long list never has to
 	// scroll more than it did.
@@ -181,46 +233,73 @@ func RenderOneList(l OneList) []string {
 		}
 	}
 	all := need <= l.Height
-	lw := letterCols(l.Rows) // as wide as the widest label, so the names line up
-	var lines []string
 	selectedAt, below := -1, 0 // below: the lines under the selected row that belong to it
-	for _, r := range l.Rows {
-		r.letterW = lw
+	for i, r := range l.Rows {
 		if r.Selected {
-			selectedAt = len(lines)
+			selectedAt = len(plan)
 		}
-		lines = append(lines, renderOneRow(r, l.Width))
+		plan = append(plan, oneListLine{row: i})
 		if showCatch(r) && (all || r.Selected) {
-			lines = append(lines, renderOneCatch(r, l.Width))
+			plan = append(plan, oneListLine{row: i, part: oneLineCatch})
 			if r.Selected {
 				below++
 			}
 		}
 		if showUnder(r) {
-			lines = append(lines, renderOneUnder(r.Under, LevelIndent(r.Level, l.Width)+lw-1, l.Width))
+			plan = append(plan, oneListLine{row: i, part: oneLineUnder})
 			below++
 		}
 	}
 	// Scroll just far enough that the selected row and its lines show. With room
 	// for only one line the selected row wins over the lines under it.
-	start := 0
 	if selectedAt >= 0 {
 		need := selectedAt + 1
 		if l.Height >= 2 {
 			need += min(below, l.Height-1)
 		}
 		if need > l.Height {
-			start = min(need-l.Height, len(lines))
+			start = min(need-l.Height, len(plan))
 		}
 	}
-	lines = lines[start:]
-	if len(lines) > l.Height {
-		lines = lines[:l.Height]
+	if l.Top != nil {
+		start = placedStart(len(plan), l.Height, selectedAt, below, *l.Top, l.Place)
 	}
-	for len(lines) < l.Height {
-		lines = append(lines, ThemePad("", l.Width, ""))
+	return plan, start
+}
+
+func OneListRowAt(l OneList, line int) int {
+	plan, start := oneListPlan(l)
+	if line < 0 || line >= l.Height || start+line >= len(plan) {
+		return -1
 	}
-	return lines
+	return plan[start+line].row
+}
+
+func placedStart(total, height, selected, below, top int, place string) int {
+	keep := 0
+	if height >= 2 {
+		keep = min(below, height-1)
+	}
+	if selected >= 0 {
+		switch place {
+		case "top":
+			top = selected
+		case "middle":
+			top = selected - (height-1)/2
+		case "bottom":
+			top = selected + keep + 1 - height
+		}
+	}
+	top = min(max(top, 0), max(total-1, 0))
+	if selected >= 0 {
+		if selected < top {
+			top = selected
+		}
+		if end := selected + keep + 1; end > top+height {
+			top = end - height
+		}
+	}
+	return max(top, 0)
 }
 
 // MiddleCut shortens s to at most width columns by cutting from the middle, so
@@ -259,8 +338,11 @@ func dotFor(c OneClass, state string) (string, lipgloss.Color) {
 	case OneIdle:
 		// the dim dots, below
 	}
-	if state == "done" {
+	switch state {
+	case "done":
 		return "·", ThemeDim
+	case "failed": // ended, as done, in the colour of a failure
+		return "·", ThemeKilled
 	}
 	return "○", ThemeDim
 }
@@ -381,6 +463,45 @@ func renderOneRow(r OneRow, width int) string {
 		nameRoom -= 2
 		mark = space + on(ThemeAccent).Render(LeadMark)
 	}
+	if r.Held && nameRoom >= 8 {
+		nameRoom -= 2
+		tone := ThemeAccent
+		if r.HeldDraft || r.Faint {
+			tone = ThemeDim
+		}
+		mark += space + on(tone).Render(HeldMark)
+	}
+	if r.OldMCP && nameRoom >= 8 {
+		nameRoom -= 2
+		mark += space + on(ThemeDim).Render(OldMCPMark)
+	}
+	if word := OneLine(r.Mark); word != "" {
+		// The word gets what the whole name leaves: in full, cut with "…", or
+		// (with fewer than four columns left) not at all.
+		spare := nameRoom - ansi.StringWidth(OneLine(r.Name)) - 1
+		if spare >= 4 {
+			word = ansi.Truncate(word, spare, "…")
+			nameRoom -= ansi.StringWidth(word) + 1
+			mark = space + on(ThemeDim).Render(word) + mark
+		}
+	}
+	if sign := r.Program.Sign(); sign != "" && nameRoom >= 8 {
+		tone, nickTone := ProgramColour(r.Program.ID), ThemeDim
+		if r.Faint {
+			tone = ThemeDim
+		}
+		badge := space + on(tone).Render(sign)
+		need := 1 + ansi.StringWidth(sign)
+		if nick := OneLine(r.Program.Nick); nick != "" {
+			withNick := need + 1 + ansi.StringWidth(nick)
+			if nameRoom-withNick >= ansi.StringWidth(OneLine(r.Name)) {
+				badge += space + on(nickTone).Render(nick)
+				need = withNick
+			}
+		}
+		nameRoom -= need
+		mark += badge
+	}
 	name := SegmentCut(r.Name, max(1, nameRoom))
 	text := lead + on(letterColor).Render(letter) + space + on(dotColor).Render(dot) + space + on(ThemeDim).Render(fold) + on(nameColor).Render(name) + mark
 	if right != "" {
@@ -405,6 +526,13 @@ func renderOneRow(r OneRow, width int) string {
 
 // LeadMark is the small mark after the name of a project's lead.
 const LeadMark = "◆"
+
+// HeldMark is the mark after the name of an agent with a held message.
+const HeldMark = "✎"
+
+// OldMCPMark is the dim mark after the name of an agent that keeps an old
+// list of MCP servers until it is restarted.
+const OldMCPMark = "↻"
 
 func boolInt(b bool) int {
 	if b {
@@ -472,12 +600,28 @@ func RenderOneWelcome(width, height int, inbox bool) []string {
 	blank()
 	for _, k := range OneWelcomeKeys(inbox) {
 		keyCell := ThemeOn(ThemeAccent).Render(" " + k.Keys + strings.Repeat(" ", max(1, 4-ansi.StringWidth(k.Keys))))
-		lines = append(lines, ThemePad(ansi.Truncate(keyCell+ThemeOn(ThemeDim).Render(k.Does), width, "…"), width, ""))
+		for i, part := range WrapText(k.Does, max(1, width-5)) {
+			cell := ThemeOn(ThemeDim).Render(strings.Repeat(" ", 5))
+			if i == 0 {
+				cell = keyCell
+			}
+			lines = append(lines, ThemePad(ansi.Truncate(cell+ThemeOn(ThemeDim).Render(part), width, "…"), width, ""))
+		}
 	}
 	blank()
-	lines = append(lines, ThemePad(ansi.Truncate(ThemeOn(ThemeDim).Render(" The agent opens here, in its own terminal."), width, "…"), width, ""))
-	// New here: Home (~) has the guide, Settings and every other place.
-	lines = append(lines, ThemePad(ansi.Truncate(ThemeOn(ThemeDim).Render(" New here? ")+ThemeOn(ThemeAccent).Render("~")+ThemeOn(ThemeDim).Render(" opens Home, with a guide."), width, "…"), width, ""))
+	for _, part := range WrapText("The agent opens here, in its own terminal.", max(1, width-1)) {
+		part = " " + part
+		lines = append(lines, ThemePad(ansi.Truncate(ThemeOn(ThemeDim).Render(part), width, "…"), width, ""))
+	}
+	if ansi.StringWidth(" New here? ~ opens Home, with a guide.") <= width {
+		lines = append(lines, ThemePad(ansi.Truncate(ThemeOn(ThemeDim).Render(" New here? ")+ThemeOn(ThemeAccent).Render("~")+ThemeOn(ThemeDim).Render(" opens Home, with a guide."), width, "…"), width, ""))
+	} else {
+		for _, part := range WrapText("New here? ~ opens Home, with a guide.", max(1, width-1)) {
+			part = " " + part
+			styled := strings.Replace(ThemeOn(ThemeDim).Render(part), "~", ThemeOn(ThemeAccent).Render("~")+ThemeOn(ThemeDim).Render(""), 1)
+			lines = append(lines, ThemePad(ansi.Truncate(styled, width, "…"), width, ""))
+		}
+	}
 	for len(lines) < height {
 		blank()
 	}
@@ -548,6 +692,10 @@ type OneScreen struct {
 	ListWidth     int
 	Width, Height int    // the whole terminal
 	Bottom        string // the finished bottom line (one row, or up to three for a long question or notice)
+	// Float is how many of the first rows of Bottom are drawn over the bottom
+	// of the list instead of taking rows from it, so a long message never
+	// changes the list's height.
+	Float int
 	// Inbox is true while the inbox fills the list's place: the welcome then
 	// names only the keys that work there.
 	Inbox bool
@@ -565,6 +713,8 @@ type OneScreen struct {
 	PanelWide bool
 	// HideSummaries is passed on to the list (see OneList).
 	HideSummaries bool
+	ListTop       *int
+	ListPlace     string
 	// Usage is the usage figure's forms, longest first ("Claude wk 42% · Codex
 	// 5h 3%", then shorter); the list's top border shows the first that fits.
 	// UsageWarn colours it as a warning. Empty: no figure.
@@ -603,15 +753,11 @@ func panelLines(text string, width, height int) []string {
 // RenderOneScreen draws the list, the right pane's welcome (when the list does
 // not fill the width) and the bottom line.
 func RenderOneScreen(s OneScreen) string {
-	paneH := max(1, s.Height-strings.Count(s.Bottom, "\n")-1-2)
-	listOuter := s.ListWidth
-	if listOuter <= 0 || listOuter >= s.Width {
-		listOuter = s.Width
-	}
+	floated, paneH, listOuter := oneScreenSizes(s)
 	title, figure := listBoxTop(s, listOuter)
 	var body string
 	switch {
-	case s.Panel != nil && (listOuter >= s.Width || s.PanelWide):
+	case oneScreenListHidden(s, listOuter):
 		// an agent is shown: the panel takes Arbor's whole pane, the list is hidden
 		inner := max(1, s.Width-2)
 		body = ThemeBox(panelLines(s.Panel(inner, paneH), inner, paneH), inner, s.PanelTitle, false)
@@ -619,7 +765,11 @@ func RenderOneScreen(s OneScreen) string {
 			*s.PanelDrawn = true
 		}
 	default:
-		list := ThemeBoxFigure(RenderOneList(OneList{Rows: s.Rows, Width: max(1, listOuter-2), Height: paneH, HideSummaries: s.HideSummaries}), max(1, listOuter-2), title, figure, s.UsageWarn, false)
+		listLines := RenderOneList(oneScreenList(s, floated, paneH, listOuter))
+		for len(listLines) < paneH {
+			listLines = append(listLines, ThemePad("", max(1, listOuter-2), ""))
+		}
+		list := ThemeBoxFigure(listLines, max(1, listOuter-2), title, figure, s.UsageWarn, false)
 		body = list
 		if listOuter < s.Width {
 			rightInner := max(1, s.Width-listOuter-2)
@@ -645,5 +795,43 @@ func RenderOneScreen(s OneScreen) string {
 			body = lipgloss.JoinHorizontal(lipgloss.Top, list, right)
 		}
 	}
-	return clampView(body+"\n"+s.Bottom, s.Width, s.Height)
+	if floated > 0 {
+		rows := strings.Split(body, "\n")
+		over := strings.Split(s.Bottom, "\n")[:floated]
+		for i, r := range over {
+			if at := len(rows) - floated + i; at >= 0 {
+				rows[at] = ThemePad(ansi.Truncate(r, s.Width, "…"), s.Width, "")
+			}
+		}
+		body = strings.Join(rows, "\n")
+	}
+	footer := strings.Join(strings.Split(s.Bottom, "\n")[floated:], "\n")
+	return clampView(body+"\n"+footer, s.Width, s.Height)
+}
+
+func oneScreenSizes(s OneScreen) (floated, paneH, listOuter int) {
+	floated = min(max(0, s.Float), strings.Count(s.Bottom, "\n"))
+	paneH = max(1, s.Height-(strings.Count(s.Bottom, "\n")-floated)-1-2)
+	listOuter = s.ListWidth
+	if listOuter <= 0 || listOuter >= s.Width {
+		listOuter = s.Width
+	}
+	return floated, paneH, listOuter
+}
+
+func oneScreenListHidden(s OneScreen, listOuter int) bool {
+	return s.Panel != nil && (listOuter >= s.Width || s.PanelWide)
+}
+
+func oneScreenList(s OneScreen, floated, paneH, listOuter int) OneList {
+	listH := max(1, paneH-max(0, floated-1))
+	return OneList{Rows: s.Rows, Width: max(1, listOuter-2), Height: listH, HideSummaries: s.HideSummaries, Top: s.ListTop, Place: s.ListPlace}
+}
+
+func OneScreenRowAt(s OneScreen, x, y int) int {
+	floated, paneH, listOuter := oneScreenSizes(s)
+	if oneScreenListHidden(s, listOuter) || x < 1 || x > listOuter-2 {
+		return -1
+	}
+	return OneListRowAt(oneScreenList(s, floated, paneH, listOuter), y-1)
 }

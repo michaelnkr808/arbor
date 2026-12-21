@@ -267,7 +267,7 @@ func TestQuietZeroInTheSettingTurnsItOffAndTheSettingIsUsed(t *testing.T) {
 	}
 }
 
-func TestQuietRowsSortJustUnderNeedsYou(t *testing.T) {
+func TestAQuietRowKeepsItsPlace(t *testing.T) {
 	d := newQuietDesk(t)
 	d.hostInTmux("arbor-live-three", 800, 900)
 	d.listing(
@@ -288,7 +288,7 @@ func TestQuietRowsSortJustUnderNeedsYou(t *testing.T) {
 			order = append(order, r.Name+" | "+r.State)
 		}
 	}
-	want := []string{"arbor-live-three | needs you", "arbor-live-one | quiet 21m", "arbor-live-two | working"}
+	want := []string{"arbor-live-one | quiet 21m", "arbor-live-three | needs you", "arbor-live-two | working"}
 	if !reflect.DeepEqual(order, want) {
 		t.Errorf("order = %v, want %v", order, want)
 	}
@@ -474,8 +474,8 @@ func TestEventKindsSayWhatHappened(t *testing.T) {
 
 func TestListenersAreRegisteredAtConstruction(t *testing.T) {
 	d := newDeskEnv(t)
-	if len(d.m.agents.Listeners()) != 2 {
-		t.Errorf("%d listeners at construction, want the notifications and the history", len(d.m.agents.Listeners()))
+	if len(d.m.agents.Listeners()) != 3 {
+		t.Errorf("%d listeners at construction, want the notifications, the history and the hooks", len(d.m.agents.Listeners()))
 	}
 }
 

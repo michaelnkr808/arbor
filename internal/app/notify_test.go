@@ -110,6 +110,7 @@ func TestDiffAgents(t *testing.T) {
 		need = claudecode.StateNeedsYou
 		done = claudecode.StateDone
 		stop = claudecode.StateStopped
+		fail = claudecode.StateFailed
 	)
 	cases := []struct {
 		name       string
@@ -122,6 +123,11 @@ func TestDiffAgents(t *testing.T) {
 		{"tmux agent done", common.AgentSet{"a": snap("alpha", "alpha", work)}, common.AgentSet{"a": snap("alpha", "alpha", done)}, []string{"alpha finished"}},
 		{"tmux agent stopped", common.AgentSet{"a": snap("alpha", "alpha", work)}, common.AgentSet{"a": snap("alpha", "alpha", stop)}, []string{"alpha finished"}},
 		{"done then stopped is one ending", common.AgentSet{"a": snap("alpha", "alpha", done)}, common.AgentSet{"a": snap("alpha", "alpha", stop)}, nil},
+		{"tmux agent failed", common.AgentSet{"a": snap("alpha", "alpha", work)}, common.AgentSet{"a": snap("alpha", "alpha", fail)}, []string{"alpha failed"}},
+		{"failed then stopped is one ending", common.AgentSet{"a": snap("alpha", "alpha", fail)}, common.AgentSet{"a": snap("alpha", "alpha", stop)}, nil},
+		{"mapping lost on failure", common.AgentSet{"a": snap("alpha", "alpha", need)}, common.AgentSet{"a": snap("alpha", "", fail)}, []string{"alpha failed"}},
+		{"background agent failed is quiet", common.AgentSet{"a": snap("bg", "", work)}, common.AgentSet{"a": snap("bg", "", fail)}, nil},
+		{"failed tmux agent disappearing is not a second ending", common.AgentSet{"a": snap("alpha", "alpha", fail)}, common.AgentSet{}, nil},
 		{"mapping lost on finish", common.AgentSet{"a": snap("alpha", "alpha", work)}, common.AgentSet{"a": snap("alpha", "", done)}, []string{"alpha finished"}},
 		{"background agent done is quiet", common.AgentSet{"a": snap("bg", "", work)}, common.AgentSet{"a": snap("bg", "", done)}, nil},
 		{"tmux agent disappeared", common.AgentSet{"a": snap("alpha", "alpha", work)}, common.AgentSet{}, []string{"alpha finished"}},
@@ -167,6 +173,23 @@ func TestNeedsYouSendsOneBellAndOneNotification(t *testing.T) {
 	}
 	if d.m.agents.Notify().Pending != nil {
 		t.Error("events were left queued")
+	}
+}
+
+// An agent in tmux that ends with an error rings once: "<agent> failed".
+func TestAFailureSendsOneBell(t *testing.T) {
+	d := newNotifyDesk(t)
+	d.hostInTmux("arbor-live-one", 400, 500)
+	d.listing(interactive("i0000001", "x", d.a.Path, 500, "working", "busy"))
+	d.pollAndSend(t) // the first poll: nothing to compare with
+	d.listing(interactive("i0000001", "x", d.a.Path, 500, "failed", "idle"))
+	d.pollAndSend(t)
+	d.pollAndSend(t) // still failed: no repeat
+	if got := d.alerts(t); !reflect.DeepEqual(got, []string{script("arbor-live-one failed")}) {
+		t.Fatalf("notifications = %v", got)
+	}
+	if got := strings.Count(d.bell.String(), "\a"); got != 1 {
+		t.Errorf("bell rang %d times, want 1", got)
 	}
 }
 

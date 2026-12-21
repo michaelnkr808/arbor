@@ -82,8 +82,8 @@ func TestTeamPanelShowsTheFileAndClosesWithEsc(t *testing.T) {
 		t.Fatalf(":team did not open the panel (notice %q)", m.notice)
 	}
 	screen := oneScreenText(m)
-	wantAll(t, "panel", screen, "team · "+sc.a.Name, "Arbor keeps this file", "needy (message it as needy): Plans the project", "bg-one (message it as bg-one): Finds and summarizes papers",
-		"term (message it as term): no description yet")
+	wantAll(t, "panel", screen, "team · "+sc.a.Name, "Arbor keeps this file", "needy: Plans the project", "bg-one: Finds and summarizes papers",
+		"term: no summary yet")
 	if strings.Contains(screen, "To hand an agent work") {
 		t.Errorf("the panel repeats the file's header:\n%s", screen)
 	}
@@ -133,7 +133,7 @@ func TestTeamPanelEditKeepsTheOwnersLine(t *testing.T) {
 		t.Errorf("notice %q", m.notice)
 	}
 	feed(m, sc.poll(t))
-	wantAll(t, "after the edit and a poll", oneScreenText(m), "term (message it as term): My own terminal; ask it about the deploy.", "1 line yours")
+	wantAll(t, "after the edit and a poll", oneScreenText(m), "term: My own terminal; ask it about the deploy.", "1 line yours")
 	// an editor that failed changes nothing
 	send(m, teamEditedMsg{Project: sc.a.ID, Err: os.ErrPermission})
 	if !strings.Contains(m.notice, "The team file is unchanged") {
@@ -208,7 +208,7 @@ func TestTeamPanelDrawsAt80And120(t *testing.T) {
 				t.Errorf("%dx%d: row %d is %d wide", size[0], size[1], i, ansi.StringWidth(l))
 			}
 		}
-		wantAll(t, "80/120", screen, "needy (message it as needy)", "bg-one (message it as bg-one)")
+		wantAll(t, "80/120", screen, "needy:", "bg-one:")
 		name := "team_panel_" + map[int]string{80: "80x24", 120: "120x30"}[size[0]]
 		checkOneGolden(t, name, strings.ReplaceAll(screen, sc.a.Name, "proj-NNN"))
 	}

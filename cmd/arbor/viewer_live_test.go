@@ -136,6 +136,11 @@ func TestViewerLive(t *testing.T) {
 		cmd.Run()
 		os.Remove(filepath.Join("/tmp", fmt.Sprintf("tmux-%d", os.Getuid()), socket)) // the dead server's socket file
 	})
+	// The first-run offer would scan this computer's real processes: say no
+	// to it up front, as a person who answered n.
+	if err := saveOfferAnswer(laptopHome, false, time.Now()); err != nil {
+		t.Fatal(err)
+	}
 	arborPane := laptop("-f", "/dev/null", "new-session", "-d", "-s", "desk", "-x", "200", "-y", "50", "-P", "-F", "#{pane_id}", "-c", laptopUser,
 		"--", arbor, "--config-dir", laptopHome)
 	screen := func(pane string) string { return laptop("capture-pane", "-p", "-t", pane) }

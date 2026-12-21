@@ -125,9 +125,16 @@ func (r *answerRig) run(t *testing.T, cmd tea.Cmd) {
 	if cmd == nil {
 		t.Fatalf("no command; notice %q", r.h.notice)
 	}
-	msg := cmd()
-	if _, used := r.s.Update(msg); !used {
-		t.Fatalf("message %T not handled", msg)
+	for cmd != nil {
+		msg := cmd()
+		next, used := r.s.Update(msg)
+		if !used {
+			t.Fatalf("message %T not handled", msg)
+		}
+		cmd = nil
+		if _, waits := msg.(ReplyWaitingMsg); waits {
+			cmd = next
+		}
 	}
 }
 
@@ -399,7 +406,7 @@ func TestReplyIsPastedAndNeverLogged(t *testing.T) {
 	}
 	r.run(t, cmd)
 	got := r.typed()
-	if len(got) != 2 || !strings.HasPrefix(got[0], "set-buffer -b arbor-reply-") || !strings.Contains(got[0], " -- my secret reply ; paste-buffer -p -d -b ") || got[1] != "send-keys -t %7 Enter" {
+	if len(got) != 2 || !strings.HasPrefix(got[0], "set-buffer -b arbor-reply-") || !strings.Contains(got[0], " -- my secret reply ; if-shell ") || !strings.Contains(got[0], "paste-buffer -p -d -b ") || got[1] != "send-keys -t %7 Enter" {
 		t.Errorf("typed %q", got)
 	}
 	if len(r.h.logs) != 1 || r.h.logs[0] != "replied to ag" {
@@ -423,8 +430,8 @@ func TestReplyEnterIsNotPressedWhenTheScreenChangedAfterThePaste(t *testing.T) {
 	r.typeText("go on")
 	cmd, _ = r.key("enter")
 	r.run(t, cmd)
-	if r.h.notice != "The screen changed; look again" || len(r.h.logs) != 0 {
-		t.Errorf("notice %q logs %q", r.h.notice, r.h.logs)
+	if r.h.notice != "The message is sitting unsent in ag's input box; open the agent to send or clear it" || len(r.h.logs) != 0 || r.s.ReplyOpen() {
+		t.Errorf("notice %q logs %q open %v", r.h.notice, r.h.logs, r.s.ReplyOpen())
 	}
 	for _, c := range r.typed() {
 		if strings.HasPrefix(c, "send-keys") {
@@ -433,13 +440,16 @@ func TestReplyEnterIsNotPressedWhenTheScreenChangedAfterThePaste(t *testing.T) {
 	}
 }
 
-func TestReplyRefusesAWorkingAgentAndAPrompt(t *testing.T) {
+// A working agent gets the box that holds the message (held.go); a question
+// and a shell are refused as before.
+func TestReplyHoldsForAWorkingAgentAndRefusesAPrompt(t *testing.T) {
 	r := newAnswerRig(t, idleClaudeScreen+"✻ Working (3s · esc to interrupt)\n")
 	cmd, _ := r.key("r")
 	r.run(t, cmd)
-	if r.s.ReplyOpen() || !strings.Contains(r.h.notice, "working") {
-		t.Errorf("open=%v notice=%q", r.s.ReplyOpen(), r.h.notice)
+	if !r.s.ReplyOpen() || r.s.agents.Answer.Reply.Hold != holdNew {
+		t.Errorf("open=%v hold=%v notice=%q", r.s.ReplyOpen(), r.s.agents.Answer.Reply.Hold, r.h.notice)
 	}
+	r.key("esc")
 	r.setScreens(t, "_7", permScreen)
 	cmd, _ = r.key("r")
 	r.run(t, cmd)
@@ -477,8 +487,11 @@ func TestReplyRefusesWhenTheScreenChangedAfterTheBoxOpened(t *testing.T) {
 	r.typeText("ok")
 	cmd, _ = r.key("enter")
 	r.run(t, cmd)
-	if r.h.notice != "The screen changed; look again" || len(r.typed()) != 0 || len(r.h.logs) != 0 {
+	if r.h.notice != "The screen changed; look again. Your message is back in the box" || len(r.typed()) != 0 || len(r.h.logs) != 0 {
 		t.Errorf("notice %q typed %q logs %q", r.h.notice, r.typed(), r.h.logs)
+	}
+	if !r.s.ReplyOpen() || r.s.agents.Answer.Reply.Input.Value() != "ok" {
+		t.Errorf("the message is not back in the box: open %v, %q", r.s.ReplyOpen(), r.s.agents.Answer.Reply.Input.Value())
 	}
 }
 
@@ -498,10 +511,11 @@ func TestReplyStartingWithASlashStaysInTheBox(t *testing.T) {
 func TestReplyReportsACut(t *testing.T) {
 	r := newAnswerRig(t, idleClaudeScreen)
 	r.setScreens(t, "_7", idleClaudeScreen, typedClaude("Re x: aaaaaaaaaaaaaaaa"))
-	// The box itself stops at 2000 characters; a long text from the crew code
-	// is cut by tmuxdesk and the notice says so.
+	// A reply sent in one go is one line of at most 2,000 characters (the box
+	// stops at its own limit); a long text from the crew code is cut by
+	// tmuxdesk and the notice says so.
 	r.run(t, r.s.ReplyToLead("s1", "x", strings.Repeat("a", 2500)))
-	if !strings.Contains(r.h.notice, "cut to 2000 characters") {
+	if !strings.Contains(r.h.notice, "cut to 2,000 characters") {
 		t.Errorf("notice = %q", r.h.notice)
 	}
 }
@@ -606,7 +620,7 @@ func TestReplyToLeadWorksWithTheCursorOnAnotherRow(t *testing.T) {
 	if !r.s.ReplyOpen() {
 		t.Fatalf("the box did not open; notice %q", r.h.notice)
 	}
-	if lines := r.s.ReplyLines(); len(lines) != 2 || !strings.Contains(lines[0], "Reply to ag") {
+	if lines := r.s.ReplyLines(); len(lines) != 3 || !strings.Contains(lines[0], "Reply to ag") {
 		t.Errorf("ReplyLines = %q", lines)
 	}
 	r.typeText("use option b")
@@ -642,8 +656,14 @@ func TestReplyIsRefusedWhenTheTargetChangedMeanwhile(t *testing.T) {
 	if cmd, _ = r.key("enter"); cmd != nil {
 		t.Error("a reply was sent to a changed target")
 	}
-	if r.h.notice != "The agent changed; press r again" || len(r.typed()) != 0 {
-		t.Errorf("notice %q typed %q", r.h.notice, r.typed())
+	if r.h.notice != "The agent changed; press r again. Your message is kept: r on ag brings it back" || len(r.typed()) != 0 || r.s.ReplyOpen() {
+		t.Errorf("notice %q typed %q open %v", r.h.notice, r.typed(), r.s.ReplyOpen())
+	}
+	r.setScreens(t, "_9", idleClaudeScreen)
+	cmd, _ = r.key("r")
+	r.run(t, cmd)
+	if !r.s.ReplyOpen() || r.s.agents.Answer.Reply.Input.Value() != "hello" || r.h.notice != "Your message is back in the box" {
+		t.Errorf("r again: open %v, box %q, notice %q", r.s.ReplyOpen(), r.s.agents.Answer.Reply.Input.Value(), r.h.notice)
 	}
 }
 
@@ -736,7 +756,11 @@ func TestPrefixThenAnythingElseTypesNothing(t *testing.T) {
 func TestPrefixWithNoOptionsSaysSo(t *testing.T) {
 	r := newAnswerRig(t, idleClaudeScreen)
 	r.seePrompt(idleClaudeScreen)
-	r.key("A")
+	cmd, _ := r.key("A")
+	if cmd == nil {
+		t.Fatalf("A said no from the stored read without looking again: %q", r.h.notice)
+	}
+	r.run(t, cmd)
 	if r.s.agents.Answer.Mode.On || r.h.notice != "No numbered options to answer here" {
 		t.Errorf("mode %v notice %q", r.s.agents.Answer.Mode.On, r.h.notice)
 	}
@@ -827,5 +851,23 @@ func TestAgentsPaneShowsTheListedPromptAboveTheOptionsAndNoScreen(t *testing.T) 
 	pane = r.s.agentsDetail(100, 30)
 	if !strings.Contains(pane, "Press a number") || !strings.Contains(pane, "ls -la") {
 		t.Errorf("answer mode lost the prompt:\n%s", pane)
+	}
+}
+
+// A paste step that fails on a reply you typed: the text may be in the
+// agent's box, so the box does not open again, but the text is kept for r.
+func TestReplyPasteFailureKeepsTheText(t *testing.T) {
+	r := newAnswerRig(t, idleClaudeScreen)
+	cmd, _ := r.key("r")
+	r.run(t, cmd)
+	r.typeText("keep me")
+	t.Setenv("FAKE_TMUX_FAIL_PASTE", "1")
+	cmd, _ = r.key("enter")
+	r.run(t, cmd)
+	if !strings.Contains(r.h.notice, "may be sitting unsent in ag's input box") || !strings.Contains(r.h.notice, "kept: r on ag brings it back") {
+		t.Errorf("notice %q", r.h.notice)
+	}
+	if k := r.s.agents.Answer.Kept; k == nil || k.Text != "keep me" || r.s.ReplyOpen() {
+		t.Errorf("kept %+v open %v", k, r.s.ReplyOpen())
 	}
 }

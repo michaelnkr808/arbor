@@ -9,11 +9,14 @@ import (
 
 	"github.com/michaelnkr808/arbor/internal/agentops"
 	"github.com/michaelnkr808/arbor/internal/agentsview"
+	"github.com/michaelnkr808/arbor/internal/claudecode"
 	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/inboxview"
 	"github.com/michaelnkr808/arbor/internal/keys"
+	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/tree"
 	"github.com/michaelnkr808/arbor/internal/ui"
+	"github.com/michaelnkr808/arbor/internal/workspace"
 )
 
 // This file is the one screen: a new
@@ -41,9 +44,13 @@ import (
 
 // oneState is the one screen's own memory. It is never saved.
 type oneState struct {
+	keysWatch keysWatchState
 	// pct is the list's share of the window's width, in percent (the
 	// list_width setting; 0 until read, see oneShare). "<" and ">" change it.
 	pct int
+	// chosen is whether the owner set the width (the list_width setting or
+	// < and >): only the default width is capped on a wide window.
+	chosen bool
 	// sizedFor is the id of the shown pane Arbor's tmux pane was sized for ("" when
 	// it was not): the pane is sized once per shown agent, not on every key.
 	sizedFor string
@@ -54,6 +61,7 @@ type oneState struct {
 	// in the "needs you" section rather than on its row under its project (the
 	// two lines are the same agent, so the Agents cursor cannot tell them apart).
 	onPinned bool
+	usageAt  int
 	// record is true while the record of a finished agent is open (Enter on a
 	// Recent row); widened while Arbor's tmux pane is wider for a panel; seen
 	// is what the last draw showed of the open panel (onescreen_panel.go).
@@ -69,8 +77,13 @@ type oneState struct {
 	seenAt    time.Time
 	seenByKey bool
 	openedID  string
-	keySeq    int
-	keyHeld   bool
+
+	openedRead   bool
+	arrivals     int
+	readArrivals int
+	seenRead     bool
+	keySeq       int
+	keyHeld      bool
 	// flowSeq is the key (keySeq) that opened the fold, ship, pause or
 	// :restart pane now open, 0 when none is or something else opened it:
 	// while no key has come since, a question the pane comes to ask (the
@@ -123,7 +136,52 @@ func oneNeedsYou(r agentsview.Row) bool {
 	if r.Remote != nil && r.Remote.CrewWorker { // another machine's worker: answered in its lead, as here
 		return false
 	}
-	return !r.Head && !r.Header && !r.Dim && !r.Worker && r.Key != "" && r.Warn && r.Rank == agentsview.RankNeedsYou
+	return r.NeedsYou() // the one test, in agentsview (headless_list.go): arbor list reads it too
+}
+
+// recordMarkOf is the faint word after a saved record's name: the program of
+// a paused or stopped record Arbor does not know (agentsview.recordMark). Only
+// a record's row carries it; an outside agent's mark ("outside") was never drawn
+// here, and an outside Claude row stays as it always looked.
+func recordMarkOf(r agentsview.Row) string {
+	if r.NodeID == "" || programs.ByRuntime(r.RecordRuntime).Known() {
+		return ""
+	}
+	return r.Mark
+}
+
+func oneProgramOf(r agentsview.Row) ui.ProgramBadge {
+	var k programs.Kind
+	switch {
+	case r.Worker:
+		return ui.ProgramBadge{}
+	case r.ProjectID == agentsview.RecentKey:
+		k = programs.ByRuntime(r.RecentRuntime)
+	case r.Session != nil:
+		k = programs.ByID(programs.IDClaudeCode)
+	case r.NodeID != "":
+		k = programs.ByRuntime(r.RecordRuntime)
+	case r.Remote != nil:
+		k, _, _ = programs.OfKey(r.Remote.ID)
+	case strings.HasPrefix(r.Key, "tmux:"):
+		if k = programs.ByProgram(r.StartProgram); !k.Known() {
+			k = programs.ByID(programs.IDClaudeCode)
+		}
+	default:
+		k, _, _ = programs.OfKey(r.Key)
+	}
+	if !k.Known() {
+		return ui.ProgramBadge{}
+	}
+	return ui.ProgramBadge{ID: k.ID, Mark: k.Mark, Letter: k.Letter, Name: k.Name, Nick: programs.ModelNickname(r.ShownModel)}
+}
+
+func programLegend() string {
+	var badges []ui.ProgramBadge
+	for _, k := range programs.All() {
+		badges = append(badges, ui.ProgramBadge{ID: k.ID, Mark: k.Mark, Letter: k.Letter, Name: k.Name})
+	}
+	return ui.ProgramLegend(badges)
 }
 
 // oneIsAgent reports whether a row is an agent rather than a heading or a note.
@@ -140,19 +198,39 @@ func (m *Model) oneLetter(r agentsview.Row) string {
 // are the mockup's: asks, work, idle, done.
 func oneStateOf(r agentsview.Row) (string, ui.OneClass) {
 	switch {
+	case r.ProjectID == agentsview.RecentKey && r.State == workspace.EndedFailed:
+		return "failed", ui.OneIdle
+	case r.ProjectID == agentsview.RecentKey:
+		return "ended", ui.OneIdle
 	case r.Warn && r.Rank == agentsview.RankNeedsYou:
 		return "asks", ui.OneNeedsYou
 	case r.State == "paused":
 		return "paused", ui.OneIdle
-	case r.State == agentsview.StoppedByRestartWords: // R or w restores it (agentsview/agents_restore.go)
-		return "restart", ui.OneIdle
+	case r.State == agentsview.StoppedByRestartWords:
+		return "stopped", ui.OneIdle
+	case agentsview.IsLookingRow(r):
+		return "checking", ui.OneIdle
+	case r.State == agentsview.OpenCodeRunning && (programs.ByRuntime(r.Runtime).IsOpenCode() || programs.ByRuntime(r.Runtime).Limited()):
+		return "live", ui.OneIdle
+	case r.State == agentsview.UnseenWords:
+		return "unseen", ui.OneIdle
+	case r.State == agentsview.OpenCodeUnknown && (programs.ByRuntime(r.Runtime).IsOpenCode() || programs.ByRuntime(r.Runtime).IsMuse()):
+		return "live", ui.OneIdle
+	case r.Dim && r.Session != nil && r.TmuxName == "":
+		if r.Session.State == claudecode.StateNeedsYou {
+			return "asks", ui.OneNeedsYou
+		}
+		return oneWordOf(string(r.Session.State))
 	case r.Dim:
-		return "term", ui.OneIdle // one of the owner's own terminals
 	case r.NodeID != "":
-		return "work", ui.OneWorking // a running node of Arbor's own
+		return "work", ui.OneWorking
 	}
+	return oneWordOf(r.State)
+}
+
+func oneWordOf(state string) (string, ui.OneClass) {
 	word := ""
-	if f := strings.Fields(r.State); len(f) > 0 {
+	if f := strings.Fields(state); len(f) > 0 {
 		word = f[0]
 	}
 	switch word {
@@ -160,11 +238,18 @@ func oneStateOf(r agentsview.Row) (string, ui.OneClass) {
 		return "work", ui.OneWorking
 	case "idle", "asked?":
 		return "idle", ui.OneIdle
-	case "done", "failed", "stopped", "finished", "ended", "gone":
+	case "failed":
+		return "failed", ui.OneIdle // Claude Code says its session ended with an error
+	case "done", "stopped", "finished", "ended", "gone":
 		return "done", ui.OneIdle
 	}
 	return "", ui.OneIdle
 }
+
+const (
+	stoppedHint = "a restart stopped it; R or w brings it back"
+	liveHint    = "running; Arbor can't tell whether it is busy"
+)
 
 // oneNesting reads the Tree's nodes for what hangs under what, as row keys.
 // An agent hangs under the agent it was branched from (its nearest agent
@@ -199,7 +284,7 @@ func (m *Model) oneNesting() map[string]string {
 }
 
 // oneOrder puts the rows of one project in display order: top-level agents in
-// the Agents view's order (who needs you first), each followed by its workers
+// the Agents view's order (the order they were started in), each followed by its workers
 // line and workers, then the agents branched from it (and theirs), indented one
 // level more. depth is the nesting of every row it returns. A row whose parent
 // is not in this project's block stays top level.
@@ -339,7 +424,26 @@ func (m *Model) oneLines() []oneLine {
 		if r.Remote != nil { // what the other machine sent; nothing of this one is read
 			return r.Remote.Last
 		}
+		if held := m.agents.HeldLine(r); held != "" { // a message held for it says so first (agentsview/held.go)
+			return held
+		}
+		if r.ProjectID == agentsview.RecentKey {
+			return agentsview.HowItEndedWords(r.State)
+		}
 		last := firstLine(m.agents.LastOf(r.Key))
+		hint := ""
+		switch word, _ := oneStateOf(r); word {
+		case "stopped":
+			hint = stoppedHint
+		case "live":
+			hint = liveHint
+		}
+		if hint != "" {
+			if last == "" {
+				return hint
+			}
+			return hint + " · " + last
+		}
 		if w := m.agents.WorksIn(r); w != "" { // filed under a project it does not work in (the m key)
 			if last == "" {
 				return w
@@ -352,7 +456,7 @@ func (m *Model) oneLines() []oneLine {
 		if r.Remote != nil && oneIsAgent(r) {
 			return r.Remote.Catch, r.Remote.CatchAge
 		}
-		if !oneIsAgent(r) || r.Runtime != "claude" {
+		if !oneIsAgent(r) || !programs.IsClaudeKey(r.Key) {
 			return "", ""
 		}
 		if c, ok := m.agents.CatchUpOf(r.Key); ok {
@@ -380,7 +484,10 @@ func (m *Model) oneLines() []oneLine {
 				State: word, Class: class, Under: under(r),
 				Context: r.Context, ContextTone: m.contextTone(r.Key),
 				Catch: c1, CatchAge: c2, Lead: r.Remote == nil && m.agents.IsLead(r),
+				Program: oneProgramOf(r),
 			}})
+			lines[len(lines)-1].row.Held, lines[len(lines)-1].row.HeldDraft = m.agents.HeldOf(r)
+			lines[len(lines)-1].row.OldMCP = m.agents.MCPOutOfDate(r) // an old list of MCP servers (agentsview/mcp_old.go)
 		}
 	}
 
@@ -425,11 +532,15 @@ func (m *Model) oneLines() []oneLine {
 				word, class := oneStateOf(r)
 				c1, c2 := catch(r)
 				add(oneLine{key: r.Key, selectable: r.Key != "", row: ui.OneRow{
-					Kind: ui.OneAgent, Letter: m.oneLetter(r), Name: r.Name,
+					Kind: ui.OneAgent, Letter: m.oneLetter(r), Name: r.Name, Where: r.RecentProject,
 					State: word, Class: class, Depth: d, Under: under(r),
 					Context: r.Context, ContextTone: m.contextTone(r.Key),
 					Catch: c1, CatchAge: c2, Lead: m.agents.IsLead(r),
+					Mark:    recordMarkOf(r), // a record of a program Arbor does not know (agentsview.recordMark)
+					Program: oneProgramOf(r),
 				}})
+				lines[len(lines)-1].row.Held, lines[len(lines)-1].row.HeldDraft = m.agents.HeldOf(r)
+				lines[len(lines)-1].row.OldMCP = m.agents.MCPOutOfDate(r) // an old list of MCP servers (agentsview/mcp_old.go)
 			}
 		}
 		for k := blockStart; k < len(lines); k++ {
@@ -565,6 +676,9 @@ func (m *Model) oneMachineLines(head agentsview.Row, block []agentsview.Row, und
 				Kind: ui.OneAgent, Letter: m.oneLetter(r), Name: r.Name, State: word, Class: class, Depth: depth,
 				Under: under(r), Context: r.Context, Catch: c1, CatchAge: c2, Faint: r.Dim,
 			}})
+			if !ref.CrewWorker {
+				lines[len(lines)-1].row.Program = oneProgramOf(r)
+			}
 		}
 	}
 	oneMarkMiddles(lines[1:])
@@ -648,6 +762,13 @@ func (m *Model) oneMove(delta int) {
 	m.oneGo(sel[min(max(at+delta, 0), len(sel)-1)])
 }
 
+func (m *Model) oneListTop() *int {
+	if m.inbox.Open {
+		return nil
+	}
+	return m.motion.oneTop
+}
+
 // oneMotions is the list for the vim motions (gg, G, Ctrl-d, / and j k with
 // counts), over the display order the screen shows.
 func (m *Model) oneMotions() motionList {
@@ -659,6 +780,13 @@ func (m *Model) oneMotions() motionList {
 		step:   m.stepRepeatedly(m.oneMove),
 		label:  func(n int) string { return sel[n].row.Name + " " + sel[n].row.Where },
 		page:   m.halfPage(),
+		head:   func(n int) bool { return sel[n].row.Kind == ui.OneProject && !sel[n].pinned },
+		place: func(where string) {
+			if m.motion.oneTop == nil {
+				m.motion.oneTop = new(int)
+			}
+			m.motion.onePlace = where
+		},
 	}
 }
 
@@ -667,11 +795,20 @@ func (m *Model) oneMotions() motionList {
 // oneShare is the list's share of the window's width in percent: the
 // list_width setting (35 unless set), moved by < and >.
 func (m *Model) oneShare() int {
+	pct := keys.DefaultListWidth
 	if m.one.pct > 0 {
-		return m.one.pct
+		pct = m.one.pct
 	}
-	return keys.DefaultListWidth
+	if !m.one.chosen && pct == keys.DefaultListWidth && m.width > 0 {
+		pct = min(pct, (oneListMostCols*100+m.width-1)/m.width)
+	}
+	return pct
 }
+
+// oneListMostCols is the widest the list grows by the default share: on a
+// wider window the rest goes to the right pane, so a row's name and its state
+// stay close together. A share the owner chose is kept.
+const oneListMostCols = 60
 
 // oneListOuter is the list box's outer width while nothing is shown: oneShare
 // of the screen, at least ui.OneMinListWidth. 0 means "the whole width": an
@@ -715,15 +852,19 @@ func (m *Model) oneDraw() string {
 		case r.Remote != nil: // the title counts this computer's projects and agents
 		case r.Head && r.ProjectID != "" && r.ProjectID != agentsview.RecentKey:
 			projects++
-		case oneIsAgent(r) && !r.Dim && !r.Worker && r.ProjectID != agentsview.RecentKey && r.NodeID == "":
+		case oneIsAgent(r) && !r.Worker && r.ProjectID != agentsview.RecentKey && (r.NodeID == "" && !r.Dim || r.State == agentsview.StoppedByRestartWords || r.State == agentsview.LookingWords):
 			agents++
 		}
+	}
+	agentWords := common.Plural(agents, "agent")
+	if agents == 0 && !m.agents.Polled() {
+		agentWords = "looking for your agents"
 	}
 	// The inbox count is in the title in both views (inbox.go).
 	items := m.inboxItems()
 	count := " · " + inboxview.CountText(inboxview.Count(items))
-	title := "arbor · " + common.Plural(projects, "project") + " · " + common.Plural(agents, "agent") + count
-	short, tiny := "arbor · "+common.Plural(agents, "agent")+count, "arbor"+count
+	title := "arbor · " + common.Plural(projects, "project") + " · " + agentWords + count
+	short, tiny := "arbor · "+agentWords+count, "arbor"+count
 	detail := m.oneDetail()
 	brief := m.oneBrief()
 	waiting := m.oneWaiting()
@@ -748,12 +889,16 @@ func (m *Model) oneDraw() string {
 	drawn := false
 	screen := ui.RenderOneScreen(ui.OneScreen{
 		Rows: rows, Title: title, ShortTitle: short, TinyTitle: tiny, ListWidth: m.oneListOuter(),
-		Width: m.width, Height: m.height, Bottom: bottom,
+		Width: m.width, Height: m.height, Bottom: bottom, Float: m.floatRows,
 		Panel: panel, PanelTitle: panelTitle, PanelDrawn: &drawn,
 		PanelWide: m.oneOverlayWide(), Usage: usageForms, UsageWarn: usageWarn, Detail: detail, Brief: brief,
 		Waiting: waiting, WaitingTitle: m.oneWaitingTitle(),
 		HideSummaries: hide, Inbox: m.inbox.Open,
+		ListTop: m.oneListTop(), ListPlace: m.motion.onePlace,
 	})
+	if !m.inbox.Open {
+		m.motion.onePlace = ""
+	}
 	// What was just drawn is what a confirming key may answer (onescreen_panel.go).
 	if panel == nil || drawn {
 		if id := m.onePanelID(); id != m.one.seen {
@@ -769,8 +914,9 @@ func (m *Model) oneDraw() string {
 // then a notice; otherwise it is the count of who needs you and the keys of the
 // row under the cursor, from the key table (ui.KeyTable, Bar).
 func (m *Model) oneBottom(needs int) string {
+	m.floatRows = 0
 	prompt := m.statusPrompt()
-	if p := m.agentsPromptView(); p != "" {
+	if p := m.agentsPromptView(); p != "" && !m.line.open() {
 		prompt = p
 	}
 	if prompt != "" {
@@ -786,23 +932,38 @@ func (m *Model) oneBottom(needs int) string {
 			if m.height < 8 {
 				return ui.RenderOneNote(notice+"  "+prompt, m.width)
 			}
-			return m.noteLines(notice, 2) + "\n" + m.promptLines(prompt, 2)
+			out := m.noteLines(notice, 2) + "\n" + m.promptLines(prompt, 2)
+			m.floatRows = strings.Count(out, "\n")
+			return out
 		}
-		return m.promptLines(prompt, 3)
+		out := m.promptLines(prompt, 3)
+		m.floatRows = strings.Count(out, "\n")
+		return out
 	}
 	if line := m.closeLine(); line != "" && m.notice == "" && !m.oneOverlayOpen() {
-		return ui.RenderOneAmber(line, m.width) // a :close waits (close.go); a fresh notice still comes first
+		out := m.amberLines(line, 3) // a :close waits (close.go); a fresh notice still comes first
+		m.floatRows = strings.Count(out, "\n")
+		return out
 	}
 	if msg := m.statusMessage(); msg != "" {
 		// A notice too long for one row (Arbor's pane is only the list while
 		// another pane is shown) goes on a second row instead of being cut off.
-		return m.noteLines(msg, 3)
+		note := m.noteLines(msg, 3)
+		m.floatRows = strings.Count(note, "\n")
+		return note
 	}
 	if pending := m.pendingKeys(); pending != "" {
 		return ui.RenderOneNote(pending, m.width)
 	}
 	if note := m.agents.StatusNote(); note != "" && !m.oneOverlayOpen() {
 		return ui.RenderOneAmber(note, m.width) // claude missing, or the last poll failed (agentsview)
+	}
+	if m.one.overlay == ovPipeline && m.pipe.pick != "" {
+		var keys []string
+		for _, h := range m.oneOverlayParts() {
+			keys = append(keys, h.Text())
+		}
+		return ui.RenderOneNote(strings.Join(keys, "   "), m.width)
 	}
 	return ui.RenderOneBar(m.oneBar(needs))
 }
@@ -848,11 +1009,34 @@ func (m *Model) noteLines(msg string, maxLines int) string {
 	return strings.Join(out, "\n")
 }
 
+// amberLines is noteLines in the amber of a wait: every word stays readable.
+func (m *Model) amberLines(msg string, maxLines int) string {
+	switch {
+	case m.height < 8:
+		maxLines = 1
+	case m.height < 12:
+		maxLines = min(maxLines, 2)
+	}
+	lines := ui.WrapNote(msg, max(1, m.width-12), maxLines)
+	out := make([]string, len(lines))
+	for i, l := range lines {
+		out[i] = ui.ThemeOn(ui.ThemeAccent).Render(ui.RenderOneNote(l, m.width))
+		if i == len(lines)-1 {
+			out[i] = ui.RenderOneAmber(l, m.width)
+		}
+	}
+	return strings.Join(out, "\n")
+}
+
 // oneBar is what the bottom line is made from.
 func (m *Model) oneBar(needs int) ui.OneBar {
 	bar := ui.OneBar{Ctx: m.agents.HintContext(), Needs: needs, Shown: m.agents.ShownHint(), Width: m.width}
 	if m.oneOverlayOpen() {
 		bar.Parts = m.oneOverlayParts()
+		bar.NoMore = m.one.overlay == ovSettings && m.keys != nil && m.keys.State != nil && (m.keys.SearchOpen() || m.keys.MCPAddOpen()) // ":" is a letter in the box
+		if m.one.overlay == ovPipeline {
+			bar.MaxKeys = pipelineBarKeys
+		}
 		return bar
 	}
 	if m.inboxShowing() { // the inbox's keys for the item under its cursor (inbox.go)

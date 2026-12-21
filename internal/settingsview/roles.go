@@ -448,9 +448,9 @@ func CheckRoles(h Host) {
 	_, problems, err := h.Workspace().LoadRoles()
 	switch {
 	case err != nil:
-		h.AddNotice("Could not read the roles: " + err.Error())
+		h.AddNotice("Could not read the identities: " + err.Error())
 	case len(problems) > 0:
-		h.AddNotice(fmt.Sprintf("%d role file(s) can't be used (the Identities page shows why)", len(problems)))
+		h.AddNotice(fmt.Sprintf("%d identity file(s) can't be used (the Identities page shows why)", len(problems)))
 	}
 }
 
@@ -514,13 +514,13 @@ func (s *State) identityDetail(h Host, width, height int) string {
 		d.Lines = []ui.PageLine{
 			{Text: "No identities", Style: ui.PageHead},
 			{},
-			{Text: "There are no role files. n makes a new one; e opens the roles folder."},
+			{Text: "There are no identity files. n makes a new one; e opens the identities folder."},
 		}
 		if problem != "" {
 			d.Lines = append(d.Lines, ui.PageLine{Text: problem, Style: ui.PageBad})
 		}
 		d.Prompt, d.PromptHint = nil, ""
-		d.Keys = []string{"n new", "e opens the roles folder"}
+		d.Keys = []string{"n new", "e opens the identities folder"}
 	}
 	switch tab.mode {
 	case RoleKind:
@@ -736,7 +736,7 @@ func (s *State) pickMenu(r workspace.Role) ui.PickerMenu {
 func pickDetail(key, choice string, r workspace.Role) string {
 	switch {
 	case choice == noneChoice && (key == "model" || key == "effort" || key == "permission"):
-		return "the role sets none"
+		return "the identity sets none"
 	case choice == typeChoice && key == "model":
 		return "a full model name"
 	case key == "model" && choice == r.Model && !slices.Contains(knownModels(r.Backend), choice):
@@ -979,7 +979,7 @@ func pickChoices(r workspace.Role, key string) []string {
 		}
 		return out
 	case "backend":
-		return slices.Clone(workspace.Backends)
+		return workspace.RoleBackends()
 	case "model":
 		out := append([]string{noneChoice}, knownModels(r.Backend)...)
 		if r.Model != "" && !slices.Contains(out, r.Model) {
@@ -1066,7 +1066,7 @@ func (s *State) saveRoleField(h Host, key, value string) bool {
 	case notice != "":
 		h.Notice(notice)
 	case key == "name":
-		h.Notice("Saved name. The c picker finds roles by name, so update any that use the old one")
+		h.Notice("Saved name. The c picker finds identities by name, so update any that use the old one")
 	default:
 		h.Notice("Saved " + key)
 	}
@@ -1096,7 +1096,7 @@ func (s *State) openRoleInEditor(h Host, file string) tea.Cmd {
 	tab := &s.page.roles
 	ws := h.Workspace()
 	if err := os.MkdirAll(ws.RolesDir(), 0o700); err != nil {
-		tab.message = "Could not make the roles folder: " + err.Error()
+		tab.message = "Could not make the identities folder: " + err.Error()
 		return nil
 	}
 	return s.openInEditor(h, ws.RolePath(file), file) // RolePath("") is the folder itself
@@ -1107,14 +1107,18 @@ func (s *State) openRoleInEditor(h Host, file string) tea.Cmd {
 func (s *State) openInEditor(h Host, path, reload string) tea.Cmd {
 	cmd := common.EditorCommand(s.Settings.Editor, path)
 	s.page.roles.lastEdit = cmd
-	return tea.ExecProcess(cmd, func(err error) tea.Msg { return RoleEditedMsg{File: reload, Err: err} })
+	return ui.ExecProcess(cmd, func(err error) tea.Msg { return RoleEditedMsg{File: reload, Err: err} })
 }
 
 // HandleRoleEdited reloads the roles after the editor closes.
 func (s *State) HandleRoleEdited(h Host, msg RoleEditedMsg) {
+	s.refreshRules()
 	s.reloadRoles(h, msg.File)
 	if msg.Err != nil {
 		s.page.roles.message = "The editor stopped with an error: " + msg.Err.Error()
+		if s.page.tab != TabRoles {
+			h.Notice(s.page.roles.message)
+		}
 	}
 }
 
@@ -1124,7 +1128,7 @@ func (s *State) beginVariant(h Host, sel RoleRow) {
 	tab := &s.page.roles
 	switch {
 	case sel.Role == nil:
-		h.Notice("v makes a variant of an Arbor role: select one first")
+		h.Notice("v makes a variant of an Arbor identity: select one first")
 		return
 	}
 	tab.variantOf = sel.Role.File
@@ -1151,7 +1155,7 @@ func (s *State) createVariant(h Host, name string) tea.Cmd {
 		tab.message = file + " already exists. Pick another name"
 		return nil
 	case errors.Is(err, workspace.ErrRoleNameTaken):
-		tab.message = "A role is already called " + common.CleanLine(name, 30) + ". Pick another name"
+		tab.message = "An identity is already called " + common.CleanLine(name, 30) + ". Pick another name"
 		return nil
 	case err != nil:
 		tab.message = "Could not make " + file + ": " + err.Error()
@@ -1212,7 +1216,7 @@ func (s *State) foldRole(h Host, op string) {
 		target = e.parent
 	}
 	if target < 0 {
-		h.Notice("Space folds a role that has variants; this row has nothing to fold")
+		h.Notice("Space folds an identity that has variants; this row has nothing to fold")
 		return
 	}
 	file := tab.roles[target].File
@@ -1254,7 +1258,7 @@ func (s *State) beginRename(h Host, sel RoleRow) {
 	tab := &s.page.roles
 	switch {
 	case sel.Role == nil:
-		h.Notice("r renames an Arbor role: select one first")
+		h.Notice("r renames an Arbor identity: select one first")
 		return
 	}
 	tab.renameOf, tab.variantOf = sel.Role.File, ""
@@ -1284,7 +1288,7 @@ func (s *State) renameRole(h Host, name string) {
 		tab.message = file + " already exists. Pick another name"
 		return
 	case errors.Is(err, workspace.ErrRoleNameTaken):
-		tab.message = "A role is already called " + common.CleanLine(name, 30) + ". Pick another name"
+		tab.message = "An identity is already called " + common.CleanLine(name, 30) + ". Pick another name"
 		return
 	case err != nil:
 		tab.message = "Could not rename: " + err.Error()

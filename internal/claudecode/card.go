@@ -217,7 +217,7 @@ func PSStartsAsked(pids []int) (starts map[int]string, asked map[int]bool) {
 // runPS runs ps for the given pids and returns what it printed, even when it
 // exits non-zero (ps exits 1 when some pid is gone but still prints the others).
 func runPS(list []string) string {
-	cmd := exec.Command("ps", "-o", "pid=,lstart=", "-p", strings.Join(list, ","))
+	cmd := exec.Command("ps", psListArgs("pid=,lstart=", list)...)
 	cmd.Env = []string{"TZ=UTC", "LC_ALL=C", "PATH=/bin:/usr/bin"}
 	text, _ := cmd.Output()
 	return string(text)
@@ -246,6 +246,17 @@ func psStartsAsked(pids []int, run func(list []string) string, limit int) (map[i
 		}
 	}
 	return out, seen
+}
+
+// psListArgs are ps's arguments for the columns of the listed pids. On macOS
+// they include -x: the same answer, but a list of more than one pid without it
+// costs ps about twenty times the CPU.
+func psListArgs(columns string, list []string) []string {
+	args := []string{"-o", columns, "-p", strings.Join(list, ",")}
+	if runtime.GOOS == "darwin" {
+		return append([]string{"-x"}, args...)
+	}
+	return args
 }
 
 func parsePS(text string, out map[int]string) {

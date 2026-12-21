@@ -9,6 +9,10 @@ import (
 	"github.com/michaelnkr808/arbor/internal/ui"
 )
 
+const BurstGap = 25 * time.Millisecond
+
+const AnswerHold = 300 * time.Millisecond
+
 // CleanLine makes text safe for one line of the log or a list row. The
 // cleaning itself is ui.OneLine (the same one that cleans text drawn from the
 // model); this only adds the cap of limit characters.

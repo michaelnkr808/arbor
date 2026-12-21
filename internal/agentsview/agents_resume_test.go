@@ -125,11 +125,27 @@ func resumeRig(t *testing.T) (*branchRig, *[]tmuxdesk.StartOptions) {
 	return r, &calls
 }
 
+// askedRecord gives the open project a record of an agent under tmux session
+// that was asked to start under asked (tree.Node.AskedName), as a start
+// writes it, and reads the records again.
+func askedRecord(t *testing.T, r *branchRig, session, asked string) *tree.Node {
+	t.Helper()
+	n, err := r.h.tree.AddAgentNode(tree.RootID, session, tree.NodeAgent, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n.ClaudeID, n.Process.TmuxSession, n.AskedName, n.Kept = "term-"+session, session, asked, true
+	r.s.syncRoles()
+	r.s.RefreshNameClaims()
+	return n
+}
+
 // w on a paused agent and :restart start it again through RestoreRecorded (a
 // leftover shell under its name is reused), and an agent living as name-2
 // goes back to its plain name, keeping its skip and its title.
 func TestResumeAgentStartsAgainUnderThePlainName(t *testing.T) {
 	r, calls := resumeRig(t)
+	askedRecord(t, r, "web-reviewer-2", "web-reviewer") // it got -2 because web-reviewer was taken
 	r.s.agents.Started["web-reviewer-2"] = StartedAgent{At: time.Now()}
 	st, err := r.s.ResumeAgent(context.Background(), tree.RuntimeClaude, "sess-1", r.alpha.Path, "web-reviewer-2", true) // its own node's skip
 	if err != nil || len(*calls) != 1 {
@@ -150,7 +166,7 @@ func TestResumeAgentLeavesAPlainNameAnotherAgentKeeps(t *testing.T) {
 		t.Fatal(err)
 	}
 	other.ClaudeID, other.Process.TmuxSession, other.StoppedByRestart = "term-x", "cse115a", true
-	r.s.RefreshNameClaims()
+	askedRecord(t, r, "cse115a-2", "cse115a")
 	if _, err := r.s.ResumeAgent(context.Background(), tree.RuntimeClaude, "sess-1", r.alpha.Path, "cse115a-2", false); err != nil {
 		t.Fatal(err)
 	}
@@ -205,7 +221,7 @@ func TestResumeKeepingStartsAgainUnderItsOwnName(t *testing.T) {
 // Arbor started moves with it.
 func TestRestoreAgentGoesBackToThePlainName(t *testing.T) {
 	s, dir, calls := restoreRig(t)
-	spec := RestoreSpec{ID: "conv", Dir: dir, Name: "web-art-2", Skip: true}
+	spec := RestoreSpec{ID: "conv", Dir: dir, Name: "web-art-2", AskedName: "web-art", Skip: true}
 	res, err := s.RestoreAgent(context.Background(), spec)
 	if err != nil || res.Name != "web-art" {
 		t.Fatalf("res %+v err %v", res, err)
@@ -242,7 +258,7 @@ func TestNoteRestartedLeavesAnotherAgentsRecordAlone(t *testing.T) {
 func TestNoteRestartedCarriesTheRecordToThePlainName(t *testing.T) {
 	s, _, _, _ := newState(t)
 	s.agents.Started = map[string]StartedAgent{"foo-2": {At: time.Now(), Skip: true}}
-	s.NoteRestarted(RestoreSpec{Name: "foo-2", Skip: true}, Restored{Name: "foo", Pane: "%9", PID: 9})
+	s.NoteRestarted(RestoreSpec{Name: "foo-2", AskedName: "foo", Skip: true}, Restored{Name: "foo", Pane: "%9", PID: 9})
 	if _, old := s.agents.Started["foo-2"]; old || !s.agents.Started["foo"].Skip {
 		t.Fatalf("records = %+v", s.agents.Started)
 	}
@@ -258,7 +274,7 @@ func TestResumeAgentLeavesAPlainNameAnotherProjectKeeps(t *testing.T) {
 	r, calls := resumeRig(t)
 	other := filepath.Join(r.h.ws.Home(), "projects", "elsewhere-123", "session.json")
 	writeLines(t, other, `{"root_id":"1","nodes":{"1":{"id":"1","type":"root"},"1.1":{"id":"1.1","parent_id":"1","type":"agent_link","status":"idle","tmux_session":"foo","stopped_by_restart":true}}}`)
-	r.s.RefreshNameClaims()
+	askedRecord(t, r, "foo-2", "foo")
 	if _, err := r.s.ResumeAgent(context.Background(), tree.RuntimeClaude, "sess-1", r.alpha.Path, "foo-2", false); err != nil {
 		t.Fatal(err)
 	}
@@ -279,7 +295,7 @@ func TestResumeAgentLeavesAPlainNameAnotherProjectKeeps(t *testing.T) {
 // made, before the list shows the agent, and keeps its tmux key after a reload.
 func TestAWorktreeAgentNodeIsSavedBeforeItIsListed(t *testing.T) {
 	r := newBranchRig(t, tree.RuntimeClaude)
-	r.s.addWorktreeNode(AgentStartedMsg{Name: "calm", Runtime: tree.RuntimeClaude, Wt: &WorktreeMade{Path: "/w/calm", Branch: "arbor/calm", Title: "calm", Pane: "%3", PID: 33}})
+	r.s.addWorktreeNode(AgentStartedMsg{Name: "calm", Requested: "calm", Runtime: tree.RuntimeClaude, Wt: &WorktreeMade{Path: "/w/calm", Branch: "arbor/calm", Title: "calm", Pane: "%3", PID: 33}})
 	path := filepath.Join(t.TempDir(), "session.json")
 	if err := tree.Save(path, r.h.tree.State()); err != nil {
 		t.Fatal(err)
@@ -294,7 +310,74 @@ func TestAWorktreeAgentNodeIsSavedBeforeItIsListed(t *testing.T) {
 			got = n
 		}
 	}
-	if got == nil || got.WorktreePath != "/w/calm" || nodeKey(got) != "tmux:calm" {
+	if got == nil || got.WorktreePath != "/w/calm" || nodeKey(got) != "tmux:calm" || got.AskedName != "calm" {
 		t.Fatalf("saved node = %+v (key %q)", got, nodeKey(got))
+	}
+}
+
+// The tester's bug: an agent named "arb-97" (its own digits, no clash) came
+// back from w as "arb", and a lone "zed-97" as "zed". The record says which
+// name it was asked to start under, and only a clash suffix on that name is
+// ever dropped: arb-97 stays arb-97 through w, :close and R, and a record
+// saved before the asked name was kept (zed-97) keeps its name too.
+func TestAStartAgainKeepsDigitsTheNameWasAskedWith(t *testing.T) {
+	r, calls := resumeRig(t)
+	askedRecord(t, r, "arb-97", "arb-97")
+	legacy := askedRecord(t, r, "zed-97", "")
+	legacy.AgentModel = "opus" // a record with something to give back, but no asked name
+	r.s.syncRoles()
+	for _, name := range []string{"arb-97", "zed-97"} {
+		if _, err := r.s.ResumeAgent(context.Background(), tree.RuntimeClaude, "sess-1", r.alpha.Path, name, false); err != nil {
+			t.Fatal(err)
+		}
+		if o := (*calls)[len(*calls)-1]; o.Name != name || o.Again != "" {
+			t.Errorf("w on %s: options = %+v", name, o)
+		}
+	}
+	res, err := r.s.RestoreAgent(context.Background(), RestoreSpec{ID: "sess-1", Dir: r.alpha.Path, Name: "arb-97", AskedName: "arb-97"})
+	if err != nil || res.Name != "arb-97" {
+		t.Errorf("R: %+v %v", res, err)
+	}
+	// A restore whose spec has no asked name (a record saved before it was
+	// kept) keeps its name: nothing is looked up by session name.
+	res, err = r.s.RestoreAgent(context.Background(), RestoreSpec{ID: "sess-1", Dir: r.alpha.Path, Name: "arb-97"})
+	if err != nil || res.Name != "arb-97" {
+		t.Errorf("R without the spec's asked name: %+v %v", res, err)
+	}
+	r.s.agents.startFn = nil
+	if _, err := r.s.StartFresh(context.Background(), r.alpha.Path, "arb-97", false); err != nil {
+		t.Fatal(err)
+	}
+	if o := (*calls)[len(*calls)-1]; o.Name != "arb-97" || o.Again != "" {
+		t.Errorf(":close: options = %+v", o)
+	}
+	// The start record stays under the name it runs as.
+	r.s.agents.Started = map[string]StartedAgent{"arb-97": {At: time.Now(), PID: 5}}
+	r.s.NoteRestarted(RestoreSpec{Name: "arb-97", AskedName: "arb-97"}, Restored{Name: "arb-97", Pane: "%9", PID: 9})
+	if got := r.s.agents.Started["arb-97"]; got.PID != 9 {
+		t.Errorf("start records = %+v", r.s.agents.Started)
+	}
+}
+
+// A clash on a name with digits: asked as "arb-97", started as "arb-97-2"
+// because that name was taken, it goes back to "arb-97", never to "arb".
+func TestAClashOnANameWithDigitsGoesBackToThatName(t *testing.T) {
+	r, calls := resumeRig(t)
+	askedRecord(t, r, "arb-97-2", "arb-97")
+	if _, err := r.s.ResumeAgent(context.Background(), tree.RuntimeClaude, "sess-1", r.alpha.Path, "arb-97-2", false); err != nil {
+		t.Fatal(err)
+	}
+	if o := (*calls)[0]; o.Name != "arb-97" || o.Again != "arb-97-2" {
+		t.Errorf("options = %+v", o)
+	}
+}
+
+// The start record carries the name the start was asked to take, so the
+// poll can write it on the agent's record (tree.Node.AskedName).
+func TestAStartRecordKeepsTheAskedName(t *testing.T) {
+	r := newBranchRig(t, tree.RuntimeClaude)
+	r.s.HandleAgentStarted(AgentStartedMsg{Name: "arb-2", Requested: "arb", Pane: "%4", PID: 44, ProjectID: r.alpha.ID})
+	if got := r.s.agents.Started["arb-2"].Asked; got != "arb" {
+		t.Errorf("start record's asked name = %q, want arb", got)
 	}
 }
