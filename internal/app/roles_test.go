@@ -143,7 +143,7 @@ func TestPromptPreviewShowsEveryLineThatFits(t *testing.T) {
 func TestBadRoleFilesAreListedWithTheirReason(t *testing.T) {
 	e := rolesEnv(t)
 	send(e.m, tea.WindowSizeMsg{Width: 120, Height: 40})
-	writeRoleFile(t, e, "broken.md", "---\nkind: agent\n---\n")
+	writeRoleFile(t, e, "broken.md", "---\nkind: review\n---\n")
 	e.m.keys.ReloadRoles(e.m.settingsHost(), "broken.md")
 	text := pageText(e.m)
 	if !strings.Contains(text, "✗ broken.md") || !strings.Contains(text, "backend is required") || !strings.Contains(text, "can't be used") {

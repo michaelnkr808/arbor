@@ -840,3 +840,11 @@ func TestReplyIntoAScrolledBox(t *testing.T) {
 		}
 	}
 }
+
+func TestCodexTrustRefusalDoesNotNameClaude(t *testing.T) {
+	screen := "  You are running Codex in /tmp/x\n  Do you trust the contents of this directory?\n› 1. Yes, continue\n  2. No, quit\n  Press enter to continue\n"
+	p := ParsePrompt(screen)
+	if p.Kind != PromptRefused || strings.Contains(p.Refusal, "Claude") || !strings.Contains(p.Refusal, "Codex") || len(p.Refusal) > 70 {
+		t.Errorf("refusal = %q", p.Refusal)
+	}
+}

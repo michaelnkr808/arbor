@@ -177,7 +177,7 @@ func TestOneScreenUsageFigureInTheBorder(t *testing.T) {
 		withUsage(sc.m)
 		screen := oneScreenText(sc.m)
 		top := strings.Split(screen, "\n")[0]
-		want := "Claude 42% used · Codex 3% used" // the longest form does not fit beside "arbor · inbox 1"
+		want := "Claude 42%, just now · Codex 3%" // the longest form does not fit beside "arbor · inbox 1"
 		if w < 120 {
 			// The forms that say "used" do not fit a 30 column list, and the
 			// inbox count beside the title is kept before the longer forms.
@@ -365,7 +365,7 @@ func TestOneUsageFigureFormsSayUsed(t *testing.T) {
 			t.Errorf("a long form without \"used\" for both: %q", f)
 		}
 	}
-	if forms[0] != "Claude wk 42% used · Codex 5h 3% used" || forms[4] != "42% · 3%" {
+	if forms[0] != "Claude wk 42% used, just now · Codex 5h 3% used" || forms[4] != "42% · 3%" {
 		t.Errorf("forms = %q", forms)
 	}
 }

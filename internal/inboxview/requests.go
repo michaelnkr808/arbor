@@ -11,6 +11,7 @@ import (
 	"github.com/michaelnkr808/arbor/internal/crew"
 
 	"github.com/michaelnkr808/arbor/internal/common"
+	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/workspace"
 )
 
@@ -72,6 +73,11 @@ func RequestTitle(r workspace.Request) string {
 			title += ": " + common.CleanLine(r.Why, 200)
 		}
 		return title
+	case workspace.RequestWorker:
+		if !r.Proven {
+			from += " (unproven)"
+		}
+		return "worker " + common.CleanLine(r.Name, 41) + " on " + programs.ByID(r.Program).Name + from + ": " + common.CleanLine(r.Task, 200)
 	}
 	return "a request this Arbor does not know" + from
 }
@@ -100,14 +106,14 @@ func RequestItem(s workspace.RequestSnapshot, now time.Time) Item {
 	// The main line is who asks for what (and why); the dim line under it
 	// says what the identity starts with.
 	short, line, detail := title, "", ""
-	if i := strings.Index(title, ": "); i >= 0 && r.StartsSpecialist() {
+	if i := strings.Index(title, ": "); i >= 0 && r.StartsAgent() {
 		short, line, detail = title[:i], title[i+2:], facts
 	} else {
 		line = facts
 	}
 	return Item{
 		Kind: KindRequest, ID: "request:" + r.ID, RequestID: r.ID, Hash: s.Hash, RequestKind: string(r.Kind),
-		ProjectID: r.ProjectID, Project: r.Project,
+		ProjectID: r.ProjectID, Project: r.Project, Program: r.Program, Waiting: r.StateAt(now) == workspace.RequestWaiting, Proven: r.Proven,
 		Title: title, Short: short, Line: line, Detail: detail, When: r.Created,
 	}
 }

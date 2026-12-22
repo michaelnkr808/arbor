@@ -35,10 +35,7 @@ func (m *State) StartGrokFresh(ctx context.Context, dir, name, id string) (tmuxd
 	r, _ := m.roles.get(opts.Name)
 	launchBack(&opts, r.Model, r.Effort)
 	if r.Role != "" {
-		role, problem := m.host.ResolveAgentStart(r.Role)
-		if problem == "" && !programs.ByProgram(role.Program).IsGrok() {
-			problem = "it is not a " + k.Name + " identity now"
-		}
+		role, problem := m.resolveRoleOn(r.Role, k.ID)
 		text := ""
 		if problem == "" {
 			var err error

@@ -12,6 +12,7 @@ import (
 	"github.com/michaelnkr808/arbor/internal/agentsview"
 	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/inboxview"
+	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/ui"
 	"github.com/michaelnkr808/arbor/internal/workspace"
 )
@@ -87,6 +88,7 @@ type (
 		roles    bool                     // an identity was installed: the identities are read again
 		approved *workspace.ApproveResult // a specialist held for its start
 		marked   bool                     // a stale approve's agent runs: mark it
+		auto     bool
 	}
 	inboxRequestsMsg struct {
 		items   []inboxview.Item
@@ -280,7 +282,7 @@ func (m *Model) inboxAnswer(id string, kind workspace.RequestKind, hash string, 
 				notice: "Installed the identity " + common.CleanLine(got.Craft, 30) + " as roles/" + got.Outcome + "; leads see it from their next start",
 				log:    "Installed the identity " + common.Quoted(got.Craft) + " proposed from " + common.Quoted(got.Lead) + "'s pane"}
 		}
-	case workspace.RequestSpecialist, workspace.RequestNewSpecialist:
+	case workspace.RequestSpecialist, workspace.RequestNewSpecialist, workspace.RequestWorker:
 		// A new identity goes in only after its details were opened at this
 		// hash. A y without that look only ever reaches ResolveLostStart,
 		// which decides under the lock whether it is a lost start and can
@@ -356,11 +358,30 @@ func (m *Model) handleRequestAnswered(msg requestAnsweredMsg) tea.Cmd {
 			m.notice = "Closed: " + common.CleanLine(a.Request.Name, 24) + " isn't Arbor's here (see the log)"
 		case a.Closed:
 			m.notice = common.CleanLine(r.Name, 30) + " is not running, so the request is closed; the identity " + common.CleanLine(r.Craft, 30) + " stays installed, and the lead can ask again without --file"
+		case msg.marked && r.Kind == workspace.RequestWorker:
+			m.notice = common.CleanLine(r.Name, 30) + " was started by an earlier approve and runs; recorded as started, nothing more was started"
+			cmds = append(cmds, m.agents.MarkStartedWorker(r.ProjectID, r.Name, r.Lead))
 		case msg.marked:
 			m.notice = common.CleanLine(r.Name, 30) + " was started by an earlier approve and runs; recorded as started, nothing more was started"
 			cmds = append(cmds, m.agents.MarkStartedSpecialist(r.ProjectID, r.Name))
+		case r.Kind == workspace.RequestWorker:
+			cmd, why := m.agents.StartWorker(agentsview.WorkerStart{RequestID: r.ID, Attempt: a.Attempt, ProjectID: r.ProjectID, Parent: r.Lead, Craft: r.Craft, Name: r.Name, Program: r.Program, Model: r.Model, Effort: r.Effort, Task: r.Task, Auto: msg.auto})
+			if why != "" {
+				ws, id, attempt := m.ws, r.ID, a.Attempt
+				m.notice = "Not started: " + common.CleanLine(why, 120)
+				cmds = append(cmds, func() tea.Msg { _, _ = ws.AbandonApprove(id, attempt, why); return inboxRequestsMsg{refresh: true} })
+				break
+			}
+			m.notice = "Starting " + common.CleanLine(r.Name, 30) + " as a worker of " + common.CleanLine(r.Lead, 30) + " in a worktree of its own..."
+			logged := "Approved the request " + r.ID + " for a worker " + common.Quoted(r.Name) + " of " + common.Quoted(r.Lead) + " on " + programs.ByID(r.Program).Name
+			if msg.auto {
+				logged = "Started a worker with no answer from the owner, under the setting \"Leads may start workers without asking\": the request " + r.ID + " for " + common.Quoted(r.Name) + " of " + common.Quoted(r.Lead) + " on " + programs.ByID(r.Program).Name
+				m.notice = "Starting " + common.CleanLine(r.Name, 30) + " as a worker of " + common.CleanLine(r.Lead, 30) + " (your setting: leads may start workers without asking)..."
+			}
+			_ = m.logEventIn(m.nameOfProject(r.ProjectID), logged)
+			cmds = append(cmds, cmd)
 		default:
-			cmd, why := m.agents.StartSpecialist(agentsview.SpecialistStart{RequestID: r.ID, Attempt: a.Attempt, ProjectID: r.ProjectID, Craft: r.Craft, Name: r.Name})
+			cmd, why := m.agents.StartSpecialist(agentsview.SpecialistStart{RequestID: r.ID, Attempt: a.Attempt, ProjectID: r.ProjectID, Craft: r.Craft, Name: r.Name, Program: r.Program, Model: r.Model})
 			if why != "" {
 				ws, id, attempt := m.ws, r.ID, a.Attempt
 				m.notice = "Not started: " + common.CleanLine(why, 120)
@@ -497,6 +518,33 @@ func requestLines(s workspace.RequestSnapshot, now time.Time) []string {
 			"Why:     "+clean(r.Why),
 			"",
 			"y starts it in the project's own folder (not a new worktree) and marks it a specialist under the lead. n declines.")
+	case workspace.RequestWorker:
+		identity := "none"
+		if r.Craft != "" {
+			identity = clean(r.Craft)
+		}
+		out = append(out,
+			"A request for a worker in "+clean(r.Project)+", from "+from+" (the asker's name is what the request says; your y is what decides).",
+			"Starts with: "+clean(s.Facts),
+			"")
+		if !r.Proven {
+			out = append(out, "Unproven: Arbor could not check that this request was made from "+clean(r.Lead)+"'s own pane, so it never starts by itself, whatever your setting.", "")
+		}
+		out = append(out,
+			"Name:      "+clean(r.Name),
+			"Parent:    "+clean(r.Lead),
+			"Program:   "+programs.ByID(r.Program).Name,
+			"Identity:  "+identity,
+			"")
+		if k := programs.ByID(r.Program); k.Warning != "" {
+			out = append(out, "Warning: "+k.Warning+".", "")
+		}
+		out = append(out, "Task:")
+		for _, l := range strings.Split(r.Task, "\n") {
+			out = append(out, "  "+common.CleanLine(strings.ReplaceAll(l, "\t", "    "), 400))
+		}
+		out = append(out, "",
+			"y starts it in a new worktree of the project, with the task as its first message, and records "+clean(r.Lead)+" as its parent: it is listed folded under it and reports to it with arbor send. n declines.")
 	case workspace.RequestCraft:
 		out = append(out,
 			"A new identity "+clean(r.Craft)+" for "+clean(r.Project)+", from "+from+" (the lead's name is what the request says; your y is what decides).",
@@ -573,4 +621,40 @@ func (m *Model) requestText(width, height int) string {
 		out = append(out, ui.PanelText(" ("+strconv.Itoa(m.reqPanel.scroll+1)+"-"+strconv.Itoa(m.reqPanel.scroll+len(shown))+" of "+strconv.Itoa(len(lines))+" lines; j k scroll)"))
 	}
 	return strings.Join(out, "\n")
+}
+
+func (m *Model) inboxAutoStartWorkers(items []inboxview.Item) tea.Cmd {
+	if !m.keys.settings.WorkersStartAlone() || m.agents.StartBusy() {
+		return nil
+	}
+	for _, it := range items {
+		if it.Kind != inboxview.KindRequest || it.RequestKind != string(workspace.RequestWorker) || !it.Waiting || it.Hash == "" {
+			continue
+		}
+		if !it.Proven || !workspace.WorkersStartAlone(true, it.Program) || m.inboxAutoTried[it.RequestID] {
+			continue
+		}
+		if m.inboxAutoTried == nil {
+			m.inboxAutoTried = map[string]bool{}
+		}
+		m.inboxAutoTried[it.RequestID] = true
+		return m.inboxAutoStart(it.RequestID, it.Hash)
+	}
+	return nil
+}
+
+func (m *Model) inboxAutoStart(id, hash string) tea.Cmd {
+	ws, now := m.ws, m.oneNow()
+	inUse, ours := m.agents.AgentNameUse(), m.agents.AgentStartedHere()
+	return func() tea.Msg {
+		res, err := ws.BeginApprove(id, hash, now, inUse, ours)
+		if err != nil {
+			return inboxRequestsMsg{refresh: true}
+		}
+		if !res.AlreadyStarted && !workspace.WorkerAutoStarts(true, res.Request) {
+			_, _ = ws.AbandonApprove(id, res.Attempt, "")
+			return inboxRequestsMsg{refresh: true}
+		}
+		return requestAnsweredMsg{approved: &res, marked: res.AlreadyStarted, auto: true}
+	}
 }

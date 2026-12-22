@@ -79,7 +79,12 @@ func TestAnOpenCodeIdentityShowsOpenCodesWarningAndRefusesSkipFlagsModelAndEffor
 	if p.Menu != nil || !strings.Contains(r.h.notice, "is an OpenCode identity: extra flags are for Claude Code agents only") {
 		t.Errorf("flags box %v notice %q", p.Menu != nil, r.h.notice)
 	}
-	for _, kind := range []ChoiceKind{choiceModel, choiceEffort} {
+	s.openMenu(p, choiceModel)
+	if p.Menu == nil || len(p.Menu.items) < 2 || p.Menu.items[0].dim {
+		t.Errorf("model menu %+v", p.Menu)
+	}
+	p.Menu = nil
+	for _, kind := range []ChoiceKind{choiceEffort} {
 		s.openMenu(p, kind)
 		if p.Menu == nil || len(p.Menu.items) != 1 || !p.Menu.items[0].dim || p.Menu.items[0].refusal == "" {
 			t.Errorf("menu %d %+v", kind, p.Menu)
@@ -102,14 +107,14 @@ func TestAnOpenCodeIdentityAsksTheNameQuestionWithOpenCodesWarning(t *testing.T)
 	}
 }
 
-func TestAnotherProgramsIdentityIsNotStartedInOpenCode(t *testing.T) {
+func TestAnotherProgramsIdentityStartsInOpenCode(t *testing.T) {
 	r := ocPickerRig(t, true)
 	s, p := r.s, r.s.agents.Picker
 	p.Identities = append(p.Identities, roleChoice(workspace.Role{Name: "Gx", Kind: workspace.RoleAgent, Backend: workspace.BackendClaudeCode}))
 	p.chooseIdentity(len(p.Identities) - 1)
 	s.syncPicker(p)
 	toProgram(t, s, "OpenCode")
-	if why := s.programProblem(p); !strings.Contains(why, "not OpenCode") {
+	if why := s.programProblem(p); why != "" {
 		t.Errorf("problem %q", why)
 	}
 }
@@ -197,8 +202,7 @@ func TestAStartAgainOfAnOpenCodeAgentWhoseIdentityChangedSaysItStartedWithoutIt(
 		bad      string
 		want     string
 	}{
-		"now claude": {resolved: tmuxdesk.StartOptions{PromptFile: "/x.md"}, want: "it is a Claude Code identity now"},
-		"gone":       {bad: "Ox was not found", want: "Ox was not found"},
+		"gone": {bad: "Ox was not found", want: "Ox was not found"},
 	} {
 		r, made := ocIdentityAgainRig(t, c.resolved, c.bad)
 		if _, err := r.s.ResumeAgent(context.Background(), "opencode", ocNamed, r.alpha.Path, "oc", false); err != nil {

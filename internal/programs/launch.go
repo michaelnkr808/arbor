@@ -201,6 +201,18 @@ type Models struct {
 	// Default is the model Arbor starts it on when the person picks none;
 	// "" leaves the program's own.
 	Default string
+	Family  []string
+}
+
+func ModelOwner(name string) (Kind, bool) {
+	name = strings.ToLower(strings.TrimSuffix(name, "[1m]"))
+	for _, k := range kinds {
+		m := k.launch.Models
+		if slices.Contains(m.Fixed, name) || slices.ContainsFunc(m.Family, func(f string) bool { return strings.HasPrefix(name, f) }) {
+			return k, true
+		}
+	}
+	return Kind{}, false
 }
 
 // Launch is how k is started (a copy). For a program the picker offers as

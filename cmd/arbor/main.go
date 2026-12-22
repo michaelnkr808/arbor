@@ -96,7 +96,7 @@ func main() {
 			os.Exit(1)
 		}
 		os.Exit(runSend(flag.Args()[1:], os.Stdin, os.Stdout, os.Stderr, realRequestOps(home)))
-	case "specialist", "identity", "craft": // a lead asks the owner for a specialist or a new identity (specialist.go); "craft" is the old spelling of "identity"
+	case "specialist", "identity", "craft", "worker": // a lead asks the owner for a specialist or a new identity (specialist.go), or a lead or specialist for a worker (worker.go); "craft" is the old spelling of "identity"
 		home, err := arborHome(*configDir)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "arbor "+flag.Arg(0)+":", err)

@@ -52,6 +52,7 @@ type inboxFields struct {
 	inboxActivity activityState
 	// inboxSeenHash is, per request, the hash its details panel was opened at.
 	inboxSeenHash  map[string]string
+	inboxAutoTried map[string]bool
 	remoteNotifier *notify.Notifier
 	remoteWatch    *notify.RemoteWatch
 	remoteCfg      workspace.NotifyConfig
@@ -260,13 +261,13 @@ func (m *Model) inboxUpdate(msg tea.Msg) (tea.Cmd, bool) {
 		m.inbox.TakeFlags(msg.items, note)
 		m.inbox.TakeRequests(msg.requests)
 		m.inboxActivity.idle = msg.idle
-		return nil, true
+		return m.inboxAutoStartWorkers(msg.requests), true
 	case inboxRequestsMsg:
 		if msg.refresh {
 			return m.inboxRequestsCmd(), true // a write ended: read them again
 		}
 		m.inbox.TakeRequests(msg.items)
-		return nil, true
+		return m.inboxAutoStartWorkers(msg.items), true
 	case requestAnsweredMsg:
 		return m.handleRequestAnswered(msg), true
 	case requestLoadedMsg:

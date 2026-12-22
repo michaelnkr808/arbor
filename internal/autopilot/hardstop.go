@@ -36,6 +36,8 @@ func figureFresh(f workspace.UsageFigure, now time.Time) bool {
 	return true
 }
 
+func FigureFresh(f workspace.UsageFigure, now time.Time) bool { return figureFresh(f, now) }
+
 // WeeklyHardStop is the usage hard stop's test: the weekly figure is there and
 // fresh and at or above hard percent. A missing or stale figure never says
 // stop; isFresh says which it was, so the caller can run the usage refresh.

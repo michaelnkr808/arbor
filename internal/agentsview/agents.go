@@ -106,6 +106,7 @@ type ClaudePollMsg struct {
 	Last       map[string]string         // each agent's last message by row key (agents_slim.go)
 	CatchUps   map[string]tokens.CatchUp // each Claude agent's recap and handoffs by row key (agents_catchup.go)
 	Models     map[string]string
+	ModelsAt   map[string]time.Time
 
 	Quiet QuietResult // the fingerprints of the working tmux agents, every other poll (agents_quiet.go)
 
@@ -262,6 +263,7 @@ type agentsState struct {
 	Tokens     map[string]tokens.Figure // by row key
 	TokenCache *tokens.Cache
 	Models     map[string]string
+	ModelsAt   map[string]time.Time
 	ModelCache *modelCache
 	Last       map[string]string // each agent's last message by row key, read from its conversation file (agents_slim.go)
 	// The catch-up lines (agents_catchup.go): each Claude agent's recap and
@@ -458,13 +460,14 @@ func (m *State) pollNow() tea.Cmd {
 		msg.Quiet = AskQuiet(callCtx, desk, runQuiet, QuietTargets(msg.Sessions, msg.Tmux.Names, msg.Tmux.Panes, ownPane, msg.Tmux.Own, msg.Codex.Panes))
 		msg.Tokens, msg.Last = readFiles(tokenCache, tokenTargets(userHome, codexHome(userHome), msg.Sessions, msg.Tmux.Names, msg.Codex.Panes))
 		msg.CatchUps = readCatchUps(tokenCache, tokenTargets(userHome, codexHome(userHome), msg.Sessions, msg.Tmux.Names, msg.Codex.Panes))
-		msg.Models = readModels(models, tokenCache, tokenTargets(userHome, codexHome(userHome), msg.Sessions, msg.Tmux.Names, msg.Codex.Panes))
+		msg.Models, msg.ModelsAt = readModelsAt(models, tokenCache, tokenTargets(userHome, codexHome(userHome), msg.Sessions, msg.Tmux.Names, msg.Codex.Panes))
 		var openCodeNow *openCodeSeen
 		if len(msg.OpenCode.Panes) > 0 {
 			openCodeNow = lookOpenCode(callCtx, desk)
 		}
 		programFigs := readPrograms(tokenCache, programTargets(userHome, msg.OpenCode.Panes, msg.Basic.Panes, agyConvOf, openCodeNow))
 		mergePrograms(programFigs, msg.Tokens, msg.Models)
+		mergeProgramTimes(programFigs, msg.ModelsAt)
 		msg.Last = mergeProgramLast(programFigs, msg.Last)
 		msg.TokensRead = true
 		if found && err == nil {
@@ -620,11 +623,12 @@ func (m *State) handlePoll(msg ClaudePollMsg) tea.Cmd {
 			m.takeMCPLook(msg.MCPNow, msg.MCPGen)
 			a.forgetGoneAgents(msg.Tmux.Live, msg.At)
 			a.markShellOnly(msg.ShellOnly)
+			m.forgetGoneWorkerLinks(msg.Tmux.Live, msg.At)
 		}
 		m.loadFilings(msg) // the m choices: drop those of gone agents, then read (agents_filing.go)
 		m.refile()         // the groups by folder with the choices on top
 		if msg.TokensRead {
-			a.Tokens, a.Last, a.Models = msg.Tokens, msg.Last, msg.Models
+			a.Tokens, a.Last, a.Models, a.ModelsAt = msg.Tokens, msg.Last, msg.Models, msg.ModelsAt
 			m.takeCatchUps(msg.CatchUps) // agents_catchup.go
 		}
 		if msg.WorktreesRead {
@@ -791,7 +795,7 @@ func (m *State) agentRowsWith(honorFolds bool) []Row {
 			rows[i].ProjectID = id // the sort asks whose lead a row is, which needs its project (projectBlock sets it again for the whole block)
 		}
 		m.sortDesk(rows)
-		byGroup[id] = m.indentSpecialists(m.nestCrews(rows)) // each lead's workers go right under it (agents_crew.go); the specialists sit one step in under the project's lead
+		byGroup[id] = m.nestArborWorkersWith(m.indentSpecialists(m.nestCrews(rows)), honorFolds) // each lead's workers go right under it (agents_crew.go, agents_workers.go); the specialists sit one step in under the project's lead
 	}
 	// Every listed project shows, with agents or without (the owner starts
 	// agents somewhere new from here), plus any project that still has rows.

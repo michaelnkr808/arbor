@@ -340,14 +340,14 @@ func (m *State) BriefOf(projectID string) (BriefInfo, bool) {
 // failure leave the options as they were: an agent must never fail to start
 // because of its brief.
 func (m *State) briefed(opts tmuxdesk.StartOptions, projectID string) (tmuxdesk.StartOptions, string) {
-	return m.composed(opts, projectID, m.TeamOn(), keepFor{}, false)
+	return m.composed(opts, projectID, m.TeamOn(), keepFor{}, startPos{})
 }
 
 // briefedAsSpecialist is briefed for the first start of an approved
 // specialist: the project does not list it as one yet (that is written once
 // the start worked), so it is told here that it is.
 func (m *State) briefedAsSpecialist(opts tmuxdesk.StartOptions, projectID string) (tmuxdesk.StartOptions, string) {
-	return m.composed(opts, projectID, m.TeamOn(), keepFor{}, true)
+	return m.composed(opts, projectID, m.TeamOn(), keepFor{}, startPos{specialist: true})
 }
 
 // briefedKeeping is briefed for a resume, restore or :restart of an agent
@@ -356,15 +356,24 @@ func (m *State) briefedAsSpecialist(opts tmuxdesk.StartOptions, projectID string
 // before are the conversation ids it may have had before (the one a /clear
 // went on from).
 func (m *State) briefedKeeping(opts tmuxdesk.StartOptions, before ...string) (tmuxdesk.StartOptions, string) {
-	return m.composed(opts, "", m.TeamOn(), keepFor{none: true, ids: before}, false)
+	return m.composed(opts, "", m.TeamOn(), keepFor{none: true, ids: before}, startPos{})
 }
 
-func (m *State) argBriefed(opts tmuxdesk.StartOptions, projectID string, team, asSpecialist bool) (tmuxdesk.StartOptions, string, string, bool) {
+type startPos struct {
+	specialist bool
+	workerOf   string
+}
+
+func (p startPos) positions() workspace.Positions {
+	return workspace.Positions{Specialist: p.specialist, WorkerOf: p.workerOf}
+}
+
+func (m *State) argBriefed(opts tmuxdesk.StartOptions, projectID string, team bool, pos startPos) (tmuxdesk.StartOptions, string, string, bool) {
 	if programs.ByProgram(opts.Program).FirstPrompt != programs.PromptArg || len(opts.Args) != 1 {
 		return opts, "", "", false
 	}
 	keep := programs.ByProgram(opts.Program).Launch().PromptLines
-	rules, lines, left, ok := m.projectParts(opts, projectID, team, asSpecialist)
+	rules, lines, left, ok := m.projectParts(opts, projectID, team, pos)
 	if !ok {
 		return opts, left, "", false
 	}
@@ -377,10 +386,14 @@ func (m *State) argBriefed(opts tmuxdesk.StartOptions, projectID string, team, a
 }
 
 func (m *State) typedBriefed(opts tmuxdesk.StartOptions, first, projectID string, asSpecialist, always bool) (text, left, cut string) {
+	return m.typedBriefedAt(opts, first, projectID, startPos{specialist: asSpecialist}, always)
+}
+
+func (m *State) typedBriefedAt(opts tmuxdesk.StartOptions, first, projectID string, pos startPos, always bool) (text, left, cut string) {
 	if programs.ByProgram(opts.Program).FirstPrompt != programs.PromptTyped || first == "" && !always {
 		return first, "", ""
 	}
-	rules, lines, left, ok := m.projectParts(opts, projectID, m.TeamOn(), asSpecialist)
+	rules, lines, left, ok := m.projectParts(opts, projectID, m.TeamOn(), pos)
 	if !ok {
 		return first, left, ""
 	}
@@ -388,7 +401,7 @@ func (m *State) typedBriefed(opts tmuxdesk.StartOptions, first, projectID string
 	return text, left, cut
 }
 
-func (m *State) projectParts(opts tmuxdesk.StartOptions, projectID string, team, asSpecialist bool) (rules, lines, left string, ok bool) {
+func (m *State) projectParts(opts tmuxdesk.StartOptions, projectID string, team bool, pos startPos) (rules, lines, left string, ok bool) {
 	ws := m.host.Workspace()
 	clean := tmuxdesk.CleanSendTextCut
 	if programs.ByProgram(opts.Program).Launch().PromptLines {
@@ -408,7 +421,7 @@ func (m *State) projectParts(opts tmuxdesk.StartOptions, projectID string, team,
 			rules, _ = clean(workspace.RulesHeading + "\n" + read.Text)
 		}
 	}
-	if path, changed, err := ws.ComposeAgentPromptWith(projectID, opts.Name, "", team, workspace.Positions{Specialist: asSpecialist}); err == nil && changed {
+	if path, changed, err := ws.ComposeAgentPromptWith(projectID, opts.Name, "", team, pos.positions()); err == nil && changed {
 		lines, _, _ = readPromptFor(opts.Program, path)
 	}
 	return rules, lines, left, rules != "" || lines != ""
@@ -497,17 +510,17 @@ type keepFor struct {
 	ids  []string // more conversation ids the record may be under
 }
 
-func (m *State) briefedCut(opts tmuxdesk.StartOptions, projectID string, asSpecialist bool) (tmuxdesk.StartOptions, string, string) {
-	if argOpts, left, cut, ok := m.argBriefed(opts, projectID, m.TeamOn(), asSpecialist); ok {
+func (m *State) briefedCut(opts tmuxdesk.StartOptions, projectID string, pos startPos) (tmuxdesk.StartOptions, string, string) {
+	if argOpts, left, cut, ok := m.argBriefed(opts, projectID, m.TeamOn(), pos); ok {
 		return argOpts, left, cut
 	}
-	out, left := m.composed(opts, projectID, m.TeamOn(), keepFor{}, asSpecialist)
+	out, left := m.composed(opts, projectID, m.TeamOn(), keepFor{}, pos)
 	return out, left, ""
 }
 
-// asSpecialist is true only for the first start of an approved specialist.
-func (m *State) composed(opts tmuxdesk.StartOptions, projectID string, team bool, keep keepFor, asSpecialist bool) (tmuxdesk.StartOptions, string) {
-	if argOpts, left, _, ok := m.argBriefed(opts, projectID, team, asSpecialist); ok {
+// sp is set only for the first start of an approved specialist or worker.
+func (m *State) composed(opts tmuxdesk.StartOptions, projectID string, team bool, keep keepFor, sp startPos) (tmuxdesk.StartOptions, string) {
+	if argOpts, left, _, ok := m.argBriefed(opts, projectID, team, sp); ok {
 		return argOpts, left
 	}
 	ws := m.host.Workspace()
@@ -538,7 +551,8 @@ func (m *State) composed(opts tmuxdesk.StartOptions, projectID string, team bool
 		LeadPrompt:     m.leadPromptPath(ws),
 		IdentityPrompt: identity.prompt,
 		IdentityBody:   identity.body,
-		Specialist:     asSpecialist,
+		Specialist:     sp.specialist,
+		WorkerOf:       sp.workerOf,
 	}
 	if opts.Resume != "" && opts.Again != "" && !workspace.SameAgentName(opts.Again, opts.Name) {
 		pos.FormerName = opts.Again // backToPlainName: it ran as Again until now
@@ -965,10 +979,7 @@ func (m *State) openCodeIdentityBack(opts *tmuxdesk.StartOptions, role string) {
 	if role == "" || !programs.ByProgram(opts.Program).IsOpenCode() {
 		return
 	}
-	got, problem := m.host.ResolveAgentStart(role)
-	if k := pickerKind(got.Program); problem == "" && !k.IsOpenCode() {
-		problem = "it is " + strings.ToLower(k.Article()) + " " + k.Name + " identity now"
-	}
+	got, problem := m.resolveRoleOn(role, programs.IDOpenCode)
 	if problem != "" {
 		m.setRoleNote(common.CleanLine(opts.Name, 20) + " started without its " + common.CleanLine(role, 20) + " identity: " + common.CleanLine(problem, 80))
 		return
@@ -1012,16 +1023,7 @@ func (m *State) giveRoleBack(opts *tmuxdesk.StartOptions, r roleRecord) {
 	if r.Role == "" {
 		return
 	}
-	role, problem := m.host.ResolveAgentStart(r.Role)
-	if problem == "" && role.Program == tmuxdesk.ProgramCodex {
-		problem = "it is a Codex identity now"
-	}
-	if k := programs.ByProgram(role.Program); problem == "" && k.Limited() {
-		problem = "it is a " + k.Name + " identity now"
-	}
-	if k := programs.ByProgram(role.Program); problem == "" && k.IsOpenCode() {
-		problem = "it is an " + k.Name + " identity now"
-	}
+	role, problem := m.resolveRoleOn(r.Role, pickerKind(opts.Program).ID)
 	if problem != "" {
 		m.roles.mu.Lock()
 		m.roles.note = common.CleanLine(opts.Name, 20) + " started without its " + common.CleanLine(r.Role, 20) + " identity: " + common.CleanLine(problem, 80)

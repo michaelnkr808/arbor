@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-var allowedTools = []string{"arbor_agents", "arbor_brief", "arbor_propose_identity", "arbor_request_specialist", "arbor_request_status", "arbor_send", "arbor_team", "arbor_wait", "arbor_whoami"}
+var allowedTools = []string{"arbor_agents", "arbor_brief", "arbor_propose_identity", "arbor_request_specialist", "arbor_request_status", "arbor_request_worker", "arbor_send", "arbor_team", "arbor_wait", "arbor_whoami"}
 
 func TestEveryForbiddenActionHasNoTool(t *testing.T) {
 	e := newEnv(t)

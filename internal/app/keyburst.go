@@ -356,7 +356,14 @@ const pasteEscNotice = "An Esc inside the paste: the rest of the paste after it 
 
 type pasteEscState struct {
 	last, until time.Time
+	drawn       time.Time
 	behind      bool
+}
+
+func (m *Model) pasteEscDrawn() {
+	if p := &m.pasteEsc; p.drawn.Before(p.last) {
+		p.drawn = time.Now()
+	}
 }
 
 func pasteEscKey(k tea.KeyMsg) bool {
@@ -375,16 +382,19 @@ func cutAtEsc(r []rune) ([]rune, bool) {
 func (m *Model) pasteEscTakes(k tea.KeyMsg) bool {
 	p := &m.pasteEsc
 	now := time.Now()
-	last := p.last
+	last, since := p.last, p.last
+	if p.drawn.After(since) {
+		since = p.drawn
+	}
 	p.last = now
-	p.behind = !last.IsZero() && now.Sub(last) < burstGap
+	p.behind = !last.IsZero() && now.Sub(since) < burstGap
 	switch {
 	case k.String() == "ctrl+c":
 		return false
 	case now.Before(p.until):
 		p.until = now.Add(burstGap)
 		return true
-	case !m.letterHold || !pasteEscKey(k) || last.IsZero() || now.Sub(last) >= burstGap || !m.takesText() && !m.replyWait.on:
+	case !m.letterHold || !pasteEscKey(k) || last.IsZero() || now.Sub(since) >= burstGap || !m.takesText() && !m.replyWait.on:
 		return false
 	}
 	if h := m.lineHeld; h.on {

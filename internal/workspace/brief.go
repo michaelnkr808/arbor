@@ -265,6 +265,11 @@ func (w *Workspace) briefLinesFor(p Project, agent string, pos Positions) (strin
 			parts = append(parts, LeadPositionLines(w.TeamPath(p.ID), specialists, w.Crafts(), hasRules, arborExecutable()))
 		case p.specialistFor(agent, pos):
 			parts = append(parts, SpecialistLines(p.Name, w.BriefPath(p.ID), w.TeamPath(p.ID)))
+			if ask := WorkerAskLines(arborExecutable()); ask != "" {
+				parts = append(parts, ask)
+			}
+		case p.workerParentFor(agent, pos) != "":
+			parts = append(parts, WorkerLines(p.Name, p.workerParentFor(agent, pos), w.BriefPath(p.ID), w.TeamPath(p.ID), arborExecutable()))
 		default:
 			parts = append(parts, BriefLines(w.BriefPath(p.ID), p.Lead, false))
 		}
@@ -404,7 +409,7 @@ func (w *Workspace) ComposeAgentPromptWith(projectID, agent, basePath string, te
 	}
 	// The lead's and a specialist's lines point at the team file, so it must
 	// exist whenever they are written, team lines or not.
-	inPosition := p.Lead != "" && (SameAgentName(agent, p.Lead) || specialist)
+	inPosition := p.Lead != "" && (SameAgentName(agent, p.Lead) || specialist || p.workerParentFor(agent, pos) != "")
 	if team || inPosition {
 		if err := w.EnsureTeam(p.ID); err != nil {
 			return basePath, false, err
@@ -626,6 +631,7 @@ type Positions struct {
 	// project does not list it yet: the first start of an approved specialist,
 	// which is marked only after it started. Later starts read the mark.
 	Specialist bool
+	WorkerOf   string
 	Rules      string
 }
 
@@ -640,12 +646,14 @@ func (p Project) specialistFor(agent string, pos Positions) bool {
 // to the name to (the same agent, renamed by a restart). A position to holds
 // already stays: when to is the lead and from is not, nothing moves (two
 // agents can't share the lead's name); a stale entry for to among the
-// specialists is folded into the moved one.
+// specialists is folded into the moved one. Worker links follow from as the
+// worker or as the parent either way.
 func (p Project) withRenamed(from, to string) Project {
 	from, to = strings.TrimSpace(from), strings.TrimSpace(to)
 	if from == "" || to == "" || SameAgentName(from, to) {
 		return p
 	}
+	p.Workers = workersRenamed(p.Workers, from, to)
 	wasLead := p.Lead != "" && SameAgentName(p.Lead, from)
 	wasSpecialist := p.IsSpecialist(from)
 	switch {
@@ -676,8 +684,8 @@ func (p Project) withRenamed(from, to string) Project {
 // CarryPositions moves the lead or specialist position held under the name
 // from to the name to, after a restart started that agent under the new name
 // (web-app-experiment-2 came back as web-app-experiment): positions are kept
-// by name, so without this the agent would lose its mark. It changes nothing
-// when from holds no position or to is the lead already.
+// by name, so without this the agent would lose its mark. Worker links move
+// with it; the positions stay put when from holds none or to is the lead.
 func (w *Workspace) CarryPositions(projectID, from, to string) error {
 	if projectID == "" || projectID == PersonalID || SameAgentName(from, to) {
 		return nil
@@ -686,12 +694,12 @@ func (w *Workspace) CarryPositions(projectID, from, to string) error {
 	if err != nil || !ok {
 		return err
 	}
-	if moved := p.withRenamed(from, to); moved.Lead == p.Lead && slices.Equal(moved.Specialists, p.Specialists) {
+	if moved := p.withRenamed(from, to); moved.Lead == p.Lead && slices.Equal(moved.Specialists, p.Specialists) && slices.Equal(moved.Workers, p.Workers) {
 		return nil
 	}
 	return w.updateProject(projectID, func(p *Project) {
 		moved := p.withRenamed(from, to)
-		p.Lead, p.Specialists = moved.Lead, moved.Specialists
+		p.Lead, p.Specialists, p.Workers = moved.Lead, moved.Specialists, moved.Workers
 	})
 }
 
@@ -780,6 +788,7 @@ func LeadPositionLines(teamPath string, specialists []string, crafts []Craft, br
 			"To propose a new identity without a specialist, write its identity file and run: " + arbor +
 			" identity propose --name NAME --file PATH. " + arbor + " specialist status ID says how a request stands. " +
 			"Only the owner approves, in Arbor; nothing starts before that, so say in chat what you asked for and why.")
+		b.WriteString("\n\n" + WorkerAskLines(exe))
 	}
 	b.WriteString("\n\nYou are the owner's one contact for this project. When a specialist or worker needs something from the owner (a decision, an OK, missing access), " +
 		"ask the owner yourself in your own chat, with the question, the options and your recommendation, then pass the answer on to that agent. " +

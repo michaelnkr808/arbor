@@ -49,12 +49,12 @@ func TestTheProgramLineOffersGrokBuildOnlyWhenItIsInstalled(t *testing.T) {
 	}
 }
 
-func TestTheProgramLineSkipsGrokBuildWithAnIdentity(t *testing.T) {
+func TestTheProgramLineOffersGrokBuildWithAnIdentity(t *testing.T) {
 	r := grokPickerRig(t, true)
 	p := r.s.agents.Picker
 	p.chooseIdentity(len(p.Identities) - 1)
 	r.s.syncPicker(p)
-	if got := programCycle(t, r.s, 3); got != "Codex|OpenCode|Codex" {
+	if got := programCycle(t, r.s, 5); got != "Codex|OpenCode|Grok Build|Claude Code|Codex" {
 		t.Errorf("with an identity: %s", got)
 	}
 }
@@ -130,7 +130,7 @@ func TestThePickersGrokBuildStartIsPinned(t *testing.T) {
 	}
 }
 
-func TestAGrokBuildStartRefusesFlagsAndAnIdentity(t *testing.T) {
+func TestAGrokBuildStartRefusesFlagsButTakesAnIdentity(t *testing.T) {
 	r := grokPickerRig(t, true)
 	toProgram(t, r.s, "Grok Build")
 	p := r.s.agents.Picker
@@ -142,7 +142,7 @@ func TestAGrokBuildStartRefusesFlagsAndAnIdentity(t *testing.T) {
 	p.Flags = ""
 	p.chooseIdentity(len(p.Identities) - 1)
 	r.s.syncPicker(p)
-	if why := r.s.programProblem(p); !strings.Contains(why, "starts from an identity whose backend is grok") {
+	if why := r.s.programProblem(p); why != "" {
 		t.Errorf("identity: %q", why)
 	}
 }

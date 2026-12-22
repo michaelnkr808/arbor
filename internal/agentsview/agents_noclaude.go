@@ -41,7 +41,7 @@ func (m *State) missingInCycle(p *agentPicker) bool {
 	if p.pickedProgram == "" && p.Identity != nil {
 		return false
 	}
-	return !m.installed(p.pickedProgram)
+	return !m.installed(p.runWord())
 }
 
 func plainProgramName(program string) string { return programName(program) }

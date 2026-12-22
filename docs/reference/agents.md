@@ -129,8 +129,20 @@ say so, because a restore starts processes and spends tokens.
 While an agent Arbor started runs, Arbor keeps what a restore needs,
 written only when it changes: the conversation it is in now (it follows `/clear`
 and `/resume`), its process id and start time, the folder it works in (its
-worktree, or the project folder for an agent started there), the model it was
-started on, and whether Arbor started it with the permission prompts skipped.
+worktree, or the project folder for an agent started there), the model it runs
+on, and whether Arbor started it with the permission prompts skipped. The model
+is the one it was started on until you switch it inside the agent (`/model` in
+Claude Code or Codex, the model picker in OpenCode): from the first answer on the
+new model, read from the agent's own conversation file, that model is the one
+kept, so `R`, `w`, `:restart`, `:close` and a project's close start it again
+on it. A name read from the file is checked as the picker checks that program's
+Model line before it is kept, and a short Claude Code name (`opus`, `sonnet`,
+`opus[1m]`) is kept while the agent runs a model of that family. An agent started
+on its program's own default (no model picked, and no model line in its identity
+for that program) keeps starting on that default: Arbor can't tell a switch from
+the default itself, so pick a model in the `c` picker when you want one kept.
+Grok Build, Antigravity and Muse Code start on their own model, so nothing is
+kept for them.
 An agent is the process Arbor started (tmux session, pane, process id and start
 time), not its conversation id, so `/clear` and `/resume` keep it one row with
 its worktree, and write no "vanished" line to Recent.
@@ -388,7 +400,7 @@ Antigravity (`agy`, Google's Antigravity CLI) gets the same as Grok Build, with 
 - The folder-trust question: on its first start in a folder Antigravity asks whether you trust that folder before it does anything, an identity's prompt included. Arbor never answers it and never writes Antigravity's settings: the row says "needs you" with the question "Do you trust this folder?", its detail (in the agents view and in the one-screen view) says that Antigravity asks whether you trust the folder on its first start there and that Arbor never answers that for you, and you answer it in the pane (`Enter` on the row shows it). The same goes for its sign-in menu, which Arbor never sends a key to.
 - Found by its process: `agy` is a small script that runs the real program, named `antigravity`, so a pane is an Antigravity agent when tmux names its program `antigravity` (one you run yourself is listed too) or when Arbor started it. A one-shot `agy -p` or a subcommand such as `agy login` is not listed.
 - Pause, restart and bringing it back: for an agent Arbor started in a worktree of its own, `w` pauses it and resumes it in the same conversation, `P` ships its branch and pauses it the same way, and `:restart` and `R` (after a reboot or a lost session) stop it and start it again in that conversation, in its worktree, as `agy --conversation <id>` with the same `--model` and skip flag its start used (the effort is part of the model's name; no start of Antigravity passes `--mode`, so neither does this one). Antigravity chooses a conversation's id itself, so Arbor learns it from Antigravity's own list of the last conversation in each folder (`~/.gemini/antigravity-cli/cache/last_conversations.json`, which Arbor only reads): it takes the entry for exactly the agent's worktree, and only when that list and the conversation's own file (`conversations/<id>.db`) were both written after the agent's tmux session began, the agent's own `antigravity` process (the one in its tmux pane, or a child of it) holds that file open, and no other `antigravity` process works in the worktree (Arbor reads the processes with `lsof`, or from `/proc` on Linux, and learns nothing when it can't). So an entry left in that folder before the agent started, or a conversation you run there by hand, is never taken. Until Antigravity has named a conversation for the worktree, `w`, `:restart` and `R` refuse and say so. Before each start again Arbor reads the list once more: when another conversation has run in the worktree since, or Antigravity no longer keeps the conversation, it starts nothing and says why. In the project folder, or any folder other agents may share, they refuse with "Arbor can't yet tell which Antigravity conversation is this agent's when the folder is shared": Arbor never guesses between two conversations. Its row shows its context figure and model, and the right pane what the conversation used (see [the agents list](#the-agents-list-and-claude-code-sessions)). Branch and reviews are still refused with a plain reason; `d` quits it with its own `/exit` when it sits idle at an empty input box (see [Deleting an agent](#deleting-an-agent-d)).
-- Reply: `r` on an Antigravity agent that is idle at its input box (from the list or the inbox) types your text into its box and presses Enter only once the text shows there. The box is the rows between the two full-width rules above its status line; its grey mode hint ("Accept-edits mode: ...") counts as empty. Arbor always pastes through a tmux buffer loaded from its input, never typed key by key, When the box already holds text (a draft of yours), nothing is typed and the notice says to send or clear it first. A part of the text counts as shown only when the box has grown past the top of the pane. When the box can't be seen or never shows the text, Enter is not pressed and the notice says so. While it works, `r` is refused with the reason ("It's working") and nothing is held for later, and while it asks a question `r` and `A` say to answer it in its pane: Arbor never answers Antigravity's questions.
+- Reply: `r` on an Antigravity agent that is idle at its input box (from the list or the inbox) types your text into its box and presses Enter only once the text shows there. The box is the rows between the two full-width rules above its status line; its grey mode hint ("Accept-edits mode: ...") counts as empty. Arbor always pastes through a tmux buffer loaded from its input, never typed key by key, When the box already holds text (a draft of yours), nothing is typed and the notice says to send or clear it first. A part of the text counts as shown only when the box has grown past the top of the pane. When the box can't be seen or never shows the text, Enter is not pressed and the notice says so. While it works, `r` opens the box to hold your message, which goes in once it is idle at its box (the same for a message another agent sent with `arbor send`), and while it asks a question `r` and `A` say to answer it in its pane: Arbor never answers Antigravity's questions.
 - `:close`: for an agent Arbor started in a worktree of its own, whose conversation its record has learned there, `:close` is the Codex close (see `:close` on a Codex agent) with these differences. Arbor types its one-line wrap-up the way `r` types, waits until the agent is idle with the wrap-up's "Memory:", "Git:" and "Open loops:" lines as the last lines of its answer on screen (Antigravity keeps its conversation where Arbor can't read it, so its screen is what is read; an answer that ends in anything else, such as a question in plain words, keeps the close waiting for you), then stops it as `:restart` does and starts it again with no `--conversation`, so it starts a new conversation, with the same name, worktree, `--model` and skip flag. Its identity's prompt is its start's `--prompt-interactive` argument as at any start. Its record forgets the old conversation and keeps its id among its earlier ones, so Arbor learns the new one as above once Antigravity names it, and never takes the old one again. The old conversation stays on disk, and the daily log line gives `agy --conversation ID` and the folder. In the project folder, or before Arbor has learned its conversation, `:close` refuses and says why.
 
 Muse Code (`muse`, Meta's coding agent) gets the same as Grok Build, with these differences, read from its `--help` and from Muse Code 1.4.28 run with its built-in `--provider echo` stub, which calls no model (nobody here has a Meta account):
@@ -641,7 +653,9 @@ Resuming a conversation (`w` on a stopped line) is refused while any running ses
 ## Leads and their workers
 
 A Claude Code session that hands work to subagents is a **lead**, and its
-subagents are its **workers**. Arbor lists the workers under their lead so you
+subagents are its **workers**. (A lead or specialist on any program can also ask
+Arbor for a worker on any program; see
+[Asking for a worker on any program](#asking-for-a-worker-on-any-program).) Arbor lists the workers under their lead so you
 can see who is doing what without opening the lead.
 
 How it works: Claude Code keeps two small files per worker on disk, under
@@ -800,10 +814,11 @@ Only you start agents, but a lead often knows what it is missing. It can ask, fr
 
     arbor specialist request --identity NAME --why "one line"
     arbor specialist request --identity NAME --why "one line" --file PATH
+    arbor specialist request --identity NAME --why "one line" --program codex --model gpt-5.5
     arbor identity propose --name NAME --file PATH
     arbor specialist status ID
 
-None of them starts or installs anything. Each writes one request file in Arbor's home and prints the request's id and what happens next; you answer in the inbox's Requests group with `y` or `n` (see [The inbox](views-and-keys.md#the-inbox-tab)). Nothing typed into a pane and nothing in a file can approve a request.
+`--program` asks for the specialist on another program than its identity's `backend` (any agent program but OpenCode, which only you start), and `--model` for a model on it, checked the way the picker checks that program's Model line (a model of another program's family, such as `opus` for Codex or `gpt-5.5` for Claude Code, is refused with the reason); without `--model` the identity's `model.PROGRAM` line applies, else that program's own default (see [One identity, any program](roles.md#one-identity-any-program)). The lead's MCP tool `arbor_request_specialist` takes the same two as `program` and `model`. The inbox line shows the program and model you approve ("on Codex · model gpt-5.5"), and `y` starts it on them. None of them starts or installs anything. Each writes one request file in Arbor's home and prints the request's id and what happens next; you answer in the inbox's Requests group with `y` or `n` (see [The inbox](views-and-keys.md#the-inbox-tab)). Nothing typed into a pane and nothing in a file can approve a request.
 
 The asker is the agent whose pane the command runs in (`$TMUX_PANE`: the pane's tmux session is the agent's name; a lead that Arbor is showing beside itself is still recognised, by the session recorded on the pane). That check stops honest mistakes, nothing more: the asker is not proven (any process can name another pane, or write a request file itself), so the inbox says "from boss's pane" rather than "boss asks", and your `y` is the real gate. `arbor specialist request` is refused, with the reason, when that agent is not a project's lead; when no identity of kind agent in `roles/` has that name (Lead and Fold can't be asked for); when its name PROJECT-IDENTITY can't be made a session name (letters, digits, `-` and `_`, up to 41 characters) or `-2` to `-9` are all taken (a tmux session, a project's lead or specialist, another waiting request); when the identity is an OpenCode identity (`backend: opencode`, with or without `--file`: OpenCode does not ask before it edits files or runs commands, so only you start one, from the picker); and when that lead already has 5 requests waiting. A specialist is always named PROJECT-IDENTITY, the project's name and the identity's name in lower case (`web-literature`, then `web-literature-2` ...). A longer name is shortened in its project part, never the identity; there is no `--name` (typing it is refused). Specialists already running keep the names they have. A request waits 24 hours; after that it is expired and `y` refuses it. `status` prints `waiting`, `started as NAME`, `installed as NAME`, `declined` or `expired` (and for a new specialist of a new identity, the lines below).
 
@@ -821,6 +836,34 @@ An agent started with an identity remembers it (name, effort, permission mode).
 A resume, a restore and `:restart` read the identity again, so its prompt
 comes back (with the brief lines); if the identity was deleted the agent starts
 without it and the notice says so.
+
+### Asking for a worker on any program
+
+A lead or a specialist can hand one task to a worker that runs on any agent program, not only to Claude Code's own subagents (those stay as they are, see [Leads and their workers](#leads-and-their-workers)). A worker is an agent Arbor starts in a new worktree of the project, records under the agent that asked for it (its parent), and tells to report back to that parent with `arbor send`:
+
+    arbor worker request --program codex --name fix-flaky --task "make the login test stop failing on CI"
+    arbor worker request --identity Literature --name related --task "list the related work" --model opus
+    arbor worker request --program muse --model MODEL --effort high --name tidy --task "..."
+    arbor worker status ID
+
+`--task` (at most 4000 characters) and `--name` are required. `--program` is any of the six agent programs; with `--identity` it may be left out and the identity's `backend` applies; with neither the request is refused (there is no default program). `--model` and `--effort` are checked the way the picker checks that program's lines: a model of another program's family (`opus` for Codex, `gpt-5.5` for Claude Code) is refused with the reason, and so is an effort the program does not have. The asker is found from the pane as for `arbor specialist request` and must be the project's lead or one of its specialists; the name is refused when an agent, a tmux session or another waiting request has it; the project's folder must be a git repository, since the worker gets a worktree of its own. Arbor's MCP tool `arbor_request_worker` takes the same (`name`, `task`, `program`, `model`, `effort`, `identity`) and files the same request. The lead's and specialists' prompts say how to ask.
+
+What happens next depends on the setting "Leads may start workers without asking" (see [Settings](settings.md#agents)). Off (the default), the request waits in the inbox's Requests group like a specialist request ("worker fix-flaky on Codex, from boss's pane: the task"), its details show the program, model, identity and the whole task, and `y` starts it. On, the first Arbor window that reads the request starts it without asking, one at a time, but only a request proven to come from the asker's own pane: the command checks, the way Arbor's MCP server checks its calls, that it runs in the pane Arbor started the asker in, on the same tmux server, as a descendant of that pane's process (the MCP tool's calls are proven already). A request that can't be proven (run from another pane, or with a `TMUX_PANE` that is not its own) is filed anyway but never starts by itself: the inbox line says "(unproven)" and its details say why, and it waits for your `y`. An OpenCode worker always waits for your `y`, setting or not: OpenCode does not ask before it edits files or runs commands, and Arbor checks the program it would start, not only the one the request names. The log says when a worker started under the setting with no answer from you. The proof stops a spoofed pane, not a process that writes request files in Arbor's home by hand. A worker's link to its parent follows either one's new name after a restart, and goes once the worker (or a parent that is no longer the lead or a specialist) has ended or been deleted, so a later agent under the same name is never taken for it. The command's own output says which of these applies, and what the program can't do (below).
+
+How the task goes in follows each program's own way of taking an identity prompt (internal/programs): the worker's prompt file holds the identity's prompt (if any), the worker's lines and the task, and
+
+- Claude Code gets it with `--append-system-prompt-file`,
+- Codex gets it typed in as its first message,
+- OpenCode gets it as instructions in the settings file Arbor hands it,
+- Grok Build gets it as its `--rules` argument,
+- Antigravity gets it as its `--prompt-interactive` argument,
+- Muse Code gets it as its launch argument.
+
+Where that is a system prompt and not a turn (Claude Code, OpenCode and Grok Build), Arbor also sends the task to the worker as its first message, from the parent, so it starts working at once.
+
+The worker reports with `arbor send PARENT "..."` from its own shell, which works on every program; Grok Build and Antigravity are handed no arbor MCP tools, so the command is their only way. Whether a message can reach the worker itself is the programs table's call (the same as for `arbor send` to any agent); `arbor worker request` says so when the worker's program can't receive messages yet.
+
+On the Agents tab a worker is listed under its parent, folded into one line ("2 Arbor workers · 1 needs you") that `Enter` opens and closes, together with the parent's Claude Code subagents line when it has one. The parent link is kept in the project's record, so it survives a restart.
 
 ### Keeping a lead sharp
 
@@ -873,7 +916,7 @@ and what each agent is for, and every Claude agent Arbor starts in the project
 is told where it is and to hand work in a teammate's area to that teammate.
 
 **What it lists.** One line per live Claude Code agent the list shows under
-the project: `- NAME (message it as MESSAGE-NAME): what it is for`, and one per running Codex, OpenCode, Grok Build or Muse Code agent there: `- NAME (arbor send NAME): what it is for` (they have no SendMessage; see [Sending to another agent](#sending-to-another-agent)), each with ` [lead]` or ` [specialist]` after NAME for an agent that holds that position (see [Positions](#positions-lead-specialists-and-everyone-else)). When you edit the file, the mark may stay, go or be wrong: the line is still yours. NAME is the
+the project: `- NAME (message it as MESSAGE-NAME): what it is for`, and one per running Codex, OpenCode, Grok Build, Antigravity or Muse Code agent there: `- NAME (arbor send NAME): what it is for` (they have no SendMessage; see [Sending to another agent](#sending-to-another-agent)), each with ` [lead]` or ` [specialist]` after NAME for an agent that holds that position (see [Positions](#positions-lead-specialists-and-everyone-else)). When you edit the file, the mark may stay, go or be wrong: the line is still yours. NAME is the
 agent's name on Arbor's list (its tmux session name, the one you know it by);
 MESSAGE-NAME is the name another session reaches it by with SendMessage, which
 is Claude Code's own name for the session (what the list shows as the agent's
@@ -957,12 +1000,12 @@ lines point at it. Projects without a lead are left alone.
 
 ## Sending to another agent
 
-Claude Code agents reach each other with SendMessage. A Codex, OpenCode, Grok Build or Muse Code agent has no such tool, so Arbor gives every agent a shell command for it, run from the agent's own pane:
+Claude Code agents reach each other with SendMessage. A Codex, OpenCode, Grok Build, Antigravity or Muse Code agent has no such tool, so Arbor gives every agent a shell command for it, run from the agent's own pane:
 
     arbor send NAME "message"
     arbor send NAME -
 
-The second form reads the message from stdin. NAME is the other agent's name on Arbor's list (the name at the start of its line in the team file). The sender is the agent whose pane the command runs in (`$TMUX_PANE`, as for `arbor specialist`), and both must be agents with a standing record in the same project (not ended, folded or deleted). The target must be a Claude Code, Codex, OpenCode, Grok Build or Muse Code agent (the programs whose Reply rule allows typing into them and for which Arbor holds a message while they work; Antigravity is not one, as nothing is held for it) and must be running; anything else is refused with the reason, and a wrong name lists the agents the command reaches there. A message too long for the target is refused (Codex and Muse Code take 2000 characters, Claude Code, OpenCode and Grok Build 10000, counting the line Arbor puts in front), and so is one OpenCode would not send to its model. At most 10 messages wait for one agent, and all agents' waiting messages together may take at most 256 KiB of the file; past either the send is refused and says the mailbox is full, so agent mail never pushes `held.json` past its 1 MiB limit (a change that would is refused, never written).
+The second form reads the message from stdin. NAME is the other agent's name on Arbor's list (the name at the start of its line in the team file). The sender is the agent whose pane the command runs in (`$TMUX_PANE`, as for `arbor specialist`), and both must be agents with a standing record in the same project (not ended, folded or deleted). The target must be a Claude Code, Codex, OpenCode, Grok Build, Antigravity or Muse Code agent (the programs whose Reply rule allows typing into them; Arbor holds a message while they work and sends it once their screen shows them idle at their input box) and must be running; anything else is refused with the reason, and a wrong name lists the agents the command reaches there. A message too long for the target is refused (Codex, Antigravity and Muse Code take 2000 characters, Claude Code, OpenCode and Grok Build 10000, counting the line Arbor puts in front), and so is one OpenCode would not send to its model. At most 10 messages wait for one agent, and all agents' waiting messages together may take at most 256 KiB of the file; past either the send is refused and says the mailbox is full, so agent mail never pushes `held.json` past its 1 MiB limit (a change that would is refused, never written).
 
 The message goes into that agent's mailbox, kept in `held.json` beside the held messages. Any Arbor window that sees the agent at rest with no held message of its own turns the oldest waiting message into its held message, in the same write, and from there it goes exactly as a message you held yourself: typed in only at rest at the plain input line, never while you are in its pane or it asks something, never twice. It is typed in as "Message from SENDER, another agent in this project (sent with arbor send; to answer, run: arbor send SENDER "your answer"): MESSAGE". The bottom line says when a message from one agent is held for another and when it is sent, and the daily log says so without the text. A held message of yours goes first; while one waits, the agent's row shows it as usual (`r` opens it, saying it is a message from that agent and not yours; `Ctrl+X` drops it). A message nobody could deliver within a day is dropped, and so is one for an agent restarted since it was sent (`arbor send` notes the pane and the process running in it; another pane or process there means a new run, which never saw what the message answers); the bottom line says which. Nothing is delivered while no Arbor window is open.
 
@@ -1039,11 +1082,15 @@ nothing), and a dialog with tick boxes (`[ ]`, choose several) offers nothing,
 because a digit there only ticks a box. This is the only kind of question
 Arbor offers to answer in several agents at once, and only when the whole
 dialog (its top rule and its "☐" tab line) is on screen; see
-[Answering them all](views-and-keys.md#answering-them-all). Two first-run screens are recognised only to be
-refused: Claude Code's and Codex's folder trust dialogs and Codex's update screen (one choice of it
-runs `npm install`). The pane says "That's Claude's trust dialog; answer it
-yourself" or "That's Codex's update screen; answer it yourself", and the digits
-do nothing (`A` says there are no options).
+[Answering them all](views-and-keys.md#answering-them-all). Claude Code's folder trust dialog, in the shape Arbor knows, is answered
+like any question with options: the agent's row says "trust folder" and `A` then `1` trusts the folder
+(`2` says no). Two first-run screens are recognised only to be refused: Codex's folder trust
+screen (and a trust screen in any shape Arbor does not know) and Codex's update screen (one
+choice of it runs `npm install`). The pane says "That's Codex's trust screen; Enter shows its pane, answer it
+there" (Claude's unknown shapes say "That's Claude's trust dialog; ..." the same way) or "That's Codex's update screen; answer it yourself", the digits do nothing
+(`A` says there are no options), and `Enter` shows the agent so you answer there. Grok Build,
+Antigravity and Muse Code ask their own trust question, which Arbor never answers: answer it in
+the agent's own screen. OpenCode does not ask.
 The shapes are matched strictly: Claude's prompt ends with "Tab to amend" and its
 first option is the line right after the question; Codex has only its known header
 lines (`Environment:`, `Reason:`, `$ `, `Description:`, `Destination:`) between the

@@ -122,15 +122,18 @@ func (p *agentPicker) keepPick() {
 	if p.onOpenCode() {
 		pick.Model = p.OCModel
 	}
-	p.kept[p.pickedProgram] = pick
+	p.kept[p.runWord()] = pick
 }
 
 // loadPick sets the Model and Effort lines to the picked program's: what
 // they held when this picker last showed it, else where they start.
 func (p *agentPicker) loadPick() {
-	pick, ok := p.kept[p.pickedProgram]
+	pick, ok := p.kept[p.runWord()]
 	if !ok {
-		pick = p.starts[p.pickedProgram]
+		pick = p.starts[p.runWord()]
+		if p.Identity != nil {
+			pick = p.identityPick()
+		}
 	}
 	p.Model, p.Effort, p.ModelSet, p.EffortSet = pick.Model, pick.Effort, pick.ModelSet, pick.EffortSet
 	if p.onOpenCode() {

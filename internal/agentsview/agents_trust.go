@@ -81,7 +81,7 @@ func (m *State) probeTrust() tea.Cmd {
 			}
 			p := tmuxdesk.ParsePrompt(text)
 			return TrustProbeMsg{Name: name,
-				Trust:   p.Kind == tmuxdesk.PromptClaudeTrust || p.Kind == tmuxdesk.PromptRefused && p.Refusal == tmuxdesk.RefusalTrust,
+				Trust:   p.Kind == tmuxdesk.PromptClaudeTrust || p.Kind == tmuxdesk.PromptRefused && (p.Refusal == tmuxdesk.RefusalTrust || p.Refusal == tmuxdesk.RefusalClaudeTrust),
 				Startup: p.Kind == tmuxdesk.PromptClaudeStartup}
 		})
 	}

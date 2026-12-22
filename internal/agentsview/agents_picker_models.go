@@ -49,25 +49,25 @@ type listedModelsMsg struct {
 }
 
 func (p *agentPicker) listsModels() bool {
-	_, ok := programs.ByProgram(p.pickedProgram).ModelCatalog()
+	_, ok := programs.ByProgram(p.runWord()).ModelCatalog()
 	return ok
 }
 
 func (p *agentPicker) switchModels() {
-	if p.modelsFor == p.pickedProgram {
+	if p.modelsFor == p.runWord() {
 		return
 	}
 	if p.parked == nil {
 		p.parked = map[string]listedModels{}
 	}
 	p.parked[p.modelsFor] = p.models
-	p.models = p.parked[p.pickedProgram]
-	p.modelsFor = p.pickedProgram
+	p.models = p.parked[p.runWord()]
+	p.modelsFor = p.runWord()
 }
 
 func (m *State) fetchModels(p *agentPicker) tea.Cmd {
 	p.switchModels()
-	if !p.listsModels() || m.programMissing(p.pickedProgram) {
+	if !p.listsModels() || m.programMissing(p.runWord()) {
 		return nil
 	}
 	p.fetches++
@@ -81,7 +81,7 @@ func (m *State) fetchModels(p *agentPicker) tea.Cmd {
 		p.fetches--
 		return nil
 	}
-	gen, ctx, program := p.fetches, m.pickerContext(p), p.pickedProgram
+	gen, ctx, program := p.fetches, m.pickerContext(p), p.runWord()
 	k := programs.ByProgram(program)
 	return func() tea.Msg {
 		res, err := listModels(ctx, k)
@@ -126,7 +126,7 @@ func (m *State) handleListedModels(msg listedModelsMsg) {
 		mn.items = m.listedModelItems(p)
 		mn.cursor = listedModelCursor(mn.items, keep)
 	}
-	if mn := p.Menu; mn != nil && mn.kind == choiceEffort && p.Identity == nil {
+	if mn := p.Menu; mn != nil && mn.kind == choiceEffort {
 		mn.items = p.effortItems()
 		mn.cursor = max(0, slices.IndexFunc(mn.items, func(it menuItem) bool { return !it.dim && it.value == p.Effort }))
 	}
@@ -182,7 +182,7 @@ func variantModel(ms listedModels, model, effort string) string {
 }
 
 func (p *agentPicker) dropsListedEffort() bool {
-	return p.Identity == nil && p.modelsFor == p.pickedProgram && programs.ByProgram(p.pickedProgram).Launch().ListedEfforts &&
+	return p.modelsFor == p.runWord() && programs.ByProgram(p.runWord()).Launch().ListedEfforts &&
 		(p.models.state == fetchDone || p.models.state == fetchFailed) && !p.models.retrying
 }
 
@@ -196,7 +196,7 @@ func (c AgentChoice) noEffortLevels() bool {
 }
 
 func (m *State) listedModelItems(p *agentPicker) []menuItem {
-	return modelMenu(programs.ByProgram(p.pickedProgram), p.models, p.Effort)
+	return modelMenu(programs.ByProgram(p.runWord()), p.models, p.Effort)
 }
 
 // modelMenu is the Model pop-up of a program that lists its models, in the
@@ -232,7 +232,7 @@ func listedModelsLine(k programs.Kind, ms listedModels) (line, why string) {
 }
 
 func listedModelNote(p *agentPicker, model string) string {
-	k := programs.ByProgram(p.pickedProgram)
+	k := programs.ByProgram(p.runWord())
 	ms := p.models
 	switch {
 	case ms.state == fetchLoading || ms.retrying:
@@ -258,7 +258,7 @@ func listedModelNote(p *agentPicker, model string) string {
 // listFailure is why the picked program's models could not be listed,
 // whole, for the note under the picker's list; "" when they were.
 func (p *agentPicker) listFailure() string {
-	if p.Identity != nil || p.modelsFor != p.pickedProgram || p.models.state != fetchFailed || p.models.retrying || !p.listsModels() {
+	if p.modelsFor != p.runWord() || p.models.state != fetchFailed || p.models.retrying || !p.listsModels() {
 		return ""
 	}
 	return listedModelNote(p, p.Model)
@@ -277,7 +277,7 @@ func cleanModelName(name string) string { return common.CleanLine(name, 60) }
 
 // listedModel is what the picked program's catalog says of the model name.
 func (p *agentPicker) listedModel(name string) (modellist.Model, bool) {
-	if p.modelsFor != p.pickedProgram {
+	if p.modelsFor != p.runWord() {
 		return modellist.Model{}, false
 	}
 	return catalogModel(p.models, name)
@@ -319,16 +319,16 @@ func catalogLevels(k programs.Kind, ms listedModels, model string) (levels []str
 // catalogEfforts is catalogLevels for the picker's Model line, when the
 // picker starts a plain agent of the program its list is for.
 func (p *agentPicker) catalogEfforts() (levels []string, def, shown string, mixed, ok bool) {
-	if p.Identity != nil || p.modelsFor != p.pickedProgram {
+	if p.modelsFor != p.runWord() {
 		return nil, "", "", false, false
 	}
-	return catalogLevels(pickerKind(p.pickedProgram), p.models, p.Model)
+	return catalogLevels(pickerKind(p.runWord()), p.models, p.Model)
 }
 
 // effortItems are the lines of the picker's Effort pop-up.
 func (p *agentPicker) effortItems() []menuItem {
-	k := pickerKind(p.pickedProgram)
-	if p.Identity != nil || p.modelsFor != p.pickedProgram {
+	k := pickerKind(p.runWord())
+	if p.modelsFor != p.runWord() {
 		return effortItems(k)
 	}
 	return effortMenu(k, p.models, p.Model, p.Effort)
@@ -374,14 +374,14 @@ func (p *agentPicker) fitEffort() {
 	}
 	levels, _, shown, _, ok := p.catalogEfforts()
 	if !ok && p.dropsListedEffort() {
-		p.Note = "No levels are listed for " + pickerKind(p.pickedProgram).Name + "'s model, so Effort is back to default"
+		p.Note = "No levels are listed for " + pickerKind(p.runWord()).Name + "'s model, so Effort is back to default"
 		p.Effort = ""
 		return
 	}
 	if !ok || slices.Contains(levels, p.Effort) {
 		return
 	}
-	p.Note = "No model " + pickerKind(p.pickedProgram).Name + " lists takes " + p.Effort + ", so Effort is back to default"
+	p.Note = "No model " + pickerKind(p.runWord()).Name + " lists takes " + p.Effort + ", so Effort is back to default"
 	if shown != "" {
 		p.Note = common.CleanLine(shown, 40) + " doesn't take " + p.Effort + ", so Effort is back to default"
 	}

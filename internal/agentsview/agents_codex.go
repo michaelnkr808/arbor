@@ -538,18 +538,19 @@ type PromptSentMsg struct {
 	Cut      bool   // the prompt was cut to fit
 	LinesCut string
 	Err      error
+	Task     bool
 }
 
 // sendFirstMessageCmd types the role prompt into a new Codex agent. It waits
 // for Codex's input line first (SendFirstMessage), so it runs as a command,
 // off the Update loop.
-func (m *State) sendFirstMessageCmd(session, text string, cut bool, linesCut string) tea.Cmd {
+func (m *State) sendFirstMessageCmd(session, text string, cut bool, linesCut string, task bool) tea.Cmd {
 	desk, ctx := m.desk, m.agents.Ctx
 	return func() tea.Msg {
 		callCtx, cancel := context.WithTimeout(ctx, CodexComposerWait+desk.SettleDelay+callTimeout)
 		defer cancel()
 		err := desk.SendFirstMessage(callCtx, session, text, CodexComposerWait)
-		return PromptSentMsg{Name: session, Cut: cut, LinesCut: linesCut, Err: err}
+		return PromptSentMsg{Name: session, Cut: cut, LinesCut: linesCut, Err: err, Task: task}
 	}
 }
 
@@ -557,9 +558,13 @@ func (m *State) sendFirstMessageCmd(session, text string, cut bool, linesCut str
 // (the prompt is never logged).
 func (m *State) HandlePromptSent(msg PromptSentMsg) tea.Cmd {
 	name := common.CleanLine(msg.Name, noticeNameRunes)
+	what := "the identity prompt"
+	if msg.Task {
+		what = "its task"
+	}
 	switch {
 	case msg.Err == nil:
-		m.host.SetNotice("Sent the identity prompt to " + name + " as its first message")
+		m.host.SetNotice("Sent " + what + " to " + name + " as its first message")
 		switch {
 		case msg.Cut && msg.LinesCut != "":
 			m.host.SetNotice(m.host.Notice() + fmt.Sprintf(" (cut at %d characters), without its %s", tmuxdesk.MaxSendBytes, msg.LinesCut))
@@ -569,9 +574,9 @@ func (m *State) HandlePromptSent(msg PromptSentMsg) tea.Cmd {
 			m.host.SetNotice(m.host.Notice() + ", but " + cutWords(msg.LinesCut) + " did not fit")
 		}
 	case errors.Is(msg.Err, tmuxdesk.ErrComposerNotShown):
-		m.host.SetNotice(codexPromptBlocked)
+		m.host.SetNotice(strings.Replace(codexPromptBlocked, "the identity prompt", what, 1))
 	default:
-		m.host.SetNotice("Could not send the identity prompt to " + name + ": " + common.ClaudeErrorText(msg.Err))
+		m.host.SetNotice("Could not send " + what + " to " + name + ": " + common.ClaudeErrorText(msg.Err))
 	}
 	return nil
 }

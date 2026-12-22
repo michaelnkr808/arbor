@@ -9,6 +9,7 @@ import (
 	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
 	"github.com/michaelnkr808/arbor/internal/tree"
+	"github.com/michaelnkr808/arbor/internal/workspace"
 )
 
 // This file is what the agentops package uses of the Agents view.
@@ -99,6 +100,8 @@ type TreeEntry struct {
 	ListedPanePID   int
 	ListedPaneStart string
 	ListedPaneArgv  []string
+	LiveModel       string
+	LiveModelAt     time.Time
 }
 
 // TreeEntries lists the open project's agents in the order the Agents view
@@ -167,9 +170,18 @@ func (m *State) TreeEntriesByProject() map[string][]TreeEntry {
 		default:
 			continue // a worker folder or something else with no agent in it
 		}
+		e.LiveModel, e.LiveModelAt = m.liveModel(r.Key, e.Runtime)
 		out[project] = append(out[project], e)
 	}
 	return out
+}
+
+func (m *State) liveModel(key, runtime string) (string, time.Time) {
+	name, at := m.agents.Models[key], m.agents.ModelsAt[key]
+	if name == "" || at.IsZero() || workspace.CheckProgramModel(programs.ByRuntime(runtime).ID, name) != "" {
+		return "", time.Time{}
+	}
+	return name, at
 }
 
 // panesOf are the listed panes of agents of program k: Codex's own list for

@@ -84,11 +84,18 @@ func (m *Model) providerForms(k programs.Kind, now time.Time) (forms [5]string, 
 	counts = !windows
 	if windows {
 		if p.ok {
-			return [5]string{
+			f := [5]string{
 				name + " " + p.text(true, true), name + " " + p.text(false, true),
 				name + " " + p.text(true, false), name + " " + p.text(false, false),
 				p.text(false, false),
-			}, p.used > 80, counts
+			}
+			if k.IsClaudeCode() && !p.seen.IsZero() {
+				age := ", " + usageAge(now.Sub(p.seen))
+				for i := range f[:4] {
+					f[i] += age
+				}
+			}
+			return f, p.used > 80, counts
 		}
 	} else if spent, n := m.usageSpent(k); n > 0 {
 		c := tokens.Count(spentTotal(spent))

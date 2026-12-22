@@ -252,12 +252,29 @@ func mcpServeConfig(ops requestOps, deps mcpServeDeps) arbormcp.Config {
 			Send: func(to, text string) (string, error) {
 				return cli(func(o, e io.Writer) int { return runSend([]string{to, "-"}, strings.NewReader(text), o, e, ops) })
 			},
-			RequestSpecialist: func(identity, why, identityText string) (string, error) {
+			RequestSpecialistOn: func(identity, why, identityText, program, model string) (string, error) {
 				args := []string{"--identity=" + identity, "--why=" + why}
 				if identityText != "" {
 					args = append(args, "--file="+mcpGivenFile)
 				}
+				if program != "" {
+					args = append(args, "--program="+program)
+				}
+				if model != "" {
+					args = append(args, "--model="+model)
+				}
 				return cli(func(o, e io.Writer) int { return specialistRequest(args, o, e, given(identityText)) })
+			},
+			RequestWorker: func(w arbormcp.WorkerAsk) (string, error) {
+				proven := ops
+				proven.Prove = func() (string, error) { return paneAgent(ops) }
+				args := []string{"--name=" + w.Name, "--task=" + w.Task}
+				for _, f := range [][2]string{{"program", w.Program}, {"model", w.Model}, {"effort", w.Effort}, {"identity", w.Identity}} {
+					if f[1] != "" {
+						args = append(args, "--"+f[0]+"="+f[1])
+					}
+				}
+				return cli(func(o, e io.Writer) int { return workerRequest(args, o, e, proven) })
 			},
 			ProposeIdentity: func(name, text string) (string, error) {
 				args := []string{"propose", "--name=" + name, "--file=" + mcpGivenFile}
@@ -265,6 +282,14 @@ func mcpServeConfig(ops requestOps, deps mcpServeDeps) arbormcp.Config {
 			},
 		},
 	}
+}
+
+func proveOwnPane(home string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	ops := realRequestOps(home)
+	ops.Tmux = mcpTmux(ctx, mcpTmuxPath(mcpTmuxPlaces))
+	return mcpProve(ctx, ops, workspace.Open(home), mcpServeDeps{Parents: mcpParents, Self: os.Getpid()})
 }
 
 func mcpProve(ctx context.Context, ops requestOps, ws *workspace.Workspace, deps mcpServeDeps) (string, error) {

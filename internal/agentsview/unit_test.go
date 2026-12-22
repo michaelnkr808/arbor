@@ -11,6 +11,7 @@ import (
 	"github.com/michaelnkr808/arbor/internal/claudecode"
 	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/llm"
+	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
 	"github.com/michaelnkr808/arbor/internal/tree"
 	"github.com/michaelnkr808/arbor/internal/ui"
@@ -117,6 +118,16 @@ func (h *fakeHost) CheckAgentStart(string) (tmuxdesk.StartOptions, string) {
 }
 func (h *fakeHost) ResolveAgentStart(string) (tmuxdesk.StartOptions, string) {
 	return h.resolved, h.resolveBad
+}
+func (h *fakeHost) CheckAgentStartOn(string, string) (tmuxdesk.StartOptions, string) {
+	return tmuxdesk.StartOptions{}, ""
+}
+func (h *fakeHost) ResolveAgentStartOn(_, program string) (tmuxdesk.StartOptions, string) {
+	o := h.resolved
+	if programs.ByProgram(o.Program).ID != program {
+		o.Program = pickerWord(programs.ByID(program))
+	}
+	return o, h.resolveBad
 }
 func (h *fakeHost) OverlayMotion(tea.KeyMsg, []string, *int, func() tea.Cmd) (tea.Cmd, bool) {
 	return nil, false

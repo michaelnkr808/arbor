@@ -247,6 +247,10 @@ func (k Kind) Quit() Quit {
 
 func (k Kind) PromptFlag() string { return k.promptFlag }
 
+func (k Kind) FirstPromptIsTurn() bool {
+	return k.FirstPrompt == PromptTyped || k.FirstPrompt == PromptArg && k.launch.PromptFlag == ""
+}
+
 func (k Kind) Article() string {
 	if k.Name != "" && strings.ContainsRune("AEIOU", rune(k.Name[0])) {
 		return "An"
@@ -412,7 +416,7 @@ var claudeCode = Kind{
 		ConfigDirEnv:    "CLAUDE_CONFIG_DIR",
 		PassConfigDir:   true,
 		StripOnlyShared: true,
-		Models:          Models{Fixed: []string{"sonnet", "opus", "fable", "haiku"}, Default: "sonnet"},
+		Models:          Models{Fixed: []string{"sonnet", "opus", "fable", "haiku"}, Default: "sonnet", Family: []string{"claude-"}},
 	},
 }
 
@@ -467,6 +471,7 @@ var codex = Kind{
 		Fork:            []string{"fork", WordID, "-C", WordDir, "--no-daemon"},
 		ReportFlag:      "-c",
 		ReportKey:       "notify",
+		Models:          Models{Family: []string{"gpt-", "codex-"}},
 	},
 }
 
@@ -486,7 +491,7 @@ var openCode = Kind{
 	invocation:    openCodeInvocation,
 	rules: map[Action]Rule{
 		StartPicker:   {Allowed: true, Note: "a person starts it, with the warning shown; it gets your API key variables, as it runs on your own keys, and the picker's Program line says so", Ref: "agentsview/agents_picker.go agentOptions, programKeysDetail; agentsview/agents_picker_program.go programProblem, cycleProgram"},
-		StartIdentity: {Allowed: true, Note: "the identity's prompt file is named in the instructions of the OpenCode settings file Arbor writes for that start (OPENCODE_CONFIG), on every start: w, :restart, R and :close's new session too; the identity may name a model, never an effort, a permission mode or skip_permissions; only a person starts it, from the picker with the warning shown: a lead's request for one is refused", Ref: "app/agentstart.go agentRole, applyRole; agentsview/agents_specialists.go StartSpecialist; agentsview/agents_lead.go composed, openCodeIdentityBack; tmuxdesk/start.go writeOpenCodeConfig"},
+		StartIdentity: {Allowed: true, Note: "the identity's prompt file is named in the instructions of the OpenCode settings file Arbor writes for that start (OPENCODE_CONFIG), on every start: w, :restart, R and :close's new session too; the identity may name a model, never an effort, a permission mode or skip_permissions; a person starts it from the picker with the warning shown; a lead's request for an OpenCode specialist is refused, and a request for an OpenCode worker always waits for the owner's y", Ref: "app/agentstart.go agentRole, applyRole; agentsview/agents_specialists.go StartSpecialist; agentsview/agents_lead.go composed, openCodeIdentityBack; tmuxdesk/start.go writeOpenCodeConfig"},
 		Reply:         yesIf("typed only while it is idle at an empty input box, with its cursor there and no list, dialog or half-pressed key over it: line breaks stay, and Enter goes only once the pasted text, or OpenCode's own \"[Pasted ~N lines]\" for a paste of three or more lines or over 150 characters, shows in its box; a reply OpenCode would not send to its model (its quit words, a last word that starts with @, only picture or PDF file names) is refused before anything is typed; while it works the message is held, as for Claude Code, and goes in through the same check once it is idle; a question it asks is answered in its pane", "tmuxdesk/ocinput.go OpenCodeReadiness, openCodeReady, openCodePasted, openCodeStandIn, OpenCodeReplyProblem; tmuxdesk/answer.go pasteReply, ReplyMessage; agentsview/answer.go answerTargetOf; agentsview/held.go heldAgent, heldByProcess, sendHeld"),
 		Notify:        {Allowed: true, Note: "working, asking and idle are read from its screen, and finished is said after two idle reads in a row; a screen that shows none of them reads running", Ref: "agentsview/agents_opencode.go OpenCodeScreen, countsScreen; agentsview/notify.go codexSeen, settleScreens, diffCodex"},
 		Usage: yesIf("the row shows the size of the session's last answer as OpenCode counts it (input, output, reasoning and cache tokens) and its model, and the right pane what the session used, read from OpenCode's own database for the newest session with an answer that began in the agent's folder after its tmux session did; none while another OpenCode works in the same folder, listed or not",
@@ -601,7 +606,7 @@ var antigravity = Kind{
 	rules: map[Action]Rule{
 		StartPicker:   {Allowed: true, Note: "a person starts it from the picker; partial support", Ref: "agentsview/agents_picker.go agentOptions; agentsview/agents_picker_program.go programProblem, cycleProgram"},
 		StartIdentity: {Allowed: true, Note: "the identity's prompt is its --prompt-interactive argument; partial support", Ref: "app/agentstart.go applyRole; agentsview/agents_specialists.go StartSpecialist"},
-		Reply:         yesIf("only while it is idle at its input box: Enter goes only once the pasted text shows in its box; a question it asks is answered in its pane, and nothing is held for it while it works", "tmuxdesk/agyinput.go AntigravityReadiness, antigravityPasted; tmuxdesk/answer.go pasteReply; agentsview/answer.go answerTargetOf"),
+		Reply:         yesIf("only while it is idle at its input box: Enter goes only once the pasted text shows in its box; a question it asks is answered in its pane, and what you type with r, or another agent sends with arbor send, is held while it works and sent once it shows idle at its box", "tmuxdesk/agyinput.go AntigravityReadiness, antigravityPasted; tmuxdesk/answer.go pasteReply; agentsview/answer.go answerTargetOf"),
 		Notify:        {Allowed: true, Note: "working, asking and idle are read from its screen, and finished is said after two idle reads in a row; a screen that shows none of them reads running", Ref: "agentsview/agents_antigravity.go AntigravityScreen, AntigravityAsks, countsScreen; agentsview/notify.go codexSeen, settleScreens, diffCodex"},
 		Usage: yesIf("only one Arbor started in a worktree of its own, in the conversation its record learned there: the row shows the share of the context window Antigravity estimated for its last turn and its model, and the right pane what the conversation used, read from that conversation's own file; none once Antigravity's own list names another conversation for the folder",
 			"agentsview/agents_program_tokens.go programTargets, readPrograms; agentsview/agents_lead.go agyConversation; agycli/conversations.go StandingOf; tokens/programs.go ReadAntigravity, antigravityContext, antigravitySpent"),

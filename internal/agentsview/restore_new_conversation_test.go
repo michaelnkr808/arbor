@@ -64,11 +64,11 @@ func TestAMuseRestoreWithNoSessionYetStartsANewOneWithItsIdentity(t *testing.T) 
 	}
 }
 
-func TestARestoreWithNoConversationYetRefusesAnIdentityOfAnotherProgram(t *testing.T) {
+func TestARestoreWithNoConversationYetKeepsAnIdentityOfAnotherProgram(t *testing.T) {
 	r, calls := resumeRig(t)
 	r.h.resolved = tmuxdesk.StartOptions{Program: tmuxdesk.ProgramClaude, PromptFile: promptFileWith(t, "You are Cx.\n")}
 	spec := RestoreSpec{Runtime: tree.RuntimeCodex, Dir: r.alpha.Path, Name: "cx", Role: "Cx", NoConversation: true}
-	if _, err := r.s.RestoreAgent(context.Background(), spec); err == nil || !strings.Contains(err.Error(), "can't be used now") || len(*calls) != 0 {
+	if _, err := r.s.RestoreAgent(context.Background(), spec); err != nil || len(*calls) != 1 || (*calls)[0].Program != tmuxdesk.ProgramCodex {
 		t.Errorf("err %v, starts %d", err, len(*calls))
 	}
 }

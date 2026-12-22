@@ -35,7 +35,8 @@ type Project struct {
 	// brief.go): each runs its own workers for its identity, takes direction
 	// from the lead and reports to it. Names, like Lead, so they survive a
 	// restart. They only count while the project has a lead.
-	Specialists []string `json:"specialists,omitempty"`
+	Specialists []string     `json:"specialists,omitempty"`
+	Workers     []WorkerLink `json:"workers,omitempty"`
 }
 
 // IsPersonal reports whether this is the built-in Personal project, which has

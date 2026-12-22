@@ -130,6 +130,8 @@ type Settings struct {
 
 	OpenCodeCapDollars int `json:"opencode_cap,omitempty"`
 
+	UsageAutoOff bool `json:"usage_auto_off,omitempty"`
+
 	// TeamOff turns off the team file (on by default): no projects/<id>/team.md
 	// updates, no small-model line per agent, and no team lines in the
 	// agents' prompts. See TeamFile.
@@ -141,6 +143,8 @@ type Settings struct {
 	SweepOff bool `json:"sweep_off,omitempty"`
 
 	ArborToolsOff bool `json:"arbor_tools_off,omitempty"`
+
+	LeadsStartWorkers bool `json:"leads_start_workers,omitempty"`
 
 	// RetireIdleDays is how many days a specialist may do nothing before the
 	// inbox offers to pause it (Settings row "Offer to retire idle
@@ -632,7 +636,11 @@ func (s Settings) LeadBriefStaleAfter() int {
 // AutoSweep reports whether the automatic tmux sweep is on (the default).
 func (s Settings) AutoSweep() bool { return !s.SweepOff }
 
+func (s Settings) AutoUsage() bool { return !s.UsageAutoOff }
+
 func (s Settings) ArborTools() bool { return !s.ArborToolsOff }
+
+func (s Settings) WorkersStartAlone() bool { return s.LeadsStartWorkers }
 
 // HardStop is the weekly usage hard stop in percent: the setting (1 to 100) or
 // the default.

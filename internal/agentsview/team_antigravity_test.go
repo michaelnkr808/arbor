@@ -7,7 +7,7 @@ import (
 	"github.com/michaelnkr808/arbor/internal/programs"
 )
 
-func TestARunningAntigravityAgentIsOnTheTeamWithoutASendLine(t *testing.T) {
+func TestARunningAntigravityAgentIsOnTheTeamReachedByArborSend(t *testing.T) {
 	k := programs.ByID(programs.IDAntigravity)
 	r := newBranchRig(t, k.Runtime)
 	r.s.agents.BasicPanes = []CodexPane{{Name: "ag1", Runtime: k.Runtime, State: CodexIdle, Path: r.alpha.Path, PaneID: "%1", ProjectID: r.alpha.ID, ProjectName: r.alpha.Name, Found: true}}
@@ -16,7 +16,7 @@ func TestARunningAntigravityAgentIsOnTheTeamWithoutASendLine(t *testing.T) {
 	for _, ag := range members {
 		if ag.Name == "ag1" {
 			found = true
-			if ag.Send || !ag.NoMail {
+			if !ag.Send {
 				t.Errorf("ag1: %+v", ag)
 			}
 		}
@@ -26,7 +26,7 @@ func TestARunningAntigravityAgentIsOnTheTeamWithoutASendLine(t *testing.T) {
 	}
 	r.s.team.members = map[string][]teamAgent{r.alpha.ID: members}
 	text := r.s.teamText(r.alpha.ID)
-	if !strings.Contains(text, "- ag1 (cannot receive messages): ") || strings.Contains(text, "arbor send ag1") || strings.Contains(text, "message it as ag1") {
+	if !strings.Contains(text, "- ag1 (arbor send ag1): ") || strings.Contains(text, "cannot receive messages") || strings.Contains(text, "message it as ag1") {
 		t.Errorf("team file:\n%s", text)
 	}
 	r.s.agents.BasicPanes = nil

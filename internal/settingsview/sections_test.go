@@ -26,7 +26,7 @@ func TestTabsAndSectionsAreInTheApprovedOrder(t *testing.T) {
 		TabAgents: {
 			{"New agents", []SettingRow{RowAgentModel, RowAgentEffort, RowPermissions}},
 			{"Every agent is told", []SettingRow{RowRules, RowArborTools, RowTeam}},
-			{"Leads and specialists", []SettingRow{RowLeadPrompt, RowLeadNudge, RowRetire}},
+			{"Leads and specialists", []SettingRow{RowLeadPrompt, RowLeadNudge, RowRetire, RowLeadWorkers}},
 		},
 		TabTheme: {
 			{"Colours", []SettingRow{RowTheme, RowAccent, RowProgramMarks}},
@@ -34,7 +34,7 @@ func TestTabsAndSectionsAreInTheApprovedOrder(t *testing.T) {
 			{"Keys", []SettingRow{RowVim, RowNextAfterAnswer}},
 		},
 		TabAutopilot: {
-			{"Limits", []SettingRow{RowHardStop, RowOpenCodeCap}},
+			{"Limits", []SettingRow{RowHardStop, RowOpenCodeCap, RowUsageAuto}},
 			{"Outside reviews", []SettingRow{RowChecker, RowCheckerCommand, RowCheckerEnv, RowCodexChecks, RowCodexAuto, RowCodexRead}},
 		},
 		TabAdvanced: {
@@ -102,7 +102,7 @@ func TestBracesMoveBetweenSections(t *testing.T) {
 		s.HandleKey(h, press("}"))
 		at = append(at, *s.Cursor())
 	}
-	if want := []int{3, 6, 8, 8}; !slices.Equal(at, want) {
+	if want := []int{3, 6, 9, 9}; !slices.Equal(at, want) {
 		t.Errorf("} went to %v, want %v", at, want)
 	}
 	*s.Cursor() = 4

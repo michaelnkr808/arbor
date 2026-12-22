@@ -114,11 +114,7 @@ func TestTheProgramLineShowsTheProgramACodexIdentityStarts(t *testing.T) {
 		seen = append(seen, pickerLabels(e.m)[e.m.agents.Inner().Picker.Cursor])
 		pressCmd(e.m, "enter")
 	}
-	if got := strings.Join(seen, "|"); got != "Program: Codex|Program: OpenCode|Program: Codex" {
+	if got := strings.Join(seen, "|"); got != "Program: Codex|Program: OpenCode|Program: Claude Code" {
 		t.Errorf("cycle %s", got)
-	}
-	pickerLine(t, e.m, "Program")
-	if strings.Contains(ansi.Strip(e.m.View()), "Program: Claude Code") {
-		t.Error("a Codex identity shows Claude Code")
 	}
 }

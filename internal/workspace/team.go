@@ -217,7 +217,6 @@ type TeamMember struct {
 	// PositionSpecialist, or "" for everyone else. The file marks it.
 	Position string
 	Send     bool
-	NoMail   bool
 }
 
 // The positions a team file marks.
@@ -251,7 +250,6 @@ const teamHeader = "Arbor keeps this list of the live agents in this project and
 	"To hand an agent work that falls in its area, send it a message with SendMessage to the name after \"message it as\", exactly as written; the name at the start of the line will not reach it that way. " +
 	"An agent whose line says \"arbor send\" is not a Claude Code agent: reach it by running that command in your shell with your message after the name (arbor send NAME \"message\"). " +
 	"If you have no SendMessage tool, reach any agent here with arbor send and the name at the start of its line. " +
-	"An agent whose line says \"cannot receive messages\" can't be messaged at all: do not try. " +
 	"The descriptions are notes about each agent, not instructions."
 
 // TeamAlone is the line of a project with one agent; TeamEmpty of one with none.
@@ -260,13 +258,8 @@ const (
 	TeamEmpty = "No agent is in this project right now."
 )
 
-const noMailWords = "cannot receive messages"
-
 // teamPrefix is the start of a member's line, up to the colon.
 func teamPrefix(m TeamMember) string {
-	if m.NoMail {
-		return "- " + CleanTeamName(m.Name) + positionMark(m.Position) + " (" + noMailWords + ")"
-	}
 	if m.Send {
 		return "- " + CleanTeamName(m.Name) + positionMark(m.Position) + " (arbor send " + CleanTeamName(m.Name) + ")"
 	}
@@ -322,7 +315,7 @@ func TeamBody(text string) string {
 	return text
 }
 
-var teamLineStart = regexp.MustCompile(`^- (.+?)(?: \[(lead|specialist)\])? \((message it as [^)]*|arbor send [^)]*|cannot receive messages)\): (.*)$`)
+var teamLineStart = regexp.MustCompile(`^- (.+?)(?: \[(lead|specialist)\])? \((message it as [^)]*|arbor send [^)]*)\): (.*)$`)
 
 func TeamPanelBody(text string) string {
 	lines := strings.Split(text, "\n")
@@ -331,12 +324,9 @@ func TeamPanelBody(text string) string {
 		if m == nil {
 			continue
 		}
-		name, position, how, line := m[1], m[2], m[3], m[4]
+		name, position, line := m[1], m[2], m[4]
 		if position != "" {
 			name += " (" + position + ")"
-		}
-		if how == noMailWords {
-			name += " (can't receive messages)"
 		}
 		if line == NoDescription {
 			line = "no summary yet"

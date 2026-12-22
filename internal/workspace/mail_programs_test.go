@@ -8,17 +8,17 @@ import (
 
 func TestArborSendReachesEveryProgramWhoseRepliesAreTypedAndHeld(t *testing.T) {
 	for _, k := range programs.All() {
-		want := k.Allows(programs.Reply) && !k.IsAntigravity()
+		want := k.Allows(programs.Reply)
 		if got := MailProgram(k.Program); got != want {
 			t.Errorf("%s: arbor send reaches it %v, want %v", k.Name, got, want)
 		}
 	}
-	for _, id := range []string{programs.IDGrok, programs.IDMuse} {
+	for _, id := range []string{programs.IDGrok, programs.IDMuse, programs.IDAntigravity} {
 		if !MailProgram(programs.ByID(id).Program) {
 			t.Errorf("%s is not reached", programs.ByID(id).Name)
 		}
 	}
-	if MailProgram(programs.ByID(programs.IDAntigravity).Program) || MailProgram("nope") {
+	if MailProgram("nope") {
 		t.Error("a program Arbor holds no message for is reached")
 	}
 }

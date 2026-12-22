@@ -234,7 +234,7 @@ func heldWellFormed(key string, m HeldMessage) bool {
 		!programs.ByProgram(m.Program).Allows(programs.Reply),
 		!heldPaneID.MatchString(m.Pane), m.PID < 0,
 		!plain(m.Conversation, 128), !plain(m.Process, 64), !plain(m.Shown, maxHeldField),
-		(programs.ByProgram(m.Program).IsCodex() || programs.ByProgram(m.Program).IsOpenCode() || programs.ByProgram(m.Program).IsGrok() || programs.ByProgram(m.Program).IsMuse()) && m.Process == "",
+		(programs.ByProgram(m.Program).IsCodex() || programs.ByProgram(m.Program).IsOpenCode() || programs.ByProgram(m.Program).IsGrok() || programs.ByProgram(m.Program).IsMuse() || programs.ByProgram(m.Program).IsAntigravity()) && m.Process == "",
 		strings.TrimSpace(m.Text) == "", len(m.Text) > maxHeldText, !utf8.ValidString(m.Text),
 		m.At.IsZero(), m.At.After(time.Now().Add(time.Minute)),
 		!plain(m.Stopped, maxHeldField), !plain(m.Refused, 128), !plain(m.Why, maxHeldField),

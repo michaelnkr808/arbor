@@ -318,6 +318,8 @@ type AgentEntry struct {
 	ListedPanePID   int
 	ListedPaneStart string
 	ListedPaneArgv  []string
+	LiveModel       string
+	LiveModelAt     time.Time
 }
 
 // RestartRow is one listed agent with the facts :restart needs. It is the

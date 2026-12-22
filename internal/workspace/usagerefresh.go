@@ -16,7 +16,8 @@ var ErrLockBusy = errors.New("another Arbor window holds the lock, try again")
 
 // usageRefreshFile is the JSON shape of usage-refresh.json.
 type usageRefreshFile struct {
-	Last time.Time `json:"last"`
+	Last  time.Time `json:"last"`
+	Until time.Time `json:"until,omitempty"`
 }
 
 // ClaimUsageRefresh is how the autopilot runners of every Arbor window share one usage
@@ -24,7 +25,7 @@ type usageRefreshFile struct {
 // ran (usage-refresh.json) and, when that is at least every ago (or in the
 // future, after the clock stepped back), writes now and answers true: the
 // caller runs the refresh. Otherwise it answers false and when the last one
-// ran.
+// ran. It also answers false while a pause set by BackOffUsageRefresh runs.
 func (w *Workspace) ClaimUsageRefresh(now time.Time, every time.Duration) (bool, time.Time, error) {
 	if err := os.MkdirAll(w.home, dirMode); err != nil {
 		return false, time.Time{}, err
@@ -39,6 +40,9 @@ func (w *Workspace) ClaimUsageRefresh(now time.Time, every time.Duration) (bool,
 	if data, err := os.ReadFile(path); err == nil {
 		_ = json.Unmarshal(data, &f) // a damaged file counts as no refresh yet
 	}
+	if now.Before(f.Until) {
+		return false, f.Last, nil
+	}
 	if !f.Last.IsZero() && now.Sub(f.Last) < every && !f.Last.After(now.Add(time.Minute)) {
 		return false, f.Last, nil
 	}
@@ -46,6 +50,39 @@ func (w *Workspace) ClaimUsageRefresh(now time.Time, every time.Duration) (bool,
 		return false, f.Last, err
 	}
 	return true, now, nil
+}
+
+func (w *Workspace) BackOffUsageRefresh(until time.Time) error {
+	if err := os.MkdirAll(w.home, dirMode); err != nil {
+		return err
+	}
+	lock, err := flockWait(filepath.Join(w.home, "usage-refresh.lock"))
+	if err != nil {
+		return err
+	}
+	defer lock.Release()
+	path := filepath.Join(w.home, "usage-refresh.json")
+	var f usageRefreshFile
+	if data, err := os.ReadFile(path); err == nil {
+		_ = json.Unmarshal(data, &f)
+	}
+	f.Until = until.UTC()
+	return writeJSON(path, f)
+}
+
+func (w *Workspace) ClearUsageRefreshBackoff() error {
+	lock, err := flockWait(filepath.Join(w.home, "usage-refresh.lock"))
+	if err != nil {
+		return err
+	}
+	defer lock.Release()
+	path := filepath.Join(w.home, "usage-refresh.json")
+	var f usageRefreshFile
+	if data, err := os.ReadFile(path); err != nil || json.Unmarshal(data, &f) != nil || f.Until.IsZero() {
+		return nil
+	}
+	f.Until = time.Time{}
+	return writeJSON(path, f)
 }
 
 // flockWait takes an exclusive lock on the file at path, waiting up to three

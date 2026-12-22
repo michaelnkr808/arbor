@@ -91,12 +91,6 @@ func (m *State) openMenu(p *agentPicker, kind ChoiceKind) {
 		}
 		mn.rebuild(chosen)
 	case choiceModel, choiceEffort:
-		if k := programs.ByID(backendOf(p.Identity)); k.IsOpenCode() && (p.pickedProgram == "" || p.onOpenCode()) {
-			reason := common.CleanLine(p.Identity.identityName(), 24) + " is an OpenCode identity: its model comes from the identity, and effort doesn't apply to OpenCode"
-			mn.items = []menuItem{{name: "set by the identity", dim: true, refusal: reason, detail: k.Name, identity: -1}}
-			p.Menu = mn
-			return
-		}
 		if kind == choiceModel && p.onOpenCode() {
 			mn.items = m.listedModelItems(p)
 			mn.cursor = listedModelCursor(mn.items, p.OCModel)
@@ -104,20 +98,18 @@ func (m *State) openMenu(p *agentPicker, kind ChoiceKind) {
 			return
 		}
 		if kind == choiceModel {
-			mn.items = modelItems(pickerKind(p.pickedProgram))
+			mn.items = modelItems(pickerKind(p.runWord()))
 		} else {
 			mn.items = p.effortItems()
 		}
-		if k := programs.ByID(backendOf(p.Identity)); k.Limited() {
+		if k := pickerKind(p.runWord()); p.Identity != nil && k.Limited() {
 			reason := basicFixedNote(k, kind)
 			mn.items = []menuItem{{name: "doesn't apply", dim: true, refusal: reason, detail: k.Name, identity: -1}}
 			p.Menu = mn
 			return
 		}
-		if id := p.Identity; id != nil && m.identityIsCodex(*id) {
-			// a Codex role has its own model and effort; the Claude lists don't apply
-			reason := common.CleanLine(id.identityName(), 24) + " is a Codex identity: its model and effort come from the identity"
-			mn.items = []menuItem{{name: "set by the identity", dim: true, refusal: reason, detail: "Codex", identity: -1}}
+		if why := p.fixedNote(kind); p.Identity != nil && why != "" {
+			mn.items = []menuItem{{name: "doesn't apply", dim: true, refusal: why, detail: pickerKind(p.runWord()).Name, identity: -1}}
 			p.Menu = mn
 			return
 		}
@@ -238,24 +230,12 @@ func (mn *pickerMenu) hasFolds() bool {
 	return false
 }
 
-// identityIsCodex says the identity starts a Codex agent: a Codex role.
-func (m *State) identityIsCodex(c AgentChoice) bool {
-	return c.Role.Backend == workspace.BackendCodex
-}
-
-func backendOf(identity *AgentChoice) string {
-	if identity == nil {
-		return ""
-	}
-	return identity.Role.Backend
-}
-
 // identityItems lists "none", then every agent role (each variant under its
 // parent), then "New identity...". A role that would be refused (a placeholder
 // prompt, a backend that can't run agents, a program that isn't installed) is
 // dim, with the reason in place of its details, and can't be picked.
 func (m *State) identityItems(p *agentPicker) []menuItem {
-	items := []menuItem{{label: "none (plain " + plainProgramName(p.pickedProgram) + ")", identity: -1}}
+	items := []menuItem{{label: "none (plain " + plainProgramName(p.runWord()) + ")", identity: -1}}
 	for i, c := range p.Identities {
 		it := menuItem{label: c.Label(), detail: c.Detail(), identity: i, depth: c.Depth}
 		if i+1 < len(p.Identities) && p.Identities[i+1].Depth > c.Depth {
@@ -412,14 +392,15 @@ func (m *State) menuPick(p *agentPicker, it menuItem) tea.Cmd {
 	}
 	switch mn.kind {
 	case choiceIdentity:
-		keepOpenCode := p.onOpenCode() && !m.claudeMissing()
+		setByOwner, was := p.programSet, p.runWord()
 		p.chooseIdentity(it.identity)
 		var fetches []tea.Cmd
-		for range pickerPrograms {
-			if p.Identity == nil || !p.picksProgram() || keepOpenCode {
-				break
+		if p.Identity != nil {
+			to := ""
+			if setByOwner || p.Identity.Role.Backend == "" {
+				to = identityWord(was, p.Identity)
 			}
-			fetches = append(fetches, m.cycleProgram(p))
+			fetches = append(fetches, m.cycleProgram(p, to))
 		}
 		if p.Identity == nil && !m.installed(p.pickedProgram) {
 			fetches = append(fetches, m.cycleProgram(p, m.openingProgram(m.pickerMemory())))
@@ -459,12 +440,23 @@ func (p *agentPicker) chooseIdentity(i int) {
 	}
 	chosen := p.Identities[i]
 	p.Identity = &chosen
-	if m := chosen.identityModel(); m != "" {
-		p.Model = m
+	p.loadPick()
+}
+
+func (p *agentPicker) identityPick() programPick {
+	k := pickerKind(p.runWord())
+	pick := programPick{Model: k.Launch().Models.Default}
+	if k.IsClaudeCode() {
+		pick.Model, pick.Effort = p.DefaultModel, p.DefaultEffort
 	}
-	if e := chosen.identityEffort(); e != "" {
-		p.Effort = e
+	on := p.Identity.Role.On(k.ID)
+	if on.Model != "" {
+		pick.Model = on.Model
 	}
+	if on.Effort != "" {
+		pick.Effort = on.Effort
+	}
+	return pick
 }
 
 // menuTypingKey handles a key while the Model pop-up asks for a model name:
@@ -496,6 +488,12 @@ func (m *State) menuTypingKey(p *agentPicker, msg tea.KeyMsg) tea.Cmd {
 		if !keys.ValidAgentModelName(name) {
 			mn.note = "Not a model name: use letters, digits and . - _ : @ only, no spaces"
 			return nil
+		}
+		if k := pickerKind(p.runWord()); !k.Limited() {
+			if why := workspace.CheckProgramModel(k.ID, name); why != "" {
+				mn.note = why
+				return nil
+			}
 		}
 		p.Model, p.ModelSet = name, true
 		p.Menu = nil

@@ -1113,7 +1113,7 @@ func (m *State) handleAnswerMsg(msg tea.Msg) tea.Cmd {
 			m.host.SetNotice(common.CleanLine(msg.Who.shownName(), 30) + " has ended; nothing was typed")
 		case msg.Err != nil:
 			m.host.SetNotice(answerFailure("read the screen", msg.Err))
-		case !msg.Ready && msg.Reason == tmuxdesk.NotReadyWorking && msg.LeadID == "" && msg.Prefix == "" && !programs.ByProgram(msg.Who.Program).IsAntigravity():
+		case !msg.Ready && msg.Reason == tmuxdesk.NotReadyWorking && msg.LeadID == "" && msg.Prefix == "":
 			// Working: the box opens to hold the message until it is at rest.
 			if !m.boxAgentUnderCursor(msg.Who, "") {
 				m.host.SetNotice("The cursor moved; press r again")

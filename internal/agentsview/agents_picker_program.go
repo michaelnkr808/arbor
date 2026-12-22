@@ -38,22 +38,42 @@ func programName(program string) string { return pickerKind(program).Name }
 func (c AgentChoice) shownProgram() string { return shownProgramFor(c.startProgram, c.Identity) }
 
 func shownProgramFor(program string, identity *AgentChoice) string {
-	if program == "" && identity != nil && identity.Role.Backend == workspace.BackendCodex {
-		return programName(tmuxdesk.ProgramCodex)
-	}
-	if k := programs.ByID(backendOf(identity)); program == "" && (k.Limited() || k.IsOpenCode()) {
-		return k.Name
-	}
-	return programName(program)
+	return programName(runWordOf(program, identity))
 }
 
-func (c AgentChoice) programStart() bool {
-	if !programs.ByProgram(c.startProgram).Known() {
-		return false
+const claudeWord = "claude"
+
+func runWordOf(word string, identity *AgentChoice) string {
+	if identity == nil {
+		return word
 	}
-	codexRole := c.Identity != nil && c.Identity.Role.Backend == workspace.BackendCodex
-	openCodeRole := c.Identity != nil && c.Identity.Role.Backend == workspace.BackendOpenCode
-	return !(programs.ByProgram(c.startProgram).IsCodex() && codexRole) && !(programs.ByProgram(c.startProgram).IsOpenCode() && openCodeRole)
+	switch word {
+	case "":
+		return pickerWord(programs.ByID(identity.Role.ProgramOr(workspace.BackendClaudeCode)))
+	case claudeWord:
+		return ""
+	}
+	return word
+}
+
+func identityWord(run string, identity *AgentChoice) string {
+	switch {
+	case identity == nil:
+		return run
+	case run == runWordOf("", identity):
+		return ""
+	case run == "":
+		return claudeWord
+	}
+	return run
+}
+
+func (p *agentPicker) runWord() string { return runWordOf(p.pickedProgram, p.Identity) }
+
+func (c AgentChoice) runWord() string { return runWordOf(c.startProgram, c.Identity) }
+
+func (c AgentChoice) programStart() bool {
+	return c.Identity == nil && programs.ByProgram(c.startProgram).Known()
 }
 
 func (c AgentChoice) programLabel() string {
@@ -104,26 +124,22 @@ func (m *State) programProblem(p *agentPicker) string {
 	if !p.picksProgram() && p.Identity == nil && !m.installed(p.pickedProgram) {
 		return notInstalledReason(pickerKind(p.pickedProgram))
 	}
+	if p.Identity != nil {
+		k := pickerKind(p.runWord())
+		switch {
+		case !k.Allows(programs.StartIdentity):
+			return k.Rule(programs.StartIdentity).Reason
+		case p.Flags != "" && p.FlagsFrom == "" && !k.IsClaudeCode():
+			return "Extra flags are for Claude Code agents only. Clear them on the Command line to start " + k.Name
+		case k.Limited() && m.pickerSkip() && k.SkipFlag() == "":
+			return programFixedNote(k, choicePerms)
+		}
+		return m.openCodeModelProblem(p)
+	}
 	if !p.picksProgram() {
 		return ""
 	}
 	k := programs.ByProgram(p.pickedProgram)
-	switch {
-	case k.IsCodex() && p.Identity != nil && !m.identityIsCodex(*p.Identity):
-		own := shownProgramFor("", p.Identity)
-		return common.CleanLine(p.Identity.identityName(), 24) + " starts " + own + ", not Codex: set Program back to " + own + " to start it"
-	case k.IsCodex() && p.Identity != nil:
-		return ""
-	case k.IsOpenCode() && p.Identity != nil && backendOf(p.Identity) != workspace.BackendOpenCode:
-		own := shownProgramFor("", p.Identity)
-		return common.CleanLine(p.Identity.identityName(), 24) + " starts " + own + ", not OpenCode: set Program back to " + own + " to start it"
-	case k.IsOpenCode() && p.Identity != nil:
-		return ""
-	case p.Identity != nil && k.Limited():
-		return common.CleanLine(p.Identity.identityName(), 24) + " starts " + shownProgramFor("", p.Identity) + ": " + strings.ToLower(k.Article()) + " " + k.Name + " agent starts from an identity whose backend is " + k.ID + ", so set Program back to start this one"
-	case p.Identity != nil:
-		return k.Rule(programs.StartIdentity).Reason
-	}
 	if ok, why := k.May(programs.StartPicker); !ok {
 		return why
 	}
@@ -136,6 +152,10 @@ func (m *State) programProblem(p *agentPicker) string {
 	if k.Limited() && m.pickerSkip() && k.SkipFlag() == "" {
 		return programFixedNote(k, choicePerms)
 	}
+	return m.openCodeModelProblem(p)
+}
+
+func (m *State) openCodeModelProblem(p *agentPicker) string {
 	if p.onOpenCode() && p.OCModel != "" {
 		if err := tmuxdesk.CheckOpenCodeModel(p.OCModel); err != nil {
 			return err.Error()
@@ -147,12 +167,13 @@ func (m *State) programProblem(p *agentPicker) string {
 func (m *State) cycleProgram(p *agentPicker, to ...string) tea.Cmd {
 	shown := func() string { return shownProgramFor(p.pickedProgram, p.Identity) }
 	was := shown()
-	perProgram := p.Identity == nil && p.starts != nil
+	perProgram := p.starts != nil
 	if perProgram && len(to) == 0 {
 		p.keepPick()
 	}
 	for range pickerPrograms {
-		next := pickerPrograms[(slices.Index(pickerPrograms, p.pickedProgram)+1)%len(pickerPrograms)]
+		run := p.runWord()
+		next := identityWord(pickerPrograms[(slices.Index(pickerPrograms, run)+1)%len(pickerPrograms)], p.Identity)
 		if len(to) > 0 {
 			next = to[0]
 		}
@@ -160,7 +181,7 @@ func (m *State) cycleProgram(p *agentPicker, to ...string) tea.Cmd {
 		if len(to) > 0 {
 			break
 		}
-		if programs.ByProgram(p.pickedProgram).Limited() && (p.Identity != nil || m.programMissing(p.pickedProgram)) {
+		if k := pickerKind(p.runWord()); k.Limited() && m.programMissing(p.runWord()) {
 			continue
 		}
 		if m.claudeMissing() && m.missingInCycle(p) {
@@ -187,23 +208,15 @@ func (m *State) programNote(p *agentPicker) string {
 }
 
 func (p *agentPicker) warning() string {
-	if k := programs.ByID(backendOf(p.Identity)); k.IsOpenCode() && (p.pickedProgram == "" || p.onOpenCode()) {
-		return k.Warning
-	}
-	if !p.picksProgram() {
-		return ""
-	}
-	return programs.ByProgram(p.pickedProgram).Warning
+	return pickerKind(p.runWord()).Warning
 }
 
 func (p *agentPicker) fixedNote(kind ChoiceKind) string {
-	if k := programs.ByID(backendOf(p.Identity)); k.IsOpenCode() && p.pickedProgram == "" {
-		return programFixedNote(k, kind)
-	}
-	if !p.picksProgram() {
+	k := pickerKind(p.runWord())
+	if k.IsClaudeCode() {
 		return ""
 	}
-	return programFixedNote(programs.ByProgram(p.pickedProgram), kind)
+	return programFixedNote(k, kind)
 }
 
 func programFixedNote(k programs.Kind, kind ChoiceKind) string {
@@ -249,10 +262,10 @@ func basicFixedNote(k programs.Kind, kind ChoiceKind) string {
 }
 
 func (m *State) programLine(c AgentChoice, pc *ui.PickerChoice) {
-	if !c.programStart() {
+	if !c.programStart() && c.Identity == nil {
 		return
 	}
-	k := programs.ByProgram(c.startProgram)
+	k := pickerKind(c.runWord())
 	switch c.Kind {
 	case ChoicePlain:
 		pc.Warn = ""
@@ -322,7 +335,7 @@ func (c AgentChoice) startsWithoutAsking() bool {
 }
 
 func (c AgentChoice) noAskKind() programs.Kind {
-	for _, k := range []programs.Kind{programs.ByProgram(c.startProgram), c.startsKind()} {
+	for _, k := range []programs.Kind{programs.ByProgram(c.runWord()), c.startsKind()} {
 		if k.Known() && !k.AsksByDefault {
 			return k
 		}
@@ -332,10 +345,12 @@ func (c AgentChoice) noAskKind() programs.Kind {
 
 func (c AgentChoice) startsKind() programs.Kind {
 	switch {
-	case c.Kind == choiceRole && c.Role.Backend != "":
-		return programs.ByID(c.Role.Backend)
-	case c.Identity != nil && c.startProgram == "":
-		return programs.ByID(c.Identity.Role.Backend)
+	case c.Kind == choiceRole && c.onProgram != "":
+		return programs.ByID(c.onProgram)
+	case c.Kind == choiceRole:
+		return programs.ByID(c.Role.ProgramOr(workspace.BackendClaudeCode))
+	case c.Identity != nil:
+		return pickerKind(c.runWord())
 	}
 	return programs.ByProgram(c.startProgram)
 }
@@ -376,10 +391,10 @@ func (m *State) pickedStartProblem(c AgentChoice) string {
 	if c.startsWithoutAsking() && (c.from == nil || c.from.armPasted) {
 		return pastedStartNote(c)
 	}
-	if c.from == nil || c.startProgram == "" || !m.programMissing(c.startProgram) {
+	if c.from == nil || c.runWord() == "" || !m.programMissing(c.runWord()) {
 		return ""
 	}
-	return notInstalledReason(programs.ByProgram(c.startProgram))
+	return notInstalledReason(programs.ByProgram(c.runWord()))
 }
 
 func notInstalledReason(k programs.Kind) string {
@@ -412,20 +427,24 @@ func (m *State) backToPicker(msg AgentStartedMsg) tea.Cmd {
 	return m.reopenPicker(b.back, m.host.StartFailure("agent", msg.Err))
 }
 
-func (p *agentPicker) onOpenCode() bool { return programs.ByProgram(p.pickedProgram).IsOpenCode() }
+func (p *agentPicker) onOpenCode() bool { return programs.ByProgram(p.runWord()).IsOpenCode() }
 
-func (p *agentPicker) onBasic() bool { return programs.ByProgram(p.pickedProgram).Limited() }
+func (p *agentPicker) onBasic() bool { return programs.ByProgram(p.runWord()).Limited() }
 
-func (c AgentChoice) onBasic() bool { return programs.ByProgram(c.startProgram).Limited() }
+func (c AgentChoice) onBasic() bool { return programs.ByProgram(c.runWord()).Limited() }
 
 func (c AgentChoice) identityProgram() (programs.Kind, bool) {
-	if c.Identity == nil || c.startProgram != "" {
+	if c.Identity == nil {
 		return programs.Kind{}, false
 	}
-	k := programs.ByID(backendOf(c.Identity))
-	return k, k.Limited() || k.IsCodex() || k.IsOpenCode()
+	k := pickerKind(c.runWord())
+	return k, !k.IsClaudeCode()
+}
+
+func (c AgentChoice) identityOn() workspace.Role {
+	return c.Identity.Role.On(pickerKind(c.runWord()).ID)
 }
 
 func (p *agentPicker) picksProgram() bool { return programs.ByProgram(p.pickedProgram).Known() }
 
-func (c AgentChoice) onOpenCode() bool { return programs.ByProgram(c.startProgram).IsOpenCode() }
+func (c AgentChoice) onOpenCode() bool { return programs.ByProgram(c.runWord()).IsOpenCode() }

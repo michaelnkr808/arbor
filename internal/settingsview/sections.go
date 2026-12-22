@@ -72,7 +72,7 @@ func tabSections(tab Tab) []section {
 		return []section{
 			{"New agents", []SettingRow{RowAgentModel, RowAgentEffort, RowPermissions}},
 			{"Every agent is told", []SettingRow{RowRules, RowArborTools, RowTeam}},
-			{"Leads and specialists", []SettingRow{RowLeadPrompt, RowLeadNudge, RowRetire}},
+			{"Leads and specialists", []SettingRow{RowLeadPrompt, RowLeadNudge, RowRetire, RowLeadWorkers}},
 		}
 	case TabTheme:
 		return []section{
@@ -82,7 +82,7 @@ func tabSections(tab Tab) []section {
 		}
 	case TabAutopilot:
 		return []section{
-			{"Limits", []SettingRow{RowHardStop, RowOpenCodeCap}},
+			{"Limits", []SettingRow{RowHardStop, RowOpenCodeCap, RowUsageAuto}},
 			{"Outside reviews", []SettingRow{RowChecker, RowCheckerCommand, RowCheckerEnv, RowCodexChecks, RowCodexAuto, RowCodexRead}},
 		}
 	case TabAdvanced:

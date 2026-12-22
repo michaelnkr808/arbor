@@ -61,7 +61,7 @@ var runUsageProbe = func(ctx context.Context) ([]llm.UsageWindow, error) {
 
 // commandUsage starts the turn from the palette.
 func (m *Model) commandUsage() tea.Cmd {
-	if m.usageProbing {
+	if m.usageProbing || m.usageAutoBusy {
 		m.notice = "A usage turn is already running"
 		return nil
 	}

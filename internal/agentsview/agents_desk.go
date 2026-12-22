@@ -89,6 +89,7 @@ type AgentStartedMsg struct {
 	SpecialistRequest string
 	SpecialistAttempt string
 	RulesLeft         string
+	Worker            *WorkerStarted
 }
 
 // ---- mapping agents to tmux sessions ----

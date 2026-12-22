@@ -165,8 +165,7 @@ func TestEnterOnOpenCodeBuildsOnlyTheSliceTwoStart(t *testing.T) {
 	}
 }
 
-func TestAnIdentityAndOpenCodeRefuseInEitherOrder(t *testing.T) {
-	want := "Cx starts Codex, not OpenCode: set Program back to Codex to start it"
+func TestAnIdentityAndOpenCodeStartInEitherOrder(t *testing.T) {
 	for _, identityFirst := range []bool{true, false} {
 		r := ocPickerRig(t, true)
 		s := r.s
@@ -185,15 +184,15 @@ func TestAnIdentityAndOpenCodeRefuseInEitherOrder(t *testing.T) {
 			toProgram(t, s, "OpenCode")
 			pick()
 		}
-		if got := p.Choices[0].Label(); !strings.HasPrefix(got, "OpenCode") || !strings.HasPrefix(got, "OpenCode · can't start") {
+		if got := p.Choices[0].Label(); !strings.HasPrefix(got, "OpenCode · does not ask") {
 			t.Errorf("summary %q", got)
 		}
-		if note := s.pickerView().Note; !strings.Contains(note, want) {
+		if note := s.pickerView().Note; note != "" {
 			t.Errorf("note %q", note)
 		}
 		p.Cursor = 0
 		press(s, "enter")
-		if s.agents.Picker == nil || r.h.notice != want || len(r.h.stages) != 0 || len(r.opts) != 0 {
+		if s.agents.Picker != nil || len(r.h.stages) != 1 {
 			t.Errorf("identity first %v: picker %v notice %q stages %v", identityFirst, s.agents.Picker != nil, r.h.notice, r.h.stages)
 		}
 	}

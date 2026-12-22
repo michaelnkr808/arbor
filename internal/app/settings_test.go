@@ -504,11 +504,11 @@ func TestJAndKMoveAndStopAtTheEnds(t *testing.T) {
 	for i := 0; i < 30; i++ {
 		press(e.m, "j")
 	}
-	if curRow(e.m) != settingsview.RowRetire {
+	if curRow(e.m) != settingsview.RowLeadWorkers {
 		t.Errorf("j at the bottom: row = %d", curRow(e.m))
 	}
 	press(e.m, "up")
-	if curRow(e.m) != settingsview.RowLeadNudge {
+	if curRow(e.m) != settingsview.RowRetire {
 		t.Errorf("up: row = %d", curRow(e.m))
 	}
 }

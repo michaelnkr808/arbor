@@ -333,7 +333,7 @@ func (m *State) handleHeldKind(msg heldMsg) tea.Cmd {
 				m.tellHeld(msg.key, msg.note)
 			}
 		}
-		return nil
+		return m.heldTick()
 	case heldSaved:
 		switch {
 		case msg.err != nil:
@@ -543,7 +543,7 @@ func (m *State) heldAgent(e workspace.HeldMessage) (t answerTarget, row Row, gon
 			continue
 		}
 		listed = true
-		if k := programs.ByRuntime(r.Runtime); r.Session == nil && !k.IsCodex() && !k.IsOpenCode() && !k.IsGrok() && !k.IsMuse() {
+		if k := programs.ByRuntime(r.Runtime); r.Session == nil && !k.IsCodex() && !k.IsOpenCode() && !k.IsGrok() && !k.IsMuse() && !k.IsAntigravity() {
 			continue
 		}
 		t, w := m.answerTargetFor(r)
@@ -587,10 +587,10 @@ func heldChanged(e workspace.HeldMessage, t answerTarget, row Row) string {
 
 // heldByProcess reports whether a held message for an agent of program is
 // tied to the run in its pane (tmuxdesk PaneProcess) rather than to a process
-// id on its row: Codex and OpenCode, whose rows have none.
+// id on its row: Codex, OpenCode, Grok Build, Antigravity and Muse Code, whose rows have none.
 func heldByProcess(program string) bool {
 	k := programs.ByProgram(program)
-	return k.IsCodex() || k.IsOpenCode() || k.IsGrok() || k.IsMuse()
+	return k.IsCodex() || k.IsOpenCode() || k.IsGrok() || k.IsMuse() || k.IsAntigravity()
 }
 
 func heldOtherConversation(name string) string {
@@ -607,7 +607,7 @@ func (m *State) heldWorking(row Row) bool {
 	if programs.ByRuntime(row.Runtime).IsOpenCode() {
 		panes = m.agents.OpenCodePanes
 	}
-	if programs.ByRuntime(row.Runtime).IsGrok() || programs.ByRuntime(row.Runtime).IsMuse() {
+	if programs.ByRuntime(row.Runtime).IsGrok() || programs.ByRuntime(row.Runtime).IsMuse() || programs.ByRuntime(row.Runtime).IsAntigravity() {
 		panes = m.agents.BasicPanes
 	}
 	for _, p := range panes {

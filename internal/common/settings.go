@@ -24,14 +24,19 @@ func BackendName(id string) string {
 		return "Muse Code"
 	case workspace.BackendOpenCode:
 		return "OpenCode"
+	case "":
+		return "any program"
 	}
 	return keys.DisplayName(id)
 }
 
 // ShortBackend is the backend's name cut down for the narrow list.
 func ShortBackend(backend string) string {
-	if backend == workspace.BackendClaudeCode {
+	switch backend {
+	case workspace.BackendClaudeCode:
 		return "claude"
+	case "":
+		return workspace.BackendAny
 	}
 	return backend
 }
@@ -43,7 +48,7 @@ func RoleDetail(r workspace.Role) string {
 		parts = append(parts, "model "+r.Model)
 	}
 	switch {
-	case !workspace.CanDo(r.Backend, workspace.RoleAgent):
+	case r.Backend != "" && !workspace.CanDo(r.Backend, workspace.RoleAgent):
 		parts = append(parts, "backend can't do this")
 	}
 	return CleanLine(strings.Join(parts, ", "), 60)

@@ -12,7 +12,9 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -108,6 +110,11 @@ type Request struct {
 	Lead      string       `json:"lead"`           // the lead that asked
 	Craft     string       `json:"craft"`          // the identity: the one asked for, or the new one's name
 	Name      string       `json:"name,omitempty"` // a specialist: the agent's name
+	Program   string       `json:"program,omitempty"`
+	Model     string       `json:"model,omitempty"`
+	Effort    string       `json:"effort,omitempty"`
+	Task      string       `json:"task,omitempty"`
+	Proven    bool         `json:"proven,omitempty"`
 	Why       string       `json:"why,omitempty"`
 	Created   time.Time    `json:"created"`
 	State     RequestState `json:"state"`
@@ -310,6 +317,38 @@ type SpecialistAsk struct {
 	Craft     string
 	Name      string // the agent's name, already chosen and checked against tmux
 	Why       string
+	Program   string
+	Model     string
+}
+
+func SpecialistProgram(r Role, asked string) string {
+	if asked != "" {
+		return asked
+	}
+	return r.ProgramOr(BackendClaudeCode)
+}
+
+func CheckSpecialistOn(r Role, program, model string) error {
+	if program != "" && !slices.Contains(RoleBackends(), program) {
+		return fmt.Errorf("no program is called %q; the programs are %s", cleanOneLine(program, 30), strings.Join(RoleBackends(), ", "))
+	}
+	on := SpecialistProgram(r, program)
+	if k := programs.ByID(on); !k.Allows(programs.StartIdentity) {
+		return fmt.Errorf("%s can't start an agent from an identity", k.Name)
+	}
+	if err := ownerStartsOnly(r.On(on)); err != nil {
+		if r.ProgramOr("") != on {
+			k := programs.ByID(on)
+			return fmt.Errorf("%s agents are started by the owner only, from Arbor's picker, since %s: ask the owner in chat instead", k.Name, k.Warning)
+		}
+		return err
+	}
+	if model != "" {
+		if why := CheckProgramModel(on, model); why != "" {
+			return fmt.Errorf("model %s on %s: %s", cleanOneLine(model, 60), programs.ByID(on).Name, why)
+		}
+	}
+	return nil
 }
 
 // ErrNotLead is the refusal for an agent that is not the project's lead.
@@ -415,7 +454,7 @@ func (w *Workspace) NameTaken(name string, now time.Time, except string, live fu
 		return false, err
 	}
 	for _, r := range reqs {
-		if r.ID != except && r.StartsSpecialist() && r.Open(now) && SameAgentName(r.Name, name) {
+		if r.ID != except && r.StartsAgent() && r.Open(now) && SameAgentName(r.Name, name) {
 			return true, nil
 		}
 	}
@@ -569,7 +608,7 @@ func (w *Workspace) AskSpecialist(a SpecialistAsk, now time.Time) (Request, erro
 	if err != nil {
 		return Request{}, err
 	}
-	if err := ownerStartsOnly(role); err != nil {
+	if err := CheckSpecialistOn(role, a.Program, a.Model); err != nil {
 		return Request{}, err
 	}
 	lock, err := w.lockRequests()
@@ -584,6 +623,7 @@ func (w *Workspace) AskSpecialist(a SpecialistAsk, now time.Time) (Request, erro
 	r := Request{
 		ID: newRequestID(now), Kind: RequestSpecialist, ProjectID: p.ID, Project: p.Name,
 		Lead: p.Lead, Craft: role.Name, Name: a.Name, Why: why, Created: now, State: RequestWaiting,
+		Program: a.Program, Model: a.Model,
 	}
 	if err := w.writeRequest(r); err != nil {
 		return Request{}, err
@@ -639,7 +679,7 @@ func (w *Workspace) AskNewSpecialist(a SpecialistAsk, data []byte, now time.Time
 	if err != nil {
 		return Request{}, err
 	}
-	if err := ownerStartsOnly(role); err != nil {
+	if err := CheckSpecialistOn(role, a.Program, a.Model); err != nil {
 		return Request{}, err
 	}
 	lock, err := w.lockRequests()
@@ -657,6 +697,7 @@ func (w *Workspace) AskNewSpecialist(a SpecialistAsk, data []byte, now time.Time
 	r := Request{
 		ID: newRequestID(now), Kind: RequestNewSpecialist, ProjectID: p.ID, Project: p.Name,
 		Lead: p.Lead, Craft: role.Name, Name: a.Name, Why: why, Created: now, State: RequestWaiting,
+		Program: a.Program, Model: a.Model,
 	}
 	if err := w.writeDraftAndRequest(r, data); err != nil {
 		return Request{}, err
@@ -878,6 +919,12 @@ func (w *Workspace) answerable(r Request, now time.Time) error {
 	if err != nil {
 		return err
 	}
+	if r.Kind == RequestWorker {
+		if !ok || !p.CanHaveWorkers(r.Lead) {
+			return fmt.Errorf("%s is no longer the lead or a specialist of %s, so its request can't be answered", cleanOneLine(r.Lead, 40), cleanOneLine(r.Project, 40))
+		}
+		return nil
+	}
 	if !ok || p.Lead == "" || !SameAgentName(p.Lead, r.Lead) {
 		return fmt.Errorf("%s is no longer the lead of %s, so its request can't be answered", cleanOneLine(r.Lead, 40), cleanOneLine(r.Project, 40))
 	}
@@ -959,7 +1006,7 @@ func (w *Workspace) snapshotOf(r Request) RequestSnapshot {
 			s.Facts = "not an identity Arbor can read: " + cleanOneLine(err.Error(), 100)
 			break
 		}
-		s.Facts = RoleFacts(role)
+		s.Facts = requestFacts(r, role)
 		if r.Kind == RequestNewSpecialist && r.Installed == "" {
 			if roles, _, err := w.LoadRoles(); err == nil {
 				_, s.CraftTaken = FindRole(roles, r.Craft)
@@ -971,19 +1018,53 @@ func (w *Workspace) snapshotOf(r Request) RequestSnapshot {
 			s.Facts = "can't start: " + cleanOneLine(err.Error(), 100)
 			break
 		}
-		s.Facts = RoleFacts(role)
+		s.Facts = requestFacts(r, role)
 		if data, err := os.ReadFile(w.RolePath(role.File)); err == nil {
 			roleText = string(data)
 		}
+	case RequestWorker:
+		var role Role
+		hasRole := r.Craft != ""
+		if hasRole {
+			var err error
+			if role, err = w.RequestCraft(r.Craft); err != nil {
+				s.Facts = "can't start: " + cleanOneLine(err.Error(), 100)
+				break
+			}
+			if data, err := os.ReadFile(w.RolePath(role.File)); err == nil {
+				roleText = string(data)
+			}
+		}
+		s.Facts = workerFacts(r, role, hasRole)
+	}
+	parts := []string{r.ID, string(r.Kind), r.ProjectID, r.Lead, r.Craft, r.Name, r.Why,
+		r.Created.UTC().Format(time.RFC3339Nano), s.Facts, roleText, s.Draft, r.Installed, r.Program, r.Model}
+	if r.Kind == RequestWorker {
+		parts = append(parts, r.Effort, r.Task, strconv.FormatBool(r.Proven))
 	}
 	sum := sha256.New()
-	for _, part := range []string{r.ID, string(r.Kind), r.ProjectID, r.Lead, r.Craft, r.Name, r.Why,
-		r.Created.UTC().Format(time.RFC3339Nano), s.Facts, roleText, s.Draft, r.Installed} {
+	for _, part := range parts {
 		sum.Write([]byte(part))
 		sum.Write([]byte{0})
 	}
 	s.Hash = hex.EncodeToString(sum.Sum(nil))
 	return s
+}
+
+func requestFacts(r Request, role Role) string {
+	if !r.StartsSpecialist() {
+		return RoleFacts(role)
+	}
+	program := SpecialistProgram(role, r.Program)
+	on := role.On(program)
+	if r.Model != "" {
+		on.Model = r.Model
+	}
+	if asked := r.Program + r.Model; role.Backend != "" && asked == "" {
+		return RoleFacts(on)
+	}
+	on.Backend = BackendClaudeCode
+	return "on " + programs.ByID(program).Name + " · " + RoleFacts(on)
 }
 
 // RoleFacts is what an identity starts with, in one line: its model, effort,
@@ -1066,7 +1147,7 @@ func (w *Workspace) BeginApprove(id, hash string, now time.Time, inUse func(name
 	var res ApproveResult
 	installed := "" // the role file this approve wrote, removed when the request can't be written
 	r, err := w.changeRequest(id, func(r *Request) error {
-		if !r.StartsSpecialist() {
+		if !r.StartsAgent() {
 			return errors.New("that is not a request for a specialist")
 		}
 		running, err := inUse(r.Name)
@@ -1078,7 +1159,7 @@ func (w *Workspace) BeginApprove(id, hash string, now time.Time, inUse func(name
 			// records or closes it.
 			return ErrLostStart
 		}
-		if r.Kind == RequestSpecialist && r.Stale(now) && r.StateAt(now) != RequestExpired && running {
+		if (r.Kind == RequestSpecialist || r.Kind == RequestWorker) && r.Stale(now) && r.StateAt(now) != RequestExpired && running {
 			// The last approve started it and then lost track: record it, when
 			// it is the agent Arbor started in this project; any other
 			// agent of the name closes the request and is recorded as nothing.

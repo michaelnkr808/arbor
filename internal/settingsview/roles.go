@@ -336,7 +336,7 @@ func (r RoleRow) file() string {
 
 // cantDo is the reason a role's backend can't do its kind of job, or "".
 func cantDo(r workspace.Role) string {
-	if workspace.CanDo(r.Backend, r.Kind) {
+	if r.CanDoKind() {
 		return ""
 	}
 	return fmt.Sprintf("backend can't do this: %s can't do kind %s", common.BackendName(r.Backend), r.Kind)

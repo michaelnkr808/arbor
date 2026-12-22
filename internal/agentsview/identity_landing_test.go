@@ -57,8 +57,12 @@ func TestAnIdentityLandsOnItsOwnProgramAndStartsFromEveryProgramLinePosition(t *
 				toProgram(t, r.s, pos)
 				chooseIdentityFromMenu(r, id.role, id.program)
 				p := r.s.agents.Picker
-				if p.picksProgram() {
-					t.Errorf("claude %v, %s, %s: the Program line stays on %q", claude, pos, id.role.Name, p.pickedProgram)
+				want := id.want
+				if p.programSet {
+					want = programIDNamed(pos)
+				}
+				if got := pickerKind(p.runWord()).ID; got != want {
+					t.Errorf("claude %v, %s, %s: the Program line is on %s, want %s", claude, pos, id.role.Name, got, want)
 					continue
 				}
 				if why := r.s.programProblem(p); why != "" {
@@ -69,7 +73,7 @@ func TestAnIdentityLandsOnItsOwnProgramAndStartsFromEveryProgramLinePosition(t *
 					continue
 				}
 				t.Run(fmt.Sprintf("from %s with %s", pos, id.role.Name), func(t *testing.T) {
-					if o := r.startNamed(t, "ag"); startedKind(o) != id.want {
+					if o := r.startNamed(t, "ag"); startedKind(o) != want {
 						t.Errorf("started %+v", o)
 					}
 				})

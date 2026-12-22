@@ -36,12 +36,18 @@ type Agent struct {
 }
 
 type Backend struct {
-	Identify          func() (string, error)
-	Prove             func(ctx context.Context) (string, error)
-	Agents            func(ctx context.Context) ([]Agent, error)
-	Send              func(to, text string) (string, error)
-	RequestSpecialist func(identity, why, identityText string) (string, error)
-	ProposeIdentity   func(name, text string) (string, error)
+	Identify            func() (string, error)
+	Prove               func(ctx context.Context) (string, error)
+	Agents              func(ctx context.Context) ([]Agent, error)
+	Send                func(to, text string) (string, error)
+	RequestSpecialist   func(identity, why, identityText string) (string, error)
+	RequestSpecialistOn func(identity, why, identityText, program, model string) (string, error)
+	ProposeIdentity     func(name, text string) (string, error)
+	RequestWorker       func(w WorkerAsk) (string, error)
+}
+
+type WorkerAsk struct {
+	Name, Task, Program, Model, Effort, Identity string
 }
 
 type Limit struct {

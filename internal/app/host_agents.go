@@ -458,6 +458,14 @@ func (h agentsHost) ResolveAgentStart(role string) (tmuxdesk.StartOptions, strin
 	return h.m.resolveAgentStart(role)
 }
 
+func (h agentsHost) CheckAgentStartOn(role, program string) (tmuxdesk.StartOptions, string) {
+	return h.m.checkAgentStartOn(role, program)
+}
+
+func (h agentsHost) ResolveAgentStartOn(role, program string) (tmuxdesk.StartOptions, string) {
+	return h.m.resolveAgentStartOn(role, program)
+}
+
 // OverlayMotion is the c picker's list in the vim motions, shared with the
 // other full-screen lists.
 func (h agentsHost) OverlayMotion(msg tea.KeyMsg, labels []string, cursor *int, enter func() tea.Cmd) (tea.Cmd, bool) {

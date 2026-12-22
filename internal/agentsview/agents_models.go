@@ -17,27 +17,28 @@ type modelEntry struct {
 	size  int64
 	mod   time.Time
 	model string
+	at    time.Time
 }
 
-func (c *modelCache) model(path string) string {
+func (c *modelCache) model(path string) (string, time.Time) {
 	st, err := os.Stat(path)
 	if err != nil || !st.Mode().IsRegular() {
-		return ""
+		return "", time.Time{}
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if e, ok := c.files[path]; ok && e.size == st.Size() && e.mod.Equal(st.ModTime()) {
-		return e.model
+		return e.model, e.at
 	}
-	name := transcriptModel(path)
+	name, at := transcriptModelAt(path)
 	if e, ok := c.files[path]; ok && name == "" {
-		name = e.model
+		name, at = e.model, e.at
 	}
 	if c.files == nil {
 		c.files = map[string]modelEntry{}
 	}
-	c.files[path] = modelEntry{size: st.Size(), mod: st.ModTime(), model: name}
-	return name
+	c.files[path] = modelEntry{size: st.Size(), mod: st.ModTime(), model: name, at: at}
+	return name, at
 }
 
 func (c *modelCache) keep(paths map[string]bool) {
@@ -51,7 +52,12 @@ func (c *modelCache) keep(paths map[string]bool) {
 }
 
 func readModels(cache *modelCache, paths *tokens.Cache, targets []tokenTarget) map[string]string {
-	out := map[string]string{}
+	out, _ := readModelsAt(cache, paths, targets)
+	return out
+}
+
+func readModelsAt(cache *modelCache, paths *tokens.Cache, targets []tokenTarget) (map[string]string, map[string]time.Time) {
+	out, times := map[string]string{}, map[string]time.Time{}
 	seen := map[string]bool{}
 	for _, t := range targets {
 		path := paths.Path(t.Key, t.Path)
@@ -59,10 +65,10 @@ func readModels(cache *modelCache, paths *tokens.Cache, targets []tokenTarget) m
 			continue
 		}
 		seen[path] = true
-		if name := cache.model(path); name != "" {
-			out[t.Key] = name
+		if name, at := cache.model(path); name != "" {
+			out[t.Key], times[t.Key] = name, at
 		}
 	}
 	cache.keep(seen)
-	return out
+	return out, times
 }

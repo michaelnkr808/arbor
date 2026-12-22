@@ -3,6 +3,7 @@ package agentsview
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -26,6 +27,8 @@ type SpecialistStart struct {
 	ProjectID string
 	Craft     string // the identity it starts as
 	Name      string // its tmux session name
+	Program   string
+	Model     string
 }
 
 // StartSpecialist starts an approved specialist in its project's folder (not
@@ -55,10 +58,21 @@ func (m *State) StartSpecialist(s SpecialistStart) (tea.Cmd, string) {
 	if why := m.pickerRefusalFor(target); why != "" {
 		return nil, why
 	}
-	c := AgentChoice{Kind: choiceRole, Role: role, Target: target}
+	program := workspace.SpecialistProgram(role, s.Program)
+	if !slices.Contains(workspace.RoleBackends(), program) {
+		return nil, "The request names a program Arbor can't start: " + common.CleanLine(program, 30)
+	}
+	if why := workspace.CheckProgramModel(program, s.Model); s.Model != "" && why != "" {
+		return nil, "The request's model " + common.CleanLine(s.Model, 60) + " can't go to " + programs.ByID(program).Name + ": " + why
+	}
+	c := AgentChoice{Kind: choiceRole, Role: role, Target: target, onProgram: program, Model: s.Model, ModelSet: s.Model != ""}
 	opts, problem := m.AgentOptions(c, s.Name)
-	if k := programs.ByProgram(opts.Program); problem == "" && k.IsOpenCode() {
+	if k := programs.ByProgram(opts.Program); problem == "" && (k.IsOpenCode() || programs.ByID(program).IsOpenCode()) {
+		k = programs.ByID(programs.IDOpenCode)
 		problem = common.CleanLine(role.Name, 24) + " is an OpenCode identity, and " + k.Warning + ": only you start one, from the picker (c)"
+		if role.ProgramOr("") != k.ID {
+			problem = "OpenCode agents are started by you only, from the picker (c), since " + k.Warning
+		}
 	}
 	if problem == "" {
 		problem = m.tmuxRefusalFor(opts.Program)

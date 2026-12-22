@@ -222,34 +222,40 @@ var modelRe = regexp.MustCompile(`"model"\s*:\s*"([A-Za-z0-9][A-Za-z0-9._-]*)"`)
 
 // transcriptModel is the last model named near the end of a Claude transcript.
 func transcriptModel(path string) string {
+	name, _ := transcriptModelAt(path)
+	return name
+}
+
+func transcriptModelAt(path string) (string, time.Time) {
 	f, err := os.Open(path)
 	if err != nil {
-		return ""
+		return "", time.Time{}
 	}
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil {
-		return ""
+		return "", time.Time{}
 	}
 	start := max(0, info.Size()-128<<10)
 	buf := make([]byte, info.Size()-start)
 	if _, err := f.ReadAt(buf, start); err != nil && len(buf) == 0 {
-		return ""
+		return "", time.Time{}
 	}
 	lines := bytes.Split(buf, []byte("\n"))
 	if start > 0 && len(lines) > 0 {
 		lines = lines[1:]
 	}
 	for i := len(lines) - 1; i >= 0; i-- {
-		if name := lineModel(lines[i]); name != "" {
-			return name
+		if name, at := lineModelAt(lines[i]); name != "" {
+			return name, at
 		}
 	}
-	return ""
+	return "", time.Time{}
 }
 
 type modelLine struct {
 	Type        string `json:"type"`
+	Timestamp   string `json:"timestamp"`
 	IsSidechain bool   `json:"isSidechain"`
 	AgentID     string `json:"agentId"`
 	Message     struct {
@@ -260,13 +266,13 @@ type modelLine struct {
 	} `json:"payload"`
 }
 
-func lineModel(line []byte) string {
+func lineModelAt(line []byte) (string, time.Time) {
 	if !modelRe.Match(line) {
-		return ""
+		return "", time.Time{}
 	}
 	var l modelLine
 	if json.Unmarshal(line, &l) != nil {
-		return ""
+		return "", time.Time{}
 	}
 	name := ""
 	switch {
@@ -276,9 +282,10 @@ func lineModel(line []byte) string {
 		name = l.Payload.Model
 	}
 	if !modelRe.MatchString(`"model":"`+name+`"`) || name == "synthetic" {
-		return ""
+		return "", time.Time{}
 	}
-	return name
+	at, _ := time.Parse(time.RFC3339Nano, l.Timestamp)
+	return name, at
 }
 
 // BranchSource finds what to fork for the agent with the row key.
@@ -789,6 +796,7 @@ func (p *branchPlan) title() string {
 type WorktreeMade struct {
 	Path, Branch, Base, ForkPoint string
 	ParentNodeID                  string // "" for a top-level worktree agent
+	ParentName                    string
 	Kind                          string // tree.BranchAgent, or "" for a worktree agent
 	Title                         string
 	// Pane and PID are the tmux pane Arbor started the agent in and its
@@ -860,6 +868,12 @@ func (m *State) addWorktreeNode(msg AgentStartedMsg) {
 func addWorktreeNodeIn(t *tree.Manager, persist func(), msg AgentStartedMsg) {
 	w := msg.Wt
 	parent := w.ParentNodeID
+	if parent == "" && w.ParentName != "" {
+		if n := agentNodeNamed(t, w.ParentName); n != nil {
+			parent = n.ID
+			w.ParentNodeID = n.ID
+		}
+	}
 	if parent == "" || t.Get(parent) == nil {
 		parent = tree.RootID
 	}
@@ -1042,7 +1056,7 @@ func (m *State) startAgentInWorktree(plan *wherePlan) tea.Cmd {
 			msg.Err = err
 			return msg
 		}
-		briefedOpts, left, linesCut := m.briefedCut(opts, target.Id, false)
+		briefedOpts, left, linesCut := m.briefedCut(opts, target.Id, startPos{})
 		typed, typedLeft, typedCut := m.typedBriefed(opts, first, target.Id, false, false)
 		left, msg.LinesCut, msg.FirstMessage = firstText(left, typedLeft), firstText(linesCut, typedCut), typed
 		wt, branch, st, err := startInWorktree(cctx, g, start, repoDir, target.Id, slug, plan.Base, briefedOpts)

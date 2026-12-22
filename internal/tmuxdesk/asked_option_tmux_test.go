@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestAStartUnderAClashSuffixKeepsTheAskedNameOnItsSession(t *testing.T) {
@@ -47,5 +48,10 @@ func TestAStartUnderAClashSuffixKeepsTheAskedNameOnItsSession(t *testing.T) {
 	}
 	if v := strings.TrimSpace(run("show-options", "-t", "="+plain.Name+":", "-qv", AskedOption)); v != "" {
 		t.Errorf("a start with no asked name set the option: %q", v)
+	}
+	for _, p := range []string{st.Pane, plain.Pane} {
+		waitFor(t, "the stand-in in "+p+" to write its arguments and run sleep", 5*time.Second, func() bool {
+			return strings.TrimSpace(run("display-message", "-p", "-t", p, "#{pane_current_command}")) == "sleep"
+		})
 	}
 }

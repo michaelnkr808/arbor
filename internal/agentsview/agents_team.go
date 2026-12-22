@@ -78,7 +78,6 @@ type teamAgent struct {
 	Role    string // the identity it was started as, "" when unknown
 	Recap   string // its latest recap, "" when none
 	Send    bool
-	NoMail  bool
 }
 
 func (m *State) teamPaneRunning(name string, k programs.Kind) bool {
@@ -145,11 +144,6 @@ func (m *State) teamMembers() map[string][]teamAgent {
 				continue
 			}
 			ag = teamAgent{Name: r.TmuxName, Role: a.Started[r.TmuxName].Role, Send: true}
-		case k.IsAntigravity():
-			if r.TmuxName == "" || !m.teamPaneRunning(r.TmuxName, k) {
-				continue
-			}
-			ag = teamAgent{Name: r.TmuxName, Role: a.Started[r.TmuxName].Role, NoMail: true}
 		case programs.IsClaudeKey(r.Key):
 			if r.Session == nil || teamEnded(r.Session.State) {
 				continue
@@ -418,7 +412,7 @@ func (m *State) teamLines(projectID string) []workspace.TeamMember {
 		case p.IsSpecialist(ag.Name):
 			position = workspace.PositionSpecialist
 		}
-		ms = append(ms, workspace.TeamMember{Name: ag.Name, Message: ag.Message, Line: notes[ag.Name].Line(), Position: position, Send: ag.Send, NoMail: ag.NoMail})
+		ms = append(ms, workspace.TeamMember{Name: ag.Name, Message: ag.Message, Line: notes[ag.Name].Line(), Position: position, Send: ag.Send})
 	}
 	return ms
 }

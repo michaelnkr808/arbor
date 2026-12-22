@@ -85,6 +85,9 @@ type Item struct {
 	// an idle specialist (RowKey is its row).
 	RequestID string
 	Retire    bool
+	Program   string
+	Waiting   bool
+	Proven    bool
 	// Hash is a request's snapshot hash (workspace.RequestSnapshot): what the
 	// owner was shown, which y passes on.
 	Hash string

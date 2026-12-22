@@ -488,6 +488,7 @@ type usagePick struct {
 	label string
 	used  int // percent used
 	ok    bool
+	seen  time.Time
 }
 
 func (p usagePick) text(withLabel, withUsed bool) string {
@@ -522,7 +523,7 @@ func (m *Model) claudePick(now time.Time) usagePick {
 			continue // never seen, or the window has rolled over since
 		}
 		if used := int(w.Used*100 + 0.5); !best.ok || used > best.used {
-			best = usagePick{label: shortWindow(w.Label), used: used, ok: true}
+			best = usagePick{label: shortWindow(w.Label), used: used, ok: true, seen: w.SeenAt}
 		}
 	}
 	return best
@@ -673,6 +674,9 @@ func (m *Model) claudeUsageLines(now time.Time) []string {
 		}
 		if !w.SeenAt.IsZero() {
 			rest += " · seen " + common.HumanAgo(now.Sub(w.SeenAt))
+			if now.Sub(w.SeenAt) >= usageOldAfter {
+				rest += " · old"
+			}
 		}
 		out = append(out, dim(fmt.Sprintf("   %-9s ", label))+text(line)+dim(rest))
 	}

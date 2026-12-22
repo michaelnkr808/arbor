@@ -256,9 +256,12 @@ func TestLiveSweepLeavesASessionThatChangedBeforeTheKill(t *testing.T) {
 			t.Fatalf("close after a change during the listing = %v %v, want left alone", closed, err)
 		}
 	}
-	if !hasSessionNamed(run, "agent-a") || !strings.Contains(run("list-panes", "-t", "=agent-a", "-F", "#{pane_current_command}"), "sleep") {
+	if !hasSessionNamed(run, "agent-a") {
 		t.Fatal("the session that runs sleep now was closed")
 	}
+	waitFor(t, "the respawned pane of agent-a to run sleep", 5*time.Second, func() bool {
+		return strings.Contains(run("list-panes", "-t", "=agent-a", "-F", "#{pane_current_command}"), "sleep")
+	})
 
 	// A change after the listing: a respawn, and a new pane.
 	pane2 := bareShellSession(t, run, "agent-b", dir)

@@ -18,7 +18,7 @@ import (
 	"github.com/michaelnkr808/arbor/internal/workspace"
 )
 
-const instructions = "Arbor's own tools for the agent this server runs for: who you are, your project's agents, waiting for one of them, sending one a message, the project's brief and team list, and asking the owner for a specialist or a new identity. They only ask; the owner answers in Arbor. They never start, stop or change agents, answer anything, or reach another project or machine."
+const instructions = "Arbor's own tools for the agent this server runs for: who you are, your project's agents, waiting for one of them, sending one a message, the project's brief and team list, and asking the owner for a specialist, a new identity or a worker. They ask, and the owner answers in Arbor. The one exception: when the owner turned on \"Leads may start workers without asking\", a lead's or specialist's worker request starts that worker with no answer from the owner (never an OpenCode worker). Nothing else starts an agent, and they never stop or change agents, answer anything, or reach another project or machine."
 
 const MaxBrief = 64 << 10
 
@@ -73,7 +73,18 @@ func init() {
 				"identity":      str("the identity the specialist starts as"),
 				"why":           str("one line: why the project needs it"),
 				"identity_text": str("only for an identity Arbor does not have yet: its whole file"),
+				"program":       str("optional: the program it starts on (claudecode, codex, opencode, grok, antigravity or muse); the identity's own when left out"),
+				"model":         str("optional: the model it starts on, one that program takes; the identity's line for that program, else the program's own, when left out"),
 			}, "identity", "why"), (*server).requestSpecialist, false},
+		{"arbor_request_worker", "Lead or specialist: ask for a worker on any agent program to do one task, as arbor worker request does. It only files a request: the owner approves it in Arbor unless the owner lets leads start workers without asking, and an OpenCode worker always waits for the owner. The worker starts in a worktree of its own and reports back to you with arbor send.",
+			object(map[string]any{
+				"name":     str("the worker's name: letters, digits, - and _"),
+				"task":     str("what the worker is to do: its first message"),
+				"program":  str("the program it runs on (claudecode, codex, opencode, grok, antigravity or muse); the identity's own when left out, and needed when no identity is given"),
+				"model":    str("optional: the model, one that program takes; the program's own when left out"),
+				"effort":   str("optional: the effort level, one that program takes"),
+				"identity": str("optional: an identity it starts as"),
+			}, "name", "task"), (*server).requestWorker, false},
 		{"arbor_propose_identity", "Lead only: propose a new identity, as arbor identity propose does. Nothing is installed until the owner approves it in Arbor.",
 			object(map[string]any{
 				"name": str("the new identity's name"),
@@ -500,6 +511,8 @@ func (s *server) requestSpecialist(ctx context.Context, who caller, args json.Ra
 		Identity     string `json:"identity"`
 		Why          string `json:"why"`
 		IdentityText string `json:"identity_text"`
+		Program      string `json:"program"`
+		Model        string `json:"model"`
 	}
 	if err := decode(args, &a); err != nil {
 		return "", err
@@ -507,7 +520,13 @@ func (s *server) requestSpecialist(ctx context.Context, who caller, args json.Ra
 	if err := leadOnly(who); err != nil {
 		return "", err
 	}
-	if s.c.Backend.RequestSpecialist == nil {
+	on := s.c.Backend.RequestSpecialistOn
+	if asked := strings.TrimSpace(a.Program + a.Model); on == nil && s.c.Backend.RequestSpecialist != nil && asked == "" {
+		on = func(identity, why, text, _, _ string) (string, error) {
+			return s.c.Backend.RequestSpecialist(identity, why, text)
+		}
+	}
+	if on == nil {
 		return "", errors.New("asking for a specialist is not available here")
 	}
 	if strings.TrimSpace(a.Identity) == "" || strings.TrimSpace(a.Why) == "" {
@@ -516,7 +535,37 @@ func (s *server) requestSpecialist(ctx context.Context, who caller, args json.Ra
 	if err := s.proven(ctx, who, "asked the owner nothing"); err != nil {
 		return "", err
 	}
-	return s.c.Backend.RequestSpecialist(a.Identity, a.Why, a.IdentityText)
+	return on(a.Identity, a.Why, a.IdentityText, strings.TrimSpace(a.Program), strings.TrimSpace(a.Model))
+}
+
+func (s *server) requestWorker(ctx context.Context, who caller, args json.RawMessage) (string, error) {
+	var a struct {
+		Name     string `json:"name"`
+		Task     string `json:"task"`
+		Program  string `json:"program"`
+		Model    string `json:"model"`
+		Effort   string `json:"effort"`
+		Identity string `json:"identity"`
+	}
+	if err := decode(args, &a); err != nil {
+		return "", err
+	}
+	if !who.Lead && !workspaceIsSpecialist(who) {
+		return "", fmt.Errorf("%s is not the lead or a specialist of %s; only they can ask for a worker", who.Name, who.Project.Name)
+	}
+	if s.c.Backend.RequestWorker == nil {
+		return "", errors.New("asking for a worker is not available here")
+	}
+	if strings.TrimSpace(a.Name) == "" || strings.TrimSpace(a.Task) == "" {
+		return "", errors.New("name and task are needed")
+	}
+	if err := s.proven(ctx, who, "asked for no worker"); err != nil {
+		return "", err
+	}
+	return s.c.Backend.RequestWorker(WorkerAsk{
+		Name: strings.TrimSpace(a.Name), Task: a.Task, Program: strings.TrimSpace(a.Program),
+		Model: strings.TrimSpace(a.Model), Effort: strings.TrimSpace(a.Effort), Identity: strings.TrimSpace(a.Identity),
+	})
 }
 
 func (s *server) proposeIdentity(ctx context.Context, who caller, args json.RawMessage) (string, error) {

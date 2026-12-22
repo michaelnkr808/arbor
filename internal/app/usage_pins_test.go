@@ -72,7 +72,7 @@ func TestUsagePinsShowInTheProgramsTableOrder(t *testing.T) {
 	colon(m, "usage pin codex")
 	colon(m, "usage pin Claude Code")
 	forms, _ := m.oneUsageFigure()
-	if len(forms) == 0 || forms[0] != "Claude wk 42% used · Codex 5h 3% used" {
+	if len(forms) == 0 || forms[0] != "Claude wk 42% used, just now · Codex 5h 3% used" {
 		t.Errorf("forms = %q", forms)
 	}
 	colon(m, "usage unpin claudecode")

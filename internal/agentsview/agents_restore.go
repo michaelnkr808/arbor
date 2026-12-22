@@ -700,7 +700,7 @@ func (m *State) RestoreAgent(ctx context.Context, spec RestoreSpec) (Restored, e
 		briefedOpts, left = m.briefed(opts, "")
 	}
 	if typed != "" {
-		rules, lines, typedLeft, _ := m.projectParts(opts, "", m.TeamOn(), false)
+		rules, lines, typedLeft, _ := m.projectParts(opts, "", m.TeamOn(), startPos{})
 		left = firstText(left, typedLeft)
 		typed, _ = joinPromptParts(typed, rules, lines)
 	}
@@ -722,10 +722,7 @@ func (m *State) identityAgain(k programs.Kind, role string) (string, error) {
 	if role == "" || k.FirstPrompt != programs.PromptTyped && k.FirstPrompt != programs.PromptArg {
 		return "", nil
 	}
-	got, problem := m.host.ResolveAgentStart(role)
-	if problem == "" && programs.ByProgram(got.Program).ID != k.ID {
-		problem = "it is not " + strings.ToLower(k.Article()) + " " + k.Name + " identity now"
-	}
+	got, problem := m.resolveRoleOn(role, k.ID)
 	text := ""
 	if problem == "" {
 		var err error

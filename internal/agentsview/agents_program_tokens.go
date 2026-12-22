@@ -150,6 +150,14 @@ func mergePrograms(figs, into map[string]tokens.Figure, models map[string]string
 	}
 }
 
+func mergeProgramTimes(figs map[string]tokens.Figure, into map[string]time.Time) {
+	for key, fig := range figs {
+		if fig.Model != "" && !fig.LastActive.IsZero() {
+			into[key] = fig.LastActive
+		}
+	}
+}
+
 func mergeProgramLast(figs map[string]tokens.Figure, into map[string]string) map[string]string {
 	for key, fig := range figs {
 		if text := clipLast(fig.Last); text != "" {

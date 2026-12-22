@@ -121,6 +121,7 @@ func TestMain(m *testing.M) {
 	realCodexStatus = common.CodexStatus
 	common.CodexStatus = func() string { return "codex not found on PATH" }
 	codexusage.CodexOnPath = func() bool { return false }
+	usageAuto = false
 	// No test reaches a real model for the team file's lines; a test that
 	// wants answers sets its own fake.
 	teamSummaryProvider = func(*Model) (llm.Provider, error) { return nil, errors.New("no model in tests") }

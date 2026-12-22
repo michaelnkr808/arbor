@@ -512,6 +512,9 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// change focus: the wheel scrolls the right pane, and a click comes
 		// back as the key it stands for (mouse.go).
 		return m, m.handleMouse(msg)
+	case usageAutoMsg:
+		m.handleUsageAuto(msg)
+		return m, nil
 	case usageProbeMsg: // a :usage turn ended (usage_probe.go)
 		m.handleUsageProbe(msg)
 		return m, nil
@@ -585,6 +588,7 @@ func (m *Model) updateViewMsg(msg tea.Msg) (tea.Cmd, bool) {
 
 // View draws the screen: the one screen with the status bar underneath.
 func (m *Model) View() string {
+	defer m.pasteEscDrawn()
 	if m.frameReuse {
 		m.frameReuse = false
 		return m.frame

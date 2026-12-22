@@ -6,7 +6,6 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/michaelnkr808/arbor/internal/common"
-	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
 	"github.com/michaelnkr808/arbor/internal/ui"
 )
@@ -45,13 +44,12 @@ func (m *State) extraFlagWords(text string) ([]string, string) {
 // typed before. A Codex identity takes none.
 func (m *State) openFlagsBox(p *agentPicker) {
 	mn := &pickerMenu{kind: choiceFlags, typing: true}
-	if k := programs.ByID(backendOf(p.Identity)); k.Limited() || k.IsOpenCode() {
-		p.Note = common.CleanLine(p.Identity.identityName(), 24) + " is " + strings.ToLower(k.Article()) + " " + k.Name + " identity: extra flags are for Claude Code agents only"
-		m.host.SetNotice(p.Note)
-		return
-	}
-	if id := p.Identity; id != nil && m.identityIsCodex(*id) {
-		p.Note = common.CleanLine(id.identityName(), 24) + " is a Codex identity: extra flags are for Claude Code agents only"
+	if k := pickerKind(p.runWord()); p.Identity != nil && !k.IsClaudeCode() {
+		name := common.CleanLine(p.Identity.identityName(), 24)
+		p.Note = name + " starts on " + k.Name + " here: extra flags are for Claude Code agents only"
+		if p.Identity.Role.Backend == k.ID {
+			p.Note = name + " is " + strings.ToLower(k.Article()) + " " + k.Name + " identity: extra flags are for Claude Code agents only"
+		}
 		m.host.SetNotice(p.Note)
 		return
 	}

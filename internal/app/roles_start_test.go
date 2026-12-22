@@ -85,7 +85,7 @@ func TestRoleSuppliesModelEffortPermissionSkipAndPrompt(t *testing.T) {
 func TestResolutionRefusals(t *testing.T) {
 	e, _ := roleEnv(t)
 	e.writeRole(t, "codex-agent.md", "---\nname: Codex agent\nkind: agent\nbackend: codex\n---\n")
-	e.writeRole(t, "broken.md", "---\nkind: agent\n---\n")
+	e.writeRole(t, "broken.md", "---\nkind: review\n---\n")
 	e.writeRole(t, "headless-codex.md", "---\nname: Headless codex\nkind: headless\nbackend: codex\n---\n")
 	cases := []struct{ role, want string }{
 		{"Headless codex", "is a headless Codex identity, not an agent"},

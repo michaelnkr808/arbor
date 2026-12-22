@@ -73,7 +73,11 @@ func saveUsage(ws *workspace.Workspace, windows []llm.UsageWindow) (map[string]w
 	for _, w := range stampUsage(windows) {
 		fresh[w.Key] = workspace.UsageFigure{Label: w.Label, Used: w.Used, ResetsAt: w.ResetsAt, SeenAt: w.SeenAt}
 	}
-	return ws.MergeClaudeUsage(fresh)
+	saved, err := ws.MergeClaudeUsage(fresh)
+	if err == nil {
+		_ = ws.ClearUsageRefreshBackoff()
+	}
+	return saved, err
 }
 
 // loadUsage reads the figures saved by an earlier run. A damaged file only

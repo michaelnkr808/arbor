@@ -237,8 +237,9 @@ const (
 	codexFooter    = "Press enter to confirm"
 
 	// RefusalTrust and RefusalUpdate are the notices for the refused screens.
-	RefusalTrust  = "That's Claude's trust dialog; answer it yourself"
-	RefusalUpdate = "That's Codex's update screen; answer it yourself"
+	RefusalTrust       = "That's Codex's trust screen; Enter shows its pane, answer it there"
+	RefusalClaudeTrust = "That's Claude's trust dialog; Enter shows its pane, answer it there"
+	RefusalUpdate      = "That's Codex's update screen; answer it yourself"
 )
 
 // codexHeaders are the only lines Codex puts between its question and its
@@ -516,11 +517,12 @@ func parseTrust(lines []string) Prompt {
 // firstRunRefusal says which refused screen the bottom of a screen is, or "".
 func firstRunRefusal(lines []string) string {
 	tail := lines[max(0, len(lines)-refusedWindow):]
-	var trust, updateNow, skip bool
+	var trust, claudeTrust, updateNow, skip bool
 	for _, line := range tail {
 		switch {
-		case strings.Contains(line, "Yes, I trust this folder"), strings.Contains(line, "Is this a project you created or one you trust"),
-			strings.Contains(line, "Do you trust the contents of this directory"):
+		case strings.Contains(line, "Yes, I trust this folder"), strings.Contains(line, "Is this a project you created or one you trust"):
+			claudeTrust = true
+		case strings.Contains(line, "Do you trust the contents of this directory"):
 			trust = true
 		case strings.Contains(line, "Update now"):
 			updateNow = true
@@ -529,6 +531,8 @@ func firstRunRefusal(lines []string) string {
 		}
 	}
 	switch {
+	case claudeTrust:
+		return RefusalClaudeTrust
 	case trust:
 		return RefusalTrust
 	case updateNow && skip:

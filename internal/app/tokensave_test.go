@@ -447,14 +447,11 @@ func TestThePickerEffortNeverReachesACodexAgent(t *testing.T) {
 	if name, detail := line(t, e.m, "Effort"); name != "Effort: low" || detail != "from Cx" {
 		t.Errorf("Effort line = %q / %q", name, detail)
 	}
-	// The Claude lists don't apply to a Codex role: the pop-up says so and
-	// changes nothing.
 	for _, l := range []string{"Model", "Effort"} {
 		pickerLine(t, e.m, l)
 		press(e.m, "enter")
-		press(e.m, "enter")
-		if mn := menuView(e.m); mn == nil || !strings.Contains(mn.Note, "Codex identity") {
-			t.Fatalf("%s pop-up for a Codex role: %+v", l, mn)
+		if mn := menuView(e.m); mn == nil {
+			t.Fatalf("%s pop-up for a Codex role did not open", l)
 		}
 		press(e.m, "esc")
 	}

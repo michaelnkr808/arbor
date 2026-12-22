@@ -50,6 +50,7 @@ type requestOps struct {
 	Tmux     func(args ...string) (string, error) // one tmux command (the caller's own server)
 	ReadFile func(path string) ([]byte, error)    // reads at most limit+1 bytes
 	Getenv   func(string) string
+	Prove    func() (string, error)
 }
 
 func realRequestOps(home string) requestOps {
@@ -63,6 +64,7 @@ func realRequestOps(home string) requestOps {
 		},
 		ReadFile: readCapped,
 		Getenv:   os.Getenv,
+		Prove:    func() (string, error) { return proveOwnPane(home) },
 	}
 }
 
@@ -192,7 +194,7 @@ func specialistName(ws *workspace.Workspace, ops requestOps, project, craft stri
 // runSpecialist is `arbor specialist`. It returns the exit status.
 func runSpecialist(args []string, stdout, stderr io.Writer, ops requestOps) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "arbor specialist: request --identity NAME --why \"one line\" [--file PATH], or status ID")
+		fmt.Fprintln(stderr, "arbor specialist: request --identity NAME --why \"one line\" [--program NAME] [--model NAME] [--file PATH], or status ID")
 		return 2
 	}
 	switch args[0] {
@@ -214,6 +216,8 @@ func specialistRequest(args []string, stdout, stderr io.Writer, ops requestOps) 
 	fs.String("name", "", "") // refused below: a specialist is always named PROJECT-IDENTITY
 	why := fs.String("why", "", "one line: why the project needs it")
 	path := fs.String("file", "", "the file of a new identity, for an identity not in Arbor's identities yet")
+	program := fs.String("program", "", "the program it starts on (claudecode, codex, opencode, grok, antigravity or muse); the identity's own when left out")
+	model := fs.String("model", "", "the model it starts on, one that program takes; the identity's line for that program, else the program's own, when left out")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -222,7 +226,7 @@ func specialistRequest(args []string, stdout, stderr io.Writer, ops requestOps) 
 	named := false
 	fs.Visit(func(f *flag.Flag) { named = named || f.Name == "name" })
 	if named {
-		fmt.Fprintln(stderr, "usage: arbor specialist request --identity NAME --why \"one line\" [--file PATH]")
+		fmt.Fprintln(stderr, "usage: arbor specialist request --identity NAME --why \"one line\" [--program NAME] [--model NAME] [--file PATH]")
 		fmt.Fprintln(stderr, "Specialists are always named PROJECT-IDENTITY.")
 		return 2
 	}
@@ -243,8 +247,9 @@ func specialistRequest(args []string, stdout, stderr io.Writer, ops requestOps) 
 	if err != nil {
 		return refuse(err)
 	}
+	on := specialistOn{program: strings.TrimSpace(*program), model: strings.TrimSpace(*model)}
 	if withFile {
-		return newSpecialistRequest(ws, who, strings.TrimSpace(craft), *why, *path, stdout, refuse, ops)
+		return newSpecialistRequest(ws, who, strings.TrimSpace(craft), *why, *path, on, stdout, refuse, ops)
 	}
 	role, err := ws.RequestCraft(craft)
 	if err != nil {
@@ -254,11 +259,11 @@ func specialistRequest(args []string, stdout, stderr io.Writer, ops requestOps) 
 	if err != nil {
 		return refuse(err)
 	}
-	r, err := ws.AskSpecialist(workspace.SpecialistAsk{ProjectID: who.Project.ID, Lead: who.Name, Craft: role.Name, Name: agent, Why: *why}, ops.Now())
+	r, err := ws.AskSpecialist(workspace.SpecialistAsk{ProjectID: who.Project.ID, Lead: who.Name, Craft: role.Name, Name: agent, Why: *why, Program: on.program, Model: on.model}, ops.Now())
 	if err != nil {
 		return refuse(err)
 	}
-	fmt.Fprintf(stdout, "Asked the owner for a specialist of the identity %s, named %s, in %s (request %s).\n", r.Craft, r.Name, r.Project, r.ID)
+	fmt.Fprintf(stdout, "Asked the owner for a specialist of the identity %s, named %s, in %s%s (request %s).\n", r.Craft, r.Name, r.Project, on.words(), r.ID)
 	fmt.Fprintln(stdout, "Nothing starts until the owner approves it in Arbor's inbox; it expires in 24 hours if nobody answers.")
 	fmt.Fprintln(stdout, "Tell the owner in chat what you asked for and why. Check it with: arbor specialist status "+r.ID)
 	return 0
@@ -267,7 +272,7 @@ func specialistRequest(args []string, stdout, stderr io.Writer, ops requestOps) 
 // newSpecialistRequest is "arbor specialist request --file": one request for
 // a specialist of an identity that roles/ does not have yet, with its file. A
 // identity that roles/ has already is refused: that is a plain request.
-func newSpecialistRequest(ws *workspace.Workspace, who asker, craft, why, path string, stdout io.Writer, refuse func(error) int, ops requestOps) int {
+func newSpecialistRequest(ws *workspace.Workspace, who asker, craft, why, path string, on specialistOn, stdout io.Writer, refuse func(error) int, ops requestOps) int {
 	roles, _, err := ws.LoadRoles()
 	if err != nil {
 		return refuse(err)
@@ -283,33 +288,50 @@ func newSpecialistRequest(ws *workspace.Workspace, who asker, craft, why, path s
 	if err != nil {
 		return refuse(err)
 	}
-	r, err := ws.AskNewSpecialist(workspace.SpecialistAsk{ProjectID: who.Project.ID, Lead: who.Name, Craft: craft, Name: agent, Why: why}, data, ops.Now())
+	r, err := ws.AskNewSpecialist(workspace.SpecialistAsk{ProjectID: who.Project.ID, Lead: who.Name, Craft: craft, Name: agent, Why: why, Program: on.program, Model: on.model}, data, ops.Now())
 	if err != nil {
 		return refuse(err)
 	}
-	fmt.Fprintf(stdout, "Asked the owner for a new specialist named %s in %s, with the new identity %s (request %s). Arbor keeps a copy of your file; editing it now changes nothing.\n", r.Name, r.Project, r.Craft, r.ID)
+	fmt.Fprintf(stdout, "Asked the owner for a new specialist named %s in %s%s, with the new identity %s (request %s). Arbor keeps a copy of your file; editing it now changes nothing.\n", r.Name, r.Project, on.words(), r.Craft, r.ID)
 	fmt.Fprintln(stdout, "Nothing is installed or started until the owner approves it in Arbor's inbox (one answer for both); it expires in 24 hours if nobody answers.")
 	fmt.Fprintln(stdout, "Tell the owner in chat what you asked for and why. Check it with: arbor specialist status "+r.ID)
 	return 0
 }
 
+type specialistOn struct{ program, model string }
+
+func (o specialistOn) words() string {
+	out := ""
+	if o.program != "" {
+		out += " on " + cleanArg(o.program)
+	}
+	if o.model != "" {
+		out += " with the model " + cleanArg(o.model)
+	}
+	return out
+}
+
 func requestStatus(args []string, stdout, stderr io.Writer, ops requestOps) int {
+	return requestStatusAs("arbor specialist status", args, stdout, stderr, ops)
+}
+
+func requestStatusAs(command string, args []string, stdout, stderr io.Writer, ops requestOps) int {
 	if len(args) != 1 {
-		fmt.Fprintln(stderr, "arbor specialist status: give one request id")
+		fmt.Fprintln(stderr, command+": give one request id")
 		return 2
 	}
 	id := strings.TrimSpace(args[0])
 	if !workspace.ValidRequestID(id) {
-		fmt.Fprintln(stderr, "arbor specialist status: "+cleanArg(id)+" is not a request id")
+		fmt.Fprintln(stderr, command+": "+cleanArg(id)+" is not a request id")
 		return 1
 	}
 	r, ok, err := workspace.Open(ops.Home).ReadRequest(id)
 	if err != nil {
-		fmt.Fprintln(stderr, "arbor specialist status: "+err.Error())
+		fmt.Fprintln(stderr, command+": "+err.Error())
 		return 1
 	}
 	if !ok {
-		fmt.Fprintln(stderr, "arbor specialist status: no request "+id)
+		fmt.Fprintln(stderr, command+": no request "+id)
 		return 1
 	}
 	fmt.Fprintln(stdout, r.StatusLine(ops.Now()))
@@ -322,6 +344,9 @@ func requestStatus(args []string, stdout, stderr io.Writer, ops requestOps) int 
 func requestCommand(word string) func(args []string, stdout, stderr io.Writer, ops requestOps) int {
 	if word == "identity" || word == "craft" {
 		return runCraft
+	}
+	if word == "worker" {
+		return runWorker
 	}
 	return runSpecialist
 }

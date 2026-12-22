@@ -29,6 +29,14 @@ func (m *Model) resolveAgentStart(role string) (tmuxdesk.StartOptions, string) {
 	return m.resolveAgent(role, true)
 }
 
+func (m *Model) resolveAgentStartOn(role, program string) (tmuxdesk.StartOptions, string) {
+	return m.resolveAgentAt("", role, program, true)
+}
+
+func (m *Model) checkAgentStartOn(role, program string) (tmuxdesk.StartOptions, string) {
+	return m.resolveAgentAt("", role, program, false)
+}
+
 // checkAgentStart is resolveAgentStart without side effects: nothing is
 // written to disk. The picker uses it for the skip tag and for refusing
 // before it asks for a session name.
@@ -42,15 +50,16 @@ func (m *Model) checkAgentStart(role string) (tmuxdesk.StartOptions, string) {
 // project, the folder a resumed agent worked in), never the open project's by
 // default.
 func (m *Model) resolveAgent(roleName string, write bool) (tmuxdesk.StartOptions, string) {
-	return m.resolveAgentAt("", roleName, write)
+	return m.resolveAgentAt("", roleName, "", write)
 }
 
-// resolveAgentAt is resolveAgent for an agent that works in dir. It reads only
-// the Arbor home and the user's home folder, which never change while Arbor
-// runs.
-func (m *Model) resolveAgentAt(dir, roleName string, write bool) (tmuxdesk.StartOptions, string) {
+// resolveAgentAt is resolveAgent for an agent that works in dir, on program
+// (a backend name; "" is the identity's own, Claude Code for one whose
+// backend is any). It reads only the Arbor home and the user's home folder,
+// which never change while Arbor runs.
+func (m *Model) resolveAgentAt(dir, roleName, program string, write bool) (tmuxdesk.StartOptions, string) {
 	opts := tmuxdesk.StartOptions{Dir: dir}
-	role, problem := m.agentRole(roleName)
+	role, problem := m.agentRole(roleName, program)
 	if problem != "" {
 		return opts, problem
 	}
@@ -73,9 +82,10 @@ func (m *Model) resolveAgentAt(dir, roleName string, write bool) (tmuxdesk.Start
 	return opts, ""
 }
 
-// agentRole finds the role by name and checks it can start an agent. The
-// second result is the reason it can't, or "".
-func (m *Model) agentRole(name string) (workspace.Role, string) {
+// agentRole finds the role by name, as it starts on program (see
+// resolveAgentAt), and checks it can start an agent there. The second result
+// is the reason it can't, or "".
+func (m *Model) agentRole(name, program string) (workspace.Role, string) {
 	roles, problems, err := m.ws.LoadRoles()
 	if err != nil {
 		return workspace.Role{}, "Could not read the identities: " + err.Error()
@@ -94,6 +104,12 @@ func (m *Model) agentRole(name string) (workspace.Role, string) {
 		return role, short + " is a review identity, not an agent"
 	case role.Kind == workspace.RoleHeadless && role.Backend != workspace.BackendClaudeCode:
 		return role, short + " is a headless " + common.BackendName(role.Backend) + " identity, not an agent"
+	}
+	if program == "" {
+		program = role.ProgramOr(workspace.BackendClaudeCode)
+	}
+	role = role.On(program)
+	switch {
 	case !workspace.CanDo(role.Backend, workspace.RoleAgent):
 		return role, short + ": backend can't do this (" + common.BackendName(role.Backend) + ")"
 	case role.Backend == workspace.BackendOpenCode && (role.Effort != "" || role.Permission != "" || role.SkipPermissions):

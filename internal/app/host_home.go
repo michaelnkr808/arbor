@@ -1,6 +1,8 @@
 package app
 
 import (
+	"time"
+
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/michaelnkr808/arbor/internal/codexusage"
@@ -21,7 +23,10 @@ type homeFields struct {
 	usage    map[string]llm.UsageWindow // last good Claude window figure by window name, each with SeenAt
 	codexUse codexusage.CodexUsage
 	// usageProbing is true while a :usage turn runs (usage_probe.go).
-	usageProbing bool
+	usageProbing  bool
+	usageAutoBusy bool
+	usageAutoNext time.Time
+	usageAutoOK   time.Time
 }
 
 // homeHost is the Model as the usage read sees it (codexusage.Host).
@@ -85,7 +90,9 @@ func (m *Model) statusPrompt() string {
 
 // homeAfterUpdate is what the usage read adds to the end of every Update: the Codex
 // usage read when one is due.
-func (m *Model) homeAfterUpdate() tea.Cmd { return m.codexUse.Cmd(m.homeHost()) }
+func (m *Model) homeAfterUpdate() tea.Cmd {
+	return tea.Batch(m.codexUse.Cmd(m.homeHost()), m.usageAutoCmd())
+}
 
 // ---- model.go ----
 

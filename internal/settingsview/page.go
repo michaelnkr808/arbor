@@ -102,6 +102,8 @@ const (
 	RowRules
 	RowProgramMarks
 	RowOpenCodeCap
+	RowUsageAuto
+	RowLeadWorkers
 	// rowBackendBase is not a row: the status lines of the Programs section,
 	// one per program (see programIDs), are numbered from here.
 	rowBackendBase SettingRow = 100
@@ -272,6 +274,8 @@ func (r SettingRow) label() string {
 		return "Weekly usage cap"
 	case RowOpenCodeCap:
 		return "OpenCode spend"
+	case RowUsageAuto:
+		return "Refresh usage by itself"
 	case RowTeam:
 		return "Team file"
 	case RowSweep:
@@ -282,6 +286,8 @@ func (r SettingRow) label() string {
 		return "Retire idle after"
 	case RowLeadNudge:
 		return "Nudge stale brief"
+	case RowLeadWorkers:
+		return "Workers without asking"
 	case RowCodexChecks:
 		return "Checks per day"
 	case RowCodexAuto:
@@ -347,6 +353,8 @@ func (r SettingRow) Title() string {
 		return "Weekly usage cap"
 	case RowOpenCodeCap:
 		return "OpenCode spend per 24 hours"
+	case RowUsageAuto:
+		return "Refresh Claude usage by itself when the figure gets old"
 	case RowTeam:
 		return "Team file: tell agents who else is in the project"
 	case RowSweep:
@@ -357,6 +365,8 @@ func (r SettingRow) Title() string {
 		return "Offer to retire idle specialists after"
 	case RowLeadNudge:
 		return "Nudge a lead whose brief is stale after"
+	case RowLeadWorkers:
+		return "Leads may start workers without asking"
 	case RowCodexChecks:
 		return "Outside checks per day"
 	case RowCodexAuto:
@@ -431,14 +441,18 @@ func (r SettingRow) explanation() string {
 		return "When weekly Claude usage reaches this, the autopilot wraps up and pauses its agent (w resumes it) and no new run starts. 90% by default."
 	case RowOpenCodeCap:
 		return "The most OpenCode agents under the autopilot may spend in a rolling 24 hours before they are paused. Free and local models count as $0. $2 by default."
+	case RowUsageAuto:
+		return "While Arbor is open, asks Claude for a fresh usage figure (one tiny Haiku turn) when the saved one is older than 15 minutes, at most once every 15 minutes across all Arbor windows. Needs claude installed and signed in. :usage refresh still works by hand. On by default."
 	case RowTeam:
 		return "Keeps one line per agent in each project's team file and tells every agent where it is, so work goes to the right teammate. :team shows it. On by default."
 	case RowSweep:
 		return "Closes, by itself, the empty tmux sessions Arbor started for agents once they have been quiet for 10 minutes. It never touches a shell or a running program; :sweep does it by hand. On by default."
 	case RowArborTools:
-		return "Gives every agent Arbor starts the arbor MCP server, so it can see its teammates, message them and ask for a specialist. It can never start, stop or delete an agent. On by default."
+		return "Gives every agent Arbor starts the arbor MCP server, so it can see its teammates, message them and ask for a specialist or a worker. It can never stop or delete an agent, and starts one only for a worker request while leads may start workers without asking. On by default."
 	case RowRetire:
 		return "A specialist idle this long shows in the inbox's flags, where p pauses it and w brings it back. 3 days by default."
+	case RowLeadWorkers:
+		return "Lets a lead or specialist start a worker on any program without your y: its request starts as soon as an Arbor window reads it. An OpenCode worker always waits for your y. Off by default."
 	case RowLeadNudge:
 		return "If a lead keeps working while its brief stays unchanged this long, Arbor types one reminder into its idle input box, at most once a day. 2 days by default."
 	case RowCodexChecks:
@@ -499,7 +513,7 @@ func (r SettingRow) keysHint() string {
 		return "␣ or ↵ cycles 85, 90, 95, 100%"
 	case RowOpenCodeCap:
 		return "␣ or ↵ cycles $1, $2, $5, $10, $20"
-	case RowTeam, RowSweep, RowArborTools, RowCodexAuto, RowCodexRead:
+	case RowTeam, RowSweep, RowUsageAuto, RowArborTools, RowCodexAuto, RowCodexRead, RowLeadWorkers:
 		return "␣ or ↵ turns it on or off"
 	case RowCodexChecks:
 		return "␣ or ↵ cycles off, 2, 4, 6, 10, 20"
@@ -598,6 +612,11 @@ func (s *State) SettingValue(r SettingRow) string {
 		return strconv.Itoa(st.HardStop()) + "%"
 	case RowOpenCodeCap:
 		return "$" + strconv.Itoa(int(st.OpenCodeCap()))
+	case RowUsageAuto:
+		if st.AutoUsage() {
+			return "on"
+		}
+		return "off"
 	case RowTeam:
 		if st.TeamFile() {
 			return "on"
@@ -642,6 +661,11 @@ func (s *State) SettingValue(r SettingRow) string {
 		return orWord(keys.JoinCommand(st.OutsideCommand), "(not set)")
 	case RowCheckerEnv:
 		return orWord(strings.Join(st.OutsideCheckerEnv, " "), "none")
+	case RowLeadWorkers:
+		if st.WorkersStartAlone() {
+			return "on"
+		}
+		return "off"
 	case RowLeadNudge:
 		if d := st.LeadBriefStaleAfter(); d > 0 {
 			return common.Plural(d, "day")
@@ -1046,6 +1070,8 @@ func (s *State) changeSetting(h Host, r SettingRow, viaEnter bool) {
 		s.SaveSetting(h, "OpenCode spend", func(st *keys.Settings) {
 			st.OpenCodeCapDollars = nextChoice(openCodeCapChoices, int(st.OpenCodeCap()))
 		})
+	case RowUsageAuto:
+		s.SaveSetting(h, "Refresh usage by itself", func(st *keys.Settings) { st.UsageAutoOff = !st.UsageAutoOff })
 	case RowTeam:
 		s.SaveSetting(h, "Team file", func(st *keys.Settings) { st.TeamOff = !st.TeamOff })
 	case RowSweep:
@@ -1062,6 +1088,8 @@ func (s *State) changeSetting(h Host, r SettingRow, viaEnter bool) {
 		s.SaveSetting(h, "Read decisions logs", func(st *keys.Settings) { st.CodexReadOff = !st.CodexReadOff })
 	case RowChecker:
 		s.cycleChecker(h)
+	case RowLeadWorkers:
+		s.SaveSetting(h, "Workers without asking", func(st *keys.Settings) { st.LeadsStartWorkers = !st.LeadsStartWorkers })
 	case RowLeadNudge:
 		s.SaveSetting(h, "Nudge stale brief", func(st *keys.Settings) { st.LeadBriefStaleDays = nextRetire(st.LeadBriefStaleAfter()) })
 	case RowPermissions:

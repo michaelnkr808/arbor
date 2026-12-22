@@ -329,6 +329,7 @@ func (m *State) SyncClaudeNodes(polledAt time.Time) {
 			continue // a paused agent is stopped on purpose; whatever the list says of it, it stays "paused"
 		}
 		structural = m.followOwn(node, e, byRule) || structural // what a restore needs, saved when it changes (restore.go)
+		structural = followModel(node, e) || structural
 		// An agent Arbor started (it recorded the tmux session) is named by that
 		// session. While the poll can't tie the listing to the session, the
 		// listing's own generated name must not replace the title: a resumed

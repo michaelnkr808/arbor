@@ -127,7 +127,7 @@ The idea in plain words: Arbor runs a small MCP server of its own, called `arbor
 
 It is on by default. It is handed to Claude Code, Codex, OpenCode and Muse Code agents at their start, next to your servers, and never to Grok and Antigravity. The Agents tab of Settings has the row "Arbor's tools" to turn it off for every agent; a running agent keeps what it started with, and gets (or loses) it at its next start. When your list, or the program's own settings, already has a server called `arbor`, yours wins and Arbor's tools are not handed to that start; the status bar says so. With a `managed-mcp.json` deployed, Claude Code gets none. The server is `arbor mcp serve`, started by the agent's program from its own pane.
 
-The nine tools:
+The ten tools:
 
 - `arbor_whoami`: your name, project and position (agent, specialist or lead).
 - `arbor_agents`: the agents of your own project, with position, program and state.
@@ -136,12 +136,13 @@ The nine tools:
 - `arbor_brief`: read the project's brief. The project's lead can also replace it by giving the whole new text; nobody else can write it.
 - `arbor_team`: read the project's team list.
 - `arbor_request_specialist`: lead only. Asks you for a specialist of an identity. Nothing starts until you approve it in Arbor.
+- `arbor_request_worker`: lead or specialist. Asks for a worker on any agent program to do one task, the way `arbor worker request` does (see [Asking for a worker on any program](agents.md#asking-for-a-worker-on-any-program)). It only files a request: you approve it in Arbor unless you turned on "Leads may start workers without asking", and an OpenCode worker always waits for you.
 - `arbor_propose_identity`: lead only. Proposes a new identity. Nothing is installed until you approve it in Arbor.
 - `arbor_request_status`: where the project's requests to you stand.
 
-What they can never do: start, stop or delete an agent, answer a question or a request, change settings, or reach another project or another computer. An agent sees and messages only its own project.
+What they can never do: stop or delete an agent, answer a question or a request, change settings, or reach another project or another computer. They start an agent in one case only: when you turned on "Leads may start workers without asking", a worker request from a lead or specialist, proven to come from its own pane, starts that worker without your answer (an OpenCode worker still waits for your `y`). With the setting off, nothing they do starts an agent. An agent sees and messages only its own project.
 
-Who is calling is checked every time. Arbor works out the agent from the tmux pane the server runs in and its own record of that agent; one it can't match to exactly one agent of one project is refused. For anything that sends or writes (`arbor_send`, writing the brief, the two requests) it also proves the call comes from the agent's own pane: the pane, the tmux server and the process must be the ones Arbor recorded when it started the agent, and the server must be a descendant of that pane's process. Another agent's server, or one started by hand, can't pass that. Each use and each refusal is one line in the project's daily log, with the agent's name and the tool, never what was sent.
+Who is calling is checked every time. Arbor works out the agent from the tmux pane the server runs in and its own record of that agent; one it can't match to exactly one agent of one project is refused. For anything that sends or writes (`arbor_send`, writing the brief, the three requests) it also proves the call comes from the agent's own pane: the pane, the tmux server and the process must be the ones Arbor recorded when it started the agent, and the server must be a descendant of that pane's process. Another agent's server, or one started by hand, can't pass that. Each use and each refusal is one line in the project's daily log, with the agent's name and the tool, never what was sent.
 
 ## The MCP tab in Arbor
 

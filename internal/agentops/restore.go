@@ -301,8 +301,12 @@ func hasProcess(n *tree.Node) bool {
 // for an agent in the project folder, the folder (until the poll reads it from
 // the agent itself). It returns true when the node changed.
 func recordStartedWith(n *tree.Node, e AgentEntry) bool {
-	changed := n.SkipPermissions != e.StartedSkip || n.AgentModel != e.StartedModel
-	n.SkipPermissions, n.AgentModel = e.StartedSkip, e.StartedModel
+	model := e.StartedModel
+	if followsLive(n, e, model) {
+		model = e.LiveModel
+	}
+	changed := n.SkipPermissions != e.StartedSkip || n.AgentModel != model
+	n.SkipPermissions, n.AgentModel = e.StartedSkip, model
 	if n.AgentRole != e.StartedRole || n.AgentEffort != e.StartedEffort || n.AgentPermission != e.StartedPermission {
 		n.AgentRole, n.AgentEffort, n.AgentPermission, changed = e.StartedRole, e.StartedEffort, e.StartedPermission, true
 	}

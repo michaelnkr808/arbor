@@ -46,7 +46,7 @@ func TestRoleProblemsAreListedAndGoodRolesStillLoad(t *testing.T) {
 	cases := map[string]struct{ text, want string }{
 		"nokind.md":    {"---\nbackend: codex\n---\n", "kind is required"},
 		"badkind.md":   {"---\nkind: chat\nbackend: codex\n---\n", "is not agent, headless or review"},
-		"nobackend.md": {"---\nkind: agent\n---\n", "backend is required"},
+		"nobackend.md": {"---\nkind: review\n---\n", "backend is required"},
 		"badback.md":   {"---\nkind: agent\nbackend: bing\n---\n", `backend "bing" is not one of`},
 		"noheader.md":  {"just text", "must start with a --- header"},
 		"unknown.md":   {"---\nkind: agent\nbackend: codex\nflavor: x\n---\n", `unknown header key "flavor"`},

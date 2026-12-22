@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/michaelnkr808/arbor/internal/common"
@@ -63,14 +62,7 @@ func (m *State) StartScreenFresh(ctx context.Context, k programs.Kind, dir, name
 	launchBack(&opts, r.Model, r.Effort)
 	first, cut := "", false
 	if r.Role != "" {
-		role, problem := m.host.ResolveAgentStart(r.Role)
-		if problem == "" && programs.ByProgram(role.Program).ID != k.ID {
-			article := "a "
-			if strings.ContainsAny(k.Name[:1], "AEIOU") {
-				article = "an "
-			}
-			problem = "it is not " + article + k.Name + " identity now"
-		}
+		role, problem := m.resolveRoleOn(r.Role, k.ID)
 		if problem == "" {
 			text, c, err := readPromptFor(program, role.PromptFile)
 			if err != nil {

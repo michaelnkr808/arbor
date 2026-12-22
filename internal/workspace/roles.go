@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/michaelnkr808/arbor/internal/keys"
 	"github.com/michaelnkr808/arbor/internal/programs"
 )
 
@@ -41,8 +42,8 @@ const (
 // RoleKinds lists the kinds in the order a menu shows them.
 var RoleKinds = []RoleKind{RoleAgent, RoleHeadless, RoleReview}
 
-// The backends a role may name.
 const (
+	BackendAny         = "any"
 	BackendClaudeCode  = "claudecode"
 	BackendCodex       = "codex"
 	BackendGrok        = programs.IDGrok
@@ -123,6 +124,8 @@ type Role struct {
 	// header line), as written: the c picker's Command line starts from them.
 	// Only for a Claude Code agent.
 	ExtraFlags string
+	Models     map[string]string
+	Efforts    map[string]string
 	// Prompt is the body of the file: the system prompt when there is no
 	// prompt_file, or the role's own lines added after the prompt_file's text
 	// when there are both (a variant, see CombinePrompt).
@@ -364,6 +367,16 @@ func parseRole(file, text string) (Role, error) {
 			return Role{}, fmt.Errorf("header line %q is not key: value", line)
 		}
 		key, value = strings.TrimSpace(key), strings.TrimSpace(value)
+		if field, program, ok := programKey(key); ok {
+			if seen[key] {
+				return Role{}, fmt.Errorf("header key %q appears more than once", key)
+			}
+			seen[key] = true
+			if err := r.setProgramField(field, program, value); err != nil {
+				return Role{}, err
+			}
+			continue
+		}
 		if !slices.Contains(roleHeaderKeys, key) {
 			return Role{}, fmt.Errorf("unknown header key %q (keys are lowercase: %s)", key, strings.Join(roleHeaderKeys, ", "))
 		}
@@ -389,6 +402,9 @@ func (r *Role) setField(key, value string) error {
 		r.Kind = RoleKind(value)
 	case "backend":
 		r.Backend = value
+		if value == BackendAny {
+			r.Backend = ""
+		}
 	case "model":
 		r.Model = value
 	case "effort":
@@ -418,8 +434,11 @@ func (r Role) validate(seen map[string]bool) error {
 		return fmt.Errorf("kind %q is not agent, headless or review", r.Kind)
 	}
 	switch {
+	case r.Backend == "" && r.Kind != RoleAgent:
+		return fmt.Errorf("backend is required (%s); only an agent identity may name any", strings.Join(RoleBackends(), ", "))
+	case r.Backend == "" && (seen["model"] || seen["effort"]):
+		return errors.New("an identity with backend any names its model and effort for each program (model.codex: ..., effort.codex: ...), not on a model or effort line")
 	case r.Backend == "":
-		return fmt.Errorf("backend is required (%s)", strings.Join(RoleBackends(), ", "))
 	case !slices.Contains(RoleBackends(), r.Backend):
 		return fmt.Errorf("backend %q is not one of %s", r.Backend, strings.Join(RoleBackends(), ", "))
 	case r.Kind != RoleAgent && !slices.Contains(Backends, r.Backend) && !CanDo(r.Backend, r.Kind):
@@ -440,10 +459,129 @@ func (r Role) validate(seen map[string]bool) error {
 	case !seen[ExtraFlagsKey]:
 	case r.ExtraFlags == "":
 		return errors.New("extra_flags is empty (leave the line out for none)")
-	case r.Kind != RoleAgent || r.Backend != BackendClaudeCode:
-		return errors.New("extra_flags only applies to kind: agent with backend: claudecode")
+	case r.Kind != RoleAgent || r.Backend != BackendClaudeCode && r.Backend != "":
+		return errors.New("extra_flags only applies to kind: agent with backend: claudecode or any")
+	}
+	if (len(r.Models) > 0 || len(r.Efforts) > 0) && r.Kind == RoleReview {
+		return errors.New("model.PROGRAM and effort.PROGRAM lines are for identities an agent starts as, not review")
 	}
 	return nil
+}
+
+func programKey(key string) (field, program string, ok bool) {
+	field, program, ok = strings.Cut(key, ".")
+	if !ok || field != "model" && field != "effort" {
+		return "", "", false
+	}
+	return field, program, true
+}
+
+func (r *Role) setProgramField(field, program, value string) error {
+	if !slices.Contains(RoleBackends(), program) {
+		return fmt.Errorf("header key %s.%s names no program (programs are %s)", field, program, strings.Join(RoleBackends(), ", "))
+	}
+	if value == "" {
+		return fmt.Errorf("%s.%s is empty (leave the line out for the program's own)", field, program)
+	}
+	if field == "model" {
+		if why := CheckProgramModel(program, value); why != "" {
+			return fmt.Errorf("model.%s: %s", program, why)
+		}
+		r.Models = withProgramValue(r.Models, program, value)
+		return nil
+	}
+	if why := CheckProgramEffort(program, value); why != "" {
+		return fmt.Errorf("effort.%s: %s", program, why)
+	}
+	r.Efforts = withProgramValue(r.Efforts, program, value)
+	return nil
+}
+
+func withProgramValue(m map[string]string, program, value string) map[string]string {
+	if m == nil {
+		m = map[string]string{}
+	}
+	m[program] = value
+	return m
+}
+
+func CheckProgramModel(program, model string) string {
+	k := programs.ByID(program)
+	switch {
+	case !k.Known():
+		return "no program is called " + program
+	case k.Limited():
+		return k.Name + " starts on its own model: Arbor doesn't set one for it"
+	case k.IsOpenCode() && strings.Contains(model, "#"):
+		return "a #variant can't be set for an OpenCode agent yet: give the model alone"
+	case k.IsOpenCode():
+		return k.CheckModel(model)
+	case otherFamily(k, model) != "":
+		return otherFamily(k, model)
+	case len(model) > programs.MaxModelName:
+		return fmt.Sprintf("not a model name: at most %d characters", programs.MaxModelName)
+	case !keys.ValidAgentModelName(model):
+		return "not a model name: use letters, digits and . - _ : @ only, no spaces"
+	}
+	return ""
+}
+
+func otherFamily(k programs.Kind, model string) string {
+	owner, ok := programs.ModelOwner(model)
+	if !ok || owner.ID == k.ID {
+		return ""
+	}
+	return model + " is " + strings.ToLower(owner.Article()) + " " + owner.Name + " model, not one " + k.Name + " starts on"
+}
+
+func CheckProgramEffort(program, effort string) string {
+	k := programs.ByID(program)
+	switch {
+	case !k.Known():
+		return "no program is called " + program
+	case k.Limited() || k.Launch().EffortFlag == "" || k.IsOpenCode():
+		return "effort doesn't apply to " + k.Name
+	case len(k.Launch().Efforts) > 0 && !slices.Contains(k.Launch().Efforts, effort):
+		return effort + " is not one of " + k.Name + "'s levels (" + strings.Join(k.Launch().Efforts, ", ") + ")"
+	}
+	return ""
+}
+
+func (r Role) ProgramOr(fallback string) string {
+	if r.Backend == "" {
+		return fallback
+	}
+	return r.Backend
+}
+
+func (r Role) On(program string) Role {
+	out := r
+	out.Backend = program
+	if program != r.Backend {
+		if r.Backend != "" {
+			out.Model, out.Effort = "", ""
+		}
+		if program != BackendClaudeCode {
+			out.Permission, out.ExtraFlags = "", ""
+		}
+		if program == BackendOpenCode {
+			out.SkipPermissions = false
+		}
+	}
+	if v, ok := r.Models[program]; ok {
+		out.Model = v
+	}
+	if v, ok := r.Efforts[program]; ok {
+		out.Effort = v
+	}
+	return out
+}
+
+func (r Role) CanDoKind() bool {
+	if r.Backend == "" {
+		return r.Kind == RoleAgent
+	}
+	return CanDo(r.Backend, r.Kind)
 }
 
 // exampleRoles are the built-in roles, written once each. Lead and Worker

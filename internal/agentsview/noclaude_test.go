@@ -153,7 +153,7 @@ func TestWithClaudeCodeTheProgramLineCyclesAsBefore(t *testing.T) {
 	p.chooseIdentity(len(p.Identities) - 1)
 	r.s.syncPicker(p)
 	r.s.cycleProgram(p)
-	if got := shownProgramFor(p.pickedProgram, p.Identity); got != "Codex" {
+	if got := shownProgramFor(p.pickedProgram, p.Identity); got != "Claude Code" {
 		t.Errorf("after Grok Build with a Grok identity the cycle shows %q", got)
 	}
 }

@@ -32,8 +32,7 @@ const (
 )
 
 func MailProgram(program string) bool {
-	k := programs.ByProgram(program)
-	return k.Allows(programs.Reply) && !k.IsAntigravity()
+	return programs.ByProgram(program).Allows(programs.Reply)
 }
 
 func mailWellFormed(m MailMessage) bool {

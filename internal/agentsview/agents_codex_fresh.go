@@ -66,10 +66,7 @@ func (m *State) StartCodexFresh(ctx context.Context, dir, name string, skip bool
 	launchBack(&opts, r.Model, r.Effort)
 	first, cut := "", false
 	if r.Role != "" {
-		role, problem := m.host.ResolveAgentStart(r.Role)
-		if problem == "" && !programs.ByProgram(role.Program).IsCodex() {
-			problem = "it is not a Codex identity now"
-		}
+		role, problem := m.resolveRoleOn(r.Role, programs.IDCodex)
 		if problem == "" {
 			text, c, err := ReadPromptText(role.PromptFile)
 			if err != nil {
@@ -96,7 +93,7 @@ func (m *State) StartCodexFresh(ctx context.Context, dir, name string, skip bool
 	identity, rules, lines := first, "", ""
 	if first != "" || greeting != "" {
 		var typedLeft string
-		rules, lines, typedLeft, _ = m.projectParts(opts, "", m.TeamOn(), false)
+		rules, lines, typedLeft, _ = m.projectParts(opts, "", m.TeamOn(), startPos{})
 		left = firstText(left, typedLeft)
 		first, _ = joinPromptParts(identity, rules, lines)
 	}
