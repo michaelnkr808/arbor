@@ -269,7 +269,16 @@ func remoteWorkerFinished(r Row) bool {
 	case "DONE", "finished":
 		return true
 	}
-	return false
+	return r.State == endedUnfinishedWords
+}
+
+func remoteOverWord(crew []Row) string {
+	for _, r := range crew {
+		if r.State == endedUnfinishedWords {
+			return "ended"
+		}
+	}
+	return "finished"
 }
 
 // remoteFoldKey is what a remote lead's lines are kept open by: the machine
@@ -301,7 +310,7 @@ func (m *State) remoteCrewRows(lead Row, crew []Row) []Row {
 	}
 	text := common.Plural(len(live), "worker")
 	if len(live) == 0 {
-		text = common.Plural(len(crew), "worker") + " · all finished"
+		text = common.Plural(len(crew), "worker") + " · all " + remoteOverWord(crew)
 	}
 	if needs > 0 {
 		text += " · " + strconv.Itoa(needs) + " needs you"
@@ -318,7 +327,7 @@ func (m *State) remoteCrewRows(lead Row, crew []Row) []Row {
 	}
 	// The finished ones go behind one line, where the first of them was.
 	fOpen := m.machines.finishedOpen[key]
-	group := m.remoteFoldLine(lead, "finished", key, fOpen, strconv.Itoa(finished)+" finished")
+	group := m.remoteFoldLine(lead, "finished", key, fOpen, strconv.Itoa(finished)+" "+remoteOverWord(crew))
 	group.Dim = true
 	placed := false
 	for _, w := range crew {

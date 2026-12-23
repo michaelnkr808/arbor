@@ -122,6 +122,8 @@ type Settings struct {
 
 	ProgramMarks string `json:"program_marks,omitempty"`
 
+	StillLights bool `json:"still_lights,omitempty"`
+
 	// HardCeiling is the weekly usage percentage at or above which the
 	// autopilot's agent is paused (the usage hard stop). A file that leaves it
 	// out, or says 0, gets the default (see HardStop), or the queue_hard_ceiling
@@ -281,6 +283,8 @@ const (
 )
 
 func (s Settings) ProgramLetters() bool { return s.ProgramMarks == ProgramMarksLetters }
+
+func (s Settings) MovingLights() bool { return !s.StillLights }
 
 func (s Settings) ProgramLogos() bool {
 	return s.ProgramMarks == "" || s.ProgramMarks == ProgramMarksLogos

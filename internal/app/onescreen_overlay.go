@@ -439,6 +439,10 @@ func (m *Model) oneOverlayParts() []ui.Hint {
 	case ovAutopilot:
 		parts = append(parts, m.autopilotHints()...)
 	case ovRequest:
+		if m.reqPanel.pick != nil {
+			parts = m.requestPickHints()
+			break
+		}
 		parts = append(parts, ui.Hints("y approve", "n decline", "j k scroll")...)
 	case ovCloseAll:
 		parts = append(parts, ui.Hints("y closes all", "n cancels")...)

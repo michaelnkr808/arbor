@@ -22,7 +22,7 @@ func (m *Model) questionLineKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 		}
 		return cmd, true
 	}
-	if msg.String() != ":" || !m.questionOpen() {
+	if msg.String() != ":" || !m.questionOpen() || m.requestTyping() {
 		return nil, false
 	}
 	under := m.line.ask

@@ -15,6 +15,7 @@ import (
 	"github.com/michaelnkr808/arbor/internal/claudeagents"
 	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/keys"
+	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/ui"
 	"github.com/michaelnkr808/arbor/internal/workspace"
 )
@@ -59,8 +60,9 @@ const rolePreviewLines = 40
 
 // The two picker entries that are not values.
 const (
-	noneChoice = "(none)"
-	typeChoice = "other…"
+	noneChoice       = "(none)"
+	typeChoice       = "other…"
+	anyProgramChoice = "any program"
 )
 
 // agentNotice is what n, d and Enter say on a Claude Code agent row.
@@ -74,9 +76,8 @@ var agentCoreKeys = []string{"name", "description", "model", "effort", "tools", 
 var roleHints = map[string]string{
 	"name":             "any name, unique",
 	"kind":             "agent | headless | review",
-	"backend":          "claudecode | codex",
+	"backend":          "claudecode | codex | opencode | grok | antigravity | muse, or any program (kind agent only)",
 	"model":            "a model name, or none",
-	"effort":           "none | low | medium | high | xhigh | max",
 	"permission":       "none | acceptEdits | plan | manual | dontAsk | auto",
 	"skip_permissions": "true | false (kind agent only)",
 	"prompt_file":      "a file path, or none (then the text below the header is the prompt; with both, the file comes first)",
@@ -117,6 +118,8 @@ type rolesTab struct {
 	editKey string   // the header key a text box is editing
 	choices []string // the picker's entries
 	pickAt  int      // the picker's cursor
+	lists   map[string]RoleLists
+	reading map[string]bool
 	// lastEdit is the editor command most recently handed to Bubbletea. It is
 	// kept so tests can look at the command without running an editor.
 	lastEdit *exec.Cmd
@@ -390,7 +393,11 @@ func (s *State) RoleRows() []ui.SettingsRow {
 func roleRow(r workspace.Role, e roleEntry) ui.SettingsRow {
 	text := common.CleanLine(roleShown(r.Name), 30)
 	var tag []string // the model, dim after the name; a backend other than Claude Code comes first
-	if r.Backend != workspace.BackendClaudeCode {
+	switch r.Backend {
+	case workspace.BackendClaudeCode:
+	case "":
+		tag = append(tag, anyProgramChoice)
+	default:
 		tag = append(tag, common.ShortBackend(r.Backend))
 	}
 	if r.Model != "" {
@@ -579,6 +586,7 @@ func roleSummaryLines(roles []workspace.Role, r workspace.Role, userHome string)
 	case r.Kind == workspace.RoleAgent || r.Permission != "":
 		lines = append(lines, ui.PageLine{Label: "Permissions:", Text: permissionWords(r.Permission)})
 	}
+	lines = append(lines, programLines(r)...)
 	if parent := variantParentName(roles, r); parent != "" {
 		lines = append(lines, ui.PageLine{Label: "Variant of:", Text: parent})
 	}
@@ -624,7 +632,7 @@ func (s *State) roleFormLines(h Host, r workspace.Role) []ui.PageLine {
 		}
 		lines = append(lines, ui.PageLine{Text: mark + key + ": " + common.CleanLine(value, 60), Style: style})
 	}
-	hint := roleHints[workspace.RoleFieldKeys()[common.ClampTo(tab.formRow, len(workspace.RoleFieldKeys()))]]
+	hint := roleHint(r, workspace.RoleFieldKeys()[common.ClampTo(tab.formRow, len(workspace.RoleFieldKeys()))])
 	return append(lines, ui.PageLine{}, ui.PageLine{Label: "allowed:", Text: hint, Style: ui.PageDim})
 }
 
@@ -698,6 +706,9 @@ func roleFieldValue(r workspace.Role, key string) string {
 	case "kind":
 		return string(r.Kind)
 	case "backend":
+		if r.Backend == "" && r.Kind == workspace.RoleAgent {
+			return anyProgramChoice
+		}
 		return r.Backend
 	case "model":
 		return r.Model
@@ -725,8 +736,12 @@ func (s *State) pickMenu(r workspace.Role) ui.PickerMenu {
 	if t := []rune(title); len(t) > 0 {
 		title = strings.ToUpper(string(t[:1])) + string(t[1:])
 	}
-	mn := ui.PickerMenu{Title: title, Cursor: tab.pickAt}
+	mn := ui.PickerMenu{Title: title, Cursor: tab.pickAt, Note: s.listsNote(r, tab.editKey)}
 	for _, c := range tab.choices {
+		if m, ok := s.listedChoice(r, c); ok && tab.editKey == "model" {
+			mn.Choices = append(mn.Choices, ui.PickerChoice{Name: m.Name, Detail: m.Detail})
+			continue
+		}
 		mn.Choices = append(mn.Choices, ui.PickerChoice{Name: c, Detail: pickDetail(tab.editKey, c, r)})
 	}
 	return mn
@@ -927,7 +942,7 @@ func (s *State) handleFormKey(h Host, msg tea.KeyMsg) tea.Cmd {
 	case "k", "up":
 		tab.formRow = max(tab.formRow-1, 0)
 	case "enter", " ":
-		s.beginFieldEdit()
+		return s.beginFieldEdit(h)
 	case "e":
 		return s.editSelectedRole(h)
 	default:
@@ -937,24 +952,28 @@ func (s *State) handleFormKey(h Host, msg tea.KeyMsg) tea.Cmd {
 }
 
 // beginFieldEdit opens the picker or the text box for the form's row.
-func (s *State) beginFieldEdit() {
+func (s *State) beginFieldEdit(h Host) tea.Cmd {
 	tab := &s.page.roles
 	sel := s.SelectedRole()
 	if sel.Role == nil {
 		tab.mode = RoleList
-		return
+		return nil
 	}
 	tab.message = ""
 	r := *sel.Role
 	tab.editKey = workspace.RoleFieldKeys()[tab.formRow]
-	tab.choices = pickChoices(r, tab.editKey)
+	tab.choices = s.fieldChoices(r, tab.editKey)
 	if tab.choices == nil {
 		s.beginTextEdit(tab.editKey, roleFieldValue(r, tab.editKey))
-		return
+		return nil
 	}
 	now := orWord(roleFieldValue(r, tab.editKey), noneChoice)
 	tab.pickAt = max(0, slices.Index(tab.choices, now))
 	tab.mode = RolePick
+	if tab.editKey == "model" || tab.editKey == "effort" {
+		return s.readRoleLists(h, r)
+	}
+	return nil
 }
 
 // beginTextEdit opens the text box for a key, starting from its value.
@@ -979,6 +998,9 @@ func pickChoices(r workspace.Role, key string) []string {
 		}
 		return out
 	case "backend":
+		if r.Kind == workspace.RoleAgent {
+			return append(workspace.RoleBackends(), anyProgramChoice)
+		}
 		return workspace.RoleBackends()
 	case "model":
 		out := append([]string{noneChoice}, knownModels(r.Backend)...)
@@ -987,7 +1009,10 @@ func pickChoices(r workspace.Role, key string) []string {
 		}
 		return append(out, typeChoice)
 	case "effort":
-		return append([]string{noneChoice}, EffortChoices[1:]...)
+		if programs.ByID(r.Backend).IsCodex() {
+			return append([]string{noneChoice}, EffortChoices[1:]...)
+		}
+		return append([]string{noneChoice}, effortChoices(r)...)
 	case "permission":
 		return append([]string{noneChoice}, workspace.RolePermissions()...)
 	case "skip_permissions":
@@ -1018,6 +1043,8 @@ func (s *State) handlePickKey(h Host, msg tea.KeyMsg) {
 			return
 		case choice == noneChoice, tab.editKey == "skip_permissions" && choice == "false":
 			choice = "" // no line in the file
+		case tab.editKey == "backend" && choice == anyProgramChoice:
+			choice = workspace.BackendAny
 		}
 		s.saveRoleField(h, tab.editKey, choice)
 		tab.mode = RoleForm
@@ -1045,6 +1072,17 @@ func (s *State) handleTextKey(h Host, msg tea.KeyMsg) tea.Cmd {
 	return cmd
 }
 
+func anyProgramModelReason(r workspace.Role) string {
+	lines := "the Model and Effort lines"
+	switch {
+	case r.Effort == "":
+		lines = "the Model line"
+	case r.Model == "":
+		lines = "the Effort line"
+	}
+	return "Not saved: set " + lines + " to " + noneChoice + " first, then pick " + anyProgramChoice + " again. A model or effort belongs to one program: in the file, name it for each (model.codex: ..., effort.codex: ...)"
+}
+
 // saveRoleField writes one header field of the selected role. When the
 // workspace refuses, the reason goes to the tab's message and nothing is
 // written. It returns whether the change was saved.
@@ -1056,6 +1094,10 @@ func (s *State) saveRoleField(h Host, key, value string) bool {
 	}
 	file := sel.Role.File
 	notice, err := h.Workspace().SetRoleField(file, key, value)
+	if errors.Is(err, workspace.ErrAnyProgramModel) && key == "backend" {
+		tab.message = anyProgramModelReason(*sel.Role)
+		return false
+	}
 	if err != nil {
 		tab.message = "Not saved: " + err.Error()
 		return false

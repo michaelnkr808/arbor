@@ -31,6 +31,7 @@ func TestTabsAndSectionsAreInTheApprovedOrder(t *testing.T) {
 		TabTheme: {
 			{"Colours", []SettingRow{RowTheme, RowAccent, RowProgramMarks}},
 			{"Agent list", []SettingRow{RowSummaries, RowContextWrap, RowContextClose}},
+			{"Motion", []SettingRow{RowMovingLights}},
 			{"Keys", []SettingRow{RowVim, RowNextAfterAnswer}},
 		},
 		TabAutopilot: {

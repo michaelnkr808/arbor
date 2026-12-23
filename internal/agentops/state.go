@@ -312,6 +312,9 @@ func (m *State) Update(msg tea.Msg) (tea.Cmd, bool) {
 	case unseenCheckMsg:
 		m.handleUnseenCheck(msg)
 		return nil, true
+	case foundCheckMsg:
+		m.handleFoundCheck(msg)
+		return nil, true
 	case outsideStopMsg: // w on an agent Arbor did not start (outside.go)
 		m.handleOutsideStop(msg)
 		return nil, true

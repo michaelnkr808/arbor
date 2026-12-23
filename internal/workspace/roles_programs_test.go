@@ -44,7 +44,7 @@ func TestAProgramWithoutALineStartsOnItsOwnModel(t *testing.T) {
 func TestPerProgramLinesAreCheckedAsAStartOnThatProgram(t *testing.T) {
 	head := "---\nname: X\nkind: agent\nbackend: claudecode\n"
 	for line, want := range map[string]string{
-		"model.grok: grok-4":         "starts on its own model",
+		"model.grok: has space":      "not a model name",
 		"effort.opencode: high":      "effort doesn't apply to OpenCode",
 		"model.cursor: x":            "names no program",
 		"effort.codex: enormous":     "is not one of Codex's levels",
@@ -53,7 +53,7 @@ func TestPerProgramLinesAreCheckedAsAStartOnThatProgram(t *testing.T) {
 		"model.opencode: a/b#high":   "#variant",
 		"model.codex:":               "is empty",
 		"effort.claudecode: ultra":   "is not one of Claude Code's levels",
-		"model.antigravity: gemini3": "starts on its own model",
+		"model.antigravity: gem ini": "not a model name",
 	} {
 		_, err := parseRole("x.md", head+line+"\n---\n")
 		if err == nil || !strings.Contains(err.Error(), want) {
@@ -98,7 +98,7 @@ func TestASpecialistMayBeAskedForOnAProgramAndModel(t *testing.T) {
 		{"cursor", "", "no program is called"},
 		{BackendOpenCode, "", "OpenCode agents are started by the owner only"},
 		{BackendCodex, "bad name", "not a model name"},
-		{BackendGrok, "grok-4", "starts on its own model"},
+		{BackendGrok, "bad name", "not a model name"},
 	} {
 		if err := CheckSpecialistOn(lit, c.program, c.model); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s %s: %v", c.program, c.model, err)

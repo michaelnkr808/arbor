@@ -64,7 +64,7 @@ The Recent group (agents finished today), a lead's "finished" line and leftover 
 | `state` | Means | A person is waited for? |
 | --- | --- | --- |
 | `needs_you` | It stopped and waits for your answer or approval (also: a lead whose worker is blocked, a folder to trust, the Code Mode question). | Yes. `needs_you` is true. |
-| `asked` | It is idle and its last message ended in a question. A guess from its words. | Maybe: it waits for your reply to that question, but Arbor does not count it as needing you (`arbor waiting` shows it apart, as "asked"). |
+| `asked` | It is idle and its last message ended in a question. A guess from its words. Claude Code, Codex and OpenCode only: Arbor reads no last message of Grok Build, Antigravity or Muse Code. | Maybe: it waits for your reply to that question, but Arbor does not count it as needing you (`arbor waiting` shows it apart, as "asked"). |
 | `blocked` | A worker that reported it cannot go on. | Its lead is the one waiting, and the lead shows as `needs_you`. The worker itself is not counted. |
 | `quiet` | It is working but its screen has not changed for a while. A guess that it is stuck; how long is the person's "Quiet after" setting, so it differs between machines. | No. Not counted. |
 | `working` | Busy with a turn (or a worker still running). | No. |
@@ -73,8 +73,8 @@ The Recent group (agents finished today), a lead's "finished" line and leftover 
 | `paused` | Stopped on purpose by a person (the `w` key). Its record stays. It comes back only when a person resumes it. | No. |
 | `stopped_by_restart` | Its process ended because the machine or tmux restarted. Arbor offers to restore it, but does not on its own. | No. |
 | `finished` | Its work is done (also a worker that reported DONE or ended). | No. |
-| `failed` | It ended with an error. | No. |
-| `stopped` | Claude Code reports it stopped. It is not one Arbor paused (that is `paused`). | No. |
+| `failed` | It ended with an error (Claude Code). A failed OpenCode turn is announced as failed but the row reads `idle`. | No. |
+| `stopped` | Claude Code reports it stopped. It is not one Arbor paused (that is `paused`). Also a Claude Code subagent worker that ended without finishing. | No. |
 | `terminal` | A session in a terminal Arbor cannot act on. | No. |
 | `unknown` | Claude Code reported a state Arbor does not know. | No. |
 

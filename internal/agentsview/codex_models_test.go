@@ -261,8 +261,8 @@ func TestCodexsListIsAskedOnlyOnceCodexIsPickedAndOncePerPicker(t *testing.T) {
 			s.Update(c())
 		}
 	}
-	if *calls != 3 {
-		t.Errorf("three programs list models and each was asked %d times in all, want 3", *calls)
+	if *calls != 5 {
+		t.Errorf("five programs list models and each was asked %d times in all, want 5", *calls)
 	}
 }
 

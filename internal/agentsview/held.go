@@ -151,6 +151,7 @@ var heldLockWait = time.Second
 type heldState struct {
 	All      map[string]workspace.HeldMessage // as read last, by workspace.HeldKey
 	Mail     []workspace.MailMessage
+	Passes   map[string][]workspace.Delivered
 	Problem  string // why the file was refused, "" when it was not
 	reading  bool   // a read of the file is under way
 	sending  string // the key of the message being tried now
@@ -184,6 +185,7 @@ const (
 	heldDropped                 // r, emptied (or Ctrl+X) dropped one
 	heldStopped                 // a message was kept back as a draft
 	heldMailMoved
+	heldPassed
 )
 
 // heldMsg is the result of every held-message command.
@@ -226,6 +228,9 @@ type heldMsg struct {
 	program string
 	id      string
 	from    string
+	pass    workspace.Delivered
+	passIn  string
+	passes  map[string][]workspace.Delivered
 }
 
 // heldTick is what a poll adds: read the file again, then maybe send one.
@@ -236,9 +241,10 @@ func (m *State) heldTick() tea.Cmd {
 		return nil
 	}
 	h.reading = true
+	projects := m.passProjects()
 	return func() tea.Msg {
 		all, mail, problem := ws.LoadHeldMail()
-		return heldMsg{kind: heldRead, all: all, mail: mail, problem: problem}
+		return heldMsg{kind: heldRead, all: all, mail: mail, problem: problem, passes: readPasses(ws, projects)}
 	}
 }
 
@@ -252,6 +258,9 @@ func (m *State) handleHeld(msg heldMsg) tea.Cmd {
 		h.mine = map[string]bool{}
 	}
 	cmd := m.handleHeldKind(msg)
+	if record := m.recordPass(msg); record != nil {
+		cmd = tea.Batch(cmd, record)
+	}
 	if msg.pruned > 0 { // never silent: said once, and logged
 		note := fmt.Sprintf("%d old held messages were dropped", msg.pruned)
 		if msg.pruned == 1 {
@@ -270,6 +279,7 @@ func (m *State) handleHeldKind(msg heldMsg) tea.Cmd {
 	case heldRead:
 		h.reading = false
 		h.All, h.Mail = msg.all, msg.mail
+		m.takePasses(msg.passes)
 		if msg.problem != "" && msg.problem != h.Problem {
 			m.host.SetNotice(common.CleanLine(msg.problem, 200))
 		}
@@ -360,6 +370,9 @@ func (m *State) handleHeldKind(msg heldMsg) tea.Cmd {
 		return m.heldTick()
 	case heldMailMoved:
 		return m.handleMailMoved(msg)
+	case heldPassed:
+		m.takePasses(msg.passes)
+		return nil
 	case heldStopped:
 		h.sending = ""
 		if msg.err != nil {
@@ -809,6 +822,9 @@ func (m *State) sendHeld(key string, e workspace.HeldMessage, t answerTarget) te
 		switch {
 		case err == nil:
 			res.sent = true
+			if took.From != "" {
+				res.pass, res.passIn = workspace.Delivered{ID: took.ID, From: took.From, To: took.Agent, At: clock().UTC()}, took.Project
+			}
 			change = func(cur workspace.HeldMessage, all map[string]workspace.HeldMessage) {
 				res.afterAll = cur.State == workspace.HeldInBox
 				delete(all, key)

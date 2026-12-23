@@ -11,6 +11,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/klauspost/compress/zstd"
@@ -177,6 +178,44 @@ func BeganChecked(home string, since time.Time) ([]Thread, error) {
 		}
 	}
 	return out, nil
+}
+
+var firstLines = struct {
+	sync.Mutex
+	byPath map[string]Thread
+}{byPath: map[string]Thread{}}
+
+func readThreadKept(path string) Thread {
+	firstLines.Lock()
+	t, ok := firstLines.byPath[path]
+	firstLines.Unlock()
+	if ok {
+		return t
+	}
+	if t = ReadThread(path); t.ID == "" {
+		return t
+	}
+	firstLines.Lock()
+	defer firstLines.Unlock()
+	if len(firstLines.byPath) >= maxRemembered {
+		firstLines.byPath = map[string]Thread{}
+	}
+	firstLines.byPath[path] = t
+	return t
+}
+
+func BeganKept(home string, since time.Time) []Thread {
+	if home == "" || since.IsZero() {
+		return nil
+	}
+	var out []Thread
+	for _, p := range threadFiles(home, nameTime(since.Add(-26*time.Hour))) {
+		t := readThreadKept(p)
+		if at, ok := t.Started(); ok && t.Terminal() && !at.Before(since) {
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 // In lists the ids of the threads that ran in dir and began at or after

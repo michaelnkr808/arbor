@@ -80,8 +80,8 @@ func (m *Model) claudeActedOn(what, arg string) bool {
 		if st, err := m.autopilotStore().Load(); err != nil || st.Active() {
 			return false
 		}
-		_, _, why := m.autopilotTarget()
-		return why == ""
+		t, _, why := m.autopilotTarget()
+		return why == "" && t.Kind().IsClaudeCode()
 	case ":adopt":
 		return m.claudeAtCursor()
 	}

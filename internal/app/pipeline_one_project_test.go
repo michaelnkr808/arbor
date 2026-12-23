@@ -7,6 +7,7 @@ import (
 
 func TestPipelineDonePanelListsOnlyTheShownProject(t *testing.T) {
 	sc := diaScene(t, "pipeline")
+	pipeAgentInSecondProject(t, sc)
 	m := sc.m
 	if s := oneScreenText(m); !strings.Contains(s, "old DONE") {
 		t.Fatalf("the done panel of proj-005 does not list its worker's DONE:\n%s", s)

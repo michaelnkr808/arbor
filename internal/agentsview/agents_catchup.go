@@ -32,7 +32,7 @@ func readCatchUps(cache *tokens.Cache, targets []tokenTarget) map[string]tokens.
 		if t.Codex {
 			continue
 		}
-		path := cache.Path(t.Key, t.Path)
+		path := t.path(cache)
 		if path == "" {
 			continue
 		}

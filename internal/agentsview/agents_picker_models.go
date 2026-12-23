@@ -34,6 +34,8 @@ type listedModels struct {
 	models   []modellist.Model
 	builtin  bool
 	err      string
+	signIn   string
+	leftOut  int
 	gen      int
 	epoch    int
 	retrying bool
@@ -137,15 +139,26 @@ func (m *State) handleListedModels(msg listedModelsMsg) {
 // each, or why there are none.
 func listedFrom(k programs.Kind, res modellist.Result, err error) listedModels {
 	got := listedModels{state: fetchDone, builtin: res.Builtin}
+	cat, _ := k.ModelCatalog()
+	if cat.Slashes {
+		got.leftOut = res.Refused
+	}
 	switch {
 	case errors.Is(err, context.Canceled):
 		return listedModels{}
 	case err != nil && !errors.Is(err, modellist.ErrNoModels):
 		got.state, got.err = fetchFailed, err.Error()
+		var out *modellist.SignedOutError
+		if errors.As(err, &out) {
+			got.signIn = out.SignIn
+		}
 		return got
 	}
 	for i, n := range res.Names {
 		if !usableModel(k, n) {
+			if cat.Slashes {
+				got.leftOut++
+			}
 			continue
 		}
 		got.names = append(got.names, n)
@@ -214,6 +227,10 @@ func modelMenu(k programs.Kind, ms listedModels, effort string) []menuItem {
 		}
 		items = append(items, it)
 	}
+	if ms.leftOut > 0 {
+		why := k.Name + " listed " + leftOutNames(ms.leftOut) + " Arbor can't pass to it: a model name is letters, digits and . - _ : @ /, with no spaces"
+		items = append(items, menuItem{name: leftOutNames(ms.leftOut) + " left out", dim: true, refusal: why, identity: -1})
+	}
 	return append(items, menuItem{name: otherModelLabel, detail: "a full model name", other: true})
 }
 
@@ -221,6 +238,8 @@ func listedModelsLine(k programs.Kind, ms listedModels) (line, why string) {
 	switch {
 	case ms.state == fetchLoading || ms.retrying:
 		return "loading " + k.Name + "'s models…", k.Name + "'s models are still loading; default and other… work now"
+	case ms.state == fetchFailed && ms.signIn != "":
+		return "sign in with \"" + ms.signIn + "\" to see models", common.CleanLine(ms.err, 120)
 	case ms.state == fetchFailed:
 		return "could not list models", k.Name + "'s models could not be listed: " + common.CleanLine(ms.err, 120)
 	case ms.state == fetchDone && len(ms.names) == 0:
@@ -231,12 +250,29 @@ func listedModelsLine(k programs.Kind, ms listedModels) (line, why string) {
 	return "", ""
 }
 
+func leftOutNames(n int) string {
+	if n == 1 {
+		return "1 name"
+	}
+	return strconv.Itoa(n) + " names"
+}
+
 func listedModelNote(p *agentPicker, model string) string {
+	note := baseModelNote(p, model)
+	if ms := p.models; ms.state == fetchDone && ms.leftOut > 0 && note != "" {
+		note += ", " + strconv.Itoa(ms.leftOut) + " left out"
+	}
+	return note
+}
+
+func baseModelNote(p *agentPicker, model string) string {
 	k := programs.ByProgram(p.runWord())
 	ms := p.models
 	switch {
 	case ms.state == fetchLoading || ms.retrying:
 		return "loading " + k.Name + "'s models…"
+	case ms.state == fetchFailed && ms.signIn != "":
+		return common.CleanLine(ms.err, 120)
 	case ms.state == fetchFailed:
 		return k.Name + "'s models could not be listed: " + common.CleanLine(ms.err, 120)
 	case ms.state == fetchDone && len(ms.names) == 0:
@@ -339,7 +375,7 @@ func (p *agentPicker) effortItems() []menuItem {
 // (not yet checked) and a line saying the levels are loading; once read, the
 // levels the model takes; with no catalog, the row's own levels.
 func effortMenu(k programs.Kind, ms listedModels, model, effort string) []menuItem {
-	if _, listed := k.ModelCatalog(); listed && (ms.state == fetchLoading || ms.retrying) {
+	if cat, _ := k.ModelCatalog(); cat.Levels && (ms.state == fetchLoading || ms.retrying) {
 		why := k.Name + "'s levels come with its model list, which is still loading; default works now"
 		items := []menuItem{{name: "default", detail: "no flag", value: ""}}
 		if effort != "" {
@@ -367,25 +403,64 @@ func effortMenu(k programs.Kind, ms listedModels, model, effort string) []menuIt
 }
 
 // fitEffort puts the Effort line back to default when the Model line's
-// model does not take its level, and says so under the list.
+// model does not take its level, and says so under the list. An identity's
+// own level stays, and the start is refused (identityEffortProblem).
 func (p *agentPicker) fitEffort() {
-	if p.Effort == "" {
+	why := p.effortMisfit()
+	if why == "" || p.effortFromIdentity() {
 		return
+	}
+	p.Note = why + ", so Effort is back to default"
+	p.Effort = ""
+}
+
+func (p *agentPicker) effortMisfit() string {
+	if p.Effort == "" {
+		return ""
 	}
 	levels, _, shown, _, ok := p.catalogEfforts()
-	if !ok && p.dropsListedEffort() {
-		p.Note = "No levels are listed for " + pickerKind(p.runWord()).Name + "'s model, so Effort is back to default"
-		p.Effort = ""
-		return
+	name := pickerKind(p.runWord()).Name
+	switch {
+	case !ok && p.dropsListedEffort():
+		return "No levels are listed for " + name + "'s model"
+	case !ok || slices.Contains(levels, p.Effort):
+		return ""
+	case shown != "":
+		return common.CleanLine(shown, 40) + " doesn't take " + p.Effort
 	}
-	if !ok || slices.Contains(levels, p.Effort) {
-		return
+	return "No model " + name + " lists takes " + p.Effort
+}
+
+func (p *agentPicker) effortFromIdentity() bool {
+	return p.Identity != nil && !p.EffortSet && p.Effort != "" && p.Identity.Role.On(pickerKind(p.runWord()).ID).Effort == p.Effort
+}
+
+func (p *agentPicker) identityEffortMisfit() string {
+	if !p.effortFromIdentity() {
+		return ""
 	}
-	p.Note = "No model " + pickerKind(p.runWord()).Name + " lists takes " + p.Effort + ", so Effort is back to default"
-	if shown != "" {
-		p.Note = common.CleanLine(shown, 40) + " doesn't take " + p.Effort + ", so Effort is back to default"
+	why := p.effortMisfit()
+	if why != "" && p.models.state == fetchFailed {
+		return pickerKind(p.runWord()).Name + "'s models could not be listed, so Arbor can't tell whether the model takes " + common.CleanLine(p.Effort, 20)
 	}
-	p.Effort = ""
+	return why
+}
+
+func (p *agentPicker) effortUnchecked() string {
+	k := pickerKind(p.runWord())
+	cat, _ := k.ModelCatalog()
+	if p.Effort == "" || !cat.Levels || k.Launch().ListedEfforts || p.modelsFor != p.runWord() || p.models.state != fetchFailed || p.models.retrying {
+		return ""
+	}
+	return "not checked: Arbor couldn't read " + k.Name + "'s model list"
+}
+
+func (p *agentPicker) identityEffortProblem() string {
+	why := p.identityEffortMisfit()
+	if why == "" {
+		return ""
+	}
+	return common.CleanLine(p.Identity.identityName(), 24) + " asks for effort " + common.CleanLine(p.Effort, 20) + ". " + why + ". Pick another level or default on the Effort line to start"
 }
 
 // PickerLine is one line of a picker pop-up as Arbor shows it. Value is what
@@ -395,6 +470,7 @@ type PickerLine struct {
 	Name, Detail string
 	Dim, Other   bool
 	Value        string
+	Why          string
 }
 
 // ProgramLists are a program's Model and Effort pop-ups as the picker shows
@@ -428,7 +504,7 @@ func ListsFor(k programs.Kind, res modellist.Result, err error) ProgramLists {
 }
 
 func pickerLine(it menuItem) PickerLine {
-	return PickerLine{Name: it.name, Detail: it.detail, Dim: it.dim, Other: it.other, Value: it.value}
+	return PickerLine{Name: it.name, Detail: it.detail, Dim: it.dim, Other: it.other, Value: it.value, Why: it.refusal}
 }
 
 func (m *State) pickerContext(p *agentPicker) context.Context {

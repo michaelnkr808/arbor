@@ -21,12 +21,13 @@ func TestAGrokRoleResolvesToGrokBuildWithItsPromptFile(t *testing.T) {
 	}
 }
 
-func TestAGrokRoleRefusesAModelEffortOrPermission(t *testing.T) {
-	for line, word := range map[string]string{"model: grok-4": "model", "effort: high": "effort", "permission: plan": "permission"} {
+func TestAGrokRoleTakesAModelAndRefusesAPermission(t *testing.T) {
+	for line, want := range map[string]string{"model: grok-4": "", "effort: ultra": "ultra is not one of Grok Build's levels", "model: has space": "not a model name", "permission: plan": "a Grok Build identity takes no permission line"} {
 		e, _ := roleEnv(t)
 		e.writeRole(t, "gx.md", "---\nname: Gx\nkind: agent\nbackend: grok\n"+line+"\n---\nYou are Gx.\n")
-		if _, problem := e.m.resolveAgentStart("Gx"); !strings.Contains(problem, "takes no model, effort or permission line") {
-			t.Errorf("%s: %q", word, problem)
+		opts, problem := e.m.resolveAgentStart("Gx")
+		if want == "" && (problem != "" || opts.Model != "grok-4") || !strings.Contains(problem, want) {
+			t.Errorf("%s: model %q problem %q", line, opts.Model, problem)
 		}
 	}
 }

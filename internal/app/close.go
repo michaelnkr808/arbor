@@ -537,6 +537,9 @@ func (m *Model) closeCheck(key, project, name string, lead bool, token string) (
 	if !k.Allows(programs.Close) {
 		return closeState{}, "Not closed: " + name + ": " + k.Rule(programs.Close).Reason
 	}
+	if k.IsCodex() && m.agents.OnStartupPrompt(rr.TmuxName) {
+		return closeState{}, "Not closed: " + name + ": waiting on a startup question"
+	}
 	var record *tree.Node
 	if closesByWrapUp(k) {
 		n, id, why := m.tv.RowConversation(rr.Key)

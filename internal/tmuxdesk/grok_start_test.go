@@ -78,7 +78,7 @@ func TestAGrokBuildStartRefusesWhatItCantHonour(t *testing.T) {
 	prompt := writeFile(t, "p")
 	cases := map[string]StartOptions{
 		"prompt file":  {PromptFile: prompt},
-		"effort":       {Effort: "high"},
+		"effort":       {Effort: "ultra"},
 		"two args":     {Args: []string{"a", "b"}},
 		"empty prompt": {Args: []string{"  "}},
 		"extra flags":  {ExtraFlags: []string{"--x"}},

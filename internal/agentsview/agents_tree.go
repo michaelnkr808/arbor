@@ -178,7 +178,7 @@ func (m *State) TreeEntriesByProject() map[string][]TreeEntry {
 
 func (m *State) liveModel(key, runtime string) (string, time.Time) {
 	name, at := m.agents.Models[key], m.agents.ModelsAt[key]
-	if name == "" || at.IsZero() || workspace.CheckProgramModel(programs.ByRuntime(runtime).ID, name) != "" {
+	if name == "" || at.IsZero() || programs.ByRuntime(runtime).Limited() || workspace.CheckProgramModel(programs.ByRuntime(runtime).ID, name) != "" {
 		return "", time.Time{}
 	}
 	return name, at

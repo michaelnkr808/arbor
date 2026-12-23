@@ -78,6 +78,7 @@ func tabSections(tab Tab) []section {
 		return []section{
 			{"Colours", []SettingRow{RowTheme, RowAccent, RowProgramMarks}},
 			{"Agent list", []SettingRow{RowSummaries, RowContextWrap, RowContextClose}},
+			{"Motion", []SettingRow{RowMovingLights}},
 			{"Keys", []SettingRow{RowVim, RowNextAfterAnswer}},
 		}
 	case TabAutopilot:

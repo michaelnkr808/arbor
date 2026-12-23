@@ -149,3 +149,21 @@ func contains(list []string, w string) bool {
 	}
 	return false
 }
+
+var wrapperPrograms = []string{"node", "bun", "sh", "bash", "zsh", "dash"}
+
+func (k Kind) RunBy(command []string) (runs, wrapped bool) {
+	named := func(word string) bool {
+		base := strings.TrimSuffix(filepath.Base(word), ".js")
+		return base == k.Program || base == k.Process()
+	}
+	switch {
+	case !k.Known() || k.Program == "" || len(command) == 0:
+		return false, false
+	case named(command[0]):
+		return !k.OneShot(command), false
+	case len(command) > 1 && contains(wrapperPrograms, filepath.Base(command[0])) && named(command[1]):
+		return !k.OneShot(command[1:]), true
+	}
+	return false, false
+}

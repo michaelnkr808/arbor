@@ -26,6 +26,9 @@ func (s *State) Update(h Host, msg tea.Msg) (tea.Cmd, bool) {
 			s.handleMCPAddEnter(h, mcp.seq)
 		}
 		return nil, true
+	case RoleListsMsg:
+		s.handleRoleLists(msg)
+		return nil, true
 	case RoleEditedMsg: // the editor closed on a role file
 		s.HandleRoleEdited(h, msg)
 		return nil, true

@@ -12,7 +12,7 @@ func TestProgramsWithTheirOwnQuitMayBeDeleted(t *testing.T) {
 			t.Errorf("%s: quit %+v", k.Name, q)
 		}
 		r := k.Rule(Delete)
-		if !r.Allowed || r.Reason != "" || !strings.Contains(r.Note, "outside Arbor is refused") || !strings.Contains(r.Note, "/exit") || !strings.Contains(r.Note, "only forgotten") {
+		if !r.Allowed || r.Reason != "" || !strings.Contains(r.Note, "no record of starting") || !strings.Contains(r.Note, "/exit") || !strings.Contains(r.Note, "only forgotten") {
 			t.Errorf("%s: delete %+v", k.Name, r)
 		}
 		for _, a := range []Action{Pause, Close, Restart, Delete} {

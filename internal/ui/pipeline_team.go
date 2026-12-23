@@ -19,6 +19,9 @@ type TeamView struct {
 	Now      time.Time
 	Status   pipeline.Status
 	Keys     string
+	Lights   []pipeline.Light
+	Fade     float64
+	Lit      *bool
 }
 
 type fcls int
@@ -80,6 +83,7 @@ type fcell struct {
 	dirs   int
 	hs, vs lineStyle
 	text   bool
+	paint  paint
 }
 
 type flowCanvas struct {
@@ -303,10 +307,10 @@ func (c *flowCanvas) lines() []string {
 	out := make([]string, c.h)
 	for i, row := range c.cells {
 		var b, run strings.Builder
-		cur := fcText
+		cur, painted := fcText, paint{}
 		flush := func() {
 			if run.Len() > 0 {
-				b.WriteString(fcStyle(cur).Render(run.String()))
+				b.WriteString(painted.style(cur).Render(run.String()))
 				run.Reset()
 			}
 		}
@@ -314,9 +318,9 @@ func (c *flowCanvas) lines() []string {
 			if cell.cont {
 				continue
 			}
-			if cell.cls != cur {
+			if cell.cls != cur || cell.paint != painted {
 				flush()
-				cur = cell.cls
+				cur, painted = cell.cls, cell.paint
 			}
 			run.WriteRune(cell.r)
 		}
@@ -484,6 +488,7 @@ type teamLayout struct {
 	lanes  []lane
 	steps  []pipeline.TeamNode
 	askers []pipeline.TeamNode
+	wires  wires
 }
 
 type lane struct {
@@ -566,6 +571,7 @@ func RenderTeam(v TeamView, width, height int) []string {
 }
 
 func TeamPicture(v TeamView, width int) []string {
+	v.Lights, v.Fade, v.Lit = nil, 0, nil
 	for h := 30; h <= 400; h += 6 {
 		c, ok := drawTeamWide(v, width, h, true)
 		if ok {
@@ -725,7 +731,7 @@ func drawTeamWide(v TeamView, width, height int, picture bool) (*flowCanvas, boo
 		stepGap += min(2, spare/(len(steps)-1))
 	}
 	c := newFlowCanvas(width, height)
-	L := &teamLayout{v: v, c: c, boxes: map[string]nodeBox{}, now: v.Now, top: top.ID, lanes: lanes, steps: steps, askers: askers[:bus]}
+	L := &teamLayout{v: v, c: c, boxes: map[string]nodeBox{}, wires: wires{}, now: v.Now, top: top.ID, lanes: lanes, steps: steps, askers: askers[:bus]}
 	L.summary(width)
 	y0 := 2
 	x := 1
@@ -800,16 +806,18 @@ func drawTeamWide(v TeamView, width, height int, picture bool) (*flowCanvas, boo
 		b := L.boxes[l.head.ID]
 		e, _ := talkBetween(t, top.ID, l.head.ID)
 		st, cls := lsSingle, fcBorder
-		if e.Old || e.Label == "" {
+		if e.Old || !e.Talked() {
 			st, cls = lsDashed, fcDim
 		}
 		c.hline(b.mid(), trunkX, c2X-1, st, cls)
+		tm := L.boxes[top.ID]
+		L.wires.add(top.ID, l.head.ID, spot{tm.mid(), tm.right() + 1}, spot{tm.mid(), trunkX}, spot{b.mid(), trunkX}, spot{b.mid(), c2X - 1})
 		if e.From == l.head.ID {
 			c.put(b.mid(), trunkX+1, "◀", fcText)
 		} else {
 			c.put(b.mid(), c2X-1, "▶", fcText)
 		}
-		if e.Label != "" {
+		if e.Talked() {
 			c.put(b.mid()-1, trunkX+2, fitText(labelAge(e.Label, v.Now, e.At), labelEnd-trunkX-2), fcDim)
 		}
 	}
@@ -818,7 +826,7 @@ func drawTeamWide(v TeamView, width, height int, picture bool) (*flowCanvas, boo
 		tb := L.boxes[top.ID]
 		st, cls := lsDashed, fcDim
 		for _, l := range lanes {
-			if e, _ := talkBetween(t, top.ID, l.head.ID); !e.Old && e.Label != "" {
+			if e, _ := talkBetween(t, top.ID, l.head.ID); !e.Old && e.Talked() {
 				st, cls = lsSingle, fcBorder
 			}
 		}
@@ -834,10 +842,11 @@ func drawTeamWide(v TeamView, width, height int, picture bool) (*flowCanvas, boo
 		pb, kb := L.boxes[s.parent], L.boxes[s.id]
 		e, _ := talkBetween(t, s.parent, s.id)
 		st, cls := lsSingle, fcBorder
-		if e.Old || e.Label == "" {
+		if e.Old || !e.Talked() {
 			st, cls = lsDashed, fcDim
 		}
 		gx := pb.right() + 2
+		L.wires.add(s.parent, s.id, spot{pb.mid(), pb.right() + 1}, spot{pb.mid(), gx}, spot{kb.mid(), gx}, spot{kb.mid(), c3X - 1})
 		if kb.mid() == pb.mid() {
 			c.hline(kb.mid(), pb.right()+1, c3X-1, st, cls)
 		} else {
@@ -850,7 +859,7 @@ func drawTeamWide(v TeamView, width, height int, picture bool) (*flowCanvas, boo
 		} else {
 			c.put(kb.mid(), c3X-1, "▶", fcText)
 		}
-		if e.Label != "" {
+		if e.Talked() {
 			c.put(kb.mid()-1, gx+2, fitText(labelAge(e.Label, v.Now, e.At), c3X-gx-3), fcDim)
 		}
 	}
@@ -909,6 +918,10 @@ func drawTeamWide(v TeamView, width, height int, picture bool) (*flowCanvas, boo
 			c.put(y, workTrunk-1, "▶", fcText)
 		}
 		drawChips(c, y, start+2, workTrunk-2, chips)
+		for _, st := range steps {
+			sb := L.boxes[st.ID]
+			L.wires.add(s.id, st.ID, spot{y, start}, spot{y, workTrunk}, spot{sb.mid(), workTrunk}, spot{sb.mid(), stepX - 1})
+		}
 	}
 	stepRows := []int{}
 	for _, s := range steps {
@@ -937,6 +950,7 @@ func drawTeamWide(v TeamView, width, height int, picture bool) (*flowCanvas, boo
 			b := L.boxes[s.ID]
 			cx := b.x + b.w/2
 			c.put(b.y-1, cx, "▼", fcDim)
+			L.wires.add(steps[i-1].ID, s.ID, spot{b.y - 1, cx})
 		}
 	}
 
@@ -958,6 +972,7 @@ func drawTeamWide(v TeamView, width, height int, picture bool) (*flowCanvas, boo
 		c.hline(busY, ux, rx, lsSingle, fcNeeds)
 		c.vline(ux, yb.y+yb.h, busY, lsSingle, fcNeeds)
 		c.put(yb.y+yb.h, ux, "▲", fcNeeds)
+		L.wires.add(a.ID, askWire, spot{ry, b.x - 1}, spot{ry, rx}, spot{busY, rx}, spot{busY, ux}, spot{yb.y + yb.h, ux})
 		e, _ := edgeBetween(t, a.ID, pipeline.YouID, pipeline.EdgeAsk)
 		label := " asks"
 		if ag := shortAge(v.Now, e.At); ag != "" {
@@ -972,6 +987,7 @@ func drawTeamWide(v TeamView, width, height int, picture bool) (*flowCanvas, boo
 			L.drawNode(n, b)
 		}
 	}
+	L.light(t)
 	return c, true
 }
 
@@ -1107,10 +1123,12 @@ func (L *teamLayout) drawYouAndLead(top pipeline.TeamNode, w widths) {
 	}
 	c.hline(ra, yb.right()+1, lb.x-1, lsSingle, fcBorder)
 	c.put(ra, lb.x-1, "▶", fcText)
+	L.wires.add(pipeline.YouID, top.ID, spot{ra, yb.right() + 1}, spot{ra, lb.x - 1})
 	c.put(ra-1, yb.right()+2, fitText("work", w.g0-2), fcDim)
 	if e, ok := edgeBetween(L.v.Team, top.ID, pipeline.YouID, pipeline.EdgeAsk); ok {
 		c.hline(rb, yb.right()+1, lb.x-1, lsSingle, fcNeeds)
 		c.put(rb, yb.right()+1, "◀", fcNeeds)
+		L.wires.add(top.ID, askWire, spot{rb, lb.x - 1}, spot{rb, yb.right() + 1})
 		c.put(rb+1, yb.right()+2, fitText("asks", w.g0-2), fcNeeds)
 		_ = e
 	}
@@ -1446,13 +1464,17 @@ func teamDetail(v TeamView, width int, roomy bool) []string {
 	default:
 		if h, ok := newestHandoff(n.Handoffs, false); ok {
 			line("   in   "+teamOther(t, h)+" ──▶ "+n.Name+"   "+labelAge(h.Text, v.Now, h.At), fcText)
-		} else if e, ok := talkBetween(t, n.Owner, n.ID); ok && e.Label != "" && e.To == n.ID {
+		} else if e, ok := talkBetween(t, n.Owner, n.ID); ok && e.Talked() && e.To == n.ID {
 			line("   in   "+t.Name(n.Owner)+" ──▶ "+n.Name+"   "+labelAge(e.Label, v.Now, e.At), fcText)
+		} else if h, ok := newestHandoff(n.Passes, false); ok {
+			line("   in   "+teamOther(t, h)+" ──▶ "+n.Name+"   "+labelAge("", v.Now, h.At), fcText)
 		} else if roomy {
 			line("   in   nothing seen", fcDim)
 		}
 		if h, ok := newestHandoff(n.Handoffs, true); ok {
 			line("   out  "+n.Name+" ──▶ "+teamOther(t, h)+"   "+labelAge(h.Text, v.Now, h.At), fcText)
+		} else if h, ok := newestHandoff(n.Passes, true); ok {
+			line("   out  "+n.Name+" ──▶ "+teamOther(t, h)+"   "+labelAge("", v.Now, h.At), fcText)
 		} else if roomy {
 			line("   out  nothing seen", fcDim)
 		}
@@ -1515,8 +1537,9 @@ func (g segs) render(width int) string {
 }
 
 type outLine struct {
-	g  segs
-	id string
+	g     segs
+	id    string
+	marks []mark
 }
 
 func outChips(t pipeline.Team, id string) segs {
@@ -1600,18 +1623,21 @@ func renderTeamOutline(v TeamView, width, height int) []string {
 		}
 		n, _ := t.Node(e.From)
 		var g segs
-		g.add(" ◆ you ", fcNeeds).add("◀── asks", fcNeeds)
+		g.add(" ◆ you ", fcNeeds)
+		you := g.width()
+		g.add("◀── asks", fcNeeds)
 		if a := shortAge(now, e.At); a != "" {
 			g.add(" · "+a, fcNeeds)
 		}
 		g.add(" ── ", fcNeeds)
+		marks := []mark{{a: pipeline.YouID, from: 1, to: you - 1}, {a: n.ID, b: askWire, from: g.width() - 1, to: you}}
 		g = append(g, outNodeName(n)...)
 		g.add("  "+OneLine(e.Label), fcText)
 		id := ""
 		if len(asks) == 0 {
 			id = pipeline.YouID
 		}
-		asks = append(asks, outLine{g: g, id: id})
+		asks = append(asks, outLine{g: g, id: id, marks: marks})
 	}
 	if len(asks) == 0 {
 		var g segs
@@ -1623,7 +1649,7 @@ func renderTeamOutline(v TeamView, width, height int) []string {
 	lw := min(16, max(8, width/6))
 	label := func(e pipeline.TeamEdge, child string) segs {
 		var g segs
-		if e.Label == "" {
+		if !e.Talked() {
 			if e.From == child {
 				g.add("◀"+strings.Repeat("─", lw+4)+" ", fcBorder)
 				return g
@@ -1663,14 +1689,16 @@ func renderTeamOutline(v TeamView, width, height int) []string {
 		e, _ := talkBetween(t, top.ID, l.head.ID)
 		g := segs{{branch, fcBorder}}
 		g = append(g, label(e, l.head.ID)...)
+		marks := []mark{{a: top.ID, b: l.head.ID, from: 0, to: g.width() - 1}}
 		g = append(g, outPickedName(v, l.head)...)
 		if l.head.Tone == pipeline.ToneNeeds {
 			g.add("  asks you", fcNeeds)
 		} else if l.head.Tone == pipeline.ToneOff {
 			g.add("  not running", fcDim)
 		}
+		from := g.width()
 		g = append(g, outChips(t, l.head.ID)...)
-		team = append(team, outLine{g: g, id: l.head.ID})
+		team = append(team, outLine{g: g, id: l.head.ID, marks: append(marks, chipMarks(steps, l.head.ID, from, g.width()-1)...)})
 		for j, k := range l.kids {
 			kb := "    └"
 			if j < len(l.kids)-1 {
@@ -1679,9 +1707,11 @@ func renderTeamOutline(v TeamView, width, height int) []string {
 			ke, _ := talkBetween(t, l.head.ID, k.ID)
 			kg := segs{{cont, fcBorder}, {kb, fcBorder}}
 			kg = append(kg, label(ke, k.ID)...)
+			marks := []mark{{a: l.head.ID, b: k.ID, from: 4, to: kg.width() - 1}}
 			kg = append(kg, outPickedName(v, k)...)
+			from := kg.width()
 			kg = append(kg, outChips(t, k.ID)...)
-			team = append(team, outLine{g: kg, id: k.ID})
+			team = append(team, outLine{g: kg, id: k.ID, marks: append(marks, chipMarks(steps, k.ID, from, kg.width()-1)...)})
 		}
 	}
 	var tail []outLine
@@ -1689,13 +1719,16 @@ func renderTeamOutline(v TeamView, width, height int) []string {
 		tail = append(tail, outLine{g: segs{{" " + strings.Repeat("─", max(0, width-2)), fcBorder}}})
 		var g segs
 		g.add(" ", fcText)
+		var marks []mark
 		for i, s := range steps {
 			if i > 0 {
 				arrow := " ══ "
 				if i == len(steps)-1 {
 					arrow = " ══▶ "
 				}
+				from := g.width()
 				g.add(arrow, fcDim)
+				marks = append(marks, mark{a: steps[i-1].ID, b: s.ID, from: from, to: g.width() - 1})
 			}
 			cls := toneCls(s.Tone)
 			if s.Tone == pipeline.ToneIdle {
@@ -1722,7 +1755,7 @@ func renderTeamOutline(v TeamView, width, height int) []string {
 				stepID = s.ID
 			}
 		}
-		tail = append(tail, outLine{g: g, id: stepID})
+		tail = append(tail, outLine{g: g, id: stepID, marks: marks})
 	}
 	var bottom []string
 	bottom = append(bottom, teamDonePanel(v, width, false)...)
@@ -1768,10 +1801,15 @@ func renderTeamOutline(v TeamView, width, height int) []string {
 	all = append(all, tail...)
 	all = append(all, outLine{})
 	var out []string
-	for _, l := range all {
-		s := l.g.render(width)
+	dabs := outlinePaint(v, all, width)
+	for i, l := range all {
+		var on map[int]dab
+		if dabs != nil {
+			on = dabs[i]
+		}
+		s := l.g.renderLit(width, on)
 		if l.id != "" && l.id == v.Selected {
-			s = fcStyle(fcSel).Render("▎") + l.g.dropFirst().render(width-1)
+			s = fcStyle(fcSel).Render("▎") + l.g.dropFirst().renderLit(width-1, shiftDabs(on))
 		}
 		out = append(out, s)
 	}

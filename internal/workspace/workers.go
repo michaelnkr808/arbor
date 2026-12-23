@@ -165,27 +165,22 @@ func CheckWorkerOn(role Role, hasRole bool, program, model, effort string) (stri
 		if err := checkWorkerEffort(k, effort); err != nil {
 			return "", err
 		}
+		if k.Launch().ListedEfforts && model == "" && (!hasRole || role.On(on).Model == "") {
+			return "", fmt.Errorf("%s takes an effort only as part of a listed model's name, so --effort needs --model too", k.Name)
+		}
 	}
 	return on, nil
 }
 
 func checkWorkerEffort(k programs.Kind, effort string) error {
-	l := k.Launch()
+	levels := EffortLevels(k.ID)
 	switch {
-	case len(l.Efforts) > 0 && !slices.Contains(l.Efforts, effort):
-		return fmt.Errorf("%s has no effort %q; its efforts are %s", k.Name, cleanOneLine(effort, 20), strings.Join(l.Efforts, ", "))
-	case len(l.Efforts) > 0:
-		return nil
-	case l.EffortFlag == "":
+	case k.Launch().EffortFlag == "":
 		return fmt.Errorf("%s takes no effort level, so leave --effort out", k.Name)
-	}
-	for _, r := range effort {
-		if !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '-' && r != '_' {
-			return fmt.Errorf("%q is not an effort level %s can take", cleanOneLine(effort, 20), k.Name)
-		}
-	}
-	if len(effort) > 20 {
-		return fmt.Errorf("%q is not an effort level %s can take", cleanOneLine(effort, 20), k.Name)
+	case len(levels) == 0:
+		return fmt.Errorf("%s has an effort flag, but its docs list no levels, so leave --effort out", k.Name)
+	case !slices.Contains(levels, effort):
+		return fmt.Errorf("%s has no effort %q; its efforts are %s", k.Name, cleanOneLine(effort, 20), strings.Join(levels, ", "))
 	}
 	return nil
 }

@@ -240,6 +240,7 @@ const (
 	RefusalTrust       = "That's Codex's trust screen; Enter shows its pane, answer it there"
 	RefusalClaudeTrust = "That's Claude's trust dialog; Enter shows its pane, answer it there"
 	RefusalUpdate      = "That's Codex's update screen; answer it yourself"
+	RefusalSignIn      = "That's Codex's sign-in screen; sign in in its pane"
 )
 
 // codexHeaders are the only lines Codex puts between its question and its
@@ -514,8 +515,45 @@ func parseTrust(lines []string) Prompt {
 	return Prompt{Kind: PromptClaudeTrust, Options: trustOptions, Block: block}
 }
 
+const codexStartWindow = 20
+
+var codexStartScreens = []struct {
+	refusal string
+	shape   *regexp.Regexp
+}{
+	{RefusalTrust, codexStartShape(`1\. (?:Trust and continue|Open restricted|Open existing task) (?:› )?2\. .*`, codexEnterFooter)},
+	{RefusalTrust, codexStartShape(`Do you trust the contents of this directory.*1\. Yes, continue (?:› )?2\. .*`, codexEnterFooter)},
+	{RefusalUpdate, codexStartShape(`(?:1\. Update now .*2\. Skip|› 3\. Skip until next version).*`, codexEnterFooter)},
+	{RefusalSignIn, codexStartShape(`[›>] (?:\d\. .*)?Sign in (?:with|another way).*`, `(?i:press enter to continue)`)},
+}
+
+const codexEnterFooter = `(?:enter continue(?: and create sandbox)? · esc (?:quit|back|cancel|skip)(?: · ⌃c quit)?|Press enter to continue)`
+
+func codexStartShape(body, footer string) *regexp.Regexp {
+	return regexp.MustCompile(body + " " + footer + "$")
+}
+
+func CodexStartRefusal(screen string) string { return codexStartRefusal(cleanLines(screen)) }
+
+func codexStartRefusal(lines []string) string {
+	var words []string
+	for _, line := range lines[max(0, len(lines)-codexStartWindow):] {
+		words = append(words, strings.Fields(line)...)
+	}
+	joined := strings.Join(words, " ")
+	for _, s := range codexStartScreens {
+		if s.shape.MatchString(joined) {
+			return s.refusal
+		}
+	}
+	return ""
+}
+
 // firstRunRefusal says which refused screen the bottom of a screen is, or "".
 func firstRunRefusal(lines []string) string {
+	if refusal := codexStartRefusal(lines); refusal != "" {
+		return refusal
+	}
 	tail := lines[max(0, len(lines)-refusedWindow):]
 	var trust, claudeTrust, updateNow, skip bool
 	for _, line := range tail {

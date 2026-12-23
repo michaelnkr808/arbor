@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/crew"
 	"github.com/michaelnkr808/arbor/internal/programs"
+	"github.com/michaelnkr808/arbor/internal/tracking"
 	"github.com/michaelnkr808/arbor/internal/ui"
 )
 
@@ -69,6 +71,7 @@ func readCrews(ctx context.Context, msg *ClaudePollMsg, reader *crew.Reader, cli
 		if !lead.IsLead() {
 			continue
 		}
+		endDeadHelpers(&lead, s.SessionID, msg.Sessions, msg.Starts)
 		msg.Crews[s.ID] = lead
 		unreadable = unreadable || lead.Err != nil
 	}
@@ -78,6 +81,27 @@ func readCrews(ctx context.Context, msg *ClaudePollMsg, reader *crew.Reader, cli
 		msg.Version, _ = client.Version(ctx) // unknown stays empty and is left out of the note
 		msg.VersionAsked = true
 	}
+}
+
+const startClockSlack = 2 * time.Second
+
+func endDeadHelpers(lead *crew.Lead, conversation string, sessions []claudecode.Session, starts map[string]string) {
+	var earliest time.Time
+	for _, s := range sessions {
+		if s.SessionID != conversation || s.PID <= 0 {
+			continue
+		}
+		start := tracking.ParseStart(starts[s.ID])
+		if start.IsZero() {
+			return
+		}
+		if earliest.IsZero() || start.Before(earliest) {
+			earliest = start
+		}
+	}
+	lead.EndUnfinished(func(active time.Time) bool {
+		return earliest.IsZero() || active.Before(earliest.Add(-startClockSlack))
+	})
 }
 
 // takeInCrews keeps what the poll found about the crews.
@@ -289,7 +313,7 @@ func (m *State) crewRows(leadRow Row, lead crew.Lead) []Row {
 	}
 	text := common.Plural(len(live), "worker")
 	if len(live) == 0 {
-		text = common.Plural(len(lead.Workers), "worker") + " · all finished"
+		text = common.Plural(len(lead.Workers), "worker") + " · all " + overWord(lead)
 	}
 	if needs > 0 {
 		text += " · " + strconv.Itoa(needs) + " needs you"
@@ -305,6 +329,15 @@ func (m *State) crewRows(leadRow Row, lead crew.Lead) []Row {
 		out = append(out, m.foldFinished(leadRow, lead, finished)...)
 	}
 	return out
+}
+
+func overWord(lead crew.Lead) string {
+	for _, w := range lead.Workers {
+		if w.Unfinished {
+			return "ended"
+		}
+	}
+	return "finished"
 }
 
 // workersKey is the row key of a lead's "N workers" line.
@@ -410,7 +443,7 @@ func (m *State) foldFinished(leadRow Row, lead crew.Lead, rows []Row) []Row {
 	group := Row{
 		Key: "finished:" + leadRow.Key, FinishedGroup: true, Rank: RankOther,
 		LeadKey: leadRow.Key, LeadID: leadRow.Session.ID,
-		AgentRow: ui.AgentRow{Name: mark + " " + strconv.Itoa(len(held)) + " finished", Indent: "  ↳ ", Dim: true},
+		AgentRow: ui.AgentRow{Name: mark + " " + strconv.Itoa(len(held)) + " " + overWord(lead), Indent: "  ↳ ", Dim: true},
 	}
 	out := append([]Row{}, shown[:groupAt]...)
 	out = append(out, group)
@@ -470,6 +503,8 @@ func (m *State) workerRow(leadRow Row, w crew.Worker) Row {
 	return row
 }
 
+const endedUnfinishedWords = "ended without finishing"
+
 // workerWords is a worker's state in words.
 func workerWords(w crew.Worker) string {
 	switch w.Report.Status {
@@ -481,6 +516,9 @@ func workerWords(w crew.Worker) string {
 		return "finished"
 	case crew.ReportNone:
 		// no report: the meta file says whether it has ended
+	}
+	if w.Unfinished {
+		return endedUnfinishedWords
 	}
 	if w.Stopped {
 		return "stopped"

@@ -259,7 +259,7 @@ type StartedAgent struct {
 // it must not be dropped for lacking one.
 func (m *State) OnStartupPrompt(tmuxName string) bool {
 	st, ok := m.agents.Started[tmuxName]
-	return ok && tmuxName != "" && !st.Ended && (st.Trust || st.Startup)
+	return m.codexAsksAtStart(tmuxName) || ok && tmuxName != "" && !st.Ended && (st.Trust || st.Startup)
 }
 
 // askTmux maps every interactive session that has a process id to the tmux

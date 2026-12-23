@@ -51,7 +51,7 @@ func TestKeysOnARowOfAProgramWithoutThemGiveThatProgramsReasonBeforeTheListIsRea
 		wants := map[string]string{
 			"w": "Arbor can't pause " + p.name + " agents yet",
 			"P": "Arbor can't pause " + p.name + " agents yet",
-			"d": "Arbor didn't start this agent and can't tell which process it is, so it can't end it. Show it with Enter and quit it there",
+			"d": "Checking which process pg is...",
 			"b": "Arbor can't branch " + p.name + " agents yet",
 			"u": "Arbor can't fold " + p.name + " agents yet",
 		}

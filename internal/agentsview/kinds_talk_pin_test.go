@@ -43,7 +43,7 @@ func TestPinListedRowsByTheirWord(t *testing.T) {
 	for _, c := range []struct {
 		key, word string
 		asked     bool
-	}{{programs.ClaudeKey("a"), "claude", true}, {programs.CodexKey("b"), "codex", false}} {
+	}{{programs.ClaudeKey("a"), "claude", true}, {programs.CodexKey("b"), "codex", true}} {
 		r := Row{Key: c.key, Rank: RankIdle}
 		r.Runtime = c.word
 		m.markTokens(&r)

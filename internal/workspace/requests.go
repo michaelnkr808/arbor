@@ -325,7 +325,11 @@ func SpecialistProgram(r Role, asked string) string {
 	if asked != "" {
 		return asked
 	}
-	return r.ProgramOr(BackendClaudeCode)
+	return r.Backend
+}
+
+func (r Request) OwnerPicksProgram(role Role) bool {
+	return r.StartsSpecialist() && SpecialistProgram(role, r.Program) == ""
 }
 
 func CheckSpecialistOn(r Role, program, model string) error {
@@ -333,6 +337,12 @@ func CheckSpecialistOn(r Role, program, model string) error {
 		return fmt.Errorf("no program is called %q; the programs are %s", cleanOneLine(program, 30), strings.Join(RoleBackends(), ", "))
 	}
 	on := SpecialistProgram(r, program)
+	if on == "" {
+		if model != "" {
+			return fmt.Errorf("%s runs on any program, so a model goes with a program: name the program too, or leave both out and the owner picks them when approving", cleanOneLine(r.Name, 40))
+		}
+		return nil
+	}
 	if k := programs.ByID(on); !k.Allows(programs.StartIdentity) {
 		return fmt.Errorf("%s can't start an agent from an identity", k.Name)
 	}
@@ -967,8 +977,12 @@ type RequestSnapshot struct {
 	// CraftTaken is true for a new specialist whose identity's name an identity
 	// in roles/ has by now: its y will be refused (by the install's own
 	// check, so it is not part of the hash).
-	CraftTaken bool
-	Hash       string
+	CraftTaken  bool
+	Hash        string
+	PickProgram bool
+	ModelLines  map[string]string
+	EffortLines map[string]string
+	SkipsOn     []string
 }
 
 // SnapshotRequest reads a request (and its draft or identity) for showing it.
@@ -1007,6 +1021,7 @@ func (w *Workspace) snapshotOf(r Request) RequestSnapshot {
 			break
 		}
 		s.Facts = requestFacts(r, role)
+		s.PickProgram, s.ModelLines, s.EffortLines, s.SkipsOn = r.OwnerPicksProgram(role), role.Models, role.Efforts, role.skipsOn()
 		if r.Kind == RequestNewSpecialist && r.Installed == "" {
 			if roles, _, err := w.LoadRoles(); err == nil {
 				_, s.CraftTaken = FindRole(roles, r.Craft)
@@ -1019,6 +1034,7 @@ func (w *Workspace) snapshotOf(r Request) RequestSnapshot {
 			break
 		}
 		s.Facts = requestFacts(r, role)
+		s.PickProgram, s.ModelLines, s.EffortLines, s.SkipsOn = r.OwnerPicksProgram(role), role.Models, role.Efforts, role.skipsOn()
 		if data, err := os.ReadFile(w.RolePath(role.File)); err == nil {
 			roleText = string(data)
 		}
@@ -1052,10 +1068,14 @@ func (w *Workspace) snapshotOf(r Request) RequestSnapshot {
 }
 
 func requestFacts(r Request, role Role) string {
+	role = role.withOwnLines()
 	if !r.StartsSpecialist() {
 		return RoleFacts(role)
 	}
 	program := SpecialistProgram(role, r.Program)
+	if program == "" {
+		return unpickedFacts(role)
+	}
 	on := role.On(program)
 	if r.Model != "" {
 		on.Model = r.Model
@@ -1065,6 +1085,38 @@ func requestFacts(r Request, role Role) string {
 	}
 	on.Backend = BackendClaudeCode
 	return "on " + programs.ByID(program).Name + " · " + RoleFacts(on)
+}
+
+func unpickedFacts(role Role) string {
+	var parts, asks []string
+	skips := role.skipsOn()
+	for _, id := range RoleBackends() {
+		if k := programs.ByID(id); k.Allows(programs.StartIdentity) && !k.IsOpenCode() && !slices.Contains(skips, id) {
+			asks = append(asks, k.Name)
+		}
+	}
+	if len(skips) > 0 {
+		skip := "skips permission prompts on any program you pick"
+		if len(asks) > 0 {
+			skip += " but " + strings.Join(asks, ", ")
+		}
+		parts = append(parts, skip)
+	}
+	if role.Permission != "" {
+		parts = append(parts, "permission "+cleanOneLine(role.Permission, 40)+" on "+programs.ByID(BackendClaudeCode).Name)
+	}
+	parts = append(parts, "no program named: y asks you for the program and model ("+cleanOneLine(role.Name, 40)+" runs on any program)")
+	return strings.Join(parts, " · ")
+}
+
+func (r Role) skipsOn() []string {
+	var out []string
+	for _, id := range RoleBackends() {
+		if r.On(id).SkipPermissions && programs.ByID(id).Launch().SkipFlag != "" {
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
 // RoleFacts is what an identity starts with, in one line: its model, effort,
@@ -1083,7 +1135,11 @@ func RoleFacts(r Role) string {
 		parts = append(parts, "skips permission prompts")
 	}
 	if r.Backend != "" && r.Backend != BackendClaudeCode {
-		parts = append(parts, "on "+cleanOneLine(r.Backend, 20))
+		on := cleanOneLine(r.Backend, 20)
+		if k := programs.ByID(r.Backend); k.Known() {
+			on = k.Name
+		}
+		parts = append(parts, "on "+on)
 	}
 	if len(parts) == 0 {
 		return "the default model and permissions"

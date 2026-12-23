@@ -43,13 +43,30 @@ func shownProgramFor(program string, identity *AgentChoice) string {
 
 const claudeWord = "claude"
 
+const unpickedWord = "?"
+
+func anyProgram(identity *AgentChoice) bool { return identity != nil && identity.Role.Backend == "" }
+
+func (c AgentChoice) unpicked() bool { return c.Identity != nil && c.runWord() == unpickedWord }
+
+func (p *agentPicker) unpicked() bool { return p.Identity != nil && p.runWord() == unpickedWord }
+
+func pickProgramReason(identity string) string {
+	return common.CleanLine(identity, 24) + " runs on any program: pick one on the Program line (Enter moves to the next), then its model"
+}
+
+const pickProgramFirst = "Pick a program on the Program line first"
+
 func runWordOf(word string, identity *AgentChoice) string {
 	if identity == nil {
 		return word
 	}
 	switch word {
 	case "":
-		return pickerWord(programs.ByID(identity.Role.ProgramOr(workspace.BackendClaudeCode)))
+		if anyProgram(identity) {
+			return unpickedWord
+		}
+		return pickerWord(programs.ByID(identity.Role.Backend))
 	case claudeWord:
 		return ""
 	}
@@ -88,7 +105,7 @@ func (c AgentChoice) programLabel() string {
 	if c.modelShown != "" {
 		label += " · " + c.modelShown
 	} else {
-		label += " · " + modelWord(common.CleanLine(c.Model, 60))
+		label += " · " + modelWord(common.CleanLine(c.rowModel(), 60))
 	}
 	if c.Effort != "" {
 		label += " · " + c.Effort
@@ -102,7 +119,26 @@ func (c AgentChoice) programLabel() string {
 	return label
 }
 
+func (c AgentChoice) rowModel() string {
+	l := c.runKind().Launch()
+	if !l.ListedEfforts || c.Effort == "" {
+		return c.Model
+	}
+	if c.modelShown != "" {
+		return c.modelShown
+	}
+	for _, level := range l.HelpEfforts {
+		if base, ok := strings.CutSuffix(c.Model, "-"+level); ok && base != "" {
+			return base
+		}
+	}
+	return c.Model
+}
+
 func (c AgentChoice) programDetail() string {
+	if c.unpicked() {
+		return "none yet: Enter picks one"
+	}
 	switch k := programs.ByProgram(c.startProgram); {
 	case !k.Known():
 		return ""
@@ -121,6 +157,9 @@ func (m *State) programMissing(program string) bool {
 }
 
 func (m *State) programProblem(p *agentPicker) string {
+	if p.unpicked() {
+		return pickProgramReason(p.Identity.identityName())
+	}
 	if !p.picksProgram() && p.Identity == nil && !m.installed(p.pickedProgram) {
 		return notInstalledReason(pickerKind(p.pickedProgram))
 	}
@@ -133,6 +172,9 @@ func (m *State) programProblem(p *agentPicker) string {
 			return "Extra flags are for Claude Code agents only. Clear them on the Command line to start " + k.Name
 		case k.Limited() && m.pickerSkip() && k.SkipFlag() == "":
 			return programFixedNote(k, choicePerms)
+		}
+		if why := p.identityEffortProblem(); why != "" {
+			return why
 		}
 		return m.openCodeModelProblem(p)
 	}
@@ -204,6 +246,9 @@ func (m *State) programNote(p *agentPicker) string {
 	if len(p.Choices) > 0 {
 		refusal = p.Choices[0].programRefusal
 	}
+	if p.Note == pickProgramFirst && refusal != "" {
+		return joinNotes(p.Note+".", refusal)
+	}
 	return joinNotes(p.Note, refusal)
 }
 
@@ -212,6 +257,9 @@ func (p *agentPicker) warning() string {
 }
 
 func (p *agentPicker) fixedNote(kind ChoiceKind) string {
+	if p.unpicked() && (kind == choiceModel || kind == choiceEffort || kind == choicePerms) {
+		return pickProgramFirst
+	}
 	k := pickerKind(p.runWord())
 	if k.IsClaudeCode() {
 		return ""
@@ -232,7 +280,7 @@ func programFixedNote(k programs.Kind, kind ChoiceKind) string {
 		}
 	case choiceModel:
 		if l.ModelFlag == "" && l.ModelConfigEnv == "" {
-			return k.Name + " starts on its own model: Arbor doesn't set one for it"
+			return "Arbor knows no model flag for " + k.Name + ", so it starts on its own model"
 		}
 	case choicePerms:
 		switch {
@@ -246,23 +294,14 @@ func programFixedNote(k programs.Kind, kind ChoiceKind) string {
 	return ""
 }
 
-func basicFixedNote(k programs.Kind, kind ChoiceKind) string {
-	switch kind {
-	case choiceEffort:
-		return "Effort doesn't apply to " + k.Name
-	case choiceModel:
-		return k.Name + " starts on its own model: Arbor doesn't set one for it"
-	case choicePerms:
-		if k.SkipFlag() == "" {
-			return k.Name + " has no flag Arbor knows for skipping its permission prompts, so it always asks"
-		}
-	default:
-	}
-	return ""
-}
-
 func (m *State) programLine(c AgentChoice, pc *ui.PickerChoice) {
 	if !c.programStart() && c.Identity == nil {
+		return
+	}
+	if c.unpicked() {
+		if c.Kind == ChoicePlain {
+			pc.Warn = ""
+		}
 		return
 	}
 	k := pickerKind(c.runWord())
@@ -348,7 +387,7 @@ func (c AgentChoice) startsKind() programs.Kind {
 	case c.Kind == choiceRole && c.onProgram != "":
 		return programs.ByID(c.onProgram)
 	case c.Kind == choiceRole:
-		return programs.ByID(c.Role.ProgramOr(workspace.BackendClaudeCode))
+		return programs.ByID(c.Role.Backend)
 	case c.Identity != nil:
 		return pickerKind(c.runWord())
 	}

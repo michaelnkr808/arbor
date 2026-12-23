@@ -79,6 +79,9 @@ type OneRow struct {
 	Context     string
 	ContextTone lipgloss.Color
 	Class       OneClass // colours the dot and the state word
+	Warn        bool
+	KeepState   bool
+	Ended       bool
 	// Depth is how deep the row is nested under an agent: 0 is top level, 1 and
 	// more are drawn after "└".
 	Depth int
@@ -123,6 +126,9 @@ type OneRow struct {
 	// project's heading and rows are drawn one step in per level (see
 	// LevelIndent for how a narrow list gives up the indent before the name).
 	Level int
+
+	Fade  float64
+	Drawn *bool
 
 	// letterW is how wide the letter column is in the list the row is drawn
 	// in: the widest label on that list, so names stay in one column. 0 is
@@ -364,7 +370,10 @@ func renderOneRow(r OneRow, width int) string {
 	case OneBlank:
 		return ThemePad("", full, "")
 	case OneNeedsHead:
-		return pad(on(ThemeNeeds).Render(MiddleCut(r.Name, max(1, width-2))))
+		if r.Drawn != nil {
+			*r.Drawn = true
+		}
+		return pad(on(FadeColour(ThemeNeeds, r.Fade)).Render(MiddleCut(r.Name, max(1, width-2))))
 	case OneProject:
 		fold := ""
 		if r.Fold != "" {
@@ -420,6 +429,9 @@ func renderOneRow(r OneRow, width int) string {
 	letter, letterColor := OneLine(r.Letter), ThemeAccent
 	letter += strings.Repeat(" ", max(0, lw-ansi.StringWidth(letter))) // a one-letter label (or none) in a two-letter column
 	dot, dotColor := dotFor(r.Class, r.State)
+	if r.Ended {
+		dot = "·"
+	}
 	stateColor := ThemeDim
 	switch r.Class {
 	case OneNeedsYou:
@@ -428,6 +440,9 @@ func renderOneRow(r OneRow, width int) string {
 		stateColor = ThemeWorking
 	case OneIdle:
 		// dim, as set above
+	}
+	if r.Warn {
+		stateColor = ThemeNeeds
 	}
 	nameColor := ThemeText
 	if r.Faint {
@@ -441,38 +456,58 @@ func renderOneRow(r OneRow, width int) string {
 	}
 	fixed := 1 + ansi.StringWidth(ansi.Strip(lead)) + lw + 3 // margin, nesting, then letter, space, dot, space
 	nameRoom := width - fixed - ansi.StringWidth(right) - 2  // one column gap before the right-hand word, one of padding after
-	if nameRoom < 6 {                                        // too narrow for the right-hand word: the name matters more
+	long := (r.KeepState || r.Ended) && r.Where == ""
+	if nameRoom < 6 && !long { // too narrow for the right-hand word: the name matters more
 		right, nameRoom = "", width-fixed-1
 	}
+	foldW := 0
 	fold := ""
 	if r.Fold != "" { // an agent with branches under it
 		fold = r.Fold + " "
-		nameRoom -= ansi.StringWidth(fold)
+		foldW = ansi.StringWidth(fold)
+		nameRoom -= foldW
 	}
 	// The context size goes just before the right-hand word, and is the first
 	// thing cut: it stays only while the whole name still fits beside it.
 	ctxText := ""
-	if r.Context != "" && right != "" {
-		withCtx := nameRoom - ansi.StringWidth(r.Context) - 1
-		if withCtx >= ansi.StringWidth(OneLine(r.Name)) {
-			ctxText, nameRoom = r.Context, withCtx
+	takeContext := func() {
+		if r.Context != "" && right != "" {
+			withCtx := nameRoom - ansi.StringWidth(r.Context) - 1
+			if withCtx >= ansi.StringWidth(OneLine(r.Name)) {
+				ctxText, nameRoom = r.Context, withCtx
+			}
 		}
 	}
+	gate := 0
+	if long {
+		gate = width - fixed - shortStateWidth - 2
+		if gate < 6 {
+			gate = width - fixed - 1
+		}
+		gate -= foldW
+	} else {
+		takeContext()
+		gate = nameRoom
+	}
+	take := func(cols int) {
+		gate -= cols
+		nameRoom -= cols
+	}
 	mark := ""
-	if r.Lead && nameRoom >= 8 {
-		nameRoom -= 2
+	if r.Lead && gate >= 8 {
+		take(2)
 		mark = space + on(ThemeAccent).Render(LeadMark)
 	}
-	if r.Held && nameRoom >= 8 {
-		nameRoom -= 2
+	if r.Held && gate >= 8 {
+		take(2)
 		tone := ThemeAccent
 		if r.HeldDraft || r.Faint {
 			tone = ThemeDim
 		}
 		mark += space + on(tone).Render(HeldMark)
 	}
-	if r.OldMCP && nameRoom >= 8 {
-		nameRoom -= 2
+	if r.OldMCP && gate >= 8 {
+		take(2)
 		mark += space + on(ThemeDim).Render(OldMCPMark)
 	}
 	if word := OneLine(r.Mark); word != "" {
@@ -481,25 +516,37 @@ func renderOneRow(r OneRow, width int) string {
 		spare := nameRoom - ansi.StringWidth(OneLine(r.Name)) - 1
 		if spare >= 4 {
 			word = ansi.Truncate(word, spare, "…")
-			nameRoom -= ansi.StringWidth(word) + 1
+			take(ansi.StringWidth(word) + 1)
 			mark = space + on(ThemeDim).Render(word) + mark
 		}
 	}
-	if sign := r.Program.Sign(); sign != "" && nameRoom >= 8 {
+	sign := r.Program.Sign()
+	if gate < 8 {
+		sign = ""
+	}
+	if sign != "" {
+		take(1 + ansi.StringWidth(sign))
+	}
+	if long {
+		floor := min(6, ansi.StringWidth(OneLine(r.Name)))
+		if first, _, timed := strings.Cut(right, " "); r.Warn && timed && nameRoom < floor {
+			nameRoom += ansi.StringWidth(right) - ansi.StringWidth(first)
+			right = first
+		}
+		takeContext()
+	}
+	if sign != "" {
 		tone, nickTone := ProgramColour(r.Program.ID), ThemeDim
 		if r.Faint {
 			tone = ThemeDim
 		}
 		badge := space + on(tone).Render(sign)
-		need := 1 + ansi.StringWidth(sign)
 		if nick := OneLine(r.Program.Nick); nick != "" {
-			withNick := need + 1 + ansi.StringWidth(nick)
-			if nameRoom-withNick >= ansi.StringWidth(OneLine(r.Name)) {
+			if nameRoom-1-ansi.StringWidth(nick) >= ansi.StringWidth(OneLine(r.Name)) {
 				badge += space + on(nickTone).Render(nick)
-				need = withNick
+				nameRoom -= 1 + ansi.StringWidth(nick)
 			}
 		}
-		nameRoom -= need
 		mark += badge
 	}
 	name := SegmentCut(r.Name, max(1, nameRoom))
@@ -526,6 +573,8 @@ func renderOneRow(r OneRow, width int) string {
 
 // LeadMark is the small mark after the name of a project's lead.
 const LeadMark = "◆"
+
+const shortStateWidth = 4
 
 // HeldMark is the mark after the name of an agent with a held message.
 const HeldMark = "✎"

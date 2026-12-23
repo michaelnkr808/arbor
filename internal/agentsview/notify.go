@@ -126,7 +126,7 @@ func (m *State) codexSeen() common.AgentSet {
 	}
 	for _, p := range slices.Concat(m.agents.OpenCodePanes, m.agents.BasicPanes) {
 		if k := programs.ByRuntime(p.Runtime); !claude[p.Name] && countsScreen(k) {
-			snap[k.RowKey(p.Name)] = common.AgentSnap{Name: common.CleanLine(p.Name, common.MaxTitleRunes), Tmux: p.Name, State: CodexAsState(p.State), Codex: true}
+			snap[k.RowKey(p.Name)] = common.AgentSnap{Name: common.CleanLine(p.Name, common.MaxTitleRunes), Tmux: p.Name, State: CodexAsState(p.State), Codex: true, Failed: p.Failed}
 		}
 	}
 	return snap
@@ -214,7 +214,8 @@ func DiffAgents(prev, next common.AgentSet) []common.AgentEvent {
 		was := prev[id]
 		// An agent that had already ended said "finished" once; vanishing
 		// from the list later must not say it again.
-		if _, still := next[id]; !still && was.Tmux != "" && !hasEnded(was.State) && !running[was.Tmux] {
+		announcedFailed := was.Failed && was.State != claudecode.StateWorking
+		if _, still := next[id]; !still && was.Tmux != "" && !hasEnded(was.State) && !announcedFailed && !running[was.Tmux] {
 			events = append(events, common.AgentEvent{Kind: common.EventEnded, Text: was.Name + " finished", Name: was.Name, Tmux: was.Tmux, Key: rowKeyOf(id)})
 		}
 	}
@@ -229,7 +230,11 @@ func diffCodex(id string, was, now common.AgentSnap) []common.AgentEvent {
 	case now.State == claudecode.StateNeedsYou && was.State != claudecode.StateNeedsYou:
 		return []common.AgentEvent{{Kind: common.EventNeedsYou, Text: now.Name + " needs you", Name: now.Name, Tmux: now.Tmux, Key: id}}
 	case now.State == claudecode.StateIdle && was.State == claudecode.StateWorking:
-		return []common.AgentEvent{{Kind: common.EventFinished, Text: now.Name + " finished", Name: now.Name, Tmux: now.Tmux, Key: id}}
+		kind, text := common.EventFinished, now.Name+" finished"
+		if now.Failed {
+			kind, text = common.EventFailed, now.Name+" failed"
+		}
+		return []common.AgentEvent{{Kind: kind, Text: text, Name: now.Name, Tmux: now.Tmux, Key: id}}
 	}
 	return nil
 }
@@ -268,6 +273,7 @@ func (n *notifyState) settleScreens(prev, next common.AgentSet) {
 			if seen && read.gap <= screenGapPolls {
 				now.State = was.State
 			}
+			now.Failed = was.Failed
 		}
 		if now.State == claudecode.StateIdle {
 			read.idle = true

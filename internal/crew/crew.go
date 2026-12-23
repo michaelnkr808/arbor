@@ -76,6 +76,8 @@ type Worker struct {
 	WorktreeBranch string
 	Finished       bool // meta.json says it has ended, or Stopped
 	Stopped        bool
+	Unfinished     bool
+	Active         time.Time
 	// SpawnDepth is 1 for a worker the lead started. A larger number means a
 	// worker that another worker started. The files only carry the number:
 	// meta.json has no field naming the parent, so a deeper worker cannot be
@@ -289,6 +291,9 @@ func (r *Reader) Lead(sessionID, cwd string) Lead {
 			return Lead{Err: err} // one bad file: show the note, not partial data
 		}
 		if ok {
+			if m.mtime.After(w.Active) {
+				w.Active = m.mtime
+			}
 			lead.Workers = append(lead.Workers, w)
 			blocked = blocked || w.Report.Status == ReportBlocked
 		}
@@ -305,6 +310,17 @@ func (r *Reader) Lead(sessionID, cwd string) Lead {
 		}
 	}
 	return lead
+}
+
+func (l *Lead) EndUnfinished(cannotRun func(active time.Time) bool) {
+	for i := range l.Workers {
+		w := &l.Workers[i]
+		if w.Finished || w.Report.Status != ReportNone && w.Report.Status != ReportBlocked || !cannotRun(w.Active) {
+			continue
+		}
+		w.Finished, w.Unfinished = true, true
+		w.Report, w.Handled = Report{}, false
+	}
 }
 
 // sessionDir finds <projects>/<slug>/<sessionId>. The slug is worked out from
@@ -400,11 +416,11 @@ func (r *Reader) worker(subagents, id string) (w Worker, ok bool, err error) {
 		return Worker{}, false, err
 	}
 	w.ID = id
-	report, start, stopped, err := r.readReport(filepath.Join(subagents, "agent-"+id+".jsonl"), w.Finished)
+	report, start, written, stopped, err := r.readReport(filepath.Join(subagents, "agent-"+id+".jsonl"), w.Finished)
 	if err != nil {
 		return Worker{}, false, err
 	}
-	w.Report, w.Started = report, start
+	w.Report, w.Started, w.Active = report, start, written
 	if stopped {
 		w.Stopped, w.Finished = true, true
 	}
@@ -523,16 +539,16 @@ func (r *Reader) readMeta(path string) (w Worker, ok bool, err error) {
 
 // readReport reads the end of a worker's transcript, unless unchanged since
 // last time. A missing transcript is no report (it may not exist yet).
-func (r *Reader) readReport(path string, finished bool) (report Report, start time.Time, stopped bool, err error) {
+func (r *Reader) readReport(path string, finished bool) (report Report, start, written time.Time, stopped bool, err error) {
 	info, err := os.Stat(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return Report{}, time.Time{}, false, nil
+		return Report{}, time.Time{}, time.Time{}, false, nil
 	}
 	if err != nil {
-		return Report{}, time.Time{}, false, fmt.Errorf("transcript: %w", err)
+		return Report{}, time.Time{}, time.Time{}, false, fmt.Errorf("transcript: %w", err)
 	}
 	if !info.Mode().IsRegular() {
-		return Report{}, time.Time{}, false, fmt.Errorf("transcript %s: not a regular file", filepath.Base(path))
+		return Report{}, time.Time{}, time.Time{}, false, fmt.Errorf("transcript %s: not a regular file", filepath.Base(path))
 	}
 	stamp := fileStamp{info.ModTime(), info.Size()}
 	// Whether the worker has finished matters to the plain-text fallback, so
@@ -549,25 +565,25 @@ func (r *Reader) readReport(path string, finished bool) (report Report, start ti
 	r.touched["start:"+path] = true
 	r.mu.Unlock()
 	if hit && cached.stamp == stamp {
-		return cached.report, cached.start, cached.stopped, nil
+		return cached.report, cached.start, info.ModTime(), cached.stopped, nil
 	}
 	data, partial, err := readTail(path, info.Size(), maxTail)
 	if errors.Is(err, os.ErrNotExist) {
-		return Report{}, time.Time{}, false, nil
+		return Report{}, time.Time{}, time.Time{}, false, nil
 	}
 	r.mu.Lock()
 	r.reads++
 	r.bytes += int64(len(data))
 	r.mu.Unlock()
 	if err != nil {
-		return Report{}, time.Time{}, false, fmt.Errorf("transcript: %w", err)
+		return Report{}, time.Time{}, time.Time{}, false, fmt.Errorf("transcript: %w", err)
 	}
 	report, stopped, parsed := parseTail(data, partial, finished, info.Size()-int64(len(data)))
 	if len(bytes.TrimSpace(data)) > 0 && !parsed {
 		if time.Since(info.ModTime()) < settle {
-			return Report{}, time.Time{}, false, nil // probably the first line is being written
+			return Report{}, time.Time{}, time.Time{}, false, nil // probably the first line is being written
 		}
-		return Report{}, time.Time{}, false, fmt.Errorf("transcript %s: no line could be read", filepath.Base(path))
+		return Report{}, time.Time{}, time.Time{}, false, fmt.Errorf("transcript %s: no line could be read", filepath.Base(path))
 	}
 	start = firstStamp(data)
 	if partial {
@@ -576,7 +592,7 @@ func (r *Reader) readReport(path string, finished bool) (report Report, start ti
 	r.mu.Lock()
 	r.tails[key] = tailEntry{stamp, report, start, stopped}
 	r.mu.Unlock()
-	return report, start, stopped, nil
+	return report, start, info.ModTime(), stopped, nil
 }
 
 // readLimited reads a file that is already known to be small.

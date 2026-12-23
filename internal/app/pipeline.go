@@ -49,7 +49,10 @@ import (
 // pipelineState is the page's own memory. It is never saved.
 type pipelineState struct {
 	project string // the project shown
-	said    bool   // the "only shows" notice was given since the page opened
+	held    string
+	gone    string
+	lights  lightsState
+	said    bool // the "only shows" notice was given since the page opened
 	// gen changes on every opening and closing: a tick of an older opening
 	// does nothing.
 	gen     int
@@ -134,7 +137,7 @@ func (m *Model) pipelineOpen() tea.Cmd {
 	m.pipe.listOn, m.pipe.away = "", false
 	m.pipe.doneOpen, m.pipe.doneTop = false, 0
 	m.pipe.order, m.pipe.pick = nil, ""
-	m.pipe.project = ""
+	m.pipe.project, m.pipe.held, m.pipe.gone = "", "", ""
 	if p, ok := m.cursorProject(); ok {
 		m.pipe.project = p.ID
 	}
@@ -152,7 +155,7 @@ func (m *Model) pipelineClosed() {
 	m.pipe.gen++
 	m.pipe.over = false
 	m.pipe.open = false
-	m.pipe.pick = ""
+	m.pipe.pick, m.pipe.held = "", ""
 }
 
 const (
@@ -507,23 +510,59 @@ func (m *Model) pipelineBoards() ([]pipeline.Board, pipeline.Facts) {
 	for _, n := range m.pipelineNeeds() {
 		needs = append(needs, pipeline.Need{Key: n.Key, ProjectID: n.ProjectID, Name: n.Name, Line: n.Line, When: n.When, AgentKey: n.RowKey, RequestID: n.RequestID})
 	}
-	return pipeline.WithNeeds(pipeline.BuildFlow(facts), needs, facts.Agents), facts
+	boards := pipeline.WithNeeds(pipeline.BuildFlow(facts), needs, facts.Agents)
+	return m.pipelineKeepBoards(boards, nil), facts
+}
+
+func (m *Model) pipelineKeepBoards(boards []pipeline.Board, needs []pipeline.StatusNeed) []pipeline.Board {
+	_, agents := m.agents.PipelineFacts()
+	has := map[string]bool{}
+	for _, a := range agents {
+		has[a.Row.ProjectID] = true
+	}
+	for _, n := range needs {
+		has[n.ProjectID] = true
+	}
+	var out []pipeline.Board
+	for _, b := range boards {
+		if b.Elsewhere || b.Project.ID == m.pipe.held || has[b.Project.ID] || b.Flow != nil && b.Flow.Waiting > 0 {
+			out = append(out, b)
+		}
+	}
+	return out
 }
 
 func (m *Model) pipelineTeam() (team pipeline.Team, index, count int, ok bool) {
+	if k := &m.pipe.lights.kept; m.pipe.lights.quick && k.team {
+		return k.t, k.index, k.count, k.ok
+	}
+	team, index, count, ok = m.pipelineReadTeam()
+	m.pipe.lights.kept.team, m.pipe.lights.kept.t, m.pipe.lights.kept.index, m.pipe.lights.kept.count, m.pipe.lights.kept.ok = true, team, index, count, ok
+	return team, index, count, ok
+}
+
+func (m *Model) pipelineReadTeam() (team pipeline.Team, index, count int, ok bool) {
 	boards, facts := m.pipelineBoards()
 	if len(boards) == 0 {
 		return pipeline.Team{}, 0, 0, false
 	}
-	at := 0
+	at, found := 0, false
 	for i, b := range boards {
 		if b.Project.ID == m.pipe.project {
-			at = i
+			at, found = i, true
 		}
 	}
+	if !found && m.pipe.held != "" {
+		m.pipe.box, m.pipe.boxName, m.pipe.boxAt, m.pipe.anchor, m.pipe.pick = "", "", 0, "", ""
+		m.pipe.gone = common.CleanLine(boards[at].Project.Name, 60)
+	}
 	b := boards[at]
-	m.pipe.project = b.Project.ID
-	team = m.pipelineOrdered(pipeline.BuildTeam(m.pipelineTeamFacts(b, facts)))
+	m.pipe.project, m.pipe.held = b.Project.ID, b.Project.ID
+	tf := m.pipelineTeamFacts(b, facts)
+	if !m.keys.Settings.MovingLights() {
+		tf = tf.WithoutPasses()
+	}
+	team = m.pipelineOrdered(pipeline.BuildTeam(tf))
 	m.pipelineResolveBox(team)
 	return team, at + 1, len(boards), true
 }
@@ -577,6 +616,9 @@ func (m *Model) pipelineTeamFacts(b pipeline.Board, facts pipeline.Facts) pipeli
 		for _, h := range a.Handoffs {
 			tm.Handoffs = append(tm.Handoffs, pipeline.TeamHandoff{Out: h.Out, Other: common.CleanLine(h.Other, 60), OtherKey: keyOf(h.Other),
 				Text: common.CleanLine(h.Text, 160), At: h.At})
+		}
+		for _, h := range a.Passes {
+			tm.Passes = append(tm.Passes, pipeline.TeamHandoff{Out: h.Out, Other: common.CleanLine(h.Other, 60), OtherKey: keyOf(h.Other), At: h.At})
 		}
 		f.Members = append(f.Members, tm)
 	}
@@ -650,10 +692,17 @@ func (m *Model) pipelineText(width, height int) string {
 	}
 	t, _, _, ok := m.pipelineTeam()
 	if !ok {
+		if projects, _ := m.agents.PipelineFacts(); len(projects) > 0 {
+			return ui.PanelDim(" No project has an agent or anything waiting on you.")
+		}
 		return ui.PanelDim(" No project to show: add one with :project add PATH.")
 	}
-	v := ui.TeamView{Team: t, Selected: m.pipe.box, Picked: m.pipe.pick, Now: m.oneNow(), Status: sv.Status, Keys: m.pipelineDetailKeys(t)}
-	return strings.Join(ui.RenderTeam(v, width, height), "\n")
+	k := &m.pipe.lights.kept
+	if !m.pipe.lights.quick || !k.keyed {
+		k.keys, k.keyed = m.pipelineDetailKeys(t), true
+	}
+	v := ui.TeamView{Team: t, Selected: m.pipe.box, Picked: m.pipe.pick, Now: m.oneNow(), Status: sv.Status, Keys: k.keys}
+	return strings.Join(ui.RenderTeam(m.lightsOver(v), width, height), "\n")
 }
 
 func (m *Model) pipelineDetailKeys(t pipeline.Team) string {
@@ -955,6 +1004,7 @@ func (m *Model) pipelineProjectStep(dir int) {
 		if b.Project.ID == m.pipe.project {
 			if j := i + dir; j >= 0 && j < len(boards) {
 				m.pipe.project, m.pipe.box, m.pipe.boxAt = boards[j].Project.ID, "", 0
+				m.pipe.held = m.pipe.project
 			}
 			return
 		}
@@ -1014,7 +1064,7 @@ func (m *Model) pipelineExport() {
 	titles := false
 	var lines []string
 	for i, b := range boards {
-		t := m.pipelineOrdered(pipeline.BuildTeam(m.pipelineTeamFacts(b, facts)))
+		t := m.pipelineOrdered(pipeline.BuildTeam(m.pipelineTeamFacts(b, facts).WithoutPasses()))
 		if i > 0 {
 			lines = append(lines, "", strings.Repeat("─", pipelinePictureWidth-2), "")
 		}
@@ -1165,11 +1215,15 @@ func (m *Model) pipelineStatus() pipeline.Status {
 	facts := m.pipelineFacts()
 	f.Merged, f.MergedFull = facts.Merged, facts.MergedFull
 	f.Oldest = pipeline.OldestCounted(now)
-	f.Boards = pipeline.BuildFlow(facts)
+	f.Boards = m.pipelineKeepBoards(pipeline.BuildFlow(facts), f.Needs)
 	return pipeline.BuildStatus(f)
 }
 
 func (m *Model) pipelineShownStatus() pipeline.Status {
+	k := &m.pipe.lights.kept
+	if m.pipe.lights.quick && k.statused {
+		return k.status
+	}
 	boards, _ := m.pipelineBoards()
 	id := ""
 	for i, b := range boards {
@@ -1177,7 +1231,8 @@ func (m *Model) pipelineShownStatus() pipeline.Status {
 			id = b.Project.ID
 		}
 	}
-	return m.pipelineStatus().ForProject(id)
+	k.status, k.statused = m.pipelineStatus().ForProject(id), true
+	return k.status
 }
 
 func (m *Model) pipelineDoneKey(key string) {
@@ -1340,6 +1395,14 @@ func (m *Model) pipelineTakesR() bool {
 }
 
 func (m *Model) pipelineHints() []ui.Hint {
+	k := &m.pipe.lights.kept
+	if !m.pipe.lights.quick || !k.hinted {
+		k.hints, k.hinted = m.pipelineReadHints(), true
+	}
+	return append([]ui.Hint(nil), k.hints...)
+}
+
+func (m *Model) pipelineReadHints() []ui.Hint {
 	if m.pipe.doneOpen {
 		return ui.Hints("j k scroll", "d Esc back to the diagram", ". mark all as seen now")
 	}
@@ -1379,10 +1442,16 @@ func (m *Model) pipelineHints() []ui.Hint {
 const pipelineBarKeys = 11
 
 func (m *Model) pipelineChoiceLeft() bool {
-	if m.pipe.box == "" || m.one.overlay != ovPipeline || m.pipe.doneOpen {
+	if m.one.overlay != ovPipeline || m.pipe.doneOpen {
 		return false
 	}
 	t, _, _, ok := m.pipelineTeam()
+	if m.pipelineSayGone() {
+		return true
+	}
+	if m.pipe.box == "" {
+		return false
+	}
 	if !ok || t.Index(m.pipe.box) >= 0 {
 		m.pipe.away = false
 		return false
@@ -1409,6 +1478,15 @@ func (m *Model) pipelineChoiceLeft() bool {
 		m.pipe.box, m.pipe.boxName = n.ID, n.Name
 	}
 	m.notice = m.pipe.left + " is not on the diagram any more: pick an agent with j, k or Tab"
+	return true
+}
+
+func (m *Model) pipelineSayGone() bool {
+	if m.pipe.gone == "" {
+		return false
+	}
+	m.notice = "That project is no longer on the page: " + m.pipe.gone + " is shown now"
+	m.pipe.gone, m.pipe.away, m.pipe.left = "", false, ""
 	return true
 }
 

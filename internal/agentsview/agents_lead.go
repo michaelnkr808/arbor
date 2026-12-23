@@ -722,6 +722,7 @@ func (m *State) carryPositions(dir, from, to string) {
 	if err != nil || !ok {
 		return
 	}
+	_ = ws.CarryDelivered(p.ID, from, to)
 	if err := ws.CarryPositions(p.ID, from, to); err != nil {
 		m.setRoleNote(common.CleanLine(to, 20) + " runs under a new name, but its position (" + common.CleanLine(from, 20) +
 			") could not be moved to it: " + common.CleanLine(err.Error(), 80))

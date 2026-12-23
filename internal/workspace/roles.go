@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -231,6 +232,7 @@ func (w *Workspace) loadRole(file string) (Role, error) {
 	if err != nil {
 		return Role{}, err
 	}
+	role = role.withOwnLines()
 	return role, w.resolveRolePrompt(&role)
 }
 
@@ -423,6 +425,8 @@ func (r *Role) setField(key, value string) error {
 	return nil
 }
 
+var ErrAnyProgramModel = errors.New("an identity with backend any names its model and effort for each program (model.codex: ..., effort.codex: ...), not on a model or effort line")
+
 // validate checks the combination of fields. seen holds the header keys that
 // were present.
 func (r Role) validate(seen map[string]bool) error {
@@ -437,7 +441,7 @@ func (r Role) validate(seen map[string]bool) error {
 	case r.Backend == "" && r.Kind != RoleAgent:
 		return fmt.Errorf("backend is required (%s); only an agent identity may name any", strings.Join(RoleBackends(), ", "))
 	case r.Backend == "" && (seen["model"] || seen["effort"]):
-		return errors.New("an identity with backend any names its model and effort for each program (model.codex: ..., effort.codex: ...), not on a model or effort line")
+		return ErrAnyProgramModel
 	case r.Backend == "":
 	case !slices.Contains(RoleBackends(), r.Backend):
 		return fmt.Errorf("backend %q is not one of %s", r.Backend, strings.Join(RoleBackends(), ", "))
@@ -511,7 +515,7 @@ func CheckProgramModel(program, model string) string {
 	case !k.Known():
 		return "no program is called " + program
 	case k.Limited():
-		return k.Name + " starts on its own model: Arbor doesn't set one for it"
+		return typedModelProblem(k, model)
 	case k.IsOpenCode() && strings.Contains(model, "#"):
 		return "a #variant can't be set for an OpenCode agent yet: give the model alone"
 	case k.IsOpenCode():
@@ -526,6 +530,21 @@ func CheckProgramModel(program, model string) string {
 	return ""
 }
 
+func typedModelProblem(k programs.Kind, model string) string {
+	cat, _ := k.ModelCatalog()
+	switch {
+	case k.Launch().ModelFlag == "":
+		return "Arbor knows no model flag for " + k.Name
+	case len(model) > programs.MaxModelName:
+		return fmt.Sprintf("not a model name: at most %d characters", programs.MaxModelName)
+	case keys.ValidAgentModelName(model), cat.Slashes && programs.ValidListedName(model):
+		return ""
+	case cat.Slashes:
+		return "not a model name: use letters, digits and . - _ : @ / only, no spaces"
+	}
+	return "not a model name: use letters, digits and . - _ : @ only, no spaces"
+}
+
 func otherFamily(k programs.Kind, model string) string {
 	owner, ok := programs.ModelOwner(model)
 	if !ok || owner.ID == k.ID {
@@ -536,15 +555,26 @@ func otherFamily(k programs.Kind, model string) string {
 
 func CheckProgramEffort(program, effort string) string {
 	k := programs.ByID(program)
+	levels := EffortLevels(program)
 	switch {
 	case !k.Known():
 		return "no program is called " + program
-	case k.Limited() || k.Launch().EffortFlag == "" || k.IsOpenCode():
+	case k.Launch().EffortFlag == "" || k.IsOpenCode():
 		return "effort doesn't apply to " + k.Name
-	case len(k.Launch().Efforts) > 0 && !slices.Contains(k.Launch().Efforts, effort):
-		return effort + " is not one of " + k.Name + "'s levels (" + strings.Join(k.Launch().Efforts, ", ") + ")"
+	case len(levels) == 0:
+		return k.Name + " has an effort flag, but its docs list no levels"
+	case !slices.Contains(levels, effort):
+		return effort + " is not one of " + k.Name + "'s levels (" + strings.Join(levels, ", ") + ")"
 	}
 	return ""
+}
+
+func EffortLevels(program string) []string {
+	l := programs.ByID(program).Launch()
+	if l.ListedEfforts {
+		return l.HelpEfforts
+	}
+	return l.Efforts
 }
 
 func (r Role) ProgramOr(fallback string) string {
@@ -574,6 +604,17 @@ func (r Role) On(program string) Role {
 	if v, ok := r.Efforts[program]; ok {
 		out.Effort = v
 	}
+	return out
+}
+
+func (r Role) withOwnLines() Role {
+	if r.Kind != RoleAgent || r.Backend == "" {
+		return r
+	}
+	out := r.On(r.Backend)
+	out.Models, out.Efforts = maps.Clone(r.Models), maps.Clone(r.Efforts)
+	delete(out.Models, r.Backend)
+	delete(out.Efforts, r.Backend)
 	return out
 }
 

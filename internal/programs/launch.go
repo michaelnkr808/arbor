@@ -71,6 +71,8 @@ type Launch struct {
 	// ListedEfforts is true when the levels are only those the program's
 	// own model list gives (Efforts stays empty).
 	ListedEfforts bool
+	HelpEfforts   []string
+	EffortNote    string
 	// PromptFlag is the flag before the identity's prompt (a file for
 	// PartPromptFile, the text for PartPromptArg).
 	PromptFlag string
@@ -230,6 +232,7 @@ func (k Kind) Launch() Launch {
 	l.Permissions = slices.Clone(l.Permissions)
 	l.Sandboxes = slices.Clone(l.Sandboxes)
 	l.Efforts = slices.Clone(l.Efforts)
+	l.HelpEfforts = slices.Clone(l.HelpEfforts)
 	l.StripEnv = slices.Clone(l.StripEnv)
 	l.Resume = slices.Clone(l.Resume)
 	l.Fork = slices.Clone(l.Fork)

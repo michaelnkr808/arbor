@@ -12,6 +12,15 @@ type format struct {
 	read    func(kind programs.Kind, out string) (names []string, models []Model, refused int, err error)
 }
 
+func namesOnly(f programs.CatalogFormat) format {
+	return format{
+		read: func(_ programs.Kind, out string) ([]string, []Model, int, error) {
+			names, leftOut := programs.ParseListed(f, out)
+			return names, nil, leftOut, nil
+		},
+	}
+}
+
 var formats = map[programs.CatalogFormat]format{
 	programs.CatalogLines: {
 		guarded: true,
@@ -30,6 +39,8 @@ var formats = map[programs.CatalogFormat]format{
 			return names, models, 0, nil
 		},
 	},
+	programs.CatalogBulletLines: namesOnly(programs.CatalogBulletLines),
+	programs.CatalogPlainLines:  namesOnly(programs.CatalogPlainLines),
 	programs.CatalogCodexJSON: {
 		read: func(_ programs.Kind, out string) ([]string, []Model, int, error) {
 			listed, err := codexcli.ParseCatalog([]byte(out))

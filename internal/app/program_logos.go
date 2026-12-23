@@ -74,6 +74,9 @@ func (m *Model) ShowLogos(out io.Writer) {
 }
 
 func (m *Model) showLogos(out io.Writer, inTmux bool, pane, term string) {
+	if inTmux {
+		m.pipe.lights.pane = pane
+	}
 	if out == nil || !ui.HasProgramLogos() {
 		return
 	}

@@ -44,7 +44,7 @@ func openCodeEnv(t *testing.T) *deskEnv {
 func TestEveryKeyOnARunningOpenCodeRowGivesTheTablesReason(t *testing.T) {
 	for key, want := range map[string]string{
 		"w": "Arbor doesn't know which OpenCode session it is in: it was started without a session id of Arbor's (an older Arbor started it), so Arbor will not guess one",
-		"d": "Arbor didn't start this agent and can't tell which process it is, so it can't end it. Show it with Enter and quit it there",
+		"d": "Checking which process oc is...",
 		"b": "Arbor doesn't know which OpenCode session it is in: it was started without a session id of Arbor's (an older Arbor started it), so Arbor will not guess one",
 		"u": "Only an agent with its own worktree can be folded",
 	} {

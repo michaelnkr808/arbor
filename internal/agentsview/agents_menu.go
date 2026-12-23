@@ -9,7 +9,6 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/michaelnkr808/arbor/internal/common"
-	"github.com/michaelnkr808/arbor/internal/keys"
 	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
 	"github.com/michaelnkr808/arbor/internal/ui"
@@ -101,12 +100,6 @@ func (m *State) openMenu(p *agentPicker, kind ChoiceKind) {
 			mn.items = modelItems(pickerKind(p.runWord()))
 		} else {
 			mn.items = p.effortItems()
-		}
-		if k := pickerKind(p.runWord()); p.Identity != nil && k.Limited() {
-			reason := basicFixedNote(k, kind)
-			mn.items = []menuItem{{name: "doesn't apply", dim: true, refusal: reason, detail: k.Name, identity: -1}}
-			p.Menu = mn
-			return
 		}
 		if why := p.fixedNote(kind); p.Identity != nil && why != "" {
 			mn.items = []menuItem{{name: "doesn't apply", dim: true, refusal: why, detail: pickerKind(p.runWord()).Name, identity: -1}}
@@ -252,11 +245,37 @@ func (m *State) identityItems(p *agentPicker) []menuItem {
 // identityRefusal is why starting the role can't work, or "". It is the same
 // check Enter makes before it asks for a session name (askAgentName).
 func (m *State) identityRefusal(c AgentChoice) string {
+	if c.Role.Backend == "" {
+		return m.anyProgramRefusal(c)
+	}
 	opts, problem := m.host.CheckAgentStart(c.Role.Name)
 	if problem != "" {
 		return problem
 	}
 	return m.tmuxRefusalFor(opts.Program)
+}
+
+func (m *State) anyProgramRefusal(c AgentChoice) string {
+	first := ""
+	for _, k := range m.installedPrograms() {
+		if !k.Allows(programs.StartIdentity) {
+			continue
+		}
+		opts, problem := m.checkRoleOn(c.Role.Name, k.ID)
+		if problem == "" {
+			problem = m.tmuxRefusalFor(opts.Program)
+		}
+		if problem == "" {
+			return ""
+		}
+		if first == "" {
+			first = problem
+		}
+	}
+	if first == "" {
+		return noProgramReason()
+	}
+	return first
 }
 
 // modelItems are the models of k's Model pop-up: the names its row lists,
@@ -308,6 +327,9 @@ func (m *State) menuView(p *agentPicker) *ui.PickerMenu {
 		return nil
 	}
 	view := &ui.PickerMenu{Title: menuTitle(mn.kind), Cursor: mn.cursor, Note: mn.note}
+	if mn.kind == choiceEffort && mn.note == "" {
+		view.Note = pickerKind(p.runWord()).Launch().EffortNote
+	}
 	if mn.hasFolds() {
 		view.Fold = "space open/close"
 	}
@@ -392,21 +414,7 @@ func (m *State) menuPick(p *agentPicker, it menuItem) tea.Cmd {
 	}
 	switch mn.kind {
 	case choiceIdentity:
-		setByOwner, was := p.programSet, p.runWord()
-		p.chooseIdentity(it.identity)
-		var fetches []tea.Cmd
-		if p.Identity != nil {
-			to := ""
-			if setByOwner || p.Identity.Role.Backend == "" {
-				to = identityWord(was, p.Identity)
-			}
-			fetches = append(fetches, m.cycleProgram(p, to))
-		}
-		if p.Identity == nil && !m.installed(p.pickedProgram) {
-			fetches = append(fetches, m.cycleProgram(p, m.openingProgram(m.pickerMemory())))
-		}
-		m.identityFlags(p) // its extra_flags fill the Command line
-		pickCmd = tea.Batch(fetches...)
+		pickCmd = m.takeIdentity(p, it.identity)
 	case choiceModel:
 		if p.onOpenCode() {
 			p.OCModel, p.ModelSet = it.value, true
@@ -422,6 +430,24 @@ func (m *State) menuPick(p *agentPicker, it menuItem) tea.Cmd {
 	p.Cursor = 0 // back on the start line: Enter starts the agent as set up
 	m.syncPicker(p)
 	return pickCmd
+}
+
+func (m *State) takeIdentity(p *agentPicker, i int) tea.Cmd {
+	setByOwner, was, wasUnpicked := p.programSet, p.runWord(), p.unpicked()
+	p.chooseIdentity(i)
+	var fetches []tea.Cmd
+	if p.Identity != nil {
+		to := ""
+		if setByOwner && !wasUnpicked {
+			to = identityWord(was, p.Identity)
+		}
+		fetches = append(fetches, m.cycleProgram(p, to))
+	}
+	if p.Identity == nil && (wasUnpicked || !m.installed(p.pickedProgram)) {
+		fetches = append(fetches, m.cycleProgram(p, m.openingProgram(m.pickerMemory())))
+	}
+	m.identityFlags(p) // its extra_flags fill the Command line
+	return tea.Batch(fetches...)
 }
 
 // chooseIdentity makes the role at index i of Identities the identity
@@ -446,7 +472,7 @@ func (p *agentPicker) chooseIdentity(i int) {
 func (p *agentPicker) identityPick() programPick {
 	k := pickerKind(p.runWord())
 	pick := programPick{Model: k.Launch().Models.Default}
-	if k.IsClaudeCode() {
+	if k.IsClaudeCode() || p.unpicked() {
 		pick.Model, pick.Effort = p.DefaultModel, p.DefaultEffort
 	}
 	on := p.Identity.Role.On(k.ID)
@@ -485,15 +511,16 @@ func (m *State) menuTypingKey(p *agentPicker, msg tea.KeyMsg) tea.Cmd {
 			mn.note = fmt.Sprintf("Not a model name: at most %d characters", programs.MaxModelName)
 			return nil
 		}
-		if !keys.ValidAgentModelName(name) {
+		if !typedModelName(pickerKind(p.runWord()), name) {
 			mn.note = "Not a model name: use letters, digits and . - _ : @ only, no spaces"
+			if cat, _ := pickerKind(p.runWord()).ModelCatalog(); cat.Slashes {
+				mn.note = "Not a model name: use letters, digits and . - _ : @ /, no spaces"
+			}
 			return nil
 		}
-		if k := pickerKind(p.runWord()); !k.Limited() {
-			if why := workspace.CheckProgramModel(k.ID, name); why != "" {
-				mn.note = why
-				return nil
-			}
+		if why := workspace.CheckProgramModel(pickerKind(p.runWord()).ID, name); why != "" {
+			mn.note = why
+			return nil
 		}
 		p.Model, p.ModelSet = name, true
 		p.Menu = nil

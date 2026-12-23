@@ -228,6 +228,21 @@ func oneStateOf(r agentsview.Row) (string, ui.OneClass) {
 	return oneWordOf(r.State)
 }
 
+const oneEndedUnfinished = "ended without finishing"
+
+func oneTrueState(r agentsview.Row, row ui.OneRow) ui.OneRow {
+	first, _, _ := strings.Cut(r.State, " ")
+	switch {
+	case row.State == "work" && first == "quiet":
+		row.State, row.Warn, row.KeepState = common.CleanLine(r.State, 14), true, true
+	case row.State == "idle" && r.State == "asked?":
+		row.State, row.KeepState = r.State, true
+	case row.State == "done" && r.State == oneEndedUnfinished:
+		row.State, row.Ended = "ended", true
+	}
+	return row
+}
+
 func oneWordOf(state string) (string, ui.OneClass) {
 	word := ""
 	if f := strings.Fields(state); len(f) > 0 {
@@ -390,7 +405,7 @@ func oneWorkersText(name string) (fold, text string) {
 	if fold == "▼" {
 		fold = "▾"
 	}
-	if strings.Contains(text, "finished") && !strings.Contains(text, "worker") {
+	if (strings.Contains(text, "finished") || strings.HasSuffix(text, " ended")) && !strings.Contains(text, "worker") {
 		return fold, text
 	}
 	switch {
@@ -475,7 +490,7 @@ func (m *Model) oneLines() []oneLine {
 		}
 	}
 	if len(pinned) > 0 {
-		add(oneLine{row: ui.OneRow{Kind: ui.OneNeedsHead, Name: "needs you · " + strconv.Itoa(len(pinned))}})
+		add(oneLine{row: ui.OneRow{Kind: ui.OneNeedsHead, Name: "needs you · " + strconv.Itoa(len(pinned)), Fade: m.lightsFade(), Drawn: &m.pipe.lights.head}})
 		for _, r := range pinned {
 			c1, c2 := catch(r)
 			word, class := oneStateOf(r)
@@ -486,6 +501,7 @@ func (m *Model) oneLines() []oneLine {
 				Catch: c1, CatchAge: c2, Lead: r.Remote == nil && m.agents.IsLead(r),
 				Program: oneProgramOf(r),
 			}})
+			lines[len(lines)-1].row = oneTrueState(r, lines[len(lines)-1].row)
 			lines[len(lines)-1].row.Held, lines[len(lines)-1].row.HeldDraft = m.agents.HeldOf(r)
 			lines[len(lines)-1].row.OldMCP = m.agents.MCPOutOfDate(r) // an old list of MCP servers (agentsview/mcp_old.go)
 		}
@@ -541,6 +557,7 @@ func (m *Model) oneLines() []oneLine {
 				}})
 				lines[len(lines)-1].row.Held, lines[len(lines)-1].row.HeldDraft = m.agents.HeldOf(r)
 				lines[len(lines)-1].row.OldMCP = m.agents.MCPOutOfDate(r) // an old list of MCP servers (agentsview/mcp_old.go)
+				lines[len(lines)-1].row = oneTrueState(r, lines[len(lines)-1].row)
 			}
 		}
 		for k := blockStart; k < len(lines); k++ {
@@ -679,6 +696,7 @@ func (m *Model) oneMachineLines(head agentsview.Row, block []agentsview.Row, und
 			if !ref.CrewWorker {
 				lines[len(lines)-1].row.Program = oneProgramOf(r)
 			}
+			lines[len(lines)-1].row = oneTrueState(r, lines[len(lines)-1].row)
 		}
 	}
 	oneMarkMiddles(lines[1:])
@@ -1033,7 +1051,7 @@ func (m *Model) oneBar(needs int) ui.OneBar {
 	bar := ui.OneBar{Ctx: m.agents.HintContext(), Needs: needs, Shown: m.agents.ShownHint(), Width: m.width}
 	if m.oneOverlayOpen() {
 		bar.Parts = m.oneOverlayParts()
-		bar.NoMore = m.one.overlay == ovSettings && m.keys != nil && m.keys.State != nil && (m.keys.SearchOpen() || m.keys.MCPAddOpen()) // ":" is a letter in the box
+		bar.NoMore = m.one.overlay == ovSettings && m.keys != nil && m.keys.State != nil && (m.keys.SearchOpen() || m.keys.MCPAddOpen()) || m.requestTyping() // ":" is a letter in the box
 		if m.one.overlay == ovPipeline {
 			bar.MaxKeys = pipelineBarKeys
 		}

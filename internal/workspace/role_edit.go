@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/michaelnkr808/arbor/internal/programs"
 )
 
 // This file is editing one header field of a role from inside Arbor.
@@ -49,8 +51,14 @@ func (w *Workspace) BackupsDir() string { return filepath.Join(w.home, "backups"
 // the body and any other header line stay as they were. If the file is a
 // symlink, the file it points to is the one written, so the link survives.
 //
-// The notice is "" unless the save worked but tidying the old backups failed;
-// that is never a failed save.
+// Another program on an agent identity's backend line also moves its plain
+// model and effort lines to the old program's own (model.PROGRAM). An agent
+// identity's own lines for the program it is fixed to become its plain ones
+// whenever its kind, backend, model or effort is saved (settleProgramLines).
+//
+// The notice is "" unless the save worked and there is more to say: values
+// kept for the old program, or old backups that could not be tidied; that is
+// never a failed save.
 func (w *Workspace) SetRoleField(file, key, value string) (notice string, err error) {
 	if file == "" || filepath.Base(file) != file || !strings.HasSuffix(file, ".md") {
 		return "", fmt.Errorf("%q is not an identity file name", file)
@@ -80,7 +88,11 @@ func (w *Workspace) SetRoleField(file, key, value string) (notice string, err er
 	if err != nil {
 		return "", fmt.Errorf("could not read %s: %w", file, err)
 	}
-	text, err := replaceHeaderLine(string(old), key, value)
+	text, kept := string(old), ""
+	if text, kept, err = settleProgramLines(file, text, key, value); err != nil {
+		return "", err
+	}
+	text, err = replaceHeaderLine(text, key, value)
 	if err != nil {
 		return "", err
 	}
@@ -108,7 +120,57 @@ func (w *Workspace) SetRoleField(file, key, value string) (notice string, err er
 	if err := pruneBackups(w.BackupsDir(), strings.TrimSuffix(file, ".md")); err != nil {
 		return "Saved, but old backups could not be tidied: " + err.Error(), nil
 	}
-	return "", nil
+	return kept, nil
+}
+
+func settleProgramLines(file, text, key, value string) (changed, notice string, err error) {
+	role, err := parseRole(file, text)
+	if err != nil || role.Kind != RoleAgent || !slices.Contains([]string{"kind", "backend", "model", "effort"}, key) {
+		return text, "", nil
+	}
+	if key == "backend" && !slices.Contains(RoleBackends(), value) {
+		return text, "", nil
+	}
+	was, now := role.Backend, role.Backend
+	if key == "backend" {
+		now = value
+	}
+	on := role.withOwnLines()
+	var moved []string
+	for _, f := range []struct {
+		key, plain, value string
+		lines             map[string]string
+		check             func(program, value string) string
+	}{
+		{"model", role.Model, on.Model, role.Models, CheckProgramModel},
+		{"effort", role.Effort, on.Effort, role.Efforts, CheckProgramEffort},
+	} {
+		plain, own := f.value, map[string]string{was: "", now: ""}
+		if was != now {
+			plain = f.lines[now]
+			if own[was] = f.value; was != "" && f.value != "" {
+				if why := f.check(was, f.value); why != "" {
+					return text, "", fmt.Errorf("the %s line %s can't be kept for %s (%s): clear the %s line first", f.key, f.plain, programs.ByID(was).Name, why, f.key)
+				}
+				moved = append(moved, f.key+" "+f.value)
+			}
+		}
+		if text, err = replaceHeaderLine(text, f.key, plain); err != nil {
+			return text, "", err
+		}
+		for program, v := range own {
+			if program == "" {
+				continue
+			}
+			if text, err = replaceHeaderLine(text, f.key+"."+program, v); err != nil {
+				return text, "", err
+			}
+		}
+	}
+	if len(moved) > 0 {
+		notice = "Saved backend. " + programs.ByID(was).Name + " keeps " + strings.Join(moved, " and ") + " for when you switch back"
+	}
+	return text, notice, nil
 }
 
 // insideHome returns the real path of a role file (links followed) and

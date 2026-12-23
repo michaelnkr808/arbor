@@ -39,6 +39,7 @@ const (
 	// quietStatusMark is the status line that holds the spinner and the
 	// elapsed time. A line with it is left out of the fingerprint whole.
 	quietStatusMark = "esc to interrupt"
+	grokStopMark    = "[stop]"
 	// quietGlyphs are the marks that animate besides the braille spinner
 	// (which is the whole block U+2800 to U+28FF, see isSpinnerRune).
 	quietGlyphs = "·•●○◐◓◑◒◴◵◶◷✻✽✶✳✢✺⏺"
@@ -142,7 +143,7 @@ func AskQuiet(ctx context.Context, desk *tmuxdesk.Desk, run bool, targets []Quie
 func Fingerprint(screen string) string {
 	h := sha1.New()
 	for _, line := range strings.Split(cleanScreen(screen), "\n") {
-		if strings.Contains(line, quietStatusMark) {
+		if movingStatus(line) {
 			continue
 		}
 		line = strings.Join(strings.Fields(strings.Map(dropMoving, line)), " ")
@@ -152,6 +153,17 @@ func Fingerprint(screen string) string {
 		}
 	}
 	return hex.EncodeToString(h.Sum(nil))
+}
+
+var quietStatusMarks = []string{quietStatusMark, openCodeInterrupt, openCodeInterruptAgain, antigravitySpinner}
+
+func movingStatus(line string) bool {
+	for _, mark := range quietStatusMarks {
+		if strings.Contains(line, mark) {
+			return true
+		}
+	}
+	return strings.HasSuffix(strings.TrimSpace(line), grokStopMark)
 }
 
 // dropMoving is a strings.Map function that removes the runes of a screen
@@ -212,7 +224,7 @@ func (m *State) ApplyQuiet(res QuietResult, at time.Time) []common.AgentEvent {
 	after := m.QuietAfter()
 	working := map[string]bool{}
 	if after > 0 {
-		for _, t := range QuietTargets(a.Sessions, a.TmuxNames, a.TmuxPanes, m.ownPane(), a.OwnSession, a.CodexPanes) {
+		for _, t := range QuietTargets(a.Sessions, a.TmuxNames, a.TmuxPanes, m.ownPane(), a.OwnSession, slices.Concat(a.CodexPanes, a.OpenCodePanes, a.BasicPanes)) {
 			working[t.Name] = true
 		}
 	}

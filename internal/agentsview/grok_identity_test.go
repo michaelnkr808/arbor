@@ -75,16 +75,16 @@ func TestAGrokIdentityGetsNoFirstMessage(t *testing.T) {
 	}
 }
 
-func TestAGrokIdentityRefusesFlagsModelAndEffort(t *testing.T) {
+func TestAGrokIdentityRefusesFlagsAndOffersModelsAndEfforts(t *testing.T) {
 	r, _ := grokIdentityRig(t, false)
 	s, p := r.s, r.s.agents.Picker
 	s.openFlagsBox(p)
 	if p.Menu != nil || !strings.Contains(r.h.notice, "is a Grok Build identity: extra flags are for Claude Code agents only") {
 		t.Errorf("flags box %v notice %q", p.Menu != nil, r.h.notice)
 	}
-	for _, kind := range []ChoiceKind{choiceModel, choiceEffort} {
+	for kind, want := range map[ChoiceKind]string{choiceModel: otherModelLabel, choiceEffort: "max"} {
 		s.openMenu(p, kind)
-		if p.Menu == nil || len(p.Menu.items) != 1 || !p.Menu.items[0].dim || p.Menu.items[0].refusal == "" {
+		if p.Menu == nil || len(p.Menu.items) < 2 || p.Menu.items[0].name != "default" || p.Menu.items[len(p.Menu.items)-1].name != want {
 			t.Errorf("menu %d %+v", kind, p.Menu)
 		}
 		p.Menu = nil

@@ -250,9 +250,13 @@ func (m *Model) Init() tea.Cmd {
 // lock a key or a poll is handled as "held elsewhere" (it changes nothing),
 // and any other message waits and comes back.
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	wake, taken := m.lightsUpdate(msg)
+	if taken {
+		return m, wake
+	}
 	if cmd, quiet := m.quietUpdate(msg); quiet {
-		m.frameReuse = m.frameFresh
-		return m, cmd
+		m.frameReuse = m.frameFresh && wake == nil
+		return m, tea.Batch(cmd, wake)
 	}
 	m.frameFresh, m.frameReuse = false, false
 	model, cmd := m.updateAll(msg)
@@ -261,8 +265,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	} else {
 		m.notesHoldLine()
 	}
+	lights := m.lightsSync()
 	m.frameFresh = false
-	return model, tea.Batch(cmd, m.replyHeldTick(), m.spinnerSync(), m.logoSizeKick(msg))
+	return model, tea.Batch(cmd, wake, lights, m.replyHeldTick(), m.spinnerSync(), m.logoSizeKick(msg))
 }
 
 // notesHoldLine keeps the hold's line on the bottom line while keys are held
@@ -594,12 +599,13 @@ func (m *Model) View() string {
 		return m.frame
 	}
 	m.nameWarnShown = false
+	m.pipe.lights.lit, m.pipe.lights.head = false, false
 	m.fitPromptWidth()
 	out := ui.ThemeBase(m.viewRaw(), m.width)
 	m.nameWarnShown = m.nameQuestionOpen() && m.agents.NameQuestionWarning() != "" && ui.NamePromptFits(m.nameQuestionView(), m.width, m.height)
 	m.gateDrawn()
 	out = ui.DrawLogos(out)
-	m.frame, m.frameFresh = out, true
+	m.frame, m.frameFresh, m.pipe.lights.quick = out, true, false
 	m.frameDraws++
 	return out
 }

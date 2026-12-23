@@ -14,9 +14,15 @@ installed, only the bell rings. An event is one of:
 - an agent in a tmux session finishes, stops, or disappears after being seen
   ("<agent> finished");
 - an agent in a tmux session ends with an error ("<agent> failed"); it is
-  not also reported as finished when it stops or disappears afterwards;
-- a Codex agent in tmux starts asking you to approve a command ("<agent> needs
-  you"), or goes from working to idle ("<agent> finished": its answer is on
+  not also reported as finished when it stops or disappears afterwards. An
+  OpenCode agent whose turn ends in an error says "<agent> failed" too, in
+  place of "finished". That takes both the screen (an "Error: ..." above its
+  prompt, the free limit notice, or a paid usage limit or out of credits notice)
+  and OpenCode's own database recording the failure for the agent's session;
+  where Arbor can't tell which session is the agent's, it says "finished". Arbor doesn't read a failed turn on Codex, Grok Build,
+  Antigravity or Muse Code yet, so theirs says "finished";
+- a Codex agent in tmux starts asking you to approve a command, whether you
+  trust its folder, what to do about an update, or to sign in ("<agent> needs you"), or goes from working to idle ("<agent> finished": its answer is on
   screen), or its session disappears after being seen. Codex has no "done"
   state, so idle after working is the nearest thing; a long pause between two
   steps could in rare cases look like a finish;

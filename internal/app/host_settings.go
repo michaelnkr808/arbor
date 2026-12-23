@@ -12,6 +12,7 @@ import (
 	"github.com/michaelnkr808/arbor/internal/claudeagents"
 	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/keys"
+	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/settingsview"
 )
 
@@ -86,6 +87,38 @@ func (h settingsHost) CopyText(text string) string {
 		return "Could not copy: " + common.CleanLine(err.Error(), 100)
 	}
 	return "Copied to the tmux buffer (and the clipboard, when tmux's set-clipboard is on)"
+}
+
+var _ settingsview.RoleListsHost = settingsHost{}
+
+func (h settingsHost) RoleLists(k programs.Kind) func() settingsview.RoleLists {
+	read := h.m.agents.IdentityLists(k)
+	return func() settingsview.RoleLists {
+		lists := read()
+		out := settingsview.RoleLists{Efforts: map[string][]string{}, OtherEfforts: effortValues(lists.Other)}
+		for _, l := range lists.Models {
+			switch {
+			case l.Dim:
+				out.Status = l.Why
+			case !l.Other && l.Value != "":
+				out.Models = append(out.Models, settingsview.RoleModel{Value: l.Value, Name: l.Name, Detail: l.Detail})
+			}
+		}
+		for model, levels := range lists.Efforts {
+			out.Efforts[model] = effortValues(levels)
+		}
+		return out
+	}
+}
+
+func effortValues(lines []agentsview.PickerLine) []string {
+	var out []string
+	for _, l := range lines {
+		if !l.Dim && !l.Other && l.Value != "" {
+			out = append(out, l.Value)
+		}
+	}
+	return out
 }
 
 var _ settingsview.MCPAgentsHost = settingsHost{} // the MCP tab's questions about running agents
@@ -333,7 +366,7 @@ func (m *Model) settingsOnKey() {
 // false for any other message.
 func (m *Model) settingsUpdate(msg tea.Msg) (tea.Cmd, bool) {
 	switch msg.(type) {
-	case settingsview.CodexStatusMsg, settingsview.RoleEditedMsg, settingsview.MCPMsg:
+	case settingsview.CodexStatusMsg, settingsview.RoleEditedMsg, settingsview.RoleListsMsg, settingsview.MCPMsg:
 		return m.keys.Update(m.settingsHost(), msg)
 	}
 	return nil, false

@@ -42,7 +42,7 @@ func TestAnAntigravityIdentityPickerShowsTheProgramNotAClaudeModel(t *testing.T)
 	if name, detail := line("Model: "); name != "Model: default" || detail != "Antigravity's own" {
 		t.Errorf("model %q / %q", name, detail)
 	}
-	if name, detail := line("Effort: "); name != "Effort: doesn't apply" || detail != "Antigravity" {
+	if name, detail := line("Effort: "); name != "Effort: no levels listed" || detail != "Antigravity" {
 		t.Errorf("effort %q / %q", name, detail)
 	}
 	if _, detail := line("Permissions: "); detail != "skip = --dangerously-skip-permissions" {

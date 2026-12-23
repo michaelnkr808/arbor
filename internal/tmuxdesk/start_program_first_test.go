@@ -49,7 +49,7 @@ func TestAStartRefusesAModelNameWithASpaceAControlCharacterOrTooLong(t *testing.
 
 func TestAStartRefusesAnEffortOrModelItsProgramDoesNotTake(t *testing.T) {
 	for _, o := range []StartOptions{
-		{Program: "grok", Effort: "high"},
+		{Program: "grok", Effort: "ultra"},
 		{Program: "agy", Effort: "turbo"},
 		{Program: "muse", Model: "-x"},
 		{Program: "agy", Model: "--prompt-interactive"},

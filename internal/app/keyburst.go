@@ -1,6 +1,7 @@
 package app
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -236,8 +237,12 @@ func (m *Model) gateDrawn() {
 	}
 }
 
+func editsText(k tea.KeyMsg) bool {
+	return slices.Contains([]tea.KeyType{tea.KeyRunes, tea.KeySpace, tea.KeyBackspace, tea.KeyDelete, tea.KeyLeft, tea.KeyRight, tea.KeyEsc}, k.Type)
+}
+
 func (m *Model) answerRefused(k tea.KeyMsg) bool {
-	if !m.letterHold || k.String() == "ctrl+c" || k.Paste {
+	if !m.letterHold || k.String() == "ctrl+c" || k.Paste || m.requestTyping() && editsText(k) {
 		return false
 	}
 	switch {
@@ -254,7 +259,7 @@ func (m *Model) answerRefused(k tea.KeyMsg) bool {
 }
 
 func (m *Model) inboxAnswersOnRow() bool {
-	return m.inbox.Open && requestUnderCursor(&m.inbox, m.inboxItems())
+	return m.inbox.Open && !m.requestTyping() && requestUnderCursor(&m.inbox, m.inboxItems())
 }
 
 func requestUnderCursor(in *inboxview.State, items []inboxview.Item) bool {
@@ -337,7 +342,7 @@ func (m *Model) burstGroupTakes(k tea.KeyMsg) (bool, tea.Cmd) {
 		g.keys = append(g.keys, k)
 		m.oneKeyArrived() // a check's answer that lands while the read is held came up by itself
 		return true, nil
-	case m.letterHold && !k.Paste && (m.questionOpen() && !m.lineOverQuestion() || m.agents.OpenCodeStartInView() || m.inboxAnswersOnRow() && (k.Type != tea.KeyRunes || k.String() == "y" || k.String() == "n")):
+	case m.letterHold && !k.Paste && (m.questionOpen() && !m.lineOverQuestion() && !m.requestTyping() || m.agents.OpenCodeStartInView() || m.inboxAnswersOnRow() && (k.Type != tea.KeyRunes || k.String() == "y" || k.String() == "n")):
 	case m.replyWait.on || m.takesText() || m.agents.NotesTakeKeys():
 		// A diff that has the keys takes each one as it comes: its own keys
 		// or ignored, never the list's (agentsview/diff_notes.go).
@@ -1179,6 +1184,8 @@ func (m *Model) takesText() bool {
 	case m.settingsPageShowing() && m.keys != nil && m.keys.State != nil && m.keys.TypesText(): // a Settings value, an identity's name or text
 		return true
 	case m.one.overlay == ovSearch && m.search.typing && !m.line.open():
+		return true
+	case m.requestTyping():
 		return true
 	}
 	return false

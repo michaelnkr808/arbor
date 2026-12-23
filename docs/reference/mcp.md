@@ -72,7 +72,7 @@ The list is `mcp.json` in Arbor's home (see [Data files](data-files.md)), mode 0
 
 ## What Arbor checks
 
-`mcp.json` makes Claude run programs (a stdio server is a command), so Arbor takes it the way it takes [hooks.json](hooks.md):
+`mcp.json` makes your agents run programs (a stdio server is a command), so Arbor takes it the way it takes [hooks.json](hooks.md):
 
 - Not when it belongs to another user, or when others can change it (group- or world-writable; `chmod go-w mcp.json` fixes that), or when it is not a plain file (a named pipe or a device is never even opened). A symlinked `mcp.json` is read and judged by the file it points to, but `arbor mcp add` and `remove` refuse to change it: writing would replace the link with a plain file and leave the file it points to behind. Change that file by hand, or put the file itself in the link's place.
 - Not when it is damaged JSON, or of another `version`.

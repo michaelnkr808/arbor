@@ -26,7 +26,7 @@ func TestAGrokIdentityPickerShowsTheProgramNotAClaudeModel(t *testing.T) {
 	if name, detail := line("Model: "); name != "Model: default" || detail != "Grok Build's own" {
 		t.Errorf("model %q / %q", name, detail)
 	}
-	if name, detail := line("Effort: "); name != "Effort: doesn't apply" || detail != "Grok Build" {
+	if name, detail := line("Effort: "); name != "Effort: default" || detail != "Grok Build's own" {
 		t.Errorf("effort %q / %q", name, detail)
 	}
 	if _, detail := line("Permissions: "); detail != "skip = --always-approve" {

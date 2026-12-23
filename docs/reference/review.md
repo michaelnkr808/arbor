@@ -175,7 +175,7 @@ post, `Review posted on PR #N`.
 
 ## An outside check of any pull request: arbor check
 
-Every agent in Arbor is Claude, so they share blind spots. `arbor check N` asks
+Agents that run on the same model share its blind spots. `arbor check N` asks
 an AI that is not Claude for a review of pull request `N` and posts it on the
 pull request. A lead runs it before it hands a pull request on; you can run it in
 any shell. Run it inside the repository (gh finds the repository from the
@@ -234,7 +234,7 @@ shows the usage).
 
 ## Automatic review of the pull requests Arbor opens
 
-Every agent in Arbor is Claude, so they share blind spots. When you have a
+Agents that run on the same model share its blind spots. When you have a
 Codex plan, Arbor uses it, within a daily cap, as a second opinion (the
 `Checks per day` row in [Settings](settings.md)). The automatic review is
 one of the two uses; the other is the [decisions-log read](agents.md#the-codex-read-of-a-leads-decisions).

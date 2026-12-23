@@ -484,7 +484,7 @@ func (h treeHost) ProjectAgents() []agentops.AgentEntry { return h.at().ProjectA
 // SideSource finds what a fold of an agent can open with.
 func (h treeHost) SideSource(key string, maxTail int) agentops.SideSource {
 	src := h.m.agents.SideSource(key, maxTail)
-	return agentops.SideSource{Fork: src.Fork, Tail: src.Tail, Dir: src.Dir, Pane: src.Pane, Folder: src.Folder, ListedPane: src.ListedPane}
+	return agentops.SideSource{Fork: src.Fork, Tail: src.Tail, Dir: src.Dir, Pane: src.Pane, Folder: src.Folder, ListedPane: src.ListedPane, Why: src.Why}
 }
 
 // AgentIdentity says which Codex agent is under a row key now.
@@ -548,6 +548,17 @@ func (h treeHost) QuitStartedAgent(ctx context.Context, session, pane string, pi
 }
 
 var _ agentops.StartedQuitter = treeHost{}
+
+func (h treeHost) FindAgent(ctx context.Context, session, pane, runtime string) (tmuxdesk.FoundAgent, string, error) {
+	return h.m.agents.FindAgent(ctx, session, pane, programs.ByRuntime(runtime))
+}
+
+func (h treeHost) EndFoundAgent(ctx context.Context, session, pane, runtime string, found tmuxdesk.FoundAgent) (agentops.QuitTry, error) {
+	t, err := h.m.agents.EndFound(ctx, session, pane, found, programs.ByRuntime(runtime))
+	return agentops.QuitTry{Entered: t.Entered, Quit: t.Quit, Why: t.Why}, err
+}
+
+var _ agentops.AgentFinder = treeHost{}
 
 // StartNote is agentsview.State.StartNote.
 func (h treeHost) StartNote(session string) string { return h.m.agents.StartNote(session) }

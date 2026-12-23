@@ -145,7 +145,7 @@ func TestDOnAnAgentOfThoseProgramsArborDidNotStartIsRefused(t *testing.T) {
 		st, h, n := quitRig(t, p.runtime)
 		n.Process = tree.Process{}
 		drain(t, st, st.BeginDeleteAgent())
-		if st.StopPending() || len(h.quits) != 0 || !strings.HasPrefix(h.notice, "Arbor didn't start this agent") {
+		if st.StopPending() || len(h.quits) != 0 || !strings.HasPrefix(h.notice, "Arbor has no record of starting this agent") {
 			t.Errorf("%s: pending %v, quits %v, notice %q", p.runtime, st.StopPending(), h.quits, h.notice)
 		}
 	}

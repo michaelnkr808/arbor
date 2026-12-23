@@ -104,6 +104,7 @@ const (
 	RowOpenCodeCap
 	RowUsageAuto
 	RowLeadWorkers
+	RowMovingLights
 	// rowBackendBase is not a row: the status lines of the Programs section,
 	// one per program (see programIDs), are numbered from here.
 	rowBackendBase SettingRow = 100
@@ -244,6 +245,8 @@ func (r SettingRow) label() string {
 		return "Accent"
 	case RowProgramMarks:
 		return "Program marks"
+	case RowMovingLights:
+		return "Moving lights"
 	case RowVim:
 		return "Vim keys"
 	case RowSummaries:
@@ -323,6 +326,8 @@ func (r SettingRow) Title() string {
 		return "Accent colour"
 	case RowProgramMarks:
 		return "Program marks"
+	case RowMovingLights:
+		return "Moving lights"
 	case RowVim:
 		return "Vim keys"
 	case RowSummaries:
@@ -411,6 +416,8 @@ func (r SettingRow) explanation() string {
 		return "The highlight colour for the cursor bar, keys and focused borders. Pick a preset, or custom… for your own #rrggbb."
 	case RowProgramMarks:
 		return programMarksExplanation()
+	case RowMovingLights:
+		return "On: lights run along the Pipeline page's lines while agents work and pass things on, and \"needs you\" fades gently while something waits on you. Off: everything stays still. On by default."
 	case RowTheme:
 		return "Arbor's own colours, or terminal to take them from your terminal (and follow kitty's theme as you change it)."
 	case RowVim:
@@ -484,7 +491,7 @@ func (r SettingRow) keysHint() string {
 		return "↵ or s switches"
 	case RowEffort, RowVim, RowSummaries:
 		return "␣ or ↵ changes it"
-	case RowNextAfterAnswer:
+	case RowNextAfterAnswer, RowMovingLights:
 		return "␣ or ↵ turns it on or off"
 	case RowTheme:
 		return "␣ or ↵ switches between Arbor and terminal"
@@ -564,6 +571,11 @@ func (s *State) SettingValue(r SettingRow) string {
 			return keys.ProgramMarksLogos
 		}
 		return keys.ProgramMarksSymbols
+	case RowMovingLights:
+		if st.MovingLights() {
+			return "on"
+		}
+		return "off"
 	case RowVim:
 		if st.Vim {
 			return "on"
@@ -1048,6 +1060,8 @@ func (s *State) changeSetting(h Host, r SettingRow, viaEnter bool) {
 		h.ResetMotion() // nothing half-typed survives a change of mode
 	case RowSummaries:
 		s.SaveSetting(h, "Summaries", func(st *keys.Settings) { st.HideSummaries = !st.HideSummaries })
+	case RowMovingLights:
+		s.SaveSetting(h, "Moving lights", func(st *keys.Settings) { st.StillLights = !st.StillLights })
 	case RowNextAfterAnswer:
 		s.SaveSetting(h, "Next after answer", func(st *keys.Settings) { st.NextAfterAnswer = !st.NextAfterAnswer })
 	case RowPoll:

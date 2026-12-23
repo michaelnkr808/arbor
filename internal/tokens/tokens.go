@@ -6,7 +6,6 @@ import (
 	"io"
 	"os"
 	"strconv"
-	"strings"
 	"time"
 )
 
@@ -33,7 +32,7 @@ type Figure struct {
 	Compacted  bool          // Tokens is the size right after a /compact, not yet replaced by a reply
 	// Asked is a likely guess that the agent is waiting on an answer: the last
 	// assistant message ends in a question and nothing came after it in the
-	// transcript tail. Claude only. Whether the agent is idle is for the caller.
+	// transcript tail (Claude Code, Codex and OpenCode). Whether the agent is idle is for the caller.
 	Asked bool
 	Model string
 	Spent Spent
@@ -205,8 +204,7 @@ func endsInQuestion(content json.RawMessage) bool {
 	if last.Type != "text" {
 		return false // it ended on a tool call or thinking
 	}
-	text := strings.TrimRight(last.Text, " \t\r\n\"'`)]}*_>")
-	return strings.HasSuffix(text, "?") || strings.HasSuffix(text, "？")
+	return EndsAsking(last.Text)
 }
 
 func claudeLine(line []byte, now time.Time) (Figure, bool, bool) {

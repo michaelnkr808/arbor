@@ -376,7 +376,7 @@ func TestDOnAnAgentWithALostRecordAsksTheStrongerQuestion(t *testing.T) {
 	r := lostRig(t)
 	r.askDelete(t)
 	p := r.st.StopPrompt()
-	for _, want := range []string{"Arbor didn't start", "End it and take it off the list? Its conversation stays saved. y/n", "worktree and branch are kept"} {
+	for _, want := range []string{"Arbor has no record of starting", "End it and take it off the list? Its conversation stays saved. y/n", "worktree and branch are kept"} {
 		if !strings.Contains(p, want) {
 			t.Errorf("prompt lacks %q: %q", want, p)
 		}

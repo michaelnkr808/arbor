@@ -65,7 +65,7 @@ func (m *State) probeTrust() tea.Cmd {
 	for _, name := range m.agents.startedNames() {
 		st := m.agents.Started[name]
 		flagged := st.Trust || st.Startup
-		if st.Pane == "" || st.Ended || programs.ByProgram(st.Program).IsOpenCode() || programs.ByProgram(st.Program).Limited() || (mapped[name] && !flagged) || time.Since(st.At) < trustProbeAfter || time.Since(st.ProbedAt) < trustReprobe {
+		if st.Pane == "" || st.Ended || programs.ByProgram(st.Program).IsOpenCode() || programs.ByProgram(st.Program).Limited() || (mapped[name] && !flagged && !m.codexAsksAtStart(name)) || time.Since(st.At) < trustProbeAfter || time.Since(st.ProbedAt) < trustReprobe {
 			continue
 		}
 		if !flagged && !st.ProbedAt.IsZero() && time.Since(st.At) > trustProbeUntil {
@@ -86,6 +86,10 @@ func (m *State) probeTrust() tea.Cmd {
 		})
 	}
 	return tea.Batch(cmds...)
+}
+
+func (m *State) codexAsksAtStart(name string) bool {
+	return slices.ContainsFunc(m.agents.CodexPanes, func(p CodexPane) bool { return p.Name == name && p.Asks != "" })
 }
 
 // handleTrustProbe keeps what the read found.

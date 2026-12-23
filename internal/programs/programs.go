@@ -213,6 +213,7 @@ type Kind struct {
 
 	modelsArgs    []string
 	catalog       *ModelCatalog
+	noModelList   string
 	conversations []Conversation
 	shows         bool
 	skipFlag      string
@@ -444,8 +445,8 @@ var codex = Kind{
 			"app/close.go closeCheck; app/close_codex.go closeUsable, closeStartedCodex; app/close_message.go closeRitualFor; agentops/rowconversation.go RowConversation; agentops/refresh_check.go RestartRefusal; agentops/restartall.go planRestart"),
 		Restart:   yesIf("in the conversation the agent reported to Arbor; an agent started without that report (by an older Arbor, or while Arbor could not be certain which of your Codex notify settings Codex would use) only in a worktree of its own, in the conversation its record learned there", "agentops/restartall.go planRestart, restartConversation"),
 		BringBack: yesIf("in the conversation the agent reported to Arbor; an agent started without that report (by an older Arbor, or while Arbor could not be certain which of your Codex notify settings Codex would use) only in a worktree of its own, in the conversation its record learned there", "agentops/restore.go restartCandidate, restoreItemFor; agentsview/agents_restore.go RestoreAgent"),
-		Delete: yesIf("one Arbor started only in the pane it recorded; a paused or restart-stopped one is only forgotten; one started outside Arbor is refused",
-			"agentops/deleteagent.go planDelete, planDeleteStarted, planDeleteUnrecorded"),
+		Delete: yesIf("one Arbor started only in the pane it recorded; a paused or restart-stopped one is only forgotten; one Arbor has no record of starting (its record was lost, or another Arbor started it) only when the Agents view lists it in a pane of a tmux session of its own, not the one Arbor is in, in the folder its record names, and the program itself is proved there when d is pressed and again at y (its command line, pid and start time): as the pane's own process it is ended the same way, by its pane; below a shell only its own process ends, by SIGTERM, and the shell and pane stay; with no such proof it is refused",
+			"agentops/deleteagent.go planDelete, planDeleteStarted, planDeleteFound, findProcess, deleteStartedRun; tmuxdesk/foundagent.go FindAgent, EndFound"),
 		ReviewManual: yes("review/review.go Refusal"),
 		AutoReview: yesIf("when the automatic review is on and Settings' outside checker is Codex, its checks per day are above 0, Codex is installed and not near its plan limit, and today's checks are not used up",
 			"outsidecheck/outsidecheck.go claim, Choose, run, Review"),
@@ -508,8 +509,8 @@ var openCode = Kind{
 			"agentops/restartall.go planRestart, restartConversation, restartStop"),
 		BringBack: yesIf("only one Arbor started with a session id of Arbor's own: started again with --session and that id, on the same model",
 			"agentops/restore.go restartCandidate, restoreItemFor; agentsview/agents_restore.go RestoreAgent; tmuxdesk/restore.go RestoreRecorded"),
-		Delete: yesIf("one Arbor started only in the pane it recorded: Arbor types /exit, its own quit, only while it is idle at an empty input box with nothing open over it and its pane is in no tmux mode, presses Enter only when its own list of commands has /exit picked, waits for it to end, and ends the pane if it does not; a paused or restart-stopped one is only forgotten; one started outside Arbor is refused",
-			"agentops/deleteagent.go planDelete, planDeleteStarted, deleteStartedRun; tmuxdesk/quit.go QuitStarted, quitCheck, quitShowsPicked; tmuxdesk/ocinput.go openCodeQuitReady, openCodeQuitPicked"),
+		Delete: yesIf("one Arbor started only in the pane it recorded: Arbor types /exit, its own quit, only while it is idle at an empty input box with nothing open over it and its pane is in no tmux mode, presses Enter only when its own list of commands has /exit picked, waits for it to end, and ends the pane if it does not; a paused or restart-stopped one is only forgotten; one Arbor has no record of starting (its record was lost, or another Arbor started it) only when the Agents view lists it in a pane of a tmux session of its own, not the one Arbor is in, in the folder its record names, and the program itself is proved there when d is pressed and again at y (its command line, pid and start time): as the pane's own process it is quit the same way, with /exit first; below a shell only its own process ends, by /exit or else SIGTERM, and the shell and pane stay; with no such proof it is refused",
+			"agentops/deleteagent.go planDelete, planDeleteStarted, planDeleteFound, findProcess, deleteStartedRun; tmuxdesk/foundagent.go FindAgent, EndFound; tmuxdesk/quit.go QuitStarted, quitCheck, quitShowsPicked; tmuxdesk/ocinput.go openCodeQuitReady, openCodeQuitPicked"),
 		ReviewManual: yesIf("the diff goes in as one message to opencode run, run with --standalone in an empty folder of its own, as an agent of Arbor's own whose prompt is the identity's and whose every permission of OpenCode's tools is denied, so it can't read, run or change anything through them; your OpenCode plugins and MCP servers are turned off for it unless your own OpenCode settings allow them by policy, and your OpenCode instruction files still reach its model. The session it leaves is deleted with opencode session delete, or at Arbor's next start when Arbor quit or died during it. It stops after the review's time limit, and OpenCode's retries show while it runs. It keeps your API keys, as an OpenCode start does",
 			"review/review.go Refusal, providerID, provider, runHeadless; llm/opencodep/opencodep.go args, prepare, environ, jobConfig, cleanJob; llm/opencodep/leftover.go CleanLeftovers"),
 		AutoReview:   {Reason: "OpenCode's tools can change files, so it never posts a review with nobody watching"},
@@ -545,6 +546,7 @@ var grok = Kind{
 	promptFlag:    "--rules",
 	invocation:    grokInvocation,
 	conversations: []Conversation{ConversationNamed},
+	catalog:       &grokCatalog,
 	rules: map[Action]Rule{
 		StartPicker:   {Allowed: true, Note: "a person starts it from the picker", Ref: "agentsview/agents_picker.go agentOptions; agentsview/agents_picker_program.go programProblem, cycleProgram"},
 		StartIdentity: {Allowed: true, Note: "the identity's prompt goes in with Grok Build's own --rules, joined to it in one word (--rules=text) so a prompt that starts with - is never read as a flag, which it appends to its own system prompt in a block of its own and keeps with the session, so a resume keeps it", Ref: "app/agentstart.go applyRole; agentsview/agents_specialists.go StartSpecialist; agentsview/agents_codex.go takeCodexPrompt; tmuxdesk/start.go launchFlags"},
@@ -553,18 +555,18 @@ var grok = Kind{
 		Notify: {Allowed: true, Note: "working, asking and idle are read from its screen, and finished is said after two idle reads in a row: working is a turn's status row ending in [stop], its waiting row or a footer that queues the message, asking is its folder trust question, idle is its input box at the bottom with only its own idle hints under it; a screen that shows none of them reads running", Ref: "agentsview/agents_grok.go GrokScreen, GrokAsks; tmuxdesk/grokinput.go GrokNotIdle, grokAtBox; agentsview/notify.go codexSeen, settleScreens, diffCodex"},
 		Usage: yesIf("only one Arbor started with a session id of Arbor's own: the row shows the size of the session's last turn as Grok Build counts it, and the right pane what the session used (input, output, reasoning and cache tokens), read from the session's own usage.json, the file grok usage prints",
 			"agentsview/agents_program_tokens.go programTargets, readPrograms; agentsview/agents_lead.go programConversation; tokens/programs.go ReadGrok, GrokUsageFile"),
-		Pause: yesIf("only one Arbor started with a session id of Arbor's own (its --session-id), in its own worktree or the project folder: Arbor types /exit, its own quit, only while its screen is seen idle at an empty input box that has the focus, checked when w asks, again at y and at the stop; otherwise the pause is refused with the reason and the agent is left as it was, never ended; w starts it again with --resume and that id, on the same model",
+		Pause: yesIf("only one Arbor started with a session id of Arbor's own (its --session-id), in its own worktree or the project folder: Arbor types /exit, its own quit, only while its screen is seen idle at an empty input box that has the focus, checked when w asks, again at y and at the stop; otherwise the pause is refused with the reason and the agent is left as it was, never ended; w starts it again with --resume and that id, on the same model and effort",
 			"agentops/ship.go planPause, startPause, pauseIdleWhy, pauseWork, stopOwnAgent; agentops/conversation.go conversationOf; agentsview/agents_resume.go resumeConversation; tmuxdesk/start.go NewNamedSessionID, NamedSessionID, checkBasicFields"),
 		Branch: notYet("Grok Build", "branch"),
 		Fold:   notYet("Grok Build", "fold"),
-		Close: yesIf("only one Arbor started with a session id of Arbor's own (its --session-id). Arbor types its own one-line wrap-up through the reply check, waits until its screen is idle at an empty box with the wrap-up's labelled last lines above it, quits it with /exit as w does (or leaves it as it was when its screen is not seen idle), and starts it again in a new session of a new id of Arbor's, on the same model and identity",
+		Close: yesIf("only one Arbor started with a session id of Arbor's own (its --session-id). Arbor types its own one-line wrap-up through the reply check, waits until its screen is idle at an empty box with the wrap-up's labelled last lines above it, quits it with /exit as w does (or leaves it as it was when its screen is not seen idle), and starts it again in a new session of a new id of Arbor's, on the same model, effort and identity",
 			"app/close.go closeCheck; app/close_grok.go SendGrok, closeGrokSummaryCmd, closeStartGrokCmd, closeStartedGrok; agentsview/agents_grok_fresh.go StartGrokFresh; tmuxdesk/grokinput.go GrokAnswer, GrokInputText"),
-		Restart: yesIf("only one Arbor started with a session id of Arbor's own: stopped with /exit as for w, and started again with --resume and that id, on the same model",
+		Restart: yesIf("only one Arbor started with a session id of Arbor's own: stopped with /exit as for w, and started again with --resume and that id, on the same model and effort",
 			"agentops/restartall.go planRestart, restartConversation, restartStop; agentsview/agents_background.go grokHelpers"),
-		BringBack: yesIf("only one Arbor started with a session id of Arbor's own: started again with --resume and that id, on the same model",
+		BringBack: yesIf("only one Arbor started with a session id of Arbor's own: started again with --resume and that id, on the same model and effort",
 			"agentops/restore.go restartCandidate, restoreItemFor; agentsview/agents_restore.go RestoreAgent; tmuxdesk/restore.go RestoreRecorded"),
-		Delete: yesIf("one Arbor started only in the pane it recorded: Arbor types /exit, its own quit, only while it is idle at an empty input box that has the focus, with no list over it, and its pane is in no tmux mode, presses Enter only when its own list of commands has /exit picked, waits for it to end, and ends the pane if it does not; a paused or restart-stopped one is only forgotten; one started outside Arbor is refused",
-			"agentops/deleteagent.go planDelete, planDeleteStarted, deleteStartedRun; tmuxdesk/quit.go QuitStarted, quitReady, quitPicked; tmuxdesk/grokinput.go grokQuitReady"),
+		Delete: yesIf("one Arbor started only in the pane it recorded: Arbor types /exit, its own quit, only while it is idle at an empty input box that has the focus, with no list over it, and its pane is in no tmux mode, presses Enter only when its own list of commands has /exit picked, waits for it to end, and ends the pane if it does not; a paused or restart-stopped one is only forgotten; one Arbor has no record of starting (its record was lost, or another Arbor started it) only when the Agents view lists it in a pane of a tmux session of its own, not the one Arbor is in, in the folder its record names, and the program itself is proved there when d is pressed and again at y (its command line, pid and start time): as the pane's own process it is quit the same way, with /exit first; below a shell only its own process ends, by /exit or else SIGTERM, and the shell and pane stay; with no such proof it is refused",
+			"agentops/deleteagent.go planDelete, planDeleteStarted, planDeleteFound, findProcess, deleteStartedRun; tmuxdesk/foundagent.go FindAgent, EndFound; tmuxdesk/quit.go QuitStarted, quitReady, quitPicked; tmuxdesk/grokinput.go grokQuitReady"),
 		ReviewManual: {Reason: "Reviews on Grok Build come later"},
 		AutoReview:   {Reason: "Grok Build's tools can change files, so it never posts a review with nobody watching"},
 		OutsideCheck: {Reason: "Grok Build's tools can change files, so it never posts a review with nobody watching"},
@@ -577,6 +579,8 @@ var grok = Kind{
 		Permissions:    []string{"default", "acceptEdits", "auto", "dontAsk", "plan"},
 		ModelFlag:      "--model",
 		EffortFlag:     "--reasoning-effort",
+		Efforts:        []string{"none", "minimal", "low", "medium", "high", "xhigh", "max"},
+		EffortNote:     "A Grok model takes only some of these levels, and Grok Build decides",
 		PromptFlag:     "--rules",
 		PromptJoined:   true,
 		PromptLines:    true,
@@ -617,8 +621,8 @@ var antigravity = Kind{
 			"app/close.go closeCheck; app/close_agy.go closeStartAgyCmd, closeStartedAgy; agentsview/agents_agy_fresh.go StartAntigravityFresh; agentops/conversation.go learnConversations"),
 		Restart:   yesIf("only one Arbor started in a worktree of its own, in the conversation its record learned there from Antigravity's own list of each folder's last conversation", "agentops/restartall.go planRestart, restartConversation"),
 		BringBack: yesIf("only one Arbor started in a worktree of its own, in the conversation its record learned there from Antigravity's own list of each folder's last conversation", "agentops/restore.go restartCandidate, restoreItemFor; agentsview/agents_restore.go RestoreAgent"),
-		Delete: yesIf("one Arbor started only in the pane it recorded: Arbor types /exit, its own quit, only while it is idle at an empty input box and its pane is in no tmux mode, presses Enter only when its own list of commands has /exit picked, waits for it to end, and ends the pane if it does not; a paused or restart-stopped one is only forgotten; one started outside Arbor is refused",
-			"agentops/deleteagent.go planDelete, planDeleteStarted, deleteStartedRun; tmuxdesk/quit.go QuitStarted, quitReady, quitPicked"),
+		Delete: yesIf("one Arbor started only in the pane it recorded: Arbor types /exit, its own quit, only while it is idle at an empty input box and its pane is in no tmux mode, presses Enter only when its own list of commands has /exit picked, waits for it to end, and ends the pane if it does not; a paused or restart-stopped one is only forgotten; one Arbor has no record of starting (its record was lost, or another Arbor started it) only when the Agents view lists it in a pane of a tmux session of its own, not the one Arbor is in, in the folder its record names, and the program itself is proved there when d is pressed and again at y (its command line, pid and start time): as the pane's own process it is quit the same way, with /exit first; below a shell only its own process ends, by /exit or else SIGTERM, and the shell and pane stay; with no such proof it is refused",
+			"agentops/deleteagent.go planDelete, planDeleteStarted, planDeleteFound, findProcess, deleteStartedRun; tmuxdesk/foundagent.go FindAgent, EndFound; tmuxdesk/quit.go QuitStarted, quitReady, quitPicked"),
 		ReviewManual: {Reason: "Reviews on Antigravity come later"},
 		AutoReview:   {Reason: "Antigravity's tools can change files, so it never posts a review with nobody watching"},
 		OutsideCheck: {Reason: "Antigravity's tools can change files, so it never posts a review with nobody watching"},
@@ -632,6 +636,7 @@ var antigravity = Kind{
 		ModelFlag:      "--model",
 		EffortFlag:     "--effort",
 		ListedEfforts:  true,
+		HelpEfforts:    []string{"none", "low", "medium", "high", "xhigh", "max"},
 		OwnEnv:         true,
 		Resume:         []string{"--conversation", WordID},
 		StripEnv:       []string{"AGY_ADC_AUTH", "GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_CLOUD_PROJECT", "GOOGLE_GEMINI_BASE_URL", "GOOGLE_GENAI_USE_VERTEXAI", "GOOGLE_GENAI_USE_ENTERPRISE"},
@@ -650,6 +655,7 @@ var muse = Kind{
 	skipFlag:      "--disable-approval",
 	invocation:    museInvocation,
 	conversations: []Conversation{ConversationOwnFolder},
+	catalog:       &museCatalog,
 	rules: map[Action]Rule{
 		StartPicker:   {Allowed: true, Note: "a person starts it from the picker; partial support", Ref: "agentsview/agents_picker.go agentOptions; agentsview/agents_picker_program.go programProblem, cycleProgram"},
 		StartIdentity: {Allowed: true, Note: "the identity's prompt is its launch argument; partial support", Ref: "app/agentstart.go applyRole; agentsview/agents_specialists.go StartSpecialist"},
@@ -667,8 +673,8 @@ var muse = Kind{
 			"agentops/restartall.go planRestart, restartConversation; musecli/sessions.go Refusal"),
 		BringBack: yesIf("only one Arbor started in a worktree of its own, in the session its record learned there, when no other Muse Code has that session open: started again with muse resume and that session's id, on the same model and effort",
 			"agentops/restore.go restartCandidate, restoreItemFor; agentsview/agents_restore.go RestoreAgent; tmuxdesk/restore.go RestoreRecorded; musecli/sessions.go Refusal"),
-		Delete: yesIf("one Arbor started only in the pane it recorded: Arbor types /exit, its own quit, only while it is idle at an empty input box and its pane is in no tmux mode, presses Enter only when its list of commands shows /exit alone, waits for it to end, and ends the pane if it does not; a paused or restart-stopped one is only forgotten; one started outside Arbor is refused",
-			"agentops/deleteagent.go planDelete, planDeleteStarted, deleteStartedRun; tmuxdesk/quit.go QuitStarted, quitCheck, quitShowsPicked; tmuxdesk/museinput.go museQuitReady, museQuitPicked"),
+		Delete: yesIf("one Arbor started only in the pane it recorded: Arbor types /exit, its own quit, only while it is idle at an empty input box and its pane is in no tmux mode, presses Enter only when its list of commands shows /exit alone, waits for it to end, and ends the pane if it does not; a paused or restart-stopped one is only forgotten; one Arbor has no record of starting (its record was lost, or another Arbor started it) only when the Agents view lists it in a pane of a tmux session of its own, not the one Arbor is in, in the folder its record names, and the program itself is proved there when d is pressed and again at y (its command line, pid and start time): as the pane's own process it is quit the same way, with /exit first; below a shell only its own process ends, by /exit or else SIGTERM, and the shell and pane stay; with no such proof it is refused",
+			"agentops/deleteagent.go planDelete, planDeleteStarted, planDeleteFound, findProcess, deleteStartedRun; tmuxdesk/foundagent.go FindAgent, EndFound; tmuxdesk/quit.go QuitStarted, quitCheck, quitShowsPicked; tmuxdesk/museinput.go museQuitReady, museQuitPicked"),
 		ReviewManual: {Reason: "Reviews on Muse Code come later"},
 		AutoReview:   {Reason: "Muse Code's tools can change files, so it never posts a review with nobody watching"},
 		OutsideCheck: {Reason: "Muse Code's tools can change files, so it never posts a review with nobody watching"},
@@ -693,7 +699,7 @@ var muse = Kind{
 func (k Kind) IsMuse() bool { return k.ID == IDMuse }
 
 // unknown is the row of every program Arbor does not know: it refuses all.
-var unknown = Kind{Name: "unknown program"}
+var unknown = Kind{Name: "unknown program", noModelList: "Arbor doesn't know this program, so it asks it for no models"}
 
 // ---- row keys ----
 

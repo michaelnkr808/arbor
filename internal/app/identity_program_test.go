@@ -78,14 +78,16 @@ func TestAnIdentityWhosePermissionIsClaudesOnlyStillStartsOnOpenCode(t *testing.
 	}
 }
 
-func TestAnIdentityOfAnyProgramStartsOnClaudeCodeByDefault(t *testing.T) {
+func TestAnIdentityOfAnyProgramIsRefusedUntilAProgramIsPicked(t *testing.T) {
 	e := codexRoleEnv(t)
 	e.writeRole(t, "any.md", "---\nname: Anyone\nkind: agent\nbackend: any\nmodel.codex: gpt-5.5\n---\nYou help.\n")
-	got, problem := e.m.resolveAgentStart("Anyone")
-	if problem != "" || got.Program != "" || got.Model != "" {
-		t.Errorf("default: %q %+v", problem, got)
+	if _, problem := e.m.resolveAgentStart("Anyone"); !strings.Contains(problem, "runs on any program and none was picked") {
+		t.Errorf("no program picked: %q, want a refusal", problem)
 	}
-	got, problem = e.m.resolveAgentStartOn("Anyone", workspace.BackendCodex)
+	if _, problem := e.m.checkAgentStart("Anyone"); !strings.Contains(problem, "runs on any program and none was picked") {
+		t.Errorf("dry run with no program picked: %q, want a refusal", problem)
+	}
+	got, problem := e.m.resolveAgentStartOn("Anyone", workspace.BackendCodex)
 	if problem != "" || got.Program != tmuxdesk.ProgramCodex || got.Model != "gpt-5.5" {
 		t.Errorf("codex: %q %+v", problem, got)
 	}

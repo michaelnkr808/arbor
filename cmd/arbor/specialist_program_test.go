@@ -34,7 +34,7 @@ func TestASpecialistRequestRefusesAProgramOrModelThatCantStart(t *testing.T) {
 		{[]string{"--program", "cursor"}, "no program is called"},
 		{[]string{"--program", "opencode"}, "OpenCode agents are started by the owner only"},
 		{[]string{"--program", "codex", "--model", "two words"}, "not a model name"},
-		{[]string{"--program", "grok", "--model", "grok-4"}, "starts on its own model"},
+		{[]string{"--program", "grok", "--model", "two words"}, "not a model name"},
 		{[]string{"--program", "codex", "--model", "opus"}, "opus is a Claude Code model, not one Codex starts on"},
 	} {
 		e := newReqEnv(t)

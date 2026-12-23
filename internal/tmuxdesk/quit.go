@@ -28,7 +28,20 @@ func (d *Desk) QuitStarted(ctx context.Context, name, pane string, pid int, q pr
 	return out, try, err
 }
 
+type quitAim struct {
+	name  string
+	pane  string
+	pid   int
+	found FoundAgent
+	kind  programs.Kind
+}
+
 func (d *Desk) tryQuit(ctx context.Context, name, pane string, pid int, q programs.Quit) QuitTry {
+	return d.tryQuitAt(ctx, quitAim{name: name, pane: pane, pid: pid}, q)
+}
+
+func (d *Desk) tryQuitAt(ctx context.Context, aim quitAim, q programs.Quit) QuitTry {
+	name, pane, pid := aim.name, aim.pane, aim.pid
 	notTyped := func(why string) QuitTry { return QuitTry{Why: "Arbor did not type " + q.Typed + ": " + why} }
 	switch {
 	case q.Typed == "":
@@ -50,7 +63,7 @@ func (d *Desk) tryQuit(ctx context.Context, name, pane string, pid int, q progra
 			break
 		}
 		var done bool
-		if try, done = d.quitOnce(ctx, name, pane, pid, q); done {
+		if try, done = d.quitOnce(ctx, aim, q); done {
 			return try
 		}
 	}
@@ -64,12 +77,18 @@ func (d *Desk) quitRetryWait() time.Duration {
 	return quitRetryWait
 }
 
-func (d *Desk) quitOnce(ctx context.Context, name, pane string, pid int, q programs.Quit) (QuitTry, bool) {
+func (d *Desk) quitOnce(ctx context.Context, aim quitAim, q programs.Quit) (QuitTry, bool) {
+	name, pane, pid := aim.name, aim.pane, aim.pid
 	notTyped := func(why string) (QuitTry, bool) {
 		return QuitTry{Why: "Arbor did not type " + q.Typed + ": " + why}, true
 	}
 	if why := d.quitPane(ctx, name, pane, pid); why != "" {
 		return notTyped(why)
+	}
+	if aim.found.PID > 0 {
+		if now, why, err := d.FindAgent(ctx, name, pane, aim.kind); err != nil || why != "" || now != aim.found {
+			return notTyped("it can't confirm its program is what runs in its pane")
+		}
 	}
 	why, ok := d.quitCheck(ctx, pane, q)
 	if !ok {
@@ -78,20 +97,20 @@ func (d *Desk) quitOnce(ctx context.Context, name, pane string, pid int, q progr
 	if why != "" {
 		return notTyped(why)
 	}
-	if d.sendChecked(ctx, name, pane, pid, "-l", q.Typed) != nil {
+	if d.sendChecked(ctx, aim, "-l", q.Typed) != nil {
 		return notTyped("tmux did not take the keys")
 	}
 	if d.waitPicked(ctx, pane, q) {
-		if d.sendChecked(ctx, name, pane, pid, "Enter") != nil {
+		if d.sendChecked(ctx, aim, "Enter") != nil {
 			return QuitTry{Why: "Arbor typed " + q.Typed + " but tmux did not take its Enter"}, true
 		}
-		return QuitTry{Entered: true, Quit: d.waitQuit(ctx, pane, pid)}, true
+		return QuitTry{Entered: true, Quit: d.waitQuit(ctx, aim)}, true
 	}
 	back := make([]string, len([]rune(q.Typed)))
 	for i := range back {
 		back[i] = "BSpace"
 	}
-	_ = d.sendChecked(ctx, name, pane, pid, back...)
+	_ = d.sendChecked(ctx, aim, back...)
 	return QuitTry{Why: "Arbor took back the " + q.Typed + " it typed, as its list of commands did not have it picked"}, false
 }
 
@@ -197,8 +216,12 @@ func quitCond(name string, pid int) string {
 	return fmt.Sprintf("#{&&:#{&&:#{==:%s,%d},#{==:#{session_name},%s}},#{==:#{pane_in_mode},0}}", livePIDFormat, pid, name)
 }
 
-func (d *Desk) sendChecked(ctx context.Context, name, pane string, pid int, keys ...string) error {
-	_, err := d.tmux(ctx, d.Timeout, "if-shell", "-F", "-t", pane, quitCond(name, pid), tmuxCommand(append([]string{"send-keys", "-t", pane}, keys...)))
+func (d *Desk) sendChecked(ctx context.Context, aim quitAim, keys ...string) error {
+	cond := quitCond(aim.name, aim.pid)
+	if aim.found.Shell {
+		cond = fmt.Sprintf("#{&&:%s,#{==:#{pane_current_command},%s}}", cond, aim.kind.Process())
+	}
+	_, err := d.tmux(ctx, d.Timeout, "if-shell", "-F", "-t", aim.pane, cond, tmuxCommand(append([]string{"send-keys", "-t", aim.pane}, keys...)))
 	return err
 }
 
@@ -231,13 +254,23 @@ func (d *Desk) quitEvery() time.Duration {
 	return 100 * time.Millisecond
 }
 
-func (d *Desk) waitQuit(ctx context.Context, pane string, pid int) bool {
+func (d *Desk) waitQuit(ctx context.Context, aim quitAim) bool {
+	pane, pid := aim.pane, aim.pid
 	wait := d.quitEnd
 	if wait == 0 {
 		wait = quitEndWait
 	}
 	deadline := time.Now().Add(wait)
 	for sleepCtx(ctx, d.quitEvery()) {
+		if aim.found.Shell {
+			if d.processGone(ctx, aim.found.PID) {
+				return true
+			}
+			if time.Now().After(deadline) {
+				return false
+			}
+			continue
+		}
 		out, err := d.tmux(ctx, d.Timeout, "list-panes", "-a", "-F", "#{pane_id}\t#{pane_pid}\t#{pane_dead}")
 		if err != nil && noServer(err) {
 			return true

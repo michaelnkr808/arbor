@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/programs"
@@ -54,8 +55,8 @@ func (m *Model) resolveAgent(roleName string, write bool) (tmuxdesk.StartOptions
 }
 
 // resolveAgentAt is resolveAgent for an agent that works in dir, on program
-// (a backend name; "" is the identity's own, Claude Code for one whose
-// backend is any). It reads only the Arbor home and the user's home folder,
+// (a backend name; "" is the identity's own, and one whose backend is any is
+// refused until a program is picked). It reads only the Arbor home and the user's home folder,
 // which never change while Arbor runs.
 func (m *Model) resolveAgentAt(dir, roleName, program string, write bool) (tmuxdesk.StartOptions, string) {
 	opts := tmuxdesk.StartOptions{Dir: dir}
@@ -106,7 +107,10 @@ func (m *Model) agentRole(name, program string) (workspace.Role, string) {
 		return role, short + " is a headless " + common.BackendName(role.Backend) + " identity, not an agent"
 	}
 	if program == "" {
-		program = role.ProgramOr(workspace.BackendClaudeCode)
+		program = role.ProgramOr("")
+	}
+	if program == "" {
+		return role, short + " runs on any program and none was picked for this start: pick its program first (the Program line of the picker, c)"
 	}
 	role = role.On(program)
 	switch {
@@ -118,8 +122,12 @@ func (m *Model) agentRole(name, program string) (workspace.Role, string) {
 		return role, short + ": " + tmuxdesk.CheckOpenCodeModel(role.Model).Error()
 	case role.Backend != workspace.BackendClaudeCode && role.Backend != workspace.BackendCodex && role.Backend != workspace.BackendOpenCode && !programs.ByID(role.Backend).Limited():
 		return role, short + " uses " + common.BackendName(role.Backend) + ", which can't start agents here"
-	case programs.ByID(role.Backend).Limited() && (role.Model != "" || role.Effort != "" || role.Permission != ""):
-		return role, short + ": a " + programs.ByID(role.Backend).Name + " identity takes no model, effort or permission line (remove them)"
+	case programs.ByID(role.Backend).Limited() && role.Permission != "":
+		return role, short + ": " + strings.ToLower(programs.ByID(role.Backend).Article()) + " " + programs.ByID(role.Backend).Name + " identity takes no permission line, which is a Claude Code setting (remove it)"
+	case programs.ByID(role.Backend).Limited() && role.Model != "" && workspace.CheckProgramModel(role.Backend, role.Model) != "":
+		return role, short + ": " + workspace.CheckProgramModel(role.Backend, role.Model)
+	case programs.ByID(role.Backend).Limited() && role.Effort != "" && workspace.CheckProgramEffort(role.Backend, role.Effort) != "":
+		return role, short + ": " + workspace.CheckProgramEffort(role.Backend, role.Effort)
 	case role.Backend == workspace.BackendCodex && role.Permission != "":
 		return role, short + ": permission is a Claude Code setting; a Codex agent uses a sandbox (remove the permission line)"
 	case role.PlaceholderLeft():
@@ -139,7 +147,7 @@ func applyRole(opts *tmuxdesk.StartOptions, role workspace.Role) {
 		return
 	}
 	if k := programs.ByID(role.Backend); k.Limited() {
-		opts.Program, opts.Model = k.Program, ""
+		opts.Program, opts.Effort = k.Program, role.Effort
 		return
 	}
 	if role.Backend == workspace.BackendCodex {

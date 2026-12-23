@@ -40,7 +40,7 @@ What a new agent gets.
 | --- | --- | --- |
 | Rules | `Enter` | Shows the path of `rules.md` in Arbor's home and whether it is used: none, its first line and how many lines it has, or the one-sentence reason it is left out (over 64 KiB, not UTF-8 text, can't be read, not a plain file such as a folder or a named pipe, a link out of Arbor's home). It reads the file when Settings opens, when search opens or lands on the row, and after the editor closes, never on each redraw. `Enter` opens it in your editor (the Editor row); Arbor never writes it. Its text goes first in the prompt of the agents Arbor starts in a project. A Claude Code agent gets it at every start, restart and resume. A Codex, OpenCode, Antigravity, Grok Build or Muse Code agent gets it only along with a prompt Arbor hands it at the start, such as an identity's, so one started with no prompt gets none. Agents started outside any project and branches of another agent's conversation get none. See [Rules for every agent](agents.md#rules-for-every-agent). Not saved in `settings.json`. |
 | Arbor's tools | `Space` | On (the default): every agent Arbor starts is handed Arbor's own MCP server, called `arbor`, so it can see who else is in its project, send them a message, wait, read the brief and ask for a specialist. It can never stop or delete an agent, answer a request, or change your settings, and it starts one only through a worker request while "Workers without asking" is on. A running agent gets it at its next start. Off: no agent gets it. See [MCP servers](mcp.md). |
-| Team file | `Space` | On (the default): Arbor keeps each project's team file (who works there and what each agent is for, one line per agent from the Summary model, asked once per agent) and tells every Claude agent it starts in a project where the file is, so it asks a teammate instead of doing that teammate's work. Off: no team file updates, no model call, no team lines in prompts. See [Agents](agents.md#the-team-file). Saved as `team_off` (true when off). |
+| Team file | `Space` | On (the default): Arbor keeps each project's team file (who works there and what each agent is for, one line per agent from the Summary model, asked once per agent) and tells every agent it starts in a project with a prompt where the file is, so it asks a teammate instead of doing that teammate's work. Off: no team file updates, no model call, no team lines in prompts. See [Agents](agents.md#the-team-file). Saved as `team_off` (true when off). |
 
 **Leads and specialists**
 
@@ -70,6 +70,12 @@ How Arbor looks and moves.
 | Summaries | `Space` | Shown or hidden (default shown): whether the agents list draws the dim lines under an agent (recap, handoff, the selected row's last-said line). Hidden gives each agent one line; the right pane's catch-up is unchanged. The `s` key on the list changes it too. Saved as `hide_summaries`. |
 | Context: wrap up | `Space` | The context size where an agent's figure on its row turns amber, a hint to wrap up (see [Agents](agents.md)): 100k, 150k, 200k, 250k, 300k or 400k tokens (default 150k). Below it the figure stays dim. It applies at once. Saved as `context_wrap`. |
 | Context: close | `Space` | The context size where the figure turns orange, a hint to close the agent and start a fresh one: the same choices (default 250k). Saved as `context_close`. |
+
+**Motion**
+
+| Setting | Keys | What it does |
+| --- | --- | --- |
+| Moving lights | `Space` | On (the default): lights run along the lines of the Pipeline page while agents work and pass things on, and "needs you" fades gently down and back while something waits on you (see [Moving lights](views-and-keys.md#the-pipeline-page-pipeline)). Off: the page and the list stay still, and the page leaves out `arbor send` messages; when on, a move Arbor only guesses runs no light until it is certain. It applies at once. Saved as `still_lights` (true when off). |
 
 **Keys**
 
@@ -123,7 +129,7 @@ are drawn faint unless the checker is custom command.
 
 ## MCP
 
-Lists Arbor's MCP servers, the ones Claude agents Arbor starts get, in the lines `arbor mcp` prints, and Claude Code's own servers, read only: turn a server off or on, choose where it goes, remove it, take one of Claude's over, or add a new one by pasting its JSON (`a`: the paste is not shown, a y/n shows what it would run with secrets masked and `s` shows it whole, and nothing is saved before `y`). `:mcp` opens Settings on it. See [The MCP tab in Arbor](mcp.md#the-mcp-tab-in-arbor).
+Lists Arbor's MCP servers, the ones the Claude Code, Codex, OpenCode and Muse Code agents Arbor starts get, in the lines `arbor mcp` prints, and the servers Claude Code and the other programs keep in their own files, read only: turn a server off or on, choose where it goes, remove it, take one of theirs over, or add a new one by pasting its JSON (`a`: the paste is not shown, a y/n shows what it would run with secrets masked and `s` shows it whole, and nothing is saved before `y`). `:mcp` opens Settings on it. See [The MCP tab in Arbor](mcp.md#the-mcp-tab-in-arbor).
 
 ## Advanced
 
@@ -154,14 +160,14 @@ time you open Settings.
 
 | Setting | Keys | What it does |
 | --- | --- | --- |
-| Refresh every | `Space` | How often Arbor asks Claude Code for the agent list: 2, 3, 5 or 10 seconds (default 3). It applies from the next check. When no key has been pressed for half a minute and no agent is working, every other check only looks at the session files Claude Code keeps and asks for the list only when one changed, so a change shows within two checks; a key or a working agent brings back the list on every check. |
+| Refresh every | `Space` | How often Arbor looks at your agents (it asks Claude Code for its list and reads the other programs' panes): 2, 3, 5 or 10 seconds (default 3). It applies from the next check. When no key has been pressed for half a minute and no agent is working, every other check only looks at the session files Claude Code keeps and asks for the list only when one changed, so a change shows within two checks; a key or a working agent brings back the list on every check. |
 | Tmux sweep | `Space` | On (the default): at most every 5 minutes Arbor closes by itself a tmux session that has a name it recorded for an agent, holds only ended panes that still carry the note Arbor put on them when it started that agent, and is quiet for at least 10 minutes (an idle shell never closes by itself, and after a tmux server restart nothing does); each close is a line in the daily log. Off: nothing closes by itself; `:sweep` still lists and closes on `y`. See [The sweep](views-and-keys.md#the-sweep-sweep). Saved as `sweep_off` (true when off). |
 | Editor | `Enter` | The command that opens identity files and `rules.md`, for example `code -w`. Empty means use, in this order, `$VISUAL`, `$EDITOR`, `nvim` if it is on your PATH, and `vi`. |
 
 While you type in a text row, every key goes into the box: `Enter` saves,
 `Esc` cancels, and a refused value (a model with a space, a lead prompt file
 that is missing) keeps the box open with a note. The file's fields are
-`provider`, `models`, `efforts`, `vim`, `poll_seconds`, `quiet_minutes`, `context_wrap`, `context_close`, `editor`, `lead_prompt_file`, `summary_model`, `agent_model`, `agent_effort`, `default_permissions`, `list_width`, `hide_summaries`, `next_after_answer`, `theme`, `accent`, `hard_ceiling`, `team_off`, `sweep_off`, `usage_auto_off`, `retire_idle_days`, `lead_brief_stale_days`, `codex_checks_per_day`, `codex_auto_review_off`, `codex_read_off`, `outside_checker`, `outside_checker_command`, `outside_checker_env`, `program_marks` and `usage_pins` (the programs whose usage the list's top border shows, by ID; empty or missing shows none; set with `p` on the Usage page or `:usage pin NAME`, see [Views and keys](views-and-keys.md)); a missing
+`provider`, `models`, `efforts`, `vim`, `poll_seconds`, `quiet_minutes`, `context_wrap`, `context_close`, `editor`, `lead_prompt_file`, `summary_model`, `agent_model`, `agent_effort`, `default_permissions`, `list_width`, `hide_summaries`, `next_after_answer`, `theme`, `accent`, `hard_ceiling`, `team_off`, `sweep_off`, `usage_auto_off`, `retire_idle_days`, `lead_brief_stale_days`, `codex_checks_per_day`, `codex_auto_review_off`, `codex_read_off`, `outside_checker`, `outside_checker_command`, `outside_checker_env`, `program_marks`, `still_lights` and `usage_pins` (the programs whose usage the list's top border shows, by ID; empty or missing shows none; set with `p` on the Usage page or `:usage pin NAME`, see [Views and keys](views-and-keys.md)); a missing
 field gets its default.
 
 **The list's width.** On the one screen `<` and `>` change the list's share of

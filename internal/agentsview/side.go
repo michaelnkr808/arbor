@@ -85,6 +85,7 @@ type SideSource struct {
 	// of a Codex agent, which together with Fork identifies this very agent.
 	Dir  string
 	Pane string
+	Why  string
 }
 
 // AgentIdentity says which agent is under a Codex row key right now: its pane
@@ -99,7 +100,7 @@ func (m *State) AgentIdentity(key string, withThread bool) (pane, thread string,
 	for _, p := range m.agents.CodexPanes {
 		if p.Name == name && p.PaneID != "" {
 			if withThread {
-				thread, _ = CodexThread(codexHome(m.host.UserHome()), p.Path)
+				thread, _ = m.codexOwnThread(p)
 			}
 			return p.PaneID, thread, true
 		}
@@ -141,8 +142,12 @@ func (m *State) SideSource(key string, maxTail int) SideSource {
 		name := programs.CodexKeyIDOf(key)
 		for _, p := range m.agents.CodexPanes {
 			if p.Name == name {
-				id, path := CodexThread(codexHome(home), p.Path)
-				return SideSource{Fork: id, Tail: TranscriptTail(path, maxTail), Dir: p.Path, Pane: p.PaneID, Folder: p.Path, ListedPane: p.PaneID}
+				id, path := m.codexOwnThread(p)
+				src := SideSource{Fork: id, Tail: TranscriptTail(path, maxTail), Dir: p.Path, Pane: p.PaneID, Folder: p.Path, ListedPane: p.PaneID}
+				if id == "" {
+					src.Why = codexUnknownWhy(m.codexRecords()[name])
+				}
+				return src
 			}
 		}
 	default:

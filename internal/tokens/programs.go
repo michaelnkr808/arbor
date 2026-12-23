@@ -77,6 +77,7 @@ func (m openCodeModel) name() string {
 }
 
 type openCodeMessage struct {
+	replied bool
 	Tokens  *openCodeTokens `json:"tokens"`
 	Model   openCodeModel   `json:"model"`
 	Content []struct {
@@ -107,8 +108,9 @@ type openCodeSession struct {
 }
 
 type OpenCodeAgent struct {
-	Dir   string
-	Since time.Time
+	Dir     string
+	Since   time.Time
+	Session string
 }
 
 func ReadOpenCode(path string, agents []OpenCodeAgent) (figs map[int]Figure) {
@@ -119,7 +121,7 @@ func ReadOpenCode(path string, agents []OpenCodeAgent) (figs map[int]Figure) {
 	}()
 	err := sqlread.Read(path, func(db *sqlread.DB) error {
 		figs = nil
-		sessions := openCodeSessionsOf(db, agents)
+		sessions := openCodeSessionsOf(db, agents, false)
 		if len(sessions) == 0 {
 			return nil
 		}
@@ -130,7 +132,7 @@ func ReadOpenCode(path string, agents []OpenCodeAgent) (figs map[int]Figure) {
 			if !ok {
 				continue
 			}
-			fig := Figure{Tokens: msg.Tokens.sum(), Spent: s.spent, Model: msg.Model.name(), Last: msg.text()}
+			fig := Figure{Tokens: msg.Tokens.sum(), Spent: s.spent, Model: msg.Model.name(), Last: msg.text(), Asked: !msg.replied && EndsAsking(msg.text())}
 			if fig.Model == "" {
 				fig.Model = s.model
 			}
@@ -151,7 +153,7 @@ func ReadOpenCode(path string, agents []OpenCodeAgent) (figs map[int]Figure) {
 	return figs
 }
 
-func openCodeSessionsOf(db *sqlread.DB, agents []OpenCodeAgent) map[int]openCodeSession {
+func openCodeSessionsOf(db *sqlread.DB, agents []OpenCodeAgent, unused bool) map[int]openCodeSession {
 	t, err := db.Table("session_v2")
 	if err != nil {
 		return nil
@@ -228,7 +230,7 @@ func openCodeSessionsOf(db *sqlread.DB, agents []OpenCodeAgent) map[int]openCode
 		write, _ := r.Int(col["tokens_cache_write"])
 		s.spent = Spent{In: int(in), Out: int(out), Reasoning: int(reasoning), CacheRead: int(read), CacheWrite: int(write)}
 		s.spent.Cost, _ = r.Float(col["cost"])
-		if s.id == "" || in+out+reasoning+read+write <= 0 {
+		if s.id == "" || !unused && in+out+reasoning+read+write <= 0 {
 			return true
 		}
 		if raw, ok := r.Text(col["model"]); ok {
@@ -267,6 +269,7 @@ func lastOpenCodeAnswers(db *sqlread.DB, sessions map[int]openCodeSession) map[s
 		wanted[s.id] = true
 	}
 	out := map[string]openCodeMessage{}
+	replied := map[string]bool{}
 	seen := 0
 	err = t.Rows(true, func(r *sqlread.Row) bool {
 		if seen++; seen > maxOpenCodeMessages {
@@ -280,6 +283,7 @@ func lastOpenCodeAnswers(db *sqlread.DB, sessions map[int]openCodeSession) map[s
 			return true
 		}
 		if typ, _ := r.Text(tc); typ != "assistant" {
+			replied[id] = replied[id] || typ == "user"
 			return true
 		}
 		raw, ok := r.Text(dc)
@@ -290,6 +294,7 @@ func lastOpenCodeAnswers(db *sqlread.DB, sessions map[int]openCodeSession) map[s
 		if json.Unmarshal([]byte(raw), &m) != nil || m.Tokens == nil || m.Tokens.sum() <= 0 {
 			return true
 		}
+		m.replied = replied[id]
 		out[id] = m
 		return len(out) < len(wanted)
 	})

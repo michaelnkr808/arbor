@@ -204,6 +204,8 @@ func listState(r Row) string {
 			return ListBlocked
 		case "DONE", "finished":
 			return ListFinished
+		case endedUnfinishedWords:
+			return ListStopped
 		}
 		return ListWorking
 	case r.NeedsYou():

@@ -57,6 +57,7 @@ type PipelineAgent struct {
 	Last               string
 	Since              time.Time
 	Handoffs           []tokens.Handoff
+	Passes             []tokens.Handoff
 }
 
 type PipelineReport struct {
@@ -140,6 +141,7 @@ func (m *State) pipelineLines(pa *PipelineAgent) {
 	pa.Specialist = m.IsSpecialist(pa.Row)
 	pa.Last = m.agents.Last[key]
 	pa.Since = m.agents.Since[key].At
+	pa.Passes = m.passesOf(pa.Row)
 	up, ok := m.agents.CatchUps[key]
 	if !ok {
 		return

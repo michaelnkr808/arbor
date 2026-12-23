@@ -689,6 +689,9 @@ func (m *State) startFoldSummary() tea.Cmd {
 		withTail(&req, src.Tail)
 	default:
 		why := "Arbor can't find the agent's session or transcript to summarize"
+		if src.Why != "" {
+			why = src.Why
+		}
 		return m.foldNoSummary(why, "Not folded: "+f.Plan.ChildName+": "+why)
 	}
 	f.Phase, f.Forked, f.Tail = foldSumming, fork, !fork

@@ -32,6 +32,14 @@ question:
    after the start gives its time ("Started calm-fern from the snapshot at
    15:04:05"), followed by any size warning (an agent that is still writing can
    change things a moment later). Esc before Enter makes nothing.
+   A Codex agent is branched only when Arbor knows which conversation is its
+   own: the one it reported after a turn, or the one its record learned in a
+   worktree of its own. An agent that does not report is also branched when it
+   is the only Codex agent listed in its folder and exactly one conversation
+   began there since its tmux session did. Otherwise `b` says Arbor doesn't
+   know which conversation is its, and nothing is made. A fold or `P` takes a
+   Codex conversation by the same rule, and takes none otherwise; the newest
+   conversation in a folder is never guessed.
 2. **Folder.** A worktree `<home>/worktrees/<project id>/<name>` and a
    branch `arbor/<name>` are made from the snapshot.
 3. **Start.** The agent starts in that folder in tmux, forking the parent's
@@ -82,8 +90,8 @@ If a step fails the later ones do not run (a folder made for a start that failed
 is taken back). A trust dialog or Codex's update screen can appear the first
 time an agent runs in a repo: the status line says "stuck? Enter shows it" and,
 once Arbor has seen a Claude agent's trust dialog in the pane, says that the agent
-is waiting for you to trust the folder (a Codex agent keeps "stuck? Enter shows
-it"); Arbor never answers those for you.
+is waiting for you to trust the folder (a Codex agent's status line keeps "stuck?
+Enter shows it", and its row says "needs you"); Arbor never answers those for you.
 
 The child is listed under its parent. It is an ordinary agent (it follows the
 live agent), and Arbor saves its folder, branch, base branch, fork point (the
@@ -318,7 +326,7 @@ says so and does nothing).
 2. It starts the agent again in that folder in tmux, continuing **its own**
    session, not a fork: `claude --resume <the session id saved at pause>`, or
    `codex resume <thread id> -C <folder> --no-daemon` (the thread is found from
-   the folder). The same path keeps Claude Code's lookup of the session working.
+   the folder), or the other programs' own resume (see [Agents](agents.md#programs-with-basic-support)). The same path keeps Claude Code's lookup of the session working.
    The new agent gets the child-session environment and the usual key stripping,
    and Arbor records its new pane and process so it can later be stopped the
    same way. Until the next poll lists it (and ties it to the same row, as for any
@@ -335,7 +343,7 @@ committed)", and `y` stops only the tmux pane and process Arbor recorded.
 Nothing is committed, because other agents may share that folder, and no folder
 or branch changes. Its record and conversation stay, and its row shows
 `paused`. `w` on it resumes it in the same folder with
-`claude --resume <the session id saved at pause>`, under its own name, with its
+`claude --resume <the session id saved at pause>` (or its program's own resume), under its own name, with its
 extra flags, and with permission prompts skipped only when it was started that way. `P` and `u` still need a worktree of its own; `D` works without one (see [Diffs in the right pane](#diffs-in-the-right-pane)).
 
 A Codex agent Arbor starts tells Arbor which conversation it is in. Arbor
@@ -628,7 +636,7 @@ notes to NAME"); notes written while the send was under way stay. If the text
 may have been left in the agent's input box, the notes stay and the next
 `Ctrl+S` asks before sending them again.
 
-The message is plain text. For Claude Code:
+The message is plain text. For Claude Code, OpenCode and Grok Build:
 
 ```
 2 notes on your changes, from the diff against the fork point (abc1234):
@@ -648,11 +656,11 @@ The message is plain text. For Claude Code:
 At most three lines are quoted per note, each cut at 200 characters; the note
 itself is never cut. A tab in a quoted line arrives as four spaces, because the
 message gets the same cleaning as a reply. Notes from different views of the diff name their view on
-each note. Codex gets the same notes on one line (`[1] path line 41: "quote"
+each note. Codex, Antigravity and Muse Code get the same notes on one line (`[1] path line 41: "quote"
 -- note`), since a line break would send its message early.
 
-The message has the reply box's limit: 10,000 characters for Claude Code and
-2,000 for Codex, counted after the same cleaning a reply gets. A held message
+The message has the reply box's limit: 10,000 characters for Claude Code, OpenCode and Grok Build, and
+2,000 for Codex, Antigravity and Muse Code, counted after the same cleaning a reply gets. A held message
 has the same limit. A note that would make the message longer is refused, with
 the box left open ("That note would make the message longer than 10,000
 characters (N now); shorten it, or send the notes first (Ctrl+S)"), never cut.

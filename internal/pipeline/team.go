@@ -56,6 +56,7 @@ type TeamMember struct {
 	Line       string
 	LineAt     time.Time
 	Handoffs   []TeamHandoff
+	Passes     []TeamHandoff
 }
 
 type TeamFacts struct {
@@ -65,6 +66,14 @@ type TeamFacts struct {
 	Needs       []Need
 	Looked      time.Time
 	Now         time.Time
+}
+
+func (f TeamFacts) WithoutPasses() TeamFacts {
+	f.Members = append([]TeamMember(nil), f.Members...)
+	for i := range f.Members {
+		f.Members[i].Passes = nil
+	}
+	return f
 }
 
 type TeamNode struct {
@@ -82,11 +91,13 @@ type TeamNode struct {
 	Program  string
 	Model    string
 	Running  bool
+	Busy     bool
 	Step     BlockID
 	Items    []Item
 	Linked   int
 	Needs    []Need
 	Handoffs []TeamHandoff
+	Passes   []TeamHandoff
 }
 
 func (n TeamNode) Agent() bool {
@@ -108,7 +119,10 @@ type TeamEdge struct {
 	Label    string
 	At       time.Time
 	Old      bool
+	Passed   bool
 }
+
+func (e TeamEdge) Talked() bool { return e.Label != "" || e.Passed }
 
 type TeamChip struct {
 	ItemID  string
@@ -505,7 +519,7 @@ func memberRank(m TeamMember) int {
 func memberNode(m TeamMember, kind NodeKind, owner string) TeamNode {
 	a := m.Agent
 	n := TeamNode{ID: a.Key, Kind: kind, Name: a.Name, Key: a.Key, LeadKey: a.LeadKey, Owner: owner, Tone: toneOf(a),
-		Words: wordsOf(a), Since: m.Since, Program: a.Program, Model: a.Model, Running: true, Handoffs: m.Handoffs}
+		Words: wordsOf(a), Since: m.Since, Program: a.Program, Model: a.Model, Running: true, Busy: a.State == StateWorking, Handoffs: m.Handoffs, Passes: m.Passes}
 	if kind == NodeWorker && a.LeadKey != "" {
 		n.Owner = a.LeadKey
 	}
@@ -520,7 +534,15 @@ func memberNode(m TeamMember, kind NodeKind, owner string) TeamNode {
 	return n
 }
 
+func handoffsOf(m TeamMember) []TeamHandoff { return m.Handoffs }
+
+func passesOf(m TeamMember) []TeamHandoff { return m.Passes }
+
 func newestWith(byKey map[string]TeamMember, a, b, bName string) (TeamHandoff, bool) {
+	return newestIn(handoffsOf, byKey, a, b, bName)
+}
+
+func newestIn(of func(TeamMember) []TeamHandoff, byKey map[string]TeamMember, a, b, bName string) (TeamHandoff, bool) {
 	var best TeamHandoff
 	found := false
 	consider := func(h TeamHandoff, out bool) {
@@ -529,13 +551,13 @@ func newestWith(byKey map[string]TeamMember, a, b, bName string) (TeamHandoff, b
 			best, found = h, true
 		}
 	}
-	for _, h := range byKey[a].Handoffs {
+	for _, h := range of(byKey[a]) {
 		if h.OtherKey == b || h.OtherKey == "" && SameName(h.Other, bName) {
 			consider(h, h.Out)
 		}
 	}
 	aName := byKey[a].Agent.Name
-	for _, h := range byKey[b].Handoffs {
+	for _, h := range of(byKey[b]) {
 		if h.OtherKey == a || h.OtherKey == "" && SameName(h.Other, aName) {
 			consider(h, !h.Out)
 		}
@@ -577,6 +599,11 @@ func (t *Team) talkEdges(f TeamFacts, byKey map[string]TeamMember, top string) {
 				}
 			} else if m := byKey[n.ID]; n.Kind == NodeWorker && strings.TrimSpace(m.Task) != "" {
 				e.Label, e.At, e.Old = "task", m.Since, false
+			} else if p, ok := newestIn(passesOf, byKey, n.ID, owner, t.nameOf(owner)); ok {
+				e.Passed, e.At, e.Old = true, p.At, !f.Looked.IsZero() && p.At.Before(f.Looked)
+				if p.Out {
+					e.From, e.To = n.ID, owner
+				}
 			}
 		}
 		if owner == YouID {

@@ -6,7 +6,7 @@ The steps below call the other computer studio. Use any short name you like (low
 
 ## On the other computer
 
-1. Install `arbor`, `tmux` and `claude` there, the same way as on the laptop (see the [README](../../README.md#install)). Use the same version of Arbor on both.
+1. Install `arbor`, `tmux` and the agent programs you use there, the same way as on the laptop (see the [README](../../README.md#install)). Use the same version of Arbor on both.
 2. Turn on SSH so the laptop can log in.
    - macOS: System Settings, General, Sharing, turn on Remote Login.
    - Linux: install and start the ssh server (`sshd`; on Debian or Ubuntu, `sudo apt install openssh-server`).
@@ -65,7 +65,7 @@ ssh has to reach studio. At home, `studio.local` usually works. From anywhere el
 ## Things to know
 
 - On studio, tmux and claude are often not on the short PATH an ssh command gets. Then Arbor there asks your login shell once for its PATH (`$SHELL -lc`, and `$SHELL -ilc` only if that was not enough). This runs your shell's startup files on studio, as opening a terminal there would.
-- On a Mac, agents started from inside an SSH session (for example with `c` in studio's Arbor when the laptop started it because none ran there) may not find the Claude login in the keychain. Agents that are already running on studio are fine. If a new one asks you to log in, start it at studio itself.
+- On a Mac, agents started from inside an SSH session (for example with `c` in studio's Arbor when the laptop started it because none ran there) may not find their program's login in the keychain (Claude Code's, for one). Agents that are already running on studio are fine. If a new one asks you to log in, start it at studio itself.
 - `c` in the laptop's own list starts the agent in a window of studio's tmux server, not in the ssh call, so what matters is where that tmux server was started. When it was started at studio itself (from a terminal there), the agent should find the login as one started at studio does. When the tmux server studio's Arbor runs in was started over ssh (for example by `Enter` on studio's heading when nothing ran there yet), the caveat above applies to it too.
 - If studio's Arbor shows an agent beside itself while the laptop has it open, the laptop's right pane shows the note Arbor leaves in the agent's place ("Arbor is showing the agent that lives here beside itself"), and what you type there goes to that note, not to the agent. When studio's Arbor puts the agent back, the laptop shows it again. To take it back from the laptop, press `Esc` and then `Enter` on the same row: opening it asks studio's Arbor to put it back.
 - What travels between the computers, and what Arbor does and does not do on each, is on the [Safety](safety.md#other-machines) page.

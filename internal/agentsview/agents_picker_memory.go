@@ -110,7 +110,12 @@ func usableModel(k programs.Kind, name string) bool {
 	case k.IsOpenCode():
 		return tmuxdesk.CheckOpenCodeModel(name) == nil
 	}
-	return k.Launch().ModelFlag != "" && keys.ValidAgentModelName(name)
+	return k.Launch().ModelFlag != "" && typedModelName(k, name)
+}
+
+func typedModelName(k programs.Kind, name string) bool {
+	cat, _ := k.ModelCatalog()
+	return keys.ValidAgentModelName(name) || cat.Slashes && programs.ValidListedName(name)
 }
 
 // keepPick puts the Model and Effort lines away under the picked program.

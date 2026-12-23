@@ -1,6 +1,6 @@
 # Agent tracking: one package, one rule
 
-Arbor's agent tracking decides which running Claude process is which agent, and whether Arbor started it. The logic lives in one package, internal/tracking, as one written rule and a few small decision tables. Every caller asks the package instead of deciding for itself. This page is the reference for that rule: what it answers, the tables, the guarantees it keeps, and how to change it safely. The code is the final word; the doc comments in internal/tracking name the same rows.
+Arbor's agent tracking decides which running Claude Code process is which agent, and whether Arbor started it. Claude Code agents are followed by their process this way; the other programs' agents are followed by their row key (see [Row keys](#row-keys) and [Matched by something other than the process, on purpose](#matched-by-something-other-than-the-process-on-purpose)). The logic lives in one package, internal/tracking, as one written rule and a few small decision tables. Every caller asks the package instead of deciding for itself. This page is the reference for that rule: what it answers, the tables, the guarantees it keeps, and how to change it safely. The code is the final word; the doc comments in internal/tracking name the same rows.
 
 ## The idea in plain words
 

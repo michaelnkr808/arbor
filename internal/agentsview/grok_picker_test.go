@@ -73,10 +73,10 @@ func TestTheGrokBuildLinesSayWhatArborSets(t *testing.T) {
 	model := view.Choices[lineIndex(t, s, "Model: ")]
 	effort := view.Choices[lineIndex(t, s, "Effort: ")]
 	command := view.Choices[lineIndex(t, s, "Command")]
-	if model.Name != "Model: default" || model.Detail != "Grok Build's own" || model.Enter != "↵ change" {
+	if model.Name != "Model: default" || model.Detail != "loading Grok Build's models…" || model.Enter != "↵ change" {
 		t.Errorf("model %+v", model)
 	}
-	if effort.Name != "Effort: no levels listed" || effort.Detail != "Grok Build" || effort.Enter != "fixed" {
+	if effort.Name != "Effort: default" || effort.Detail != "Grok Build's own" || effort.Enter != "↵ change" {
 		t.Errorf("effort %+v", effort)
 	}
 	if command.Detail != "grok" || view.Warning != "" || view.Choices[0].Warn != "" {
@@ -90,9 +90,10 @@ func TestTheGrokBuildLinesSayWhatArborSets(t *testing.T) {
 	press(s, "esc")
 	s.agents.Picker.Cursor = lineIndex(t, s, "Effort: ")
 	press(s, "enter")
-	if s.agents.Picker.Menu != nil || s.agents.Picker.Note != "Grok Build has an effort flag, but its docs list no levels, so it starts on its own effort" {
+	if s.agents.Picker.Menu == nil {
 		t.Errorf("effort enter: note %q", s.agents.Picker.Note)
 	}
+	press(s, "esc")
 	press(s, "tab")
 	view = s.pickerView()
 	if got := s.agents.Picker.Choices[0].Label(); got != "Grok Build · default · project folder · skip perms" || view.Choices[0].Warn != skipPermsWord {

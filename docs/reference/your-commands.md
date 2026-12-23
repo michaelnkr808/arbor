@@ -59,8 +59,8 @@ These variables, added to your own environment as Arbor has it. A value Arbor do
 | `ARBOR_AGENT_DIR` | The folder the agent works in: its worktree when it has one. |
 | `ARBOR_AGENT_BRANCH` | The branch checked out in that folder. |
 | `ARBOR_AGENT_TMUX_SESSION` | The tmux session the agent runs in. |
-| `ARBOR_AGENT_TMUX_PANE` | Its tmux pane (`%12`). A lead's worker has none of its own. |
-| `ARBOR_AGENT_CONVERSATION` | Its Claude Code conversation id. |
+| `ARBOR_AGENT_TMUX_PANE` | Its tmux pane (`%12`). A lead's worker has none of its own, and for now neither has an OpenCode, Grok Build, Antigravity or Muse Code agent here (empty). |
+| `ARBOR_AGENT_CONVERSATION` | Its conversation id, as its own program knows it (empty when Arbor has not learned it). |
 | `ARBOR_AGENT_STATE` | The state word its row shows (`idle`, `working`, `needs you`, `paused`...). |
 | `ARBOR_PROJECT` | The name of the project it sits under. |
 | `ARBOR_PROJECT_DIR` | That project's folder. |

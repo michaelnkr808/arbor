@@ -32,7 +32,7 @@ func TestDOnAMuseCodeAgentArborDidNotStartIsRefused(t *testing.T) {
 	st, h, n := quitRig(t, "muse")
 	n.Process = tree.Process{}
 	drain(t, st, st.BeginDeleteAgent())
-	if st.StopPending() || len(h.quits) != 0 || !strings.HasPrefix(h.notice, "Arbor didn't start this agent") {
+	if st.StopPending() || len(h.quits) != 0 || !strings.HasPrefix(h.notice, "Arbor has no record of starting this agent") {
 		t.Errorf("pending %v, quits %v, notice %q", st.StopPending(), h.quits, h.notice)
 	}
 }

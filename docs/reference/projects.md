@@ -20,7 +20,7 @@ shows only while it has agents, since nothing can be started in it. Before you
 move, the cursor starts on the first agent that needs you, in any project;
 with none, on the first agent; with no agents at all, on the first project's
 heading. After `c` starts an agent the cursor goes to the new agent's row and
-stays on it once Claude Code lists it.
+stays on it once the agent is listed.
 
 **The Projects page.** Type `:project` (a few letters, then Enter), or pick
 Projects on Home, to open it: every project in the same order as the list, each

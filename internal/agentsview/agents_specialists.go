@@ -29,6 +29,7 @@ type SpecialistStart struct {
 	Name      string // its tmux session name
 	Program   string
 	Model     string
+	Picked    bool
 }
 
 // StartSpecialist starts an approved specialist in its project's folder (not
@@ -59,13 +60,16 @@ func (m *State) StartSpecialist(s SpecialistStart) (tea.Cmd, string) {
 		return nil, why
 	}
 	program := workspace.SpecialistProgram(role, s.Program)
+	if program == "" {
+		return nil, common.CleanLine(role.Name, 24) + " runs on any program and the request names none: open the request (Enter) and y there asks for its program and model"
+	}
 	if !slices.Contains(workspace.RoleBackends(), program) {
 		return nil, "The request names a program Arbor can't start: " + common.CleanLine(program, 30)
 	}
 	if why := workspace.CheckProgramModel(program, s.Model); s.Model != "" && why != "" {
 		return nil, "The request's model " + common.CleanLine(s.Model, 60) + " can't go to " + programs.ByID(program).Name + ": " + why
 	}
-	c := AgentChoice{Kind: choiceRole, Role: role, Target: target, onProgram: program, Model: s.Model, ModelSet: s.Model != ""}
+	c := AgentChoice{Kind: choiceRole, Role: role, Target: target, onProgram: program, Model: s.Model, ModelSet: s.Picked || s.Model != ""}
 	opts, problem := m.AgentOptions(c, s.Name)
 	if k := programs.ByProgram(opts.Program); problem == "" && (k.IsOpenCode() || programs.ByID(program).IsOpenCode()) {
 		k = programs.ByID(programs.IDOpenCode)

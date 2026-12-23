@@ -262,6 +262,7 @@ type agentsState struct {
 	// The token figures (agents_tokens.go): the last read, and the cache the poll reads through.
 	Tokens     map[string]tokens.Figure // by row key
 	TokenCache *tokens.Cache
+	FailCache  *tokens.Cache
 	Models     map[string]string
 	ModelsAt   map[string]time.Time
 	ModelCache *modelCache
@@ -379,6 +380,12 @@ func (m *State) pollNow() tea.Cmd {
 	tokenCache, userHome := a.TokenCache, m.host.UserHome()
 	models := a.ModelCache
 	agyConvOf := m.roles.programConversation
+	codexOf := m.codexRecords()
+	openCodeOf := m.openCodeSessions()
+	if a.FailCache == nil {
+		a.FailCache = &tokens.Cache{}
+	}
+	failCache := a.FailCache
 	reader, askVersion := m.crewReaderNow(), !a.VersionTried // agents_crew.go
 	shown := m.liveOrigins()                                 // the pane shown beside Arbor and its own session (live.go)
 	ownShown := shown                                        // what this Arbor itself shows, to see whether it is still there
@@ -457,15 +464,19 @@ func (m *State) pollNow() tea.Cmd {
 			msg.Repairs, msg.RepairTried = findRestarted(repair, allCards, msg.Sessions, msg.Tmux, msg.PIDStarts, asked, time.Now())
 			msg.RepairsRead = true
 		}
-		msg.Quiet = AskQuiet(callCtx, desk, runQuiet, QuietTargets(msg.Sessions, msg.Tmux.Names, msg.Tmux.Panes, ownPane, msg.Tmux.Own, msg.Codex.Panes))
-		msg.Tokens, msg.Last = readFiles(tokenCache, tokenTargets(userHome, codexHome(userHome), msg.Sessions, msg.Tmux.Names, msg.Codex.Panes))
-		msg.CatchUps = readCatchUps(tokenCache, tokenTargets(userHome, codexHome(userHome), msg.Sessions, msg.Tmux.Names, msg.Codex.Panes))
-		msg.Models, msg.ModelsAt = readModelsAt(models, tokenCache, tokenTargets(userHome, codexHome(userHome), msg.Sessions, msg.Tmux.Names, msg.Codex.Panes))
+		msg.Quiet = AskQuiet(callCtx, desk, runQuiet, QuietTargets(msg.Sessions, msg.Tmux.Names, msg.Tmux.Panes, ownPane, msg.Tmux.Own, slices.Concat(msg.Codex.Panes, msg.OpenCode.Panes, msg.Basic.Panes)))
+		targets := tokenTargets(userHome, codexHome(userHome), msg.Sessions, msg.Tmux.Names, msg.Codex.Panes,
+			codexConversations(ws, codexHome(userHome), codexOf, msg.Codex.Panes))
+		msg.Tokens, msg.Last = readFiles(tokenCache, targets)
+		msg.CatchUps = readCatchUps(tokenCache, targets)
+		msg.Models, msg.ModelsAt = readModelsAt(models, tokenCache, targets)
 		var openCodeNow *openCodeSeen
 		if len(msg.OpenCode.Panes) > 0 {
 			openCodeNow = lookOpenCode(callCtx, desk)
 		}
-		programFigs := readPrograms(tokenCache, programTargets(userHome, msg.OpenCode.Panes, msg.Basic.Panes, agyConvOf, openCodeNow))
+		targetsOf := programTargets(userHome, msg.OpenCode.Panes, msg.Basic.Panes, agyConvOf, openCodeNow)
+		markOpenCodeFailed(failCache, tokens.OpenCodeDB(userHome), msg.OpenCode.Panes, openCodeOf, targetsOf)
+		programFigs := readPrograms(tokenCache, targetsOf)
 		mergePrograms(programFigs, msg.Tokens, msg.Models)
 		mergeProgramTimes(programFigs, msg.ModelsAt)
 		msg.Last = mergeProgramLast(programFigs, msg.Last)

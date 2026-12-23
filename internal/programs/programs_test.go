@@ -155,11 +155,13 @@ func TestCellsMatchTheCode(t *testing.T) {
 		!has("agentops/ship.go", "planOwn", "Allows(programs.Pause)") || codex.Rule(Pause).Note == "" {
 		t.Error("Codex's Pause condition disagrees with planFolder")
 	}
-	// Deleting asks the table; one started outside Arbor is ended only
-	// through a listing the rule binds by its process (never a Codex row).
+	// Deleting asks the table; one Arbor has no record of starting is ended
+	// through a listing the rule binds by its process, or, for a program
+	// followed by its row key, through the process proved in its own pane.
 	if !has("agentops/deleteagent.go", "planDelete", "Allows(programs.Delete)") ||
 		!has("agentops/deleteagent.go", "planDeleteUnrecorded", "!tracking.ListsByProcess(e.Runtime)") || codex.Tracking == TrackByProcess ||
-		!strings.Contains(codex.Rule(Delete).Note, "outside Arbor is refused") {
+		!has("agentops/deleteagent.go", "planDeleteFound", "tracking.ListsByProcess(n.AgentRuntime)") ||
+		!strings.Contains(codex.Rule(Delete).Note, "no record of starting") {
 		t.Error("Codex's Delete condition disagrees with planDeleteUnrecorded")
 	}
 	// The picker's plain choice names no program for Claude Code. Any other

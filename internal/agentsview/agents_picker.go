@@ -123,6 +123,9 @@ type AgentChoice struct {
 	startModel     string
 	effortLevels   bool
 	from           *agentPicker
+	asShown        bool
+	effortMisfit   string
+	effortNote     string
 }
 
 // roleChoice is the line for a role: an entry of the Identity pop-up, and what
@@ -181,11 +184,14 @@ func (c AgentChoice) Label() string {
 		if c.Identity != nil {
 			name = common.CleanLine(c.Identity.identityName(), 34)
 		}
-		label := name + " · " + modelWord(c.Model)
-		if k, ok := c.identityProgram(); ok && k.Limited() {
-			label = name + " · " + k.Name
+		if c.unpicked() {
+			return name + " · " + strings.ToLower(pickProgramFirst[:1]) + pickProgramFirst[1:]
 		}
-		if k, ok := c.identityProgram(); ok && (k.IsCodex() || k.IsOpenCode()) && c.Model == "" {
+		if c.effortMisfit != "" {
+			name += " · " + cantStartWord
+		}
+		label := name + " · " + modelWord(c.rowModel())
+		if k, ok := c.identityProgram(); ok && (k.IsCodex() || k.IsOpenCode() || k.Limited()) && c.Model == "" {
 			label = name + " · " + k.Name
 		}
 		if c.Effort != "" {
@@ -206,15 +212,21 @@ func (c AgentChoice) Label() string {
 		}
 		return "Identity: " + common.CleanLine(c.Identity.identityName(), 34)
 	case choiceModel:
+		if c.unpicked() {
+			return "Model: after the program"
+		}
 		if c.modelShown != "" {
 			return "Model: " + c.modelShown
 		}
 		return "Model: " + modelWord(c.Model)
 	case choiceEffort:
-		if k, ok := c.identityProgram(); ok && k.Limited() || c.runKind().Launch().EffortFlag == "" {
+		if c.unpicked() {
+			return "Effort: after the program"
+		}
+		if c.runKind().Launch().EffortFlag == "" {
 			return "Effort: " + effortNotApplicable
 		}
-		if c.noEffortLevels() {
+		if c.noEffortLevels() && c.Effort == "" {
 			return "Effort: " + effortLevelsUnlisted
 		}
 		return "Effort: " + effortWord(c.Effort)
@@ -229,6 +241,9 @@ func (c AgentChoice) Label() string {
 	case choiceFlags:
 		return "Command"
 	case choiceProgram:
+		if c.unpicked() {
+			return "Program: "
+		}
 		if logo := ui.ProgramLogo(programIDNamed(c.shownProgram())); logo != "" {
 			return "Program: " + logo + " " + c.shownProgram()
 		}
@@ -257,7 +272,10 @@ func (c AgentChoice) Detail() string {
 		}
 		return common.RoleDetail(c.identityOn())
 	case choiceModel:
-		if k, ok := c.identityProgram(); c.onOpenCode() || ok && k.Limited() || ok && k.IsCodex() && c.Model == "" || c.modelNote != "" {
+		if c.unpicked() {
+			return ""
+		}
+		if k, ok := c.identityProgram(); c.onOpenCode() || ok && k.IsCodex() && c.Model == "" || c.modelNote != "" {
 			return c.modelNote
 		}
 		if c.Identity != nil && c.identityOn().Model != "" {
@@ -268,6 +286,15 @@ func (c AgentChoice) Detail() string {
 		}
 		return ""
 	case choiceEffort:
+		if c.unpicked() {
+			return ""
+		}
+		if c.effortMisfit != "" {
+			return c.effortMisfit
+		}
+		if c.effortNote != "" {
+			return c.effortNote
+		}
 		if c.Identity != nil && c.identityOn().Effort != "" {
 			return c.sourceNote(c.identityOn().Effort, c.Effort, c.EffortSet)
 		}
@@ -275,7 +302,7 @@ func (c AgentChoice) Detail() string {
 		if !ok {
 			k = c.runKind()
 		}
-		if ok && k.Limited() || len(k.Launch().Efforts) == 0 && !c.listsEffortLevels(k) {
+		if len(k.Launch().Efforts) == 0 && !c.listsEffortLevels(k) {
 			return k.Name
 		}
 		if c.Effort == "" {
@@ -390,6 +417,9 @@ func (c AgentChoice) runKind() programs.Kind {
 // status line). The owner's extra flags are drawn after it, not here. A Codex
 // identity runs codex, which takes no extra flags.
 func (c AgentChoice) commandWord() string {
+	if c.unpicked() {
+		return ""
+	}
 	if c.programStart() {
 		o := c.programOptions()
 		o.Dir = c.dir
@@ -448,6 +478,7 @@ func (m *State) pickerSkip() bool {
 // Permissions line) on every line, so the default row's label and the start
 // read them from the line. Call it after any of them changes.
 func (m *State) syncPicker(p *agentPicker) {
+	p.foldIdentityVariant()
 	p.fitEffort()
 	skip := m.pickerSkip()
 	missing := p.runWord() != "" && m.programMissing(p.runWord())
@@ -458,6 +489,7 @@ func (m *State) syncPicker(p *agentPicker) {
 			c.Model, c.ModelSet, c.Effort, c.EffortSet = p.Model, p.ModelSet, p.Effort, p.EffortSet
 			c.Identity, c.PickSkip, c.Flags, c.FlagsFrom = p.Identity, skip, p.Flags, p.FlagsFrom
 			c.startProgram, c.programMissing, c.programRefusal = p.pickedProgram, missing, refusal
+			c.effortMisfit, c.effortNote = p.identityEffortMisfit(), p.effortUnchecked()
 			if p.onOpenCode() {
 				c.Model, c.modelNote = p.OCModel, listedModelNote(p, p.OCModel)
 			} else if p.listsModels() {
@@ -465,15 +497,12 @@ func (m *State) syncPicker(p *agentPicker) {
 			} else {
 				c.modelNote = ""
 			}
-			if k, ok := c.identityProgram(); ok && k.Limited() {
-				c.Model, c.modelNote = "", k.Name+"'s own"
-			}
 			c.modelShown, c.startModel, c.effortLevels = "", "", false
 			if p.modelsFor == p.runWord() {
 				_, _, _, _, c.effortLevels = p.catalogEfforts()
 				c.startModel = variantModel(p.models, c.Model, c.Effort)
 			}
-			if programs.ByProgram(p.runWord()).Launch().ListedEfforts && c.startModel == "" {
+			if programs.ByProgram(p.runWord()).Launch().ListedEfforts && c.startModel == "" && c.effortMisfit == "" && (p.Identity == nil || p.dropsListedEffort()) {
 				c.Effort = ""
 			}
 			if lm, ok := p.listedModel(c.Model); ok && !p.onOpenCode() && lm.Display != "" {
@@ -501,7 +530,7 @@ func (m *State) markSkips(choices []AgentChoice) {
 	for i, c := range choices {
 		if c.Kind == choiceRole {
 			opts, _ := m.host.CheckAgentStart(c.Role.Name)
-			choices[i].Skip = opts.SkipPermissions
+			choices[i].Skip = opts.SkipPermissions || anyProgram(&c) && c.Role.SkipPermissions
 		}
 	}
 }
@@ -708,7 +737,7 @@ func (m *State) pickerView() ui.AgentPicker {
 		pc := ui.PickerChoice{Name: c.Label(), Detail: c.Detail(), Skip: c.Skip}
 		if c.Kind == choiceFlags { // the environment settings before "claude", the flags after it
 			pc.Pre, pc.Tail = tmuxdesk.SplitEnvText(c.Flags)
-			if k := pickerKind(c.runWord()); c.FlagsFrom != "" && !k.IsClaudeCode() {
+			if k := pickerKind(c.runWord()); c.FlagsFrom != "" && k.Known() && !k.IsClaudeCode() {
 				pc.Detail += " · extra_flags apply to Claude Code only, not " + k.Name
 			}
 		}
@@ -862,7 +891,7 @@ func (m *State) pickerEnter(p *agentPicker) tea.Cmd {
 		if p.Identity != nil { // the default row starts the chosen role, on the Program line's program
 			chosen := *p.Identity
 			chosen.Target, chosen.Where = choice.Target, choice.Where
-			chosen.onProgram, chosen.startModel = pickerKind(p.runWord()).ID, choice.startModel
+			chosen.onProgram, chosen.startModel, chosen.asShown = pickerKind(p.runWord()).ID, choice.startModel, true
 			choice = chosen
 		}
 	default:
@@ -931,6 +960,10 @@ func (m *State) askAgentName(c AgentChoice) tea.Cmd {
 	}
 	// A role that can't start says so now, before the name is asked for.
 	if c.Kind == choiceRole {
+		if c.onProgram == "" && c.Role.Backend == "" {
+			m.host.SetNotice(pickProgramReason(c.Role.Name))
+			return nil
+		}
 		opts, problem := m.checkRoleOn(c.Role.Name, c.onProgram)
 		if problem == "" {
 			problem = m.tmuxRefusalFor(opts.Program)
@@ -1048,16 +1081,8 @@ func (m *State) agentOptions(c AgentChoice, name string) (tmuxdesk.StartOptions,
 	}
 	opts.Name = name
 	opts.Dir = dir // resolveAgentStart sets no folder: the target project's
-	if k := programs.ByProgram(opts.Program); (k.IsCodex() || k.IsOpenCode()) && c.onProgram != "" {
-		if c.ModelSet || opts.Model == "" {
-			opts.Model = c.Model
-			if c.startModel != "" {
-				opts.Model = c.startModel
-			}
-		}
-		if k.IsCodex() && (c.EffortSet || opts.Effort == "") && slices.Contains(k.Launch().Efforts, c.Effort) {
-			opts.Effort = c.Effort
-		}
+	if k := programs.ByProgram(opts.Program); (k.IsCodex() || k.IsOpenCode() || k.Limited()) && c.onProgram != "" {
+		c.modelAndEffort(&opts, k.Launch())
 	}
 	if k := programs.ByProgram(opts.Program); !k.IsCodex() && !k.Limited() && !k.IsOpenCode() { // the Claude model and effort never go to Codex
 		// A line the owner changed in this picker wins over what the role
@@ -1070,6 +1095,24 @@ func (m *State) agentOptions(c AgentChoice, name string) (tmuxdesk.StartOptions,
 		}
 	}
 	return opts, problem
+}
+
+func (c AgentChoice) modelAndEffort(opts *tmuxdesk.StartOptions, l programs.Launch) {
+	on := c.Role.On(c.onProgram)
+	if c.ModelSet || opts.Model == "" || c.asShown && c.Model != on.Model {
+		opts.Model = c.Model
+	}
+	known := l.ListedEfforts || slices.Contains(l.Efforts, c.Effort)
+	switch {
+	case c.asShown && (c.EffortSet || c.Effort != on.Effort) && (c.Effort == "" || known), c.Effort != "" && known && (c.EffortSet || opts.Effort == ""):
+		opts.Effort = c.Effort
+	}
+	if l.ListedEfforts && c.ModelSet && c.Model == "" && (!c.asShown || c.EffortSet || on.Effort == "") {
+		opts.Effort = ""
+	}
+	if c.startModel != "" {
+		opts.Model, opts.Effort = c.startModel, ""
+	}
 }
 
 // startAgent starts the tmux session as a command, since it takes a moment.
@@ -1161,12 +1204,15 @@ func (m *State) startAgentAt(opts tmuxdesk.StartOptions, projectID, first string
 		began := time.Now()
 		callCtx, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
+		opts, err := listedEffortModel(callCtx, opts)
+		if err != nil {
+			return AgentStartedMsg{ProjectID: projectID, Requested: requested, Err: err}
+		}
 		briefedOpts, left, linesCut := m.briefedCut(opts, projectID, pos)
 		typed, typedLeft, typedCut := m.typedBriefedAt(opts, first, projectID, pos, false)
 		left, linesCut = firstText(left, typedLeft), firstText(linesCut, typedCut)
 		var st tmuxdesk.Started
 		var made *WorktreeMade
-		var err error
 		if wt == nil {
 			st, err = startNamed(callCtx, start, briefedOpts)
 		} else {

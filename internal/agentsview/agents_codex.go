@@ -48,7 +48,7 @@ const (
 	// The states of a Codex agent, in the words the Agents view uses.
 	CodexWorking CodexState = "working"
 	// CodexStarting is a screen that shows no evidence of anything yet (a
-	// fresh Codex, an update menu). The row says "working", but a change from
+	// fresh Codex). The row says "working", but a change from
 	// it to idle is not a finish: nothing was ever seen working.
 	CodexStarting CodexState = "starting"
 	CodexIdle     CodexState = "idle"
@@ -123,14 +123,32 @@ func CodexNeedsApproval(screen string) bool {
 		anyContains(lines, codexQuestionWindow, codexApprovalQuestion)
 }
 
+const (
+	codexTrustAsks  = "Codex asks whether you trust this folder"
+	codexUpdateAsks = "Codex is offering an update"
+	codexSignInAsks = "Codex is asking you to sign in"
+)
+
+func codexStartAsks(screen string) string {
+	switch tmuxdesk.CodexStartRefusal(screen) {
+	case tmuxdesk.RefusalTrust:
+		return codexTrustAsks
+	case tmuxdesk.RefusalUpdate:
+		return codexUpdateAsks
+	case tmuxdesk.RefusalSignIn:
+		return codexSignInAsks
+	}
+	return ""
+}
+
 // CodexScreenState works out a Codex agent's state from the bottom of its
-// screen: "needs you" at an approval prompt, "working" while the status line
+// screen: "needs you" at an approval prompt, the folder trust screen, the
+// update screen or the sign-in screen, "working" while the status line
 // "Working (...esc to interrupt)" is up, "idle" when the composer is at the
-// bottom with no such line. A screen that shows none of these (an update
-// notice, or a Codex that is starting) stays "working": there is no evidence
-// it is waiting.
+// bottom with no such line. A screen that shows none of these (a Codex that is
+// starting) stays "working": there is no evidence it is waiting.
 func CodexScreenState(screen string) CodexState {
-	if CodexNeedsApproval(screen) {
+	if CodexNeedsApproval(screen) || codexStartAsks(screen) != "" {
 		return CodexNeedsYou
 	}
 	lines := nonBlankTail(screen, codexTailLines)
@@ -171,6 +189,7 @@ type CodexPane struct {
 	PanePID     int
 	PaneStart   string
 	PaneArgv    []string
+	Failed      bool
 }
 
 // CodexResult is what one poll learned about Codex agents.
@@ -221,7 +240,7 @@ func paneResult(ctx context.Context, desk *tmuxdesk.Desk, ws *workspace.Workspac
 		switch {
 		case screen:
 			if text, err := desk.CapturePaneByID(ctx, p.PaneID, codexTailLines); err == nil {
-				pane.State = CodexScreenState(text)
+				pane.State, pane.Asks = CodexScreenState(text), codexStartAsks(text)
 			}
 		case read != nil:
 			if text, err := desk.CapturePaneByID(ctx, p.PaneID, codexTailLines); err == nil {
@@ -230,6 +249,7 @@ func paneResult(ctx context.Context, desk *tmuxdesk.Desk, ws *workspace.Workspac
 					pane.Asks = asks(text)
 				}
 				pane.NotIdle = screenNotIdle(p.Program, text)
+				pane.Failed = screenFailed(p.Program, pane.State, text)
 			}
 		default:
 			pane.State = ""
@@ -356,6 +376,9 @@ func (m *State) basicRow(p CodexPane) Row {
 		row.State = string(CodexWorking)
 	}
 	screenState(&row, k, p.State)
+	if p.State == CodexWorking {
+		m.markQuiet(&row, p.Name)
+	}
 	if row.NeedsYou() {
 		row.Asks = p.Asks
 	}
@@ -392,6 +415,9 @@ func (m *State) openCodeRow(p CodexPane) Row {
 	row := Row{Key: k.RowKey(p.Name), TmuxName: p.Name, Rank: RankWorking, PaneDir: p.Path, ShownModel: m.openCodeModel(p.Name), Since: p.Created}
 	row.AgentRow = ui.AgentRow{Name: common.CleanLine(p.Name, common.MaxTitleRunes), State: OpenCodeUnknown, Age: common.ShortAge(p.Created), Runtime: k.Runtime}
 	screenState(&row, k, p.State)
+	if p.State == CodexWorking {
+		m.markQuiet(&row, p.Name)
+	}
 	m.markTokens(&row)
 	return row
 }
@@ -427,7 +453,7 @@ func (m *State) codexRow(p CodexPane) Row {
 	}
 	switch p.State {
 	case CodexNeedsYou:
-		row.Warn, row.Rank = true, RankNeedsYou
+		row.Warn, row.Rank, row.Asks = true, RankNeedsYou, p.Asks
 	case CodexIdle:
 		row.Rank = RankIdle
 	case CodexWorking, CodexStarting:
@@ -458,7 +484,11 @@ func (m *State) codexProjectName(name string) string {
 func (m *State) CodexRowDetail(row Row) ui.ClaudeDetail {
 	d := ui.ClaudeDetail{Name: row.Name, Project: m.codexProjectName(row.TmuxName), State: row.State}
 	d.Hint = "A Codex agent. " + m.tmuxHint()
-	if row.State == string(CodexNeedsYou) {
+	switch {
+	case row.State != string(CodexNeedsYou):
+	case row.Asks != "":
+		d.Reason = row.Asks + "; press Enter to show it beside Arbor and answer"
+	default:
 		d.Reason = "Codex is asking you to approve a command; press Enter to show it beside Arbor and answer"
 	}
 	m.addTitle(&d, row.TmuxName, "")

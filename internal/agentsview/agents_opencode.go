@@ -108,7 +108,7 @@ func OpenCodeScreen(screen string) (CodexState, string) {
 		return CodexWorking, ""
 	case openCodeAsking(lines), openCodeLimitOffer(screen):
 		return CodexNeedsYou, ""
-	case openCodeIdle(lines), openCodeFailedIdle(lines), openCodeEmptyIdle(lines, screen), tmuxdesk.OpenCodeHomeIdle(screen):
+	case openCodeIdle(lines), openCodeFailedIdle(lines), openCodeFailureShown(lines, screen), openCodeEmptyIdle(lines, screen), tmuxdesk.OpenCodeHomeIdle(screen):
 		return CodexIdle, ""
 	}
 	return CodexStarting, ""

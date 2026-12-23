@@ -272,6 +272,9 @@ func (m *Model) inboxUpdate(msg tea.Msg) (tea.Cmd, bool) {
 		return m.handleRequestAnswered(msg), true
 	case requestLoadedMsg:
 		return m.handleRequestLoaded(msg), true
+	case requestModelsMsg:
+		m.handleRequestModels(msg)
+		return nil, true
 	case inboxDismissedMsg:
 		if msg.err != nil {
 			m.inbox.Undismiss(msg.key)

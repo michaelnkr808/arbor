@@ -26,6 +26,7 @@ type SideSource struct {
 	Tail               string // the end of the transcript as text; "" when none
 	Dir                string // the folder a Codex agent runs in (the fork runs there)
 	Pane               string // a Codex agent's tmux pane id, to tell it from a later agent of the same name
+	Why                string
 }
 
 // SummaryEditedMsg is the editor closing on the summary of an agent fold.

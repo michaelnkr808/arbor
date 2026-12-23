@@ -138,7 +138,7 @@ func TestEveryProgramStartsFromThePickerWithItsPickedModelAndEffort(t *testing.T
 		{"Claude Code", "opus", "high", [][]string{{"--model", "opus"}, {"--effort", "high"}}},
 		{"Codex", "gpt-5.5-codex", "xhigh", [][]string{{"-m", "gpt-5.5-codex"}, {"-c", "model_reasoning_effort=xhigh"}}},
 		{"OpenCode", "opencode/big-pickle", "", [][]string{{"--standalone"}}},
-		{"Grok Build", "grok-code-fast-1", "", [][]string{{"--model", "grok-code-fast-1"}}},
+		{"Grok Build", "grok-code-fast-1", "high", [][]string{{"--model", "grok-code-fast-1"}, {"--reasoning-effort", "high"}}},
 		{"Antigravity", "gemini-3-pro", "", [][]string{{"--model", "gemini-3-pro"}}},
 		{"Muse Code", "muse-large", "minimal", [][]string{{"--model", "muse-large"}, {"--reasoning-effort", "minimal"}}},
 	} {
@@ -224,9 +224,10 @@ func TestTheModelAndEffortLinesAreThePickedPrograms(t *testing.T) {
 	}
 	p.Cursor = lineIndex(t, s, "Effort: ")
 	press(s, "enter")
-	if p.Menu != nil || !strings.Contains(p.Note, "Grok Build") || strings.Contains(p.Note, "Claude") {
-		t.Errorf("Grok Build's effort note %q", p.Note)
+	if p.Menu == nil || p.Menu.items[len(p.Menu.items)-1].name != "max" {
+		t.Errorf("Grok Build's effort menu %+v", p.Menu)
 	}
+	press(s, "esc")
 	toProgram(t, s, "Claude Code")
 	if got := s.agents.Picker.Choices[lineIndex(t, s, "Model: ")].Label(); got != "Model: opus" {
 		t.Errorf("Claude Code's model came back as %q", got)
@@ -380,7 +381,7 @@ func TestTheNewestOfAPickAndTheSettingIsWhereTheClaudeModelStarts(t *testing.T) 
 func TestEachProgramsEffortLineSaysWhatIsTrueForIt(t *testing.T) {
 	for program, want := range map[string]string{
 		"Claude Code": "Effort: default", "Codex": "Effort: default", "Antigravity": "Effort: no levels listed", "Muse Code": "Effort: default",
-		"OpenCode": "Effort: doesn't apply", "Grok Build": "Effort: no levels listed",
+		"OpenCode": "Effort: doesn't apply", "Grok Build": "Effort: default",
 	} {
 		r, _ := everyProgramRig(t)
 		openPicker(t, r)
@@ -388,13 +389,6 @@ func TestEachProgramsEffortLineSaysWhatIsTrueForIt(t *testing.T) {
 		at := lineIndex(t, r.s, "Effort: ")
 		if got := r.s.agents.Picker.Choices[at].Label(); got != want {
 			t.Errorf("%s: %q, want %q", program, got, want)
-		}
-		if program == "Grok Build" {
-			r.s.agents.Picker.Cursor = at
-			press(r.s, "enter")
-			if note := r.s.pickerView().Note; note != "Grok Build has an effort flag, but its docs list no levels, so it starts on its own effort" {
-				t.Errorf("Grok Build's effort note: %q", note)
-			}
 		}
 	}
 }

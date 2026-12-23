@@ -384,9 +384,20 @@ func (l *lister) read(ctx context.Context, timeout time.Duration, kind programs.
 		}
 	}
 	out, err := run(ctx, path, args, env)
+	cat, listed := kind.ModelCatalog()
+	if listed {
+		said := out
+		var ee *ExitError
+		if errors.As(err, &ee) {
+			said = ee.all
+		}
+		if signed := signedOut(kind, cat, said); signed != nil {
+			return Result{}, signed
+		}
+	}
 	if err != nil {
 		var ee *ExitError
-		if cat, ok := kind.ModelCatalog(); ok && errors.As(err, &ee) && ee.all != "" && len(cat.Progress) > 0 {
+		if listed && errors.As(err, &ee) && ee.all != "" && len(cat.Progress) > 0 {
 			ee.Stderr = firstLine(withoutProgress(ee.all, cat.Progress))
 		}
 		return Result{}, err

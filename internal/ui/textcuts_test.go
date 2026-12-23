@@ -183,7 +183,7 @@ func TestWrapPromptKeepsTheYN(t *testing.T) {
 			}
 		}
 	}
-	long := "Arbor didn't start refactor-the-queue-worker-retry-logic-now. End it and take it off the list? Its conversation stays saved. y/n (only its Claude process ends; its worktree and branch are kept)"
+	long := "Arbor has no record of starting refactor-the-queue-worker-retry-logic-now. End it and take it off the list? Its conversation stays saved. y/n (only its Claude process ends; its worktree and branch are kept)"
 	if lines := WrapPrompt(long, 60, 3); !strings.Contains(strings.Join(lines, " "), "y/n") || len(lines) > 3 {
 		t.Errorf("%q", lines)
 	}

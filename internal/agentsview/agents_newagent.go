@@ -108,12 +108,15 @@ func (m *State) handleNewAgentEdited(msg NewAgentEditedMsg) tea.Cmd {
 		return nil
 	}
 	if i := slices.IndexFunc(fresh.Identities, func(c AgentChoice) bool { return c.Role.File == na.file }); i >= 0 {
-		fresh.chooseIdentity(i)
 		fresh.Choices, fresh.Full = fresh.Full, nil // the full list, the start line under the cursor
-		fresh.Cursor = 0                            // the start line, so Enter starts the new identity
+		picked := m.takeIdentity(fresh, i)
+		fresh.Cursor = 0 // the start line, so Enter starts the new identity
 		m.syncPicker(fresh)
 		m.host.SetNotice(na.file + " is ready. Enter starts it")
-		return opened
+		if fresh.unpicked() {
+			m.host.SetNotice(na.file + " is ready. Pick its program on the Program line, then Enter starts it")
+		}
+		return tea.Batch(opened, picked)
 	}
 	fresh.stopFetches()
 	restored := m.restorePicker(na, fresh)

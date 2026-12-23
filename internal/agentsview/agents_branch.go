@@ -162,6 +162,20 @@ func (m *State) QuitStarted(ctx context.Context, name, pane string, pid int, q p
 	return m.desk.QuitStarted(ctx, name, pane, pid, q)
 }
 
+func (m *State) FindAgent(ctx context.Context, name, pane string, k programs.Kind) (tmuxdesk.FoundAgent, string, error) {
+	if m.desk == nil {
+		return tmuxdesk.FoundAgent{}, "", tmuxdesk.ErrNotInstalled
+	}
+	return m.desk.FindAgent(ctx, name, pane, k)
+}
+
+func (m *State) EndFound(ctx context.Context, name, pane string, found tmuxdesk.FoundAgent, k programs.Kind) (tmuxdesk.QuitTry, error) {
+	if m.desk == nil {
+		return tmuxdesk.QuitTry{}, tmuxdesk.ErrNotInstalled
+	}
+	return m.desk.EndFound(ctx, name, pane, found, k)
+}
+
 func (m *State) QuitBlocked(ctx context.Context, name, pane string, pid int, q programs.Quit) string {
 	if m.desk == nil {
 		return tmuxdesk.ErrNotInstalled.Error()
@@ -216,6 +230,7 @@ type BranchSource struct {
 	// Transcript is the path of a Claude agent's session file, "" when unknown.
 	Transcript string
 	Pane       string
+	Why        string
 }
 
 var modelRe = regexp.MustCompile(`"model"\s*:\s*"([A-Za-z0-9][A-Za-z0-9._-]*)"`)
@@ -308,8 +323,11 @@ func (m *State) BranchSource(key string) BranchSource {
 		name := programs.CodexKeyIDOf(key)
 		for _, p := range m.agents.CodexPanes {
 			if p.Name == name {
-				id, _ := CodexThread(codexHome(home), p.Path)
+				id, _ := m.codexOwnThread(p)
 				out := BranchSource{Runtime: tree.RuntimeCodex, Fork: id, Dir: p.Path}
+				if id == "" {
+					out.Why = codexUnknownWhy(m.codexRecords()[name])
+				}
 				return out
 			}
 		}
@@ -388,7 +406,7 @@ func (m *State) BeginAgentBranch(project workspace.Project, parent *tree.Node) t
 		src.Fork, src.Dir = card.SessionID, card.Cwd
 	}
 	if src.Fork == "" || src.Dir == "" {
-		m.host.SetNotice("Arbor can't find that agent's conversation yet, so it can't be branched")
+		m.host.SetNotice(firstText(src.Why, "Arbor can't find that agent's conversation yet, so it can't be branched"))
 		return nil
 	}
 	plan := &branchPlan{
@@ -1050,6 +1068,10 @@ func (m *State) startAgentInWorktree(plan *wherePlan) tea.Cmd {
 	return func() tea.Msg {
 		cctx, cancel := context.WithTimeout(ctx, timeout+time.Minute)
 		defer cancel()
+		opts, err := listedEffortModel(cctx, opts)
+		if err != nil {
+			return AgentStartedMsg{ProjectID: target.Id, Requested: requested, Err: err}
+		}
 		msg := AgentStartedMsg{Skip: opts.SkipPermissions, Model: opts.Model, ProjectID: target.Id, FirstMessage: first, PromptCut: cut, Requested: requested}.withRole(roleOf(c), opts)
 		slug, err := g.UniqueSlug(cctx, repoDir, target.Id, wordSlug(name, 40))
 		if err != nil {

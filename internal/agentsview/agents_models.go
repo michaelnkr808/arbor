@@ -60,7 +60,7 @@ func readModelsAt(cache *modelCache, paths *tokens.Cache, targets []tokenTarget)
 	out, times := map[string]string{}, map[string]time.Time{}
 	seen := map[string]bool{}
 	for _, t := range targets {
-		path := paths.Path(t.Key, t.Path)
+		path := t.path(paths)
 		if path == "" {
 			continue
 		}

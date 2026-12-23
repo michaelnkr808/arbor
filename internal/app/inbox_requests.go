@@ -2,10 +2,12 @@ package app
 
 import (
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
 
@@ -53,6 +55,34 @@ type requestPanel struct {
 	// plain marks a panel that only shows text (Codex's answer about a lead's
 	// decisions): y and n do nothing in it.
 	plain bool
+
+	pickProgram bool
+	modelLines  map[string]string
+	effortLines map[string]string
+	craft       string
+	skipsOn     []string
+	pick        *requestPick
+}
+
+type requestPick struct {
+	program string
+	items   []requestPickItem
+	cursor  int
+	typing  bool
+	input   textinput.Model
+	note    string
+	fixed   string
+}
+
+type requestPickItem struct {
+	label, value string
+	other        bool
+	why          string
+}
+
+type requestModelsMsg struct {
+	pick  *requestPick
+	lines []agentsview.PickerLine
 }
 
 // activityEvery is how often the specialists' activity stamps are saved.
@@ -89,6 +119,8 @@ type (
 		approved *workspace.ApproveResult // a specialist held for its start
 		marked   bool                     // a stale approve's agent runs: mark it
 		auto     bool
+		program  string
+		model    string
 	}
 	inboxRequestsMsg struct {
 		items   []inboxview.Item
@@ -246,6 +278,10 @@ func (m *Model) inboxRowAnswer(key string) tea.Cmd {
 // inboxAnswer is y or n on a request, with the hash of what the owner was
 // shown. It runs in a command; the answer comes back as requestAnsweredMsg.
 func (m *Model) inboxAnswer(id string, kind workspace.RequestKind, hash string, approve bool) tea.Cmd {
+	return m.inboxAnswerOn(id, kind, hash, approve, "", "")
+}
+
+func (m *Model) inboxAnswerOn(id string, kind workspace.RequestKind, hash string, approve bool, program, model string) tea.Cmd {
 	ws, now := m.ws, m.oneNow()
 	if !approve {
 		m.notice = "Declining..."
@@ -301,6 +337,9 @@ func (m *Model) inboxAnswer(id string, kind workspace.RequestKind, hash string, 
 					return requestAnsweredMsg{notice: "Open the request's details first (Enter): a new identity is installed, and its specialist started, only after you have read its file"}
 				}
 			} else {
+				if s, serr := ws.SnapshotRequest(id); serr == nil && s.PickProgram && program == "" {
+					return requestAnsweredMsg{notice: "No program was named for " + common.CleanLine(s.Request.Name, 30) + ": Enter opens the request, and y there asks for its program and model"}
+				}
 				res, err = ws.BeginApprove(id, hash, now, inUse, ours)
 				if errors.Is(err, workspace.ErrLostStart) {
 					res, err = ws.ResolveLostStart(id, now, inUse, ours)
@@ -317,7 +356,7 @@ func (m *Model) inboxAnswer(id string, kind workspace.RequestKind, hash string, 
 				}
 				return requestAnsweredMsg{notice: "Not approved: " + common.CleanLine(err.Error(), 160)}
 			}
-			msg := requestAnsweredMsg{approved: &res, marked: res.AlreadyStarted}
+			msg := requestAnsweredMsg{approved: &res, marked: res.AlreadyStarted, program: program, model: model}
 			if res.Closed && res.Why != "" { // the same sentence the notice and "arbor specialist status" say
 				msg.log, msg.project = "Closed the request "+res.Request.ID+": "+res.Why, res.Request.ProjectID
 			}
@@ -381,7 +420,11 @@ func (m *Model) handleRequestAnswered(msg requestAnsweredMsg) tea.Cmd {
 			_ = m.logEventIn(m.nameOfProject(r.ProjectID), logged)
 			cmds = append(cmds, cmd)
 		default:
-			cmd, why := m.agents.StartSpecialist(agentsview.SpecialistStart{RequestID: r.ID, Attempt: a.Attempt, ProjectID: r.ProjectID, Craft: r.Craft, Name: r.Name, Program: r.Program, Model: r.Model})
+			program, model := r.Program, r.Model
+			if msg.program != "" {
+				program, model = msg.program, msg.model
+			}
+			cmd, why := m.agents.StartSpecialist(agentsview.SpecialistStart{RequestID: r.ID, Attempt: a.Attempt, ProjectID: r.ProjectID, Craft: r.Craft, Name: r.Name, Program: program, Model: model, Picked: msg.program != ""})
 			if why != "" {
 				ws, id, attempt := m.ws, r.ID, a.Attempt
 				m.notice = "Not started: " + common.CleanLine(why, 120)
@@ -397,7 +440,16 @@ func (m *Model) handleRequestAnswered(msg requestAnsweredMsg) tea.Cmd {
 			if r.Installed != "" {
 				m.notice = "Installed the identity " + common.CleanLine(r.Craft, 30) + "; starting " + common.CleanLine(r.Name, 30) + " as a specialist of " + common.CleanLine(r.Project, 30) + "..."
 			}
-			_ = m.logEventIn(m.nameOfProject(r.ProjectID), "Approved the request "+r.ID+" for a specialist "+common.Quoted(r.Name)+" of the identity "+common.Quoted(r.Craft))
+			logged := "Approved the request " + r.ID + " for a specialist " + common.Quoted(r.Name) + " of the identity " + common.Quoted(r.Craft)
+			if msg.program != "" {
+				logged += " on " + programs.ByID(msg.program).Name + ", the program you picked"
+				if msg.model != "" {
+					logged += " with the model " + common.Quoted(msg.model)
+				} else {
+					logged += " with its own default model"
+				}
+			}
+			_ = m.logEventIn(m.nameOfProject(r.ProjectID), logged)
 			cmds = append(cmds, cmd)
 		}
 	}
@@ -444,7 +496,7 @@ func (m *Model) handleRequestLoaded(msg requestLoadedMsg) tea.Cmd {
 	}
 	m.inboxSeenHash[r.ID] = msg.snap.Hash
 	cmd := m.openOverlay(ovRequest)
-	m.reqPanel = requestPanel{id: r.ID, kind: r.Kind, hash: msg.snap.Hash, lines: msg.lines}
+	m.reqPanel = requestPanel{id: r.ID, kind: r.Kind, hash: msg.snap.Hash, lines: msg.lines, pickProgram: msg.snap.PickProgram, modelLines: msg.snap.ModelLines, effortLines: msg.snap.EffortLines, craft: r.Craft, skipsOn: msg.snap.SkipsOn}
 	m.notice = ""
 	return cmd
 }
@@ -472,6 +524,12 @@ func (m *Model) inboxOpenText(it inboxview.Item) tea.Cmd {
 // it was shown.
 func (m *Model) requestKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 	p := &m.reqPanel
+	if p.pick != nil {
+		if msg.String() == "enter" {
+			return m.requestPickChoose(), true
+		}
+		return m.requestPickKey(msg), true
+	}
 	switch msg.String() {
 	case "esc":
 		m.closeOverlay()
@@ -489,6 +547,10 @@ func (m *Model) requestKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 		p.scroll = 1 << 20 // cut to the last page when drawn
 	case "y", "n":
 		if p.plain {
+			return nil, true
+		}
+		if msg.String() == "y" && p.pickProgram {
+			m.openRequestPick()
 			return nil, true
 		}
 		id, kind, hash := p.id, p.kind, p.hash
@@ -598,17 +660,25 @@ func draftLines(draft string) []string {
 	return out
 }
 
-// requestText draws the panel: the details wrapped to the width, from the
-// scroll line, with a dim line saying there is more.
-func (m *Model) requestText(width, height int) string {
+func wrapRequestLines(in []string, width int) []string {
 	var lines []string
-	for _, l := range m.reqPanel.lines {
+	for _, l := range in {
 		if l == "" {
 			lines = append(lines, "")
 			continue
 		}
 		lines = append(lines, strings.Split(ansi.Wrap(l, max(10, width-2), ""), "\n")...)
 	}
+	return lines
+}
+
+// requestText draws the panel: the details wrapped to the width, from the
+// scroll line, with a dim line saying there is more.
+func (m *Model) requestText(width, height int) string {
+	if m.reqPanel.pick != nil {
+		return m.requestPickText(width, height)
+	}
+	lines := wrapRequestLines(m.reqPanel.lines, width)
 	room := max(1, height-1)
 	last := max(0, len(lines)-room)
 	m.reqPanel.scroll = min(max(0, m.reqPanel.scroll), last)
@@ -657,4 +727,201 @@ func (m *Model) inboxAutoStart(id, hash string) tea.Cmd {
 		}
 		return requestAnsweredMsg{approved: &res, marked: res.AlreadyStarted, auto: true}
 	}
+}
+
+func (m *Model) openRequestPick() {
+	p := &m.reqPanel
+	pick := &requestPick{}
+	for _, k := range programs.All() {
+		if !k.Allows(programs.StartIdentity) || k.IsOpenCode() || m.agents.ProgramMissing(k) != "" {
+			continue
+		}
+		label := k.Name
+		if slices.Contains(p.skipsOn, k.ID) {
+			label += " · skips permission prompts"
+		}
+		pick.items = append(pick.items, requestPickItem{label: label, value: k.ID})
+	}
+	if len(pick.items) == 0 {
+		m.notice = "No program that can start this specialist is installed (OpenCode agents are started from the picker, c)"
+		return
+	}
+	p.pick = pick
+}
+
+func (m *Model) requestTyping() bool {
+	p := &m.reqPanel
+	return m.one.overlay == ovRequest && p.pick != nil && p.pick.typing
+}
+
+func (m *Model) requestPickModels(k programs.Kind, lines []agentsview.PickerLine) []requestPickItem {
+	own := m.reqPanel.modelLines[k.ID]
+	var items []requestPickItem
+	for _, l := range lines {
+		if own != "" && !l.Dim && !l.Other && l.Value == own {
+			continue
+		}
+		label := l.Name
+		if l.Detail != "" {
+			label += " (" + l.Detail + ")"
+		}
+		items = append(items, requestPickItem{label: label, value: l.Value, other: l.Other, why: l.Why})
+	}
+	if own != "" && m.reqPanel.pick.fixed == "" {
+		items = append([]requestPickItem{{label: common.CleanLine(own, 60) + " (from " + common.CleanLine(m.reqPanel.craft, 30) + ")", value: own}}, items...)
+	}
+	return items
+}
+
+func (m *Model) handleRequestModels(msg requestModelsMsg) {
+	pick := m.reqPanel.pick
+	if pick == nil || pick != msg.pick || pick.program == "" {
+		return
+	}
+	was := pick.items[common.ClampTo(pick.cursor, len(pick.items))]
+	pick.items = m.requestPickModels(programs.ByID(pick.program), msg.lines)
+	pick.cursor = max(0, slices.IndexFunc(pick.items, func(it requestPickItem) bool {
+		return was.why == "" && it.why == "" && it.other == was.other && it.value == was.value
+	}))
+	if !pick.typing {
+		pick.note = ""
+	}
+}
+
+func (m *Model) requestPickKey(msg tea.KeyMsg) tea.Cmd {
+	p := &m.reqPanel
+	pick := p.pick
+	if pick.typing {
+		if msg.String() == "esc" {
+			pick.typing, pick.note = false, ""
+			return nil
+		}
+		var cmd tea.Cmd
+		pick.input, cmd = pick.input.Update(msg)
+		return cmd
+	}
+	switch msg.String() {
+	case "esc":
+		if pick.program != "" {
+			m.openRequestPick()
+			return nil
+		}
+		p.pick = nil
+	case "j", "down":
+		pick.cursor, pick.note = min(pick.cursor+1, len(pick.items)-1), ""
+	case "k", "up":
+		pick.cursor, pick.note = max(pick.cursor-1, 0), ""
+	}
+	return nil
+}
+
+func (m *Model) requestPickChoose() tea.Cmd {
+	pick := m.reqPanel.pick
+	if pick.typing {
+		name := strings.TrimSpace(pick.input.Value())
+		if name == "" {
+			pick.note = "Type a model name, or Esc to go back to the list"
+			return nil
+		}
+		if why := workspace.CheckProgramModel(pick.program, name); why != "" {
+			pick.note = common.CleanLine(name, 60) + ": " + why
+			return nil
+		}
+		return m.finishRequestPick(pick.program, name)
+	}
+	it := pick.items[common.ClampTo(pick.cursor, len(pick.items))]
+	if pick.program == "" {
+		k := programs.ByID(it.value)
+		lines, fixed, read := m.agents.IdentityModels(k)
+		pick.program, pick.cursor, pick.note, pick.fixed = k.ID, 0, "", fixed
+		pick.items = m.requestPickModels(k, lines)
+		if read == nil {
+			return nil
+		}
+		return func() tea.Msg { return requestModelsMsg{pick: pick, lines: read()} }
+	}
+	switch {
+	case it.why != "":
+		pick.note = it.why
+		return nil
+	case it.other:
+		in := ui.NewInput()
+		in.Prompt = "> "
+		in.Width = 40
+		in.Focus()
+		pick.typing, pick.input, pick.note = true, in, ""
+		return nil
+	}
+	return m.finishRequestPick(pick.program, it.value)
+}
+
+func (m *Model) finishRequestPick(program, model string) tea.Cmd {
+	p := m.reqPanel
+	m.closeOverlay()
+	return m.inboxAnswerOn(p.id, p.kind, p.hash, true, program, model)
+}
+
+func (m *Model) requestPickHints() []ui.Hint {
+	pick := m.reqPanel.pick
+	switch {
+	case pick.typing:
+		return ui.Hints("Esc back to the list", "↵ starts it on that model")
+	case pick.program == "":
+		return ui.Hints("Esc back", "↵ picks the program", "j k move")
+	case pick.items[common.ClampTo(pick.cursor, len(pick.items))].other:
+		return ui.Hints("Esc back", "↵ types a name", "j k move")
+	}
+	return ui.Hints("Esc back", "↵ starts it", "j k move")
+}
+
+func (m *Model) requestPickText(width, height int) string {
+	pick := m.reqPanel.pick
+	craft := common.CleanLine(m.reqPanel.craft, 30)
+	var head, foot []string
+	if pick.program == "" {
+		head = append(head, craft+" runs on any program, and the request names none. Pick the program it starts on:", "")
+		foot = append(foot, "", "OpenCode is not offered here: you start OpenCode agents from the picker (c).")
+	} else {
+		name := programs.ByID(pick.program).Name
+		if slices.Contains(m.reqPanel.skipsOn, pick.program) {
+			head = append(head, craft+" skips permission prompts: on "+name+" it runs commands without asking you.", "")
+		}
+		if pick.fixed != "" {
+			head = append(head, pick.fixed+".")
+		}
+		if effort := m.reqPanel.effortLines[pick.program]; effort != "" {
+			line := "Effort on " + name + ": " + common.CleanLine(effort, 20) + " (from " + craft + ")."
+			if programs.ByID(pick.program).Launch().ListedEfforts {
+				line += " It goes with a listed model; default starts without it."
+			}
+			head = append(head, line)
+		}
+		head = append(head, "Pick the model "+craft+" starts with on "+name+":", "")
+	}
+	if pick.note != "" {
+		foot = append(foot, "", pick.note)
+	}
+	head, foot = wrapRequestLines(head, width), wrapRequestLines(foot, width)
+	rows := []string{"Full model name: " + pick.input.View()}
+	if !pick.typing {
+		rows = nil
+		room := max(1, height-len(head)-len(foot)-1)
+		from := max(0, min(pick.cursor-room/2, len(pick.items)-room))
+		to := min(len(pick.items), from+room)
+		for i := from; i < to; i++ {
+			mark := "  "
+			if i == pick.cursor {
+				mark = "▶ "
+			}
+			rows = append(rows, ansi.Truncate(mark+pick.items[i].label, max(10, width-2), "…"))
+		}
+		if to-from < len(pick.items) {
+			rows = append(rows, "  ("+strconv.Itoa(pick.cursor+1)+" of "+strconv.Itoa(len(pick.items))+")")
+		}
+	}
+	var out []string
+	for _, l := range slices.Concat(head, rows, foot) {
+		out = append(out, ui.PanelText(" "+l))
+	}
+	return strings.Join(out[:min(len(out), max(1, height))], "\n")
 }

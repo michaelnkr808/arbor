@@ -79,7 +79,9 @@ func TestPipelineOneAOnAnotherComputerShowsItsQuestion(t *testing.T) {
 }
 
 func TestPipelineBottomLineNamesTheAgentKeysAndOnlyOffersOWithARemote(t *testing.T) {
-	m := diaScene(t, "pipeline").m
+	sc := diaScene(t, "pipeline")
+	pipeAgentInSecondProject(t, sc)
+	m := sc.m
 	m.Update(tea.WindowSizeMsg{Width: 160, Height: 34})
 	pipeSelect(t, m, "#7")
 	b := bottomLine(m)

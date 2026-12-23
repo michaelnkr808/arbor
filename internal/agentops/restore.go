@@ -235,6 +235,8 @@ func MsgProject(msg tea.Msg) string {
 		return msg.Project
 	case unseenCheckMsg:
 		return msg.Project
+	case foundCheckMsg:
+		return msg.Project
 	case outsideStopMsg:
 		return msg.Project
 	case outsideResumeMsg:

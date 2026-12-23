@@ -41,6 +41,7 @@ func TestPipelineDrawsAReportedFixLoop(t *testing.T) {
 	}
 	pane := d.StartArbor("main")
 	toList(d, pane)
+	startAgent(d, pane)
 	d.Keys(pane, ":")
 	d.Type(pane, "pipeline")
 	d.Keys(pane, "Enter")

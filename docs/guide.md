@@ -26,7 +26,7 @@ The first time an agent starts in a folder, every program except OpenCode asks w
 
 ## Sessions you already have
 
-If you already use Claude Code, the very first `arbor` may ask, before its screen opens, whether to bring in the folders and sessions you already have. `n` skips it; "arbor setup" asks again any time.
+If you already use Claude Code, the very first `arbor` may ask, before its screen opens, whether to bring in the folders and Claude Code sessions you already have. This looks only at Claude Code for now. `n` skips it; "arbor setup" asks again any time.
 
 ## Showing an agent and talking to it
 
@@ -38,7 +38,7 @@ You don't have to open an agent to talk to it. `r` on an agent's row opens a sma
 
 ## When an agent asks you something
 
-When an agent asks you something, it moves to the "needs you" part at the top of the list, and `W` jumps to the next one. Then `r` answers in words, and `A` then a digit picks an option of a numbered question, such as a permission prompt. Some questions Arbor never answers for you, such as the trust question of every program but Claude Code; the right side then says to answer in the agent's own screen, and `Enter` shows it.
+When an agent asks you something, it moves to the "needs you" part at the top of the list, and `W` jumps to the next one. Then `r` answers in words, and on a Claude Code or Codex agent `A` then a digit picks an option of a numbered question, such as a permission prompt. Some questions Arbor never answers for you: the trust question of every program but Claude Code, and any question an OpenCode, Grok Build, Antigravity or Muse Code agent asks. The right side then says to answer in the agent's own screen, and `Enter` shows it.
 
 The backtick key, `` ` ``, flips back to the agent you had open before.
 
@@ -54,7 +54,7 @@ It works for every program. Claude Code runs your own /close command if you have
 
 ## Surviving a restart
 
-When your computer or tmux restarts, the agents stop with it. Open Arbor again: their rows say they were stopped by a restart, and `R` brings them all back after one question, each carrying on with its own conversation. `w` on a single row brings back just that agent.
+When your computer or tmux restarts, the agents stop with it. Open Arbor again: their rows say they were stopped by a restart, and `R` brings them all back after one question, each carrying on with its own conversation (an Antigravity or Muse Code agent only when it ran in a worktree of its own). `w` on a single row brings back just that agent.
 
 ## Settings
 
@@ -87,7 +87,7 @@ Three keys move an agent's work along:
 - `u` folds a branch back into the agent it came from, after you confirm.
 - `P` ships an agent's work: it commits, pushes and opens a pull request.
 
-`w` pauses an agent and later brings it back.
+`w` pauses an agent and later brings it back. Branching and folding work on Claude Code, Codex and OpenCode agents for now; Arbor says so on the others.
 
 ## Quitting and coming back
 
@@ -97,7 +97,7 @@ Three keys move an agent's work along:
 
 - Project folder: the repository you ran `arbor` in. Your own files live there.
 - Worktree: a second copy of the same repository, in its own folder and on its own branch, where an agent works. When you name a new agent, `Enter` starts it in a new worktree and `Ctrl+F` starts it in the project folder itself, on your files.
-- Lead: the one agent of a project you mainly talk to. `:lead` on an agent's row makes it the lead.
+- Lead: the one agent of a project you mainly talk to. `:lead` on a Claude Code, Codex or OpenCode agent's row makes it the lead.
 - Brief: a short file per project, kept by the lead, that the agents Arbor starts there read. `:brief` shows it.
 - Team: a file per project listing who works there and what each agent is for. `:team` shows it.
 
@@ -106,7 +106,7 @@ Three keys move an agent's work along:
 - `~` opens Home: what needs you, and every place to go.
 - `?` lists every key that works where you are.
 - `:` opens the palette. Type a few letters, such as `:search` or `:pipeline`, and `Enter` runs the best match.
-- `:search` finds where something was said, in every agent's conversation.
+- `:search` finds where something was said, in your Claude Code and Codex agents' conversations (other programs' are not searched yet).
 - `:pipeline` draws a project's agents and their work as a diagram.
 
 ## Hotkeys

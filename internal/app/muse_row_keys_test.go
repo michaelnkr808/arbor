@@ -11,7 +11,7 @@ func TestKeysOnAMuseCodeRowGiveItsReasonBeforeTheListIsRead(t *testing.T) {
 	for key, want := range map[string]string{
 		"w": "Arbor can't yet tell which Muse Code conversation is this agent's when the folder is shared",
 		"P": "Only an agent with its own worktree can do that",
-		"d": "Arbor didn't start this agent and can't tell which process it is, so it can't end it. Show it with Enter and quit it there",
+		"d": "Checking which process pg is...",
 		"b": "Arbor can't branch Muse Code agents yet: Muse Code copies a session only through /fork typed into the running agent, and Arbor does not type it",
 		"u": "Arbor can't fold Muse Code agents yet",
 	} {
