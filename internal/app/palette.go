@@ -1,6 +1,7 @@
 package app
 
 import (
+	"github.com/michaelnkr808/arbor/internal/programs"
 	"sort"
 	"strings"
 
@@ -74,7 +75,7 @@ var paletteCmds = []paletteCmd{
 		return m.usageCommand(arg)
 	}},
 	{name: "brief", help: "show this project's brief over the right side (e edits it)", run: openOverlayCmd(ovBrief)},
-	{name: "team", args: "[refresh [NAME]]", help: "show who works in this project and what each agent is for, the file every agent here is told about (e edits a line; refresh asks the model again)",
+	{name: "team", args: "[refresh [NAME]]", help: "show who works in this project and what each is for: the file " + programs.With(programs.PlainStart) + " agents here are told about, and on another program the ones started with an identity (e edits a line; refresh asks the model again)",
 		run: func(m *Model, arg string) tea.Cmd { return m.teamCommand(arg) }},
 	{name: "sweep", help: "empty tmux sessions Arbor does not close by itself (y closes them, n or Esc leaves them) and what the automatic sweep closed lately",
 		run: func(m *Model, _ string) tea.Cmd {
@@ -96,22 +97,22 @@ var paletteCmds = []paletteCmd{
 			m.commandProject(arg)
 			return nil
 		}},
-	{name: "worktrees", help: "list leftover worker worktrees (branch, changed files; read only)", listed: agentsOnly,
+	{name: "worktrees", help: "list leftover worker worktrees of " + programs.With(programs.LeftoverWorktrees) + " (branch, changed files; read only)", listed: agentsOnly,
 		run: func(m *Model, _ string) tea.Cmd { return m.agents.ToggleWorktrees() }},
 	{name: "machines", help: "the other computers whose agents the list shows, and how each is doing", run: openOverlayCmd(ovMachines)},
 	{name: "machine", args: "add NAME DEST [ARBOR-PATH] | remove NAME", help: "save another computer (DEST is what you would type after ssh) or remove one", run: func(m *Model, arg string) tea.Cmd { m.commandMachine(arg); return nil }},
 	{name: "quit", also: []string{"q"}, help: "quit Arbor", run: func(m *Model, _ string) tea.Cmd { _, cmd := m.quitOrAsk(); return cmd }},
 
-	{name: "close", args: "[NAME | off]", help: "end a stretch of work on the agent under the cursor (or the agent named NAME, in any project): Arbor types /close, waits until it is done and idle, then stops it as :restart does and starts it as a new conversation (same name, identity and folder; the old conversation stays on disk; a lead is told to read its brief); on a project's heading every agent of that project, after one question, 3 at a time and the lead last; off cancels while it waits (on a project's close: starts no more)",
+	{name: "close", args: "[NAME | off]", help: "end a stretch of work on the agent under the cursor (or the agent named NAME, in any project): Arbor asks it to wrap up (types your /close command into " + programs.With(programs.OwnCloseCommand) + " when you have one, its own message otherwise), waits until it is done and idle, then stops it as :restart does and starts it as a new conversation (same name, identity and folder; the old conversation stays on disk; a lead is told to read its brief); on a project's heading every agent of that project, after one question, 3 at a time and the lead last; off cancels while it waits (on a project's close: starts no more)",
 		run: func(m *Model, arg string) tea.Cmd { return m.closeCommand(arg) }},
 
-	{name: "restart", args: "[NAME]", help: "restart every idle agent Arbor started (on a project's heading: that project's agents only; NAME: only the agent named NAME, in any project, one you started by hand too) so it picks up new Claude Code settings; each keeps its conversation (asks first)", run: func(m *Model, arg string) tea.Cmd {
+	{name: "restart", args: "[NAME]", help: "restart every idle agent Arbor started (on a project's heading: that project's agents only; NAME: only the agent named NAME, in any project, one you started by hand too) so it picks up new settings of its program; each keeps its conversation (asks first)", run: func(m *Model, arg string) tea.Cmd {
 		return m.restartCommand(strings.TrimSpace(arg))
 	}},
 
 	// Agents actions on the row under the cursor.
 	{name: "adopt", views: agentsOnly, help: "add an Other agent's folder as a project (also the a key)", run: agentsActionCmd("adopt")},
-	{name: "lead", views: agentsOnly, help: "make the agent under the cursor this project's lead (on the lead itself: asks y/n, then takes the lead off, the brief file stays): it keeps the project brief, and agents started from now on read it (a project has one lead: with another already, asks y/n to make the old one a specialist)", run: func(m *Model, _ string) tea.Cmd {
+	{name: "lead", views: agentsOnly, help: "make the agent under the cursor this project's lead (on the lead itself: asks y/n, then takes the lead off, the brief file stays): it keeps the project brief, and " + programs.With(programs.PlainStart) + " agents started from now on read it, on another program only those started with an identity (a project has one lead: with another already, asks y/n to make the old one a specialist)", run: func(m *Model, _ string) tea.Cmd {
 		undriven := m.cursorUndriven()
 		m.notice = m.agents.SetProjectLead()
 		m.leadUndriven = ""
@@ -133,7 +134,7 @@ var paletteCmds = []paletteCmd{
 	{name: "pipeline", also: []string{"status"}, help: "the Pipeline page (also :status): a diagram of each project's agents, you, the lead, every specialist and worker, with each piece of work riding the arrows between them and the steps, and what got done since you looked; j k move between boxes, Tab picks an agent along an arrow, the list's keys act on it, [ ] change project", prefixFrom: 3, run: openOverlayCmd(ovPipeline)},
 	{name: "mute", views: agentsOnly, help: "mute or unmute the agent", run: agentsActionCmd("mute")},
 	{name: "review", views: agentsOnly, help: "review a branch", was: map[string]string{ui.KeyAgents: "R"}, run: agentsActionCmd("review")},
-	{name: "search", help: "the Search page: where a word or phrase was said in the conversations of Arbor's agents, newest first; ↵ goes to the agent", prefixFrom: 3, run: openOverlayCmd(ovSearch)},
+	{name: "search", help: "the Search page: where a word or phrase was said in the conversations of Arbor's " + programs.With(programs.Search) + " agents, newest first; ↵ goes to the agent", prefixFrom: 3, run: openOverlayCmd(ovSearch)},
 }
 
 func openOverlayCmd(ov oneOverlayKind) func(*Model, string) tea.Cmd {

@@ -183,7 +183,7 @@ func mcpProgramWord(k programs.Kind) string {
 
 // MCPKeepsOwnLine is what the right pane says of a program that keeps its
 // own MCP list.
-const MCPKeepsOwnLine = "Keeps its own MCP list: Arbor hands it no servers. The MCP tab shows, for each of Arbor's servers, the one line to run once to add it there."
+var MCPKeepsOwnLine = "Keeps its own MCP list. " + programs.Without(programs.MCPServers) + " " + programs.Without(programs.ArborTools) + " The MCP tab shows, for each of Arbor's servers, the one line to run once to add it there."
 
 // MCPLinesOf are the right pane's lines about the MCP servers of the agent
 // on this row: the servers it was handed, each with what became of it, a
@@ -194,7 +194,7 @@ func (m *State) MCPLinesOf(r Row) []string {
 		return nil
 	}
 	k := programs.ByRuntime(r.Runtime)
-	if k.IsGrok() || k.IsAntigravity() {
+	if k.Known() && !k.Has(programs.MCPServers) {
 		return []string{MCPKeepsOwnLine}
 	}
 	program := mcpProgramWord(k)

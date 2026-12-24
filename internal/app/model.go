@@ -62,7 +62,9 @@ type Model struct {
 	// restoreFrom is where the owner was (restoreSpot) when an R began to
 	// wait for the agents to be read (restore_wait.go).
 	restoreFrom string
-	syncEntries map[string][]agentops.AgentEntry
+
+	restoreKeySeq int
+	syncEntries   map[string][]agentops.AgentEntry
 	// track is the agent-tracking index (internal/tracking) and the switch
 	// that puts the lookups on it (tracking.go).
 	track trackState
@@ -374,6 +376,7 @@ func (m *Model) updateMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// wait is over (agentops restore.go RestoreAfterLoad).
 		cmds = append(cmds, m.restoreAfterLoad())
 	}
+	cmds = append(cmds, m.restoreAfterStart())
 	return model, tea.Batch(append(cmds, cmd)...)
 }
 
@@ -482,6 +485,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case remoteCloseMsg:
 		return m, m.remoteCloseRun(msg)
 	case tea.WindowSizeMsg:
+		m.agents.ShownPaneResized()
 		if ignore, cmd := m.oneSizeMsgIgnored(msg); ignore {
 			return m, cmd
 		}

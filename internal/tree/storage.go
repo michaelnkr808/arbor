@@ -64,7 +64,7 @@ func savedForm(state *TreeState) *TreeState {
 				Outside: node.Outside, ClaudeCwd: node.ClaudeCwd,
 				AgentModel: node.AgentModel, SkipPermissions: node.SkipPermissions,
 				AgentRole: node.AgentRole, AgentEffort: node.AgentEffort, AgentPermission: node.AgentPermission, AgentFlags: node.AgentFlags, AgentName: node.AgentName, AskedName: node.AskedName,
-				EndedByYou: node.EndedByYou, StoppedByRestart: node.StoppedByRestart,
+				EndedByYou: node.EndedByYou, StoppedByRestart: node.StoppedByRestart, EndUnseen: node.EndUnseen,
 				// The process the tracking rule binds by (internal/tracking).
 				Process: node.Process.saved(),
 			}

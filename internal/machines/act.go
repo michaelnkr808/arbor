@@ -69,7 +69,16 @@ type ActResult struct {
 	Above   []string         `json:"above,omitempty"`
 	Options []ActOption      `json:"options,omitempty"`
 	Start   *ActStartChoices `json:"start,omitempty"`
+	// Arrived says, for a reply that was refused, whether the text may be with
+	// the agent all the same (ActArrivedNo, ActArrivedMaybe). An older Arbor
+	// sends none and leaves it out of what it reads.
+	Arrived string `json:"arrived,omitempty"`
 }
+
+const (
+	ActArrivedNo    = "no"
+	ActArrivedMaybe = "maybe"
+)
 
 type ActLine struct {
 	Name   string `json:"name"`

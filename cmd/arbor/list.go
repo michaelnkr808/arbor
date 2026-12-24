@@ -16,7 +16,6 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
-	"time"
 
 	"github.com/michaelnkr808/arbor/internal/agentsview"
 	"github.com/michaelnkr808/arbor/internal/app"
@@ -49,8 +48,14 @@ const listVersion = 1
 
 // listDoc is the JSON document of `arbor list --json`.
 type listDoc struct {
-	Version int         `json:"version"`
-	Agents  []listAgent `json:"agents"`
+	Version int          `json:"version"`
+	Agents  []listAgent  `json:"agents"`
+	Unseen  []listUnseen `json:"unseen,omitempty"`
+}
+
+type listUnseen struct {
+	Program string `json:"program"`
+	Reason  string `json:"reason"`
 }
 
 // listAgent and listProject are one agent and its project in the public
@@ -75,14 +80,14 @@ func runList(args []string, configDir string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "arbor list: unexpected argument", strconv.Quote(fs.Arg(0)))
 		return 2
 	}
-	agents, err := listAgents(configDir, stderr)
+	agents, unseen, err := listAgents(configDir, stderr)
 	if err != nil {
 		fmt.Fprintln(stderr, "arbor list:", err)
 		return 1
 	}
 	var out bytes.Buffer // the whole answer first: an error never leaves half a document
 	if *asJSON {
-		if err := json.NewEncoder(&out).Encode(listDoc{Version: listVersion, Agents: agents}); err != nil {
+		if err := json.NewEncoder(&out).Encode(listDoc{Version: listVersion, Agents: agents, Unseen: unseen}); err != nil {
 			fmt.Fprintln(stderr, "arbor list:", err)
 			return 1
 		}
@@ -98,22 +103,22 @@ func runList(args []string, configDir string, stdout, stderr io.Writer) int {
 // listAgents polls the agents once and returns them in the order the list
 // draws them. A home that does not exist yet has no agents. The polls are the
 // two of `arbor report --once`, so the list is as settled as the Agents view's.
-func listAgents(configDir string, stderr io.Writer) ([]listAgent, error) {
+func listAgents(configDir string, stderr io.Writer) ([]listAgent, []listUnseen, error) {
 	home, err := arborHome(configDir)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if _, err := os.Stat(home); errors.Is(err, os.ErrNotExist) {
-		return []listAgent{}, nil
+		return []listAgent{}, nil, nil
 	} else if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if err := repairPath([]string{"tmux", "claude"}); err != nil {
-		return nil, err
+	if err := findAgentPrograms(home, true); err != nil {
+		return nil, nil, err
 	}
 	h, err := openListPoll(home, stderr)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer h.Close()
 
@@ -123,33 +128,26 @@ func listAgents(configDir string, stderr io.Writer) ([]listAgent, error) {
 		<-ctx.Done()
 		h.Close() // cancels a claude call in flight
 	}()
-	if !h.Poll() {
-		return nil, errors.New("could not list the agents (is claude installed?)")
+	rows, why, err := lookAtAgents(ctx, h)
+	if err != nil {
+		return nil, nil, err
 	}
-	select {
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	case <-time.After(reportSettle):
+	var unseen []listUnseen
+	if why != "" {
+		unseen = []listUnseen{{Program: claudeProgramWord, Reason: why}}
+		fmt.Fprintln(stderr, "arbor list: "+why+"; the other programs' agents are listed")
 	}
-	h.Poll()
-	if ctx.Err() != nil {
-		return nil, ctx.Err()
-	}
-	if why := h.PollErr(); why != "" {
-		return nil, errors.New("could not list the Claude sessions: " + why)
-	}
-	rows := h.Rows()
 	if !h.TmuxOK() {
 		// Without tmux's answer every session would read as one in a terminal
 		// and none as needing you. (No tmux server running is an answer, not
 		// this.) With no session listed there is nothing to get wrong.
 		for _, r := range rows {
 			if r.Session != nil {
-				return nil, errors.New("could not ask tmux, so the agents' states can't be told (is tmux installed and working?)")
+				return nil, nil, errors.New("could not ask tmux, so the agents' states can't be told (is tmux installed and working?)")
 			}
 		}
 	}
-	return listRows(rows), nil
+	return listRows(rows), unseen, nil
 }
 
 // openListPoll sets up the read-only poll over every project's saved records.

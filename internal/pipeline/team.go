@@ -144,6 +144,7 @@ type Team struct {
 	Chips   []TeamChip
 	Needs   int
 	Working int
+	Live    int
 	Idle    int
 	Header  string
 	Notes   []string
@@ -311,13 +312,29 @@ func toneOf(a Agent) Tone {
 	return ToneIdle
 }
 
+const liveWord = "live"
+
+func (n TeamNode) Live() bool {
+	return n.Agent() && n.Running && n.Tone != ToneNeeds && n.Words == liveWord
+}
+
+func (n TeamNode) SaysHowLong() bool {
+	return n.Agent() && strings.HasPrefix(n.Words, "quiet ")
+}
+
 func wordsOf(a Agent) string {
 	switch a.State {
 	case StateNeedsYou:
 		return "asks you"
 	case StateWorking:
+		if strings.HasPrefix(a.Words, "quiet") {
+			return a.Words
+		}
 		return "working"
 	case StateIdle:
+		if a.Words == "asked?" || a.Words == liveWord {
+			return a.Words
+		}
 	}
 	return "idle"
 }
@@ -821,6 +838,10 @@ func (t *Team) countTones() {
 	}
 	for _, n := range t.Nodes {
 		if !n.Agent() || !n.Running {
+			continue
+		}
+		if n.Live() {
+			t.Live++
 			continue
 		}
 		switch n.Tone {

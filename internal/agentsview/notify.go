@@ -50,6 +50,7 @@ type notifyState struct {
 	// Screens is what the last poll read on the screens of the agents other
 	// than Codex (settleScreens).
 	Screens map[string]screenRead
+	Moves   movesSeen
 }
 
 // The fan-out. The diff below says what happened; what to do
@@ -332,6 +333,8 @@ func (m *State) screenEvents() []common.AgentEvent {
 	next := m.codexSeen()
 	prev := m.notify.CodexPrev
 	m.notify.settleScreens(prev, next)
+	m.keepWorking(prev, next)
+	m.notify.Moves.before = prev
 	m.notify.CodexPrev = next
 	return DiffAgents(prev, next)
 }
@@ -351,7 +354,7 @@ func (m *State) queue(events []common.AgentEvent) {
 	own := m.ownSessionToSkip()
 	for _, ev := range events {
 		switch {
-		case m.heldBack(ev, own):
+		case ev.Moved || m.heldBack(ev, own):
 		case ev.Kind == common.EventQuiet && !n.Cfg.QuietNotices:
 		default:
 			n.Pending = append(n.Pending, ev)

@@ -13,6 +13,7 @@ import (
 
 	"github.com/charmbracelet/bubbles/textarea"
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/programs"
@@ -75,6 +76,7 @@ type keptReply struct {
 	Who                  answerTarget
 	LeadID, Prefix, Text string
 	ColdWarned           bool
+	Owed                 string
 }
 
 // lastAnswer remembers an answered prompt, so the same prompt is not answered
@@ -96,7 +98,7 @@ type replyBox struct {
 	Open  bool
 	Input replyArea
 	Gone  bool
-	// Limit is the most characters the box takes: the limit of what is sent
+	// Limit is the most characters the box sends: the limit of what is sent
 	// (tmuxdesk.MaxMessageRunes for Claude, MaxReplyRunes for Codex) less the
 	// prefix.
 	Limit int
@@ -122,6 +124,9 @@ type replyBox struct {
 	HoldConv    string
 	HoldID      string
 	HoldNote    string
+	HoldFirst   bool
+	HoldCut     bool
+	HoldOwed    *workspace.StartNote
 	Project     string
 }
 
@@ -390,8 +395,8 @@ func (m *State) openAnswerMode(mayWait bool, tag string) tea.Cmd {
 	if row, ok := m.CursorRow(); ok && !rowKind(row).Allows(programs.Reply) {
 		m.host.SetNotice(rowKind(row).Rule(programs.Reply).Reason)
 		return nil
-	} else if ok && (rowKind(row).IsAntigravity() || rowKind(row).IsOpenCode() || rowKind(row).IsGrok() || rowKind(row).IsMuse()) {
-		m.host.SetNotice("Arbor never answers " + rowKind(row).Name + "'s questions; answer them in its pane")
+	} else if ok && !rowKind(row).Has(programs.NumberedAnswers) {
+		m.host.SetNotice(rowKind(row).Lacks(programs.NumberedAnswers))
 		return nil
 	}
 	p, t, ok := m.selectedPrompt()
@@ -548,7 +553,7 @@ func (m *State) beginReply() tea.Cmd {
 		m.host.SetNotice(openBesideNote)
 		return nil
 	}
-	if _, _, ok := m.heldFor(row.ProjectID, t.Name); ok { // its held message, to change or drop (held.go)
+	if held, _ := m.HeldOf(row); held { // its held message, to change or drop (held.go)
 		m.openHold(t, row, holdEdit)
 		return nil
 	}
@@ -670,6 +675,10 @@ func (m *State) replyKey(msg tea.KeyMsg) tea.Cmd {
 			m.host.SetNotice("The reply " + why)
 			return nil
 		}
+		if why := ReplyTooLong(box.Who.Program, box.Who.shownName(), box.Prefix+text); why != "" {
+			m.host.SetNotice("Not sent: " + why)
+			return nil
+		}
 		if !box.ColdWarned {
 			if note := m.coldReplyWarning(box); note != "" {
 				box.ColdWarned = true // the box stays open: Enter again sends
@@ -731,19 +740,20 @@ func cleanBoxInput(runes []rune) []rune {
 }
 
 // updateReplyArea gives msg to the box's editor (at the width it was drawn
-// at, so Up and Down move by the rows on screen) and keeps the text within
-// the box's limit: what goes past it is not taken, and the bottom line says
-// so.
+// at, so Up and Down move by the rows on screen). Text past the box's limit
+// stays in it whole: the box says so and Enter sends nothing (ReplyTooLong).
 func (m *State) updateReplyArea(msg tea.Msg) tea.Cmd {
 	box := &m.agents.Answer.Reply
 	in := box.Input.ready()
 	in.SetWidth(ui.ReplyAreaWidth(box.width()))
+	if k, ok := msg.(tea.KeyMsg); ok && k.Type == tea.KeyRunes {
+		if why := PasteOverLines(in.Value(), k.Runes); why != "" {
+			m.host.SetNotice(why)
+			return nil
+		}
+	}
 	var cmd tea.Cmd
 	*in, cmd = in.Update(msg)
-	if v := in.Value(); box.Limit > 0 && utf8.RuneCountInString(v) > box.Limit {
-		in.SetValue(string([]rune(v)[:box.Limit]))
-		m.host.SetNotice("The reply box holds " + groupDigits(box.Limit) + " characters; the rest was not taken")
-	}
 	return cmd
 }
 
@@ -772,13 +782,55 @@ func moreLines(n int) string {
 	return groupDigits(n) + " more lines"
 }
 
-// groupDigits writes n with a comma between thousands ("10,000").
-func groupDigits(n int) string {
-	s := strconv.Itoa(n)
-	for i := len(s) - 3; i > 0; i -= 3 {
-		s = s[:i] + "," + s[i:]
+func groupDigits(n int) string { return tmuxdesk.GroupDigits(n) }
+
+// ReplyTooLong is the refusal of a message (text, with whatever Arbor puts
+// in front of it) that is longer than the program of the agent name takes, ""
+// when it fits whole.
+func ReplyTooLong(program, name, text string) string {
+	e := tmuxdesk.TooLong(program, text)
+	if e == nil {
+		return ""
 	}
-	return s
+	return tooLongSays(e, name)
+}
+
+func tooLongSays(e *tmuxdesk.TooLongError, name string) string {
+	return e.Sizes() + "; shorten it, or open " + common.CleanLine(name, common.MaxTitleRunes) + " and paste it there"
+}
+
+// ReplyTooLongLines are the lines under a box whose message is too long, at
+// width columns; nil when it fits whole. prefix is what Arbor puts in front.
+func ReplyTooLongLines(program, name, prefix, text string, width int) []string {
+	return tooLongLines(tmuxdesk.TooLong(program, prefix+text), name, prefix, width)
+}
+
+func tooLongLines(e *tmuxdesk.TooLongError, name, prefix string, width int) []string {
+	if e == nil {
+		return nil
+	}
+	said := "Too long, so Enter sends nothing: " + e.Sizes()
+	if prefix != "" {
+		said += " (with the words Arbor puts in front)"
+	}
+	said += ". Shorten it, or open " + common.CleanLine(name, 40) + " and paste it there."
+	return strings.Split(ansi.Wordwrap(said, max(1, width), ""), "\n")
+}
+
+// PasteOverLines says why typed or pasted runes are not put into a box that
+// holds value: the editor drops the lines past ui.ReplyBoxLines without a
+// word. "" when they fit.
+func PasteOverLines(value string, runes []rune) string {
+	lines := strings.Count(value, "\n") + 1
+	for _, r := range runes {
+		if r == '\n' {
+			lines++
+		}
+	}
+	if lines <= ui.ReplyBoxLines {
+		return ""
+	}
+	return "Not pasted: the box holds at most " + groupDigits(ui.ReplyBoxLines) + " lines; open the agent and paste it there"
 }
 
 // width is the width the box wraps at: the one it was drawn at last, or
@@ -835,6 +887,8 @@ func (m *State) ReplyLines() []string {
 	return m.ReplyBoxLines(m.agents.Answer.Reply.width())
 }
 
+const promptOver64KB = "Prompt over 64 KB: only its start is here"
+
 // ReplyBoxLines draws the open reply box at width columns (nil when it is
 // closed): the line that names the agent and the keys, the box's rows (it
 // grows with its text to ui.ReplyBoxRows rows, then scrolls), and, once the
@@ -864,12 +918,17 @@ func (m *State) ReplyBoxLines(width int) []string {
 		name := common.CleanLine(box.Who.shownName(), max(8, min(40, box.Width-utf8.RuneCountInString("Hold for "+holdKeys)-1)))
 		note := name + " is working; the message is held and sent when it is at rest"
 		switch {
+		case box.HoldOwed != nil:
+			note = name + ": " + box.HoldNote + ". Ctrl+X throws it away"
 		case box.Hold == holdEdit:
 			note = "Held: " + firstText(box.HoldNote, "sent when "+name+" is at rest") + ". Ctrl+X drops it"
 		case box.HoldID != "":
 			note = heldClashWho(m.agents.Answer.Held.mine[box.HoldID]) + " held a message for " + name + " meanwhile; Enter replaces it"
 		}
 		lines = []string{"Hold for " + name + holdKeys, note, more}
+		if box.HoldOwed != nil && box.HoldCut {
+			lines = []string{lines[0], note, promptOver64KB, more}
+		}
 	}
 	in := box.Input.ready()
 	li := in.LineInfo()
@@ -882,8 +941,15 @@ func (m *State) ReplyBoxLines(width int) []string {
 	if below := total - top - len(rows); below > 0 {
 		lines = append(lines, "  ↓ "+moreLines(below)+" below")
 	}
-	if n := utf8.RuneCountInString(in.Value()); box.Limit > 0 && n*5 >= box.Limit*4 { // from 80% of the limit
-		lines = append(lines, groupDigits(n)+" of "+groupDigits(box.Limit)+" characters")
+	if over := tooLongLines(heldTooLong(box.Who.Program, box.Prefix+in.Value(), box.HoldFirst), box.Who.shownName(), box.Prefix, box.Width); over != nil {
+		return append(lines, over...)
+	}
+	n, unit := tmuxdesk.MessageSize(box.Who.Program, box.Prefix+in.Value())-utf8.RuneCountInString(box.Prefix), " characters"
+	if box.HoldFirst {
+		n, unit = tmuxdesk.FirstMessageSize(in.Value()), " bytes"
+	}
+	if box.Limit > 0 && n*5 >= box.Limit*4 { // from 80% of the limit
+		lines = append(lines, groupDigits(n)+" of "+groupDigits(box.Limit)+unit)
 	}
 	return lines
 }
@@ -937,6 +1003,12 @@ func (m *State) sendResolved(t answerTarget, resolve func() (answerTarget, strin
 	if why != "" {
 		m.giveBack(why, box, false) // the target is not what the box was for: r again
 		return nil
+	}
+	if box {
+		if tooLong := ReplyTooLong(t.Program, t.shownName(), text); tooLong != "" {
+			m.giveBack("Not sent: "+tooLong, box, true)
+			return nil
+		}
 	}
 	a := &m.agents.Answer
 	if a.Busy {

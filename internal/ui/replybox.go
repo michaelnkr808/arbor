@@ -24,6 +24,10 @@ import (
 // scrolls.
 const ReplyBoxRows = 8
 
+// ReplyBoxLines is the most lines of text the editor keeps (bubbles'
+// textarea has this limit of its own, and drops the lines past it).
+const ReplyBoxLines = 10000
+
 // replyPrompt is drawn before the box's first row; the rows after it are
 // indented by as much.
 const replyPrompt = "> "

@@ -25,7 +25,7 @@ func TestTabsAndSectionsAreInTheApprovedOrder(t *testing.T) {
 	want := map[Tab][]section{
 		TabAgents: {
 			{"New agents", []SettingRow{RowAgentModel, RowAgentEffort, RowPermissions}},
-			{"Every agent is told", []SettingRow{RowRules, RowArborTools, RowTeam}},
+			{"What agents are told", []SettingRow{RowRules, RowArborTools, RowTeam}},
 			{"Leads and specialists", []SettingRow{RowLeadPrompt, RowLeadNudge, RowRetire, RowLeadWorkers}},
 		},
 		TabTheme: {
@@ -84,11 +84,11 @@ func TestSectionsAreDrawnWithFaintHeadingsAndIndentedRows(t *testing.T) {
 			t.Errorf("%q is moved in %d, want %d", r.Text, r.Indent, sectionIndent)
 		}
 	}
-	if want := []string{"New agents", "Every agent is told", "Leads and specialists"}; !slices.Equal(heads, want) {
+	if want := []string{"New agents", "What agents are told", "Leads and specialists"}; !slices.Equal(heads, want) {
 		t.Errorf("headings %v, want %v", heads, want)
 	}
 	list := s.List(40, 20)
-	for _, want := range []string{"‹ Agents ›", "New agents", "Every agent is told", "Leads and specialists"} {
+	for _, want := range []string{"‹ Agents ›", "New agents", "What agents are told", "Leads and specialists"} {
 		if !strings.Contains(list, want) {
 			t.Errorf("the list lacks %q:\n%s", want, list)
 		}

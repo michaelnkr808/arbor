@@ -20,6 +20,7 @@ type Cache struct {
 	ups     map[string]cachedUp
 	paths   map[string]foundPath
 	stamped map[string]cachedStamp
+	turns   map[string]turns
 }
 
 type cached struct {

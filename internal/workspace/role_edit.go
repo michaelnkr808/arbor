@@ -128,12 +128,14 @@ func settleProgramLines(file, text, key, value string) (changed, notice string, 
 	if err != nil || role.Kind != RoleAgent || !slices.Contains([]string{"kind", "backend", "model", "effort"}, key) {
 		return text, "", nil
 	}
-	if key == "backend" && !slices.Contains(RoleBackends(), value) {
-		return text, "", nil
-	}
 	was, now := role.Backend, role.Backend
 	if key == "backend" {
-		now = value
+		if now = value; now == BackendAny {
+			now = ""
+		}
+	}
+	if now != "" && !slices.Contains(RoleBackends(), now) {
+		return text, "", nil
 	}
 	on := role.withOwnLines()
 	var moved []string

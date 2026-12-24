@@ -266,15 +266,16 @@ func TestReplyMessageRefusesCommandPrefixes(t *testing.T) {
 	}
 }
 
-// Over the limit: cut, said so, and what is left still goes.
-func TestReplyMessageReportsACut(t *testing.T) {
-	// 6 lines of 2,000 characters with their breaks: cut after the fifth line
-	// (its break is the 10,000th character), so the box shows 5 lines.
-	d, _ := answerDesk(t, claudeIdle, standInBox("[Pasted text #1 +4 lines]"))
+// Over the limit: refused whole, with its length, and nothing is typed.
+func TestReplyMessageRefusesOneTooLong(t *testing.T) {
+	d, log := answerDesk(t, claudeIdle, standInBox("[Pasted text #1 +4 lines]"))
 	text := strings.Repeat(strings.Repeat("z", 1999)+"\n", 6)
 	cut, err := d.ReplyMessage(context.Background(), agTarget, ProgramClaude, text)
-	if err != nil || !cut {
+	if cut || err == nil || !strings.Contains(err.Error(), "11,999 characters, Claude Code takes 10,000") {
 		t.Errorf("cut %v err %v", cut, err)
+	}
+	if got := pasteCalls(t, log); len(got) != 0 {
+		t.Errorf("typed %d calls", len(got))
 	}
 }
 

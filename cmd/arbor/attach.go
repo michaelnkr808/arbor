@@ -347,8 +347,7 @@ func waitClient(wait func() (syscall.WaitStatus, error), stopSelf, cont func()) 
 // ssh and the laptop see attach end the way the client did.
 func raise(sig syscall.Signal) {
 	signal.Reset(sig)
-	syscall.Kill(os.Getpid(), sig)
-	time.Sleep(time.Second) // the signal arrives; runAttach's 128+sig is only the fallback
+	signalSelf(sig, time.Second) // the signal arrives; runAttach's 128+sig is only the fallback
 }
 
 // attachLook asks tmux where the pane is: the session that holds it now (its

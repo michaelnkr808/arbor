@@ -111,6 +111,9 @@ func (m *State) liveWorkers(leadID string) int {
 // session is dropped from the list at once; a poll that began before now is
 // ignored for it, so a stale answer can't bring it back.
 func (m *State) RowDeleted(project, nodeID, key, sessionID string) {
+	if t := m.treeOf(project); len(m.starts.owed) > 0 && t != nil && t.Get(nodeID) != nil {
+		_ = m.host.Workspace().DropOwedFirsts(project, t.Get(nodeID).Process.TmuxSession)
+	}
 	if k := m.agents.CursorKey; k != "" && (k == key || k == NodeRowKey(project, nodeID)) {
 		m.moveCursorOff(k)
 	}

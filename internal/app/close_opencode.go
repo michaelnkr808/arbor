@@ -19,7 +19,6 @@ import (
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
 	"github.com/michaelnkr808/arbor/internal/tracking"
 	"github.com/michaelnkr808/arbor/internal/tree"
-	"github.com/michaelnkr808/arbor/internal/workspace"
 )
 
 var openCodeProgram = programs.ByID(programs.IDOpenCode).Program
@@ -105,14 +104,13 @@ var closeStartOpenCode = func(m *Model) func(ctx context.Context, dir, name, id 
 func (m *Model) closeStartOpenCodeCmd(r *closeState) tea.Cmd {
 	start, dir, name, token, project := closeStartOpenCode(m), r.dir, r.name, r.token, r.projectID
 	identify := m.agents.Identifier()
-	ws, key := m.ws, r.claimKey
+	firstTurn := m.closeFirstTurn(r, programs.ByID(programs.IDOpenCode))
 	return func() tea.Msg {
 		id, err := tmuxdesk.NewOpenCodeSessionID()
 		if err != nil {
 			return closeStartedMsg{token: token, project: project, err: tmuxdesk.NothingStarted(err)}
 		}
-		_ = ws.StageCloseJournal(key, token, workspace.CloseStarting, id)
-		st, err := start(context.Background(), dir, name, id)
+		st, err := start(firstTurn(id), dir, name, id)
 		var pstart, server string
 		if err == nil {
 			pstart, server = identify(context.Background(), st.PID)
@@ -145,7 +143,11 @@ func (m *Model) closeStartedOpenCode(r *closeState, msg closeStartedMsg) tea.Cmd
 	if st.Note != "" {
 		line += "; " + st.Note + " (" + st.Name + ")"
 	}
+	if r.lead {
+		line += "; its first message went with its start"
+	}
 	_ = m.closeLog(r, line)
+	lead := r.lead
 	release := m.closeClear(r)
 	m.notice = "Closed " + name + ": it starts again as a new session"
 	if st.Note != "" {
@@ -154,6 +156,9 @@ func (m *Model) closeStartedOpenCode(r *closeState, msg closeStartedMsg) tea.Cmd
 			why = "another pane keeps the tmux session " + common.CleanLine(st.Left, 30) + " open"
 		}
 		m.notice += ", as " + common.CleanLine(st.Name, 30) + " (" + why + ")"
+	}
+	if lead {
+		m.notice = "Closed " + name + ": it starts again from its brief"
 	}
 	return release
 }

@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -389,7 +388,7 @@ func (m *State) resumeAgent(ctx context.Context, runtime, id, dir, name string, 
 	}
 	st, _, err := m.startAgain()(ctx, briefedOpts, oldPID)
 	if err != nil {
-		return tmuxdesk.Started{}, false, fmt.Errorf("the agent did not start: %w", err)
+		return tmuxdesk.Started{}, false, startFailed(err)
 	}
 	m.holdRulesLeft(st.Pane, st.PID, left)
 	m.carryPositions(opts.Dir, had, st.Name)

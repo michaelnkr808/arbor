@@ -347,6 +347,7 @@ type RestartRow struct {
 	ProcStart      string
 	Outside        bool
 	NotIdle        string
+	Unread         bool
 }
 
 // LiveProcess is a running agent process as a record holds it: its tmux

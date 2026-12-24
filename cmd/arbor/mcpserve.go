@@ -74,6 +74,7 @@ func mcpParents(_ context.Context, pids []int) (map[int]int, error) {
 type mcpServeDeps struct {
 	Agents  func(ctx context.Context) ([]arbormcp.Agent, error)
 	Parents func(ctx context.Context, pids []int) (map[int]int, error)
+	Unseen  func(program string) string
 	Self    int
 }
 
@@ -93,6 +94,7 @@ func runMCPServe(args []string, home string, stdin io.Reader, stdout, stderr io.
 			return mcpAgents(list), nil
 		},
 		Parents: mcpParents,
+		Unseen:  programUnseen,
 		Self:    os.Getpid(),
 	}
 	ops := realRequestOps(home)
@@ -161,7 +163,7 @@ func mcpListAgents(ctx context.Context, home string) ([]listAgent, error) {
 	} else if err != nil {
 		return nil, err
 	}
-	if err := repairPath([]string{"tmux", "claude"}); err != nil {
+	if err := findAgentPrograms(home, false); err != nil {
 		return nil, err
 	}
 	h, err := openListPoll(home, io.Discard)
@@ -170,25 +172,10 @@ func mcpListAgents(ctx context.Context, home string) ([]listAgent, error) {
 	}
 	defer h.Close()
 	defer context.AfterFunc(ctx, h.Close)()
-	if !h.Poll() {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		return nil, errors.New("could not list the agents (is claude installed?)")
+	rows, _, err := lookAtAgents(ctx, h)
+	if err != nil {
+		return nil, err
 	}
-	select {
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	case <-time.After(reportSettle):
-	}
-	h.Poll()
-	if ctx.Err() != nil {
-		return nil, ctx.Err()
-	}
-	if why := h.PollErr(); why != "" {
-		return nil, errors.New("could not list the Claude sessions: " + why)
-	}
-	rows := h.Rows()
 	if !h.TmuxOK() {
 		for _, r := range rows {
 			if r.Session != nil {
@@ -249,6 +236,7 @@ func mcpServeConfig(ops requestOps, deps mcpServeDeps) arbormcp.Config {
 				return mcpProve(ctx, ops, ws, deps)
 			},
 			Agents: deps.Agents,
+			Unseen: deps.Unseen,
 			Send: func(to, text string) (string, error) {
 				return cli(func(o, e io.Writer) int { return runSend([]string{to, "-"}, strings.NewReader(text), o, e, ops) })
 			},

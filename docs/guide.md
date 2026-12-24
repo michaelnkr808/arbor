@@ -22,7 +22,7 @@ The first time an agent starts in a folder, every program except OpenCode asks w
 
 - Claude Code: wait until its row says "trust folder" (it says "starting" first), then press `A` then `1` to trust the folder. (`2` says no, and the agent stops.)
 - Codex, Grok Build, Antigravity and Muse Code: Arbor never answers this for you. Press `Enter` to show the agent and answer in its own screen.
-- OpenCode does not ask. It also does not ask before it edits files or runs commands, and the picker says so.
+- OpenCode does not ask. It also does not ask before it edits files or runs commands, unless its settings say so, and the picker says so.
 
 ## Sessions you already have
 
@@ -98,7 +98,7 @@ Three keys move an agent's work along:
 - Project folder: the repository you ran `arbor` in. Your own files live there.
 - Worktree: a second copy of the same repository, in its own folder and on its own branch, where an agent works. When you name a new agent, `Enter` starts it in a new worktree and `Ctrl+F` starts it in the project folder itself, on your files.
 - Lead: the one agent of a project you mainly talk to. `:lead` on a Claude Code, Codex or OpenCode agent's row makes it the lead.
-- Brief: a short file per project, kept by the lead, that the agents Arbor starts there read. `:brief` shows it.
+- Brief: a short file per project, kept by the lead. Claude Code agents Arbor starts there read it, and on another program the ones started with an identity. `:brief` shows it.
 - Team: a file per project listing who works there and what each agent is for. `:team` shows it.
 
 ## Finding your way

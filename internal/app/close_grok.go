@@ -19,7 +19,6 @@ import (
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
 	"github.com/michaelnkr808/arbor/internal/tracking"
 	"github.com/michaelnkr808/arbor/internal/tree"
-	"github.com/michaelnkr808/arbor/internal/workspace"
 )
 
 var grokProgram = programs.ByID(programs.IDGrok).Program
@@ -101,19 +100,19 @@ var closeStartGrok = func(m *Model) func(ctx context.Context, dir, name, id stri
 func (m *Model) closeStartGrokCmd(r *closeState) tea.Cmd {
 	start, dir, name, token, project := closeStartGrok(m), r.dir, r.name, r.token, r.projectID
 	identify := m.agents.Identifier()
-	ws, key := m.ws, r.claimKey
+	firstTurn := m.closeFirstTurn(r, programs.ByID(programs.IDGrok))
 	return func() tea.Msg {
 		id, err := tmuxdesk.NewNamedSessionID(programs.ByID(programs.IDGrok))
 		if err != nil {
 			return closeStartedMsg{token: token, project: project, err: tmuxdesk.NothingStarted(err)}
 		}
-		_ = ws.StageCloseJournal(key, token, workspace.CloseStarting, id)
-		st, err := start(context.Background(), dir, name, id)
+		cut := ""
+		st, err := start(agentsview.WithStartCut(firstTurn(id), &cut), dir, name, id)
 		var pstart, server string
 		if err == nil {
 			pstart, server = identify(context.Background(), st.PID)
 		}
-		return closeStartedMsg{token: token, project: project, st: st, id: id, start: pstart, server: server, err: err}
+		return closeStartedMsg{token: token, project: project, st: st, id: id, start: pstart, server: server, err: err, cut: cut}
 	}
 }
 
@@ -141,7 +140,11 @@ func (m *Model) closeStartedGrok(r *closeState, msg closeStartedMsg) tea.Cmd {
 	if st.Note != "" {
 		line += "; " + st.Note + " (" + st.Name + ")"
 	}
+	if r.lead {
+		line += "; its first message went with its start"
+	}
 	_ = m.closeLog(r, line)
+	lead := r.lead
 	release := m.closeClear(r)
 	m.notice = "Closed " + name + ": it starts again as a new session"
 	if st.Note != "" {
@@ -150,6 +153,12 @@ func (m *Model) closeStartedGrok(r *closeState, msg closeStartedMsg) tea.Cmd {
 			why = "another pane keeps the tmux session " + common.CleanLine(st.Left, 30) + " open"
 		}
 		m.notice += ", as " + common.CleanLine(st.Name, 30) + " (" + why + ")"
+	}
+	if lead {
+		m.notice = "Closed " + name + ": it starts again from its brief"
+	}
+	if msg.cut != "" {
+		m.notice += "; " + msg.cut
 	}
 	return release
 }

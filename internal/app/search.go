@@ -33,6 +33,7 @@ type searchState struct {
 	sel                    string
 	reached                time.Time
 	agents                 map[string]searchAgent
+	left                   []string
 	said                   bool
 	ctx                    context.Context
 	ch                     <-chan searchEvent
@@ -102,6 +103,31 @@ func (m *Model) searchStop() {
 	}
 }
 
+func (m *Model) searchLeft() []string {
+	on := map[string]bool{}
+	for _, s := range m.usableStores() {
+		for _, n := range s.tree.State().Nodes {
+			if n != nil && n.Type == tree.NodeAgent {
+				on[programs.ByRuntime(n.AgentRuntime).ID] = true
+			}
+		}
+	}
+	var left []string
+	for _, k := range programs.All() {
+		if on[k.ID] && !k.Has(programs.Search) {
+			left = append(left, k.Name)
+		}
+	}
+	return left
+}
+
+func searchLeftOut(left []string) string {
+	if len(left) == 0 {
+		return ""
+	}
+	return " · not searched: " + programs.JoinNames(left, "and") + " (not built yet)"
+}
+
 func (m *Model) searchOptions() (convsearch.Options, map[string]searchAgent) {
 	claude, codex := convsearch.Dirs(m.userHome)
 	o := convsearch.Options{ClaudeDir: claude, CodexDir: codex, Known: map[string]bool{}, OnlyKnown: true, MaxHits: searchMaxHits}
@@ -159,7 +185,7 @@ func (m *Model) searchRun() tea.Cmd {
 	}
 	o, agents := m.searchOptions()
 	s.gen++
-	*s = searchState{query: s.query, gen: s.gen, ran: words, running: true, agents: agents}
+	*s = searchState{query: s.query, gen: s.gen, ran: words, running: true, agents: agents, left: m.searchLeft()}
 	ctx, cancel := context.WithCancel(context.Background())
 	ch := make(chan searchEvent, searchQueue)
 	s.cancel, s.ctx, s.ch = cancel, ctx, ch
@@ -323,13 +349,15 @@ func (m *Model) searchStatus() string {
 	case s.stopped && s.ran != string(s.query):
 		return "Stopped: ↵ looks for the new words"
 	case s.stopped:
-		return "Stopped · " + common.Plural(n, "place") + " found"
+		return "Stopped · " + common.Plural(n, "place") + " found" + searchLeftOut(s.left)
+	case s.done && n == 0 && len(s.left) > 0:
+		return "Not found in the conversations of " + programs.With(programs.Search) + " agents" + searchLeftOut(s.left)
 	case s.done && n == 0:
 		return "Not found in the conversations of Arbor's agents"
 	case s.done && !s.complete:
-		return "The " + common.Plural(n, "newest place") + ", newest first"
+		return "The " + common.Plural(n, "newest place") + ", newest first" + searchLeftOut(s.left)
 	case s.done:
-		return common.Plural(n, "place") + ", newest first"
+		return common.Plural(n, "place") + ", newest first" + searchLeftOut(s.left)
 	}
 	return "Type a word or a few; \"words in quotes\" stay together. What you typed and what the agents answered count."
 }

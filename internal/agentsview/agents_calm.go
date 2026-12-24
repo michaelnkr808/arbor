@@ -79,7 +79,7 @@ func (m *State) deskCalm() bool {
 	}
 	for _, list := range [][]CodexPane{a.CodexPanes, a.OpenCodePanes, a.BasicPanes} {
 		for _, p := range list {
-			if p.State != CodexIdle && p.State != CodexNeedsYou {
+			if p.Unread || p.State != CodexIdle && p.State != CodexNeedsYou {
 				return false
 			}
 		}

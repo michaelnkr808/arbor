@@ -48,6 +48,7 @@ func (m *Model) treeNew() {
 	m.tv.AgentBranchHook = func(parent *tree.Node) tea.Cmd { return m.agents.BeginAgentBranch(m.keyStore().proj, parent) }
 	m.tv.ProgramMissing = func(k programs.Kind) string { return m.agents.ProgramMissing(k) }
 	m.tv.StartAgainRefusal = func(n *tree.Node) string { return m.agents.StartAgainRefusal(n) }
+	m.tv.StartUnderWay = func() bool { return m.agents.StartBusy() }
 }
 
 // treeAfterKey is what the Tree group adds after every key press: a review
@@ -633,7 +634,7 @@ func (h treeHost) RestoreRefusal() string { return h.m.agents.RestoreRefusal() }
 // RestoreAgent restores one agent (agentsview.State.RestoreAgent).
 func (h treeHost) RestoreAgent(ctx context.Context, spec agentops.RestoreSpec) (agentops.RestoreResult, error) {
 	res, err := h.m.agents.RestoreAgent(ctx, agentsview.RestoreSpec(spec))
-	return agentops.RestoreResult{Pane: tracking.Pane{Session: res.Name, ID: res.Pane, First: tracking.Proc{PID: res.PID}}, Reused: res.Reused, Fresh: res.Fresh, NewID: res.NewID}, err
+	return agentops.RestoreResult{Pane: tracking.Pane{Session: res.Name, ID: res.Pane, First: tracking.Proc{PID: res.PID}}, Reused: res.Reused, Running: res.Running, Fresh: res.Fresh, NewID: res.NewID}, err
 }
 
 // NoteRestarted tells the Agents view a restored agent was started.

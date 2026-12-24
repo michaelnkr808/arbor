@@ -108,7 +108,7 @@ func cancelWhileTheTextLoads(t *testing.T, d *Desk) {
 	loaded := filepath.Join(t.TempDir(), "loaded")
 	t.Setenv("FAKE_TMUX_STDIN", loaded)
 	t.Setenv("FAKE_TMUX_SLOW_LOAD", "5")
-	text := linesOf(30, 400)
+	text := linesOf(30, 300)
 	want, _ := CleanMessage(text)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

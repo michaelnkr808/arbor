@@ -39,6 +39,7 @@ type Backend struct {
 	Identify            func() (string, error)
 	Prove               func(ctx context.Context) (string, error)
 	Agents              func(ctx context.Context) ([]Agent, error)
+	Unseen              func(program string) string
 	Send                func(to, text string) (string, error)
 	RequestSpecialist   func(identity, why, identityText string) (string, error)
 	RequestSpecialistOn func(identity, why, identityText, program, model string) (string, error)

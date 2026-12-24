@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/michaelnkr808/arbor/internal/programs"
 	"io"
 	"os"
 	"strings"
@@ -362,10 +363,10 @@ func mcpAdd(args []string, stdout, stderr io.Writer, ops mcpOps) int {
 		done = "Replaced"
 	}
 	if !mcpview.IsOn(entry, names) {
-		fmt.Fprintf(stdout, "%s %s (%s). It stays off: Claude agents Arbor starts don't get it until it is turned on.\n", done, name, mcpview.WhereOn(entry, names))
+		fmt.Fprintf(stdout, "%s %s (%s). It stays off: agents Arbor starts don't get it until it is turned on.\n", done, name, mcpview.WhereOn(entry, names))
 		return 0
 	}
-	fmt.Fprintf(stdout, "%s %s (%s). Claude agents Arbor starts or restarts from now on get it; running ones keep what they have until they are restarted.\n", done, name, mcpview.WhereOn(entry, names))
+	fmt.Fprintf(stdout, "%s %s (%s). %s agents Arbor starts or restarts from now on get it; running ones keep what they have until they are restarted. %s\n", done, name, mcpview.WhereOn(entry, names), programs.With(programs.MCPServers), programs.Without(programs.MCPServers))
 	return 0
 }
 
@@ -390,6 +391,6 @@ func mcpRemove(name string, stdout, stderr io.Writer, ops mcpOps) int {
 	if ops.Prune != nil {
 		ops.Prune(ws)
 	}
-	fmt.Fprintf(stdout, "Removed %s. Claude agents Arbor starts or restarts from now on don't get it; running ones keep it until they are restarted.\n", name)
+	fmt.Fprintf(stdout, "Removed %s. Agents Arbor starts or restarts from now on don't get it; running ones keep it until they are restarted.\n", name)
 	return 0
 }

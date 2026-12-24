@@ -32,6 +32,7 @@ type mailDropPosted struct {
 	from, to, id string
 	kept         bool
 	err          error
+	filed, why   string
 }
 
 type mailDropsPosted []mailDropPosted
@@ -55,7 +56,7 @@ func (m *State) mailDropTick() tea.Cmd {
 	}
 	senders := m.codexSenders()
 	now := m.now()
-	sweep := now.Sub(h.swept) >= mailSweepEvery
+	sweep := !m.agents.PanesUnread && now.Sub(h.swept) >= mailSweepEvery
 	if len(senders) == 0 && !sweep {
 		return nil
 	}
@@ -111,6 +112,7 @@ func (m *State) handleMailDrops(msg mailDropsMsg) tea.Cmd {
 		}
 	}
 	var order []string
+	var filed []tea.Cmd
 	byTarget := map[string][]mailDropTaken{}
 	for _, t := range msg.taken {
 		from := common.CleanLine(t.agent, common.MaxTitleRunes)
@@ -125,6 +127,9 @@ func (m *State) handleMailDrops(msg mailDropsMsg) tea.Cmd {
 		if why := m.mailDropProblem(t.agent, t.drop); why != "" {
 			m.host.SetNotice("A message from " + from + " was not sent: " + why)
 			m.logAnswer(t.agent, "dropped a message from "+from+": "+why)
+			if to, _, _, _, _ := m.heldAgent(workspace.HeldMessage{Project: t.drop.Project, Agent: t.drop.To}); to.Name != "" && MailProblem(t.agent, t.drop.Text, to.Program) != "" {
+				filed = append(filed, m.fileMailDrop(t, why))
+			}
 			continue
 		}
 		if _, ok := byTarget[t.drop.To]; !ok {
@@ -132,11 +137,21 @@ func (m *State) handleMailDrops(msg mailDropsMsg) tea.Cmd {
 		}
 		byTarget[t.drop.To] = append(byTarget[t.drop.To], t)
 	}
-	var cmds []tea.Cmd
+	cmds := filed
 	for _, to := range order {
 		cmds = append(cmds, m.postMailDrops(byTarget[to]))
 	}
 	return tea.Batch(cmds...)
+}
+
+// fileMailDrop keeps the text of a dropped message for the person.
+func (m *State) fileMailDrop(t mailDropTaken, why string) tea.Cmd {
+	ws, now := m.host.Workspace(), m.now()
+	return func() tea.Msg {
+		p := mailDropPosted{from: t.agent, to: t.drop.To, why: why}
+		p.filed, p.err = ws.KeepUndelivered(workspace.NewHeldID(), t.agent, t.drop.To, t.drop.Text, now)
+		return mailDropsPosted{p}
+	}
 }
 
 func (m *State) mailDropProblem(from string, d workspace.MailDrop) string {
@@ -218,6 +233,10 @@ func (m *State) handleMailDropsPosted(msg mailDropsPosted) tea.Cmd {
 }
 
 func (m *State) handleMailDropPosted(msg mailDropPosted) tea.Cmd {
+	if msg.filed != "" && msg.err == nil {
+		m.host.SetNotice("A message from " + common.CleanLine(msg.from, common.MaxTitleRunes) + " was not sent: " + msg.why + ". Its text is in " + msg.filed)
+		return nil
+	}
 	h := &m.agents.Answer.Held
 	key := "drop\x00" + msg.id
 	if msg.err == nil {

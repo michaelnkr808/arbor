@@ -10,13 +10,22 @@ import (
 	"github.com/michaelnkr808/arbor/internal/tree"
 )
 
-func (m *State) openCodeSessions() map[string]string {
+func (m *State) openCodeSessions() (named map[string]string, held map[string][]string) {
 	out := map[string]string{}
+	held = map[string][]string{}
 	clash := map[string]bool{}
 	for _, p := range m.host.ProjectTrees() {
 		for _, n := range p.Tree.State().Nodes {
 			name := n.Process.TmuxSession
-			if n.Type != tree.NodeAgent || name == "" || n.ResumeID == "" || n.EndedByYou || n.Status == tree.StatusKilled || n.Status == tree.StatusFolded || n.Paused || n.StoppedByRestart || !programs.ByRuntime(n.AgentRuntime).IsOpenCode() {
+			if n.Type != tree.NodeAgent || !programs.ByRuntime(n.AgentRuntime).IsOpenCode() {
+				continue
+			}
+			for _, id := range append([]string{n.ResumeID}, n.PrevResumeIDs...) {
+				if id != "" {
+					held[id] = append(held[id], name)
+				}
+			}
+			if name == "" || n.ResumeID == "" || n.EndedByYou || n.Status == tree.StatusKilled || n.Status == tree.StatusFolded || n.Paused || n.StoppedByRestart {
 				continue
 			}
 			clash[name] = clash[name] || out[name] != "" && out[name] != n.ResumeID
@@ -28,7 +37,7 @@ func (m *State) openCodeSessions() map[string]string {
 			delete(out, name)
 		}
 	}
-	return out
+	return out, held
 }
 
 func markOpenCodeFailed(cache *tokens.Cache, db string, panes []CodexPane, sessions map[string]string, alone []programTarget) {
@@ -44,7 +53,7 @@ func markOpenCodeFailed(cache *tokens.Cache, db string, panes []CodexPane, sessi
 			key := programs.ByID(programs.IDOpenCode).RowKey(p.Name)
 			for _, t := range alone {
 				if t.OpenCode && t.Key == key {
-					agent.Dir, agent.Since = t.Dir, t.Since
+					agent = tokens.OpenCodeAgent{Dir: t.Dir, Since: t.Since, Session: t.Session, Shared: t.Shared, Taken: t.Taken, Title: t.Title}
 				}
 			}
 		}
@@ -60,7 +69,7 @@ func markOpenCodeFailed(cache *tokens.Cache, db string, panes []CodexPane, sessi
 	if stamp != "" {
 		parts := []string{stamp}
 		for _, a := range agents {
-			parts = append(parts, a.Session, a.Dir, a.Since.UTC().Format(time.RFC3339Nano))
+			parts = append(parts, a.Session, a.Dir, a.Since.UTC().Format(time.RFC3339Nano), strings.Join(a.Taken, " "), a.Title)
 		}
 		stamp = strings.Join(parts, "\x00")
 	}

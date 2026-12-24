@@ -164,6 +164,7 @@ type Sidebar struct {
 	// not handed it on yet (sidebar_widen.go).
 	ownW, ownH int
 	ownNew     bool
+	moved      []string
 }
 
 // shownPane is what Arbor remembers about the pane it moved.
@@ -209,6 +210,14 @@ func (s *Sidebar) ownerAlive(ctx context.Context, table map[int]int, owner int) 
 		return true // can't tell: leave the pane alone rather than move it from under a live Arbor
 	}
 	return mine == theirs
+}
+
+func (s *Sidebar) TakeMoved() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	moved := s.moved
+	s.moved = nil
+	return moved
 }
 
 // Origins maps the id of the pane Arbor is showing to the session it came
@@ -523,6 +532,7 @@ func (s *Sidebar) toggle(ctx context.Context, paneID string, check func(context.
 		}
 	}
 	s.shown = arbor
+	s.moved = append(s.moved, paneID)
 	if from != nil {
 		s.sized = from
 	}
@@ -657,6 +667,7 @@ func (s *Sidebar) switchLocked(ctx context.Context, agent, own string) (holder s
 			return "", nil, nil, ownSize{}, false, cerr
 		}
 		s.shown = nil
+		s.moved = append(s.moved, sh.PaneID)
 		s.wide = nil
 		d.unmark(ctx, sh.PaneID)
 		d.endHolder(ctx, mk.Holder, sh.PaneID)
@@ -666,6 +677,7 @@ func (s *Sidebar) switchLocked(ctx context.Context, agent, own string) (holder s
 	// Arbor's pane has the share of the window the split gave it; the width it
 	// had before the first show is still what RestoreSize gives back.
 	s.shown = nil
+	s.moved = append(s.moved, sh.PaneID)
 	s.wide = nil
 	from = &sizedFrom{Shown: agent, widened: widened{Pane: own, Width: og.width, Window: og.window}}
 	if s.sized != nil && s.sized.Shown == sh.PaneID {
@@ -746,6 +758,7 @@ func (s *Sidebar) hideLocked(ctx context.Context) error {
 		return err
 	}
 	s.shown = nil
+	s.moved = append(s.moved, sh.PaneID)
 	if fast {
 		s.wide = nil
 	}

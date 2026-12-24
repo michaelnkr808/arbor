@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/michaelnkr808/arbor/internal/programs"
 	"io"
 	"io/fs"
 	"os"
@@ -187,6 +188,8 @@ type firstRunOffer struct {
 	asking func() (done func() (quit bool))
 	log    func(text string) // one daily-log line
 	now    func() time.Time
+	// found is called when the scan found nothing to bring in (nil: nothing).
+	found func()
 }
 
 // run makes the offer when the home is fresh and the scan finds something to
@@ -207,7 +210,10 @@ func (o firstRunOffer) run() (quit bool) {
 		return false
 	}
 	if len(setupscan.Items(r)) == 0 {
-		return false // nothing to bring in: no offer, no line
+		if o.found != nil {
+			o.found()
+		}
+		return false // nothing to bring in: no offer
 	}
 	writeOffer(o.out, r, o.userHome)
 	done := func() bool { return false }
@@ -295,6 +301,7 @@ const maxOfferFolders = 5
 func writeOffer(w io.Writer, r setupscan.Report, home string) {
 	p := func(format string, a ...any) { fmt.Fprintf(w, format+"\n", a...) }
 	p("Welcome to Arbor. It found Claude Code work on this computer that it can bring in:")
+	p("  %s", programs.Without(programs.SetupScan))
 	if line := setupscan.ClaudeFolderLine(r, home); line != "" {
 		p("  %s", line)
 	}
@@ -352,14 +359,38 @@ func askOffer(in *bufio.Reader, out io.Writer) (yes, answered bool) {
 // offerSetupOnFirstRun is the offer of this process, on its own terminal:
 // called by main right before Arbor's screen starts. relaunched says the pane
 // it runs in closes when Arbor ends (a first start made it). It returns
-// whether Arbor must quit instead (Ctrl-C at the question).
-func offerSetupOnFirstRun(configDir string, relaunched bool) (quit bool) {
+// whether Arbor must quit instead (Ctrl-C at the question), and a line for
+// Arbor's first screen when there was nothing to offer ("" for none).
+func offerSetupOnFirstRun(configDir string, relaunched bool) (quit bool, note string) {
 	home, err := arborHome(configDir)
 	if err != nil || !freshHome(home) {
-		return false
+		return false, ""
 	}
 	userHome, _ := os.UserHomeDir()
-	return realFirstRunOffer(configDir, home, userHome, relaunched, bufio.NewReader(os.Stdin), os.Stdout, os.Stderr).run()
+	o := realFirstRunOffer(configDir, home, userHome, relaunched, bufio.NewReader(os.Stdin), os.Stdout, os.Stderr)
+	o.found = func() { note = firstRunNote() }
+	return o.run(), note
+}
+
+func firstRunNote() string {
+	var here []string
+	unscanned := 0
+	for _, k := range programs.All() {
+		if k.OnPath(nil) {
+			here = append(here, k.Name)
+			if !k.Has(programs.SetupScan) {
+				unscanned++
+			}
+		}
+	}
+	if unscanned == 0 {
+		return ""
+	}
+	where := "there"
+	if unscanned < len(here) {
+		where = "on the others"
+	}
+	return "Press c to start an agent on " + programs.JoinNames(here, "or") + ". Earlier work " + where + " isn't listed: setup looks for " + programs.With(programs.SetupScan) + " work only"
 }
 
 // offerSystem is the System the offer scans (a test swaps in a stand-in);

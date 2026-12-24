@@ -169,7 +169,7 @@ func (m *State) programProblem(p *agentPicker) string {
 		case !k.Allows(programs.StartIdentity):
 			return k.Rule(programs.StartIdentity).Reason
 		case p.Flags != "" && p.FlagsFrom == "" && !k.IsClaudeCode():
-			return "Extra flags are for Claude Code agents only. Clear them on the Command line to start " + k.Name
+			return "Extra flags are for Claude Code agents only. Clear them on the Command line to start " + k.Name + ". " + k.Lacks(programs.ExtraFlags)
 		case k.Limited() && m.pickerSkip() && k.SkipFlag() == "":
 			return programFixedNote(k, choicePerms)
 		}
@@ -189,7 +189,7 @@ func (m *State) programProblem(p *agentPicker) string {
 		return notInstalledReason(k)
 	}
 	if p.Flags != "" {
-		return "Extra flags are for Claude Code agents only. Clear them on the Command line to start " + k.Name
+		return "Extra flags are for Claude Code agents only. Clear them on the Command line to start " + k.Name + ". " + k.Lacks(programs.ExtraFlags)
 	}
 	if k.Limited() && m.pickerSkip() && k.SkipFlag() == "" {
 		return programFixedNote(k, choicePerms)
@@ -454,7 +454,11 @@ func (m *State) backToPicker(msg AgentStartedMsg) tea.Cmd {
 	b, ok := m.agents.backs[msg.Requested]
 	delete(m.agents.backs, msg.Requested)
 	if tmuxdesk.StartMayHaveRun(msg.Err) {
-		m.host.SetNotice(common.CleanLine(msg.Requested, common.MaxTitleRunes) + mayHaveStarted + keptNote(msg.Err))
+		note := mayHaveStarted + keptNote(msg.Err)
+		if session, runs := tmuxdesk.RunsIn(msg.Err); runs {
+			note = " runs, in tmux session " + common.CleanLine(session, common.MaxTitleRunes) + ", though tmux did not say so in time; its row follows it in a moment"
+		}
+		m.host.SetNotice(common.CleanLine(msg.Requested, common.MaxTitleRunes) + note)
 		return nil
 	}
 	if !ok {

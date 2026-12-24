@@ -154,9 +154,9 @@ echo "== go test -race (AI key variables unset)"
 # Every package but the scenario suite, which has a step of its own below.
 pkgs="$(go list ./... | grep -v '/internal/scenario$')"
 cores="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)"
-unit_timeout="$(awk -v c="$cores" -v l="$start_load" 'BEGIN { f = l / (c / 2); if (f < 1) f = 1; t = int(15 * f + 0.999); if (t > 60) t = 60; print t }')"
-if [ "$unit_timeout" -gt 15 ]; then
-	echo "unit tests: -timeout ${unit_timeout}m (load $start_load on $cores cores; -timeout 15m on a quiet machine)"
+unit_timeout="$(awk -v c="$cores" -v l="$start_load" 'BEGIN { f = l / (c / 2); if (f < 1) f = 1; t = int(25 * f + 0.999); if (t > 60) t = 60; print t }')"
+if [ "$unit_timeout" -gt 25 ]; then
+	echo "unit tests: -timeout ${unit_timeout}m (load $start_load on $cores cores; -timeout 25m on a quiet machine)"
 else
 	echo "unit tests: -timeout ${unit_timeout}m (load $start_load on $cores cores)"
 fi

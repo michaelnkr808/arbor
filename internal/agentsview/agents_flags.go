@@ -1,6 +1,7 @@
 package agentsview
 
 import (
+	"github.com/michaelnkr808/arbor/internal/programs"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -41,15 +42,28 @@ func (m *State) extraFlagWords(text string) ([]string, string) {
 }
 
 // openFlagsBox opens the text box on top of the picker, holding the flags
-// typed before. A Codex identity takes none.
+// typed before. A program without extra flags opens none: flags typed for
+// another program are cleared, and the picker says why.
 func (m *State) openFlagsBox(p *agentPicker) {
 	mn := &pickerMenu{kind: choiceFlags, typing: true}
-	if k := pickerKind(p.runWord()); p.Identity != nil && !k.IsClaudeCode() {
+	if k := pickerKind(p.runWord()); p.Flags != "" && p.FlagsFrom == "" && !k.Has(programs.ExtraFlags) {
+		p.Flags = ""
+		m.syncPicker(p)
+		p.Note = "Cleared the extra flags. " + k.Lacks(programs.ExtraFlags)
+		m.host.SetNotice(p.Note)
+		return
+	}
+	if k := pickerKind(p.runWord()); p.Identity != nil && !k.Has(programs.ExtraFlags) {
 		name := common.CleanLine(p.Identity.identityName(), 24)
 		p.Note = name + " starts on " + k.Name + " here: extra flags are for Claude Code agents only"
 		if p.Identity.Role.Backend == k.ID {
 			p.Note = name + " is " + strings.ToLower(k.Article()) + " " + k.Name + " identity: extra flags are for Claude Code agents only"
 		}
+		m.host.SetNotice(p.Note + ". " + k.Lacks(programs.ExtraFlags))
+		return
+	}
+	if k := pickerKind(p.runWord()); !k.Has(programs.ExtraFlags) {
+		p.Note = k.Lacks(programs.ExtraFlags)
 		m.host.SetNotice(p.Note)
 		return
 	}

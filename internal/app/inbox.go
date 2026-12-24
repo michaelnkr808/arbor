@@ -627,7 +627,7 @@ func (m *Model) inboxHintContext() string {
 }
 
 // inboxAnsweredInPane reports whether the agent of a needs-you item is of a
-// program Arbor can't reply to, or an Antigravity, Grok Build or OpenCode agent that asks a question
+// program Arbor can't reply to, or an agent that asks a question on a program with no numbered answers
 // (answered in its pane, never by Arbor), so r and A are not offered for it.
 func (m *Model) inboxAnsweredInPane(it inboxview.Item) bool {
 	k, _, ok := programs.OfKey(it.RowKey)
@@ -645,7 +645,7 @@ func (m *Model) inboxAnsweredInPane(it inboxview.Item) bool {
 		}
 		return true
 	}
-	if !k.IsAntigravity() && !k.IsGrok() {
+	if k.Has(programs.NumberedAnswers) {
 		return false
 	}
 	for _, r := range m.agents.InboxRows() {

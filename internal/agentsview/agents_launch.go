@@ -427,7 +427,7 @@ func (m *State) ResumeKeeping(ctx context.Context, id, dir, name string, l Resta
 	briefedOpts, left := m.briefed(opts, "")
 	st, _, err := m.startAgain()(ctx, briefedOpts, 0)
 	if err != nil {
-		return tmuxdesk.Started{}, fmt.Errorf("the agent did not start: %w", err)
+		return tmuxdesk.Started{}, startFailed(err)
 	}
 	m.holdRulesLeft(st.Pane, st.PID, left)
 	m.carryPositions(opts.Dir, opts.Name, st.Name) // it may have had to start as name-2

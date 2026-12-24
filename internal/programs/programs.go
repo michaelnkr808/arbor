@@ -221,6 +221,7 @@ type Kind struct {
 	process       string
 	invocation    invocation
 	rules         map[Action]Rule
+	features      map[Feature]Rule
 	modelCheck    func(name string) string
 	launch        Launch
 	quit          Quit
@@ -271,11 +272,27 @@ func (k Kind) SupportNote() string {
 	case k.Basic():
 		return "Arbor has basic support for " + k.Name + ": it starts it and lists it, but can't tell whether it is working or needs you"
 	case k.Limited() && k.Allows(Notify):
-		return "Arbor has partial support for " + k.Name + ": it starts it, lists it and reads working, idle or needs you from its screen; you answer it in its pane"
+		return "Arbor has partial support for " + k.Name + ": it starts it, lists it and reads working, idle or needs you from its screen; " + k.worksToo() + "you answer its questions in its pane"
 	case k.Limited():
 		return "Arbor has partial support for " + k.Name + ": it starts it, lists it and reads working or idle from its screen, but can't tell whether it needs you"
 	}
 	return ""
+}
+
+func (k Kind) worksToo() string {
+	var words []string
+	for _, w := range []struct {
+		does Action
+		word string
+	}{{Reply, "reply"}, {Pause, "pause"}, {Restart, "restart"}, {Close, "close"}} {
+		if k.Allows(w.does) {
+			words = append(words, w.word)
+		}
+	}
+	if len(words) == 0 {
+		return ""
+	}
+	return JoinNames(words, "and") + " work on it, and "
 }
 
 // Learns reports whether Arbor learns an agent's conversation the way c says.
@@ -382,6 +399,7 @@ var claudeCode = Kind{
 	FirstPrompt:   PromptFlag,     // tmuxdesk/start.go claudeFlags: --append-system-prompt-file
 	State:         StateFromSession,
 	conversations: []Conversation{ConversationListed},
+	features:      claudeCodeFeatures,
 	rules: map[Action]Rule{
 		StartPicker:   yes("agentsview/agents_picker.go agentOptions"),
 		StartIdentity: yes("app/agentstart.go applyRole; agentsview/agents_specialists.go StartSpecialist"),
@@ -432,6 +450,7 @@ var codex = Kind{
 	State:         StateFromScreen, // agentsview/agents_codex.go
 	conversations: []Conversation{ConversationReported, ConversationOwnFolder},
 	invocation:    codexInvocation,
+	features:      codexFeatures,
 	rules: map[Action]Rule{
 		StartPicker:   yes("agentsview/agents_picker.go agentOptions; agentsview/agents_picker_program.go programProblem, cycleProgram"),
 		StartIdentity: yes("app/agentstart.go applyRole; agentsview/agents_specialists.go StartSpecialist"),
@@ -490,12 +509,13 @@ var openCode = Kind{
 	modelsArgs:    []string{"models", "--standalone"},
 	conversations: []Conversation{ConversationNamed},
 	invocation:    openCodeInvocation,
+	features:      openCodeFeatures,
 	rules: map[Action]Rule{
 		StartPicker:   {Allowed: true, Note: "a person starts it, with the warning shown; it gets your API key variables, as it runs on your own keys, and the picker's Program line says so", Ref: "agentsview/agents_picker.go agentOptions, programKeysDetail; agentsview/agents_picker_program.go programProblem, cycleProgram"},
 		StartIdentity: {Allowed: true, Note: "the identity's prompt file is named in the instructions of the OpenCode settings file Arbor writes for that start (OPENCODE_CONFIG), on every start: w, :restart, R and :close's new session too; the identity may name a model, never an effort, a permission mode or skip_permissions; a person starts it from the picker with the warning shown; a lead's request for an OpenCode specialist is refused, and a request for an OpenCode worker always waits for the owner's y", Ref: "app/agentstart.go agentRole, applyRole; agentsview/agents_specialists.go StartSpecialist; agentsview/agents_lead.go composed, openCodeIdentityBack; tmuxdesk/start.go writeOpenCodeConfig"},
 		Reply:         yesIf("typed only while it is idle at an empty input box, with its cursor there and no list, dialog or half-pressed key over it: line breaks stay, and Enter goes only once the pasted text, or OpenCode's own \"[Pasted ~N lines]\" for a paste of three or more lines or over 150 characters, shows in its box; a reply OpenCode would not send to its model (its quit words, a last word that starts with @, only picture or PDF file names) is refused before anything is typed; while it works the message is held, as for Claude Code, and goes in through the same check once it is idle; a question it asks is answered in its pane", "tmuxdesk/ocinput.go OpenCodeReadiness, openCodeReady, openCodePasted, openCodeStandIn, OpenCodeReplyProblem; tmuxdesk/answer.go pasteReply, ReplyMessage; agentsview/answer.go answerTargetOf; agentsview/held.go heldAgent, heldByProcess, sendHeld"),
 		Notify:        {Allowed: true, Note: "working, asking and idle are read from its screen, and finished is said after two idle reads in a row; a screen that shows none of them reads running", Ref: "agentsview/agents_opencode.go OpenCodeScreen, countsScreen; agentsview/notify.go codexSeen, settleScreens, diffCodex"},
-		Usage: yesIf("the row shows the size of the session's last answer as OpenCode counts it (input, output, reasoning and cache tokens) and its model, and the right pane what the session used, read from OpenCode's own database for the newest session with an answer that began in the agent's folder after its tmux session did; none while another OpenCode works in the same folder, listed or not",
+		Usage: yesIf("the row shows the size of the session's last answer as OpenCode counts it (input, output, reasoning and cache tokens) and its model, and the right pane what the session used, read from OpenCode's own database for the session the agent was started with, or the one it moved to when its pane's title names it; for one started with no session id and no title to go by, the newest that began in its folder since, or none while another OpenCode works there",
 			"agentsview/agents_program_tokens.go programTargets, readPrograms; agentsview/agents_opencode_procs.go lookOpenCode, openCodeProcesses; tokens/programs.go ReadOpenCode, openCodeSessionsOf, lastOpenCodeAnswers"),
 		Pause: yesIf("only one Arbor started with a session id of Arbor's own (its --session), in its own worktree or the project folder: Arbor types /exit, its own quit, only while it is idle at an empty input box with nothing open over it, and ends its pane if it can't; w starts it again with --session and that id, on the same model. A session opened by hand inside it is not followed",
 			"agentops/ship.go planPause, startPause, pauseWork, stopOwnAgent; agentops/conversation.go conversationOf; agentsview/agents_resume.go resumeConversation; tmuxdesk/start.go NewOpenCodeSessionID, checkOpenCodeFields"),
@@ -503,7 +523,7 @@ var openCode = Kind{
 			"agentsview/agents_branch.go BranchSource, BeginAgentBranch, startBranch, openCodeBusy; tmuxdesk/opencode_fork.go copyOpenCodeSession, parentBusy, lostFork, dropCopy"),
 		Fold: yesIf("its summary comes from a copy of its session only when Arbor started it with a session id of its own: OpenCode forks that session (opencode run --session with --fork, run with --standalone in the agent's folder, on the agent's model or the Fold identity's when that is on OpenCode, with every permission of OpenCode's tools denied and its plugins and MCP servers turned off unless your own OpenCode settings allow them by policy), Arbor reads the copy's answer and deletes the copy with opencode session delete; the agent's own session is never written. The copy reads the agent's folder's OpenCode settings and instruction files. A copy left by an Arbor that quit or died during the job is deleted at Arbor's next start. With no such session there is no summary and the fold stops",
 			"agentops/agentfold.go foldKindRefusal, startFoldSummary, foldSummaryProvider, openCodeSession; llm/opencodep/opencodep.go forkOf, jobConfig, cleanJob; llm/opencodep/leftover.go CleanLeftovers, findCopies"),
-		Close: yesIf("only one Arbor started with a session id of Arbor's own. Arbor types its own one-line wrap-up through the reply check, waits until it is idle with the wrap-up's labelled last lines on screen, quits it with /exit (or ends its pane), and starts it again in a new session of a new id of Arbor's, on the same model",
+		Close: yesIf("only one Arbor started with a session id of Arbor's own. Arbor types its own one-line wrap-up through the reply check, waits until it is idle with the wrap-up's labelled last lines on screen, quits it with /exit (or ends its pane), and starts it again in a new session of a new id of Arbor's, on the same model; a lead's first message goes with that start, as its --prompt",
 			"app/close.go closeCheck; app/close_opencode.go SendOpenCode, closeOpenCodeSummaryCmd, closeStartOpenCodeCmd, closeStartedOpenCode; agentsview/agents_opencode_fresh.go StartOpenCodeFresh; tmuxdesk/ocinput.go OpenCodeAnswer"),
 		Restart: yesIf("only one Arbor started with a session id of Arbor's own: stopped with /exit as for w, and started again with --session and that id, on the same model",
 			"agentops/restartall.go planRestart, restartConversation, restartStop"),
@@ -530,6 +550,8 @@ var openCode = Kind{
 		KeepsKeys:        true,
 		Resume:           []string{"--session", WordID},
 		Fork:             []string{"--session", WordID, "--prompt"},
+		FirstTurn:        []string{"--prompt"},
+		Export:           []string{"session", "export", "--standalone", WordID},
 	},
 	quit: Quit{Typed: "/exit", Shows: "Exit the app", PickedByColour: true},
 }
@@ -547,6 +569,7 @@ var grok = Kind{
 	invocation:    grokInvocation,
 	conversations: []Conversation{ConversationNamed},
 	catalog:       &grokCatalog,
+	features:      grokFeatures,
 	rules: map[Action]Rule{
 		StartPicker:   {Allowed: true, Note: "a person starts it from the picker", Ref: "agentsview/agents_picker.go agentOptions; agentsview/agents_picker_program.go programProblem, cycleProgram"},
 		StartIdentity: {Allowed: true, Note: "the identity's prompt goes in with Grok Build's own --rules, joined to it in one word (--rules=text) so a prompt that starts with - is never read as a flag, which it appends to its own system prompt in a block of its own and keeps with the session, so a resume keeps it", Ref: "app/agentstart.go applyRole; agentsview/agents_specialists.go StartSpecialist; agentsview/agents_codex.go takeCodexPrompt; tmuxdesk/start.go launchFlags"},
@@ -559,7 +582,7 @@ var grok = Kind{
 			"agentops/ship.go planPause, startPause, pauseIdleWhy, pauseWork, stopOwnAgent; agentops/conversation.go conversationOf; agentsview/agents_resume.go resumeConversation; tmuxdesk/start.go NewNamedSessionID, NamedSessionID, checkBasicFields"),
 		Branch: notYet("Grok Build", "branch"),
 		Fold:   notYet("Grok Build", "fold"),
-		Close: yesIf("only one Arbor started with a session id of Arbor's own (its --session-id). Arbor types its own one-line wrap-up through the reply check, waits until its screen is idle at an empty box with the wrap-up's labelled last lines above it, quits it with /exit as w does (or leaves it as it was when its screen is not seen idle), and starts it again in a new session of a new id of Arbor's, on the same model, effort and identity",
+		Close: yesIf("only one Arbor started with a session id of Arbor's own (its --session-id). Arbor types its own one-line wrap-up through the reply check, waits until its screen is idle at an empty box with the wrap-up's labelled last lines above it, quits it with /exit as w does (or leaves it as it was when its screen is not seen idle), and starts it again in a new session of a new id of Arbor's, on the same model, effort and identity; a lead's first message would go with that start, as Grok Build's own first prompt",
 			"app/close.go closeCheck; app/close_grok.go SendGrok, closeGrokSummaryCmd, closeStartGrokCmd, closeStartedGrok; agentsview/agents_grok_fresh.go StartGrokFresh; tmuxdesk/grokinput.go GrokAnswer, GrokInputText"),
 		Restart: yesIf("only one Arbor started with a session id of Arbor's own: stopped with /exit as for w, and started again with --resume and that id, on the same model and effort",
 			"agentops/restartall.go planRestart, restartConversation, restartStop; agentsview/agents_background.go grokHelpers"),
@@ -588,6 +611,8 @@ var grok = Kind{
 		OwnEnv:         true,
 		Resume:         []string{"--resume", WordID},
 		NewSession:     []string{"--session-id", WordID},
+		FirstTurn:      []string{"--"},
+		Export:         []string{"export", WordID},
 	},
 	quit: Quit{Typed: "/exit", Shows: "Quit the application", Picked: "❯ ", OnlyIdle: true},
 }
@@ -607,6 +632,7 @@ var antigravity = Kind{
 	conversations: []Conversation{ConversationOwnFolder},
 	StartNote:     "On its first start in a folder it asks whether you trust that folder; Arbor never answers that for you. ",
 	invocation:    antigravityInvocation,
+	features:      antigravityFeatures,
 	rules: map[Action]Rule{
 		StartPicker:   {Allowed: true, Note: "a person starts it from the picker; partial support", Ref: "agentsview/agents_picker.go agentOptions; agentsview/agents_picker_program.go programProblem, cycleProgram"},
 		StartIdentity: {Allowed: true, Note: "the identity's prompt is its --prompt-interactive argument; partial support", Ref: "app/agentstart.go applyRole; agentsview/agents_specialists.go StartSpecialist"},
@@ -656,13 +682,14 @@ var muse = Kind{
 	invocation:    museInvocation,
 	conversations: []Conversation{ConversationOwnFolder},
 	catalog:       &museCatalog,
+	features:      museFeatures,
 	rules: map[Action]Rule{
 		StartPicker:   {Allowed: true, Note: "a person starts it from the picker; partial support", Ref: "agentsview/agents_picker.go agentOptions; agentsview/agents_picker_program.go programProblem, cycleProgram"},
 		StartIdentity: {Allowed: true, Note: "the identity's prompt is its launch argument; partial support", Ref: "app/agentstart.go applyRole; agentsview/agents_specialists.go StartSpecialist"},
 		Reply: yesIf("typed as one line only while it is idle at an empty input box with no turn running, no question, approval or list of commands over it: Enter goes only once the pasted text, or Muse Code's own \"[Pasted Content N chars]\" for a long paste, shows in its box; text already in its box is never joined; while it works the message is held, as for Claude Code, and goes in through the same check once it is idle; a question it asks is answered in its pane",
 			"tmuxdesk/museinput.go MuseReadiness, MuseInputText, musePasted; tmuxdesk/answer.go pasteReply; agentsview/answer.go answerTargetOf; agentsview/held.go heldAgent, heldByProcess, sendHeld"),
 		Notify: {Allowed: true, Note: "working, asking and idle are read from the current turn on its screen, from the last message or the header of a fresh start down to its box, so a trust question answered earlier stays out; idle is an empty box (its dim hint counts as empty) with its status row under it and no working or asking line in the turn; finished is said after two idle reads in a row; a screen that shows none of them reads unknown, and r, d and w type nothing into it", Ref: "agentsview/agents_muse.go MuseScreen, MuseAsks; tmuxdesk/museinput.go MuseScreen; agentsview/notify.go codexSeen, settleScreens, diffCodex"},
-		Usage:  {Reason: "Arbor shows no usage for Muse Code: it needs a Meta account"},
+		Usage:  {Reason: "Arbor shows no usage for Muse Code yet (needs a Meta account)"},
 		Pause: yesIf("only one Arbor started in a worktree of its own, in the session its record learned there: the one whose lock file in Muse Code's own folder names the agent's own process on this computer, with the agent's worktree as its workspace; Arbor types /exit, its own quit, only while it is idle at an empty input box, leaves it running and says why when it is not, ends its pane if it does not quit after /exit, and w starts it again with muse resume and that session's id, on the same model and effort",
 			"agentops/ship.go planFolder, startPause; agentops/conversation.go conversationOf, learnConversations; agentsview/agents_resume.go resumeConversation; musecli/sessions.go Learned, Refusal"),
 		Branch: {Reason: "Arbor can't branch Muse Code agents yet: Muse Code copies a session only through /fork typed into the running agent, and Arbor does not type it"},

@@ -117,10 +117,23 @@ func runSend(args []string, stdin io.Reader, stdout, stderr io.Writer, ops reque
 	if why := agentsview.MailProblem(from, text, target.Program); why != "" {
 		return refuse(errors.New("the message " + why))
 	}
+	unseen := func(to *workspace.MailMember) bool {
+		if ops.Unseen == nil {
+			return false
+		}
+		why := ops.Unseen(to.Program)
+		if why != "" {
+			fmt.Fprintf(stdout, "Left in %s's mailbox, but it may never arrive: %s. An Arbor window types it in only if it can see %s at rest; a message not typed in within a day is dropped.\n", to.Name, why, to.Name)
+		}
+		return why != ""
+	}
 	if dropDir != "" {
 		d := workspace.MailDrop{Project: project.ID, To: target.Name, Text: text, At: ops.Now().UTC()}
 		if _, err := workspace.LeaveMailDrop(dropDir, d); err != nil {
 			return refuse(fmt.Errorf("can't write to your mail folder %s (%v): this agent's sandbox does not let it write there (a read-only Codex sandbox, or a sandbox of the person's own that Arbor leaves alone), so it can't send", dropDir, err))
+		}
+		if unseen(target) {
+			return 0
 		}
 		fmt.Fprintf(stdout, "Left for Arbor to put in %s's mailbox. Arbor types it into %s's input box, marked as from %s, once %s is at rest; it waits while %s works.\n", target.Name, target.Name, from, target.Name, target.Name)
 		fmt.Fprintf(stdout, "It needs an Arbor window open, and a message not typed in within a day is dropped. %s answers with arbor send %s.\n", target.Name, from)
@@ -139,6 +152,9 @@ func runSend(args []string, stdin io.Reader, stdout, stderr io.Writer, ops reque
 	err = ws.PostMail(workspace.MailMessage{ID: workspace.NewHeldID(), Project: project.ID, To: target.Name, From: from, Text: text, At: ops.Now().UTC(), Pane: pane, PanePID: pid})
 	if err != nil {
 		return refuse(err)
+	}
+	if unseen(target) {
+		return 0
 	}
 	fmt.Fprintf(stdout, "Sent to %s's mailbox. Arbor types it into %s's input box, marked as from %s, once %s is at rest; it waits while %s works.\n", target.Name, target.Name, from, target.Name, target.Name)
 	fmt.Fprintf(stdout, "It needs an Arbor window open, and a message not typed in within a day is dropped. %s answers with arbor send %s.\n", target.Name, from)

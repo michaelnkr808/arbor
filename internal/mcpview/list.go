@@ -99,17 +99,10 @@ func AlsoPrograms(name string, claude []string, imports []ImportServer) []AlsoIn
 	for _, p := range []string{ProgramCodex, ProgramOpenCode, ProgramMuse} {
 		where := found[p]
 		if len(where) > 0 {
-			out = append(out, AlsoIn{Program: programWords(p), Where: where})
+			out = append(out, AlsoIn{Program: p, Where: where})
 		}
 	}
 	return out
-}
-
-func programWords(p string) string {
-	if p == ProgramMuse {
-		return "Muse Code"
-	}
-	return p
 }
 
 // AlsoTag is the dim mark of a server row: "also in Claude Code", or with
@@ -130,9 +123,9 @@ func AlsoTag(also []AlsoIn) string {
 func AlsoProgramWords(program, name string) string {
 	n := escaped(name)
 	words := map[string]string{
-		ProgramClaudeCode:          AlsoWords(name),
-		programWords(ProgramMuse):  "Arbor does not hand " + n + " to Muse Code while its own list has one of that name (Muse Code refuses to start when it is given one twice); remove its copy from the file named to have Arbor's handed over",
-		programWords(ProgramCodex): "its agents keep Codex's own copy and are not handed Arbor's; remove Codex's copy (codex mcp remove " + n + ") to have Arbor's handed over",
+		ProgramClaudeCode: AlsoWords(name),
+		ProgramMuse:       "Arbor does not hand " + n + " to Muse Code while its own list has one of that name (Muse Code refuses to start when it is given one twice); remove its copy from the file named to have Arbor's handed over",
+		ProgramCodex:      "its agents keep Codex's own copy and are not handed Arbor's; remove Codex's copy (codex mcp remove " + n + ") to have Arbor's handed over",
 	}
 	if w := words[program]; w != "" {
 		return w

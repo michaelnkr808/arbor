@@ -292,7 +292,7 @@ func (s *State) mcpAddYes(h Host) {
 	if mcpview.IsOn(o.target, names) {
 		said += mcpGetsNow
 	} else {
-		said += "It stays off: Claude agents Arbor starts don't get it until it is turned on (w chooses where it goes)."
+		said += "It stays off: agents Arbor starts don't get it until it is turned on (w chooses where it goes)."
 	}
 	s.mcpDone(h, err, said)
 	if err == nil {

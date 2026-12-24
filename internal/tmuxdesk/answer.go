@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -838,6 +839,7 @@ const (
 
 const (
 	AskingWhy     = "It's asking a question with numbered options"
+	BoxHeldWhy    = "Its input box already holds text; open the agent and send or clear it"
 	AskingAdvice  = "; press a number, or show it with Enter and answer there"
 	WorkingWhy    = "It's working"
 	WorkingAdvice = "; wait until it is idle, or show it with Enter"
@@ -1033,9 +1035,51 @@ func pastedStart(screen, text string) bool {
 	return startShown(shown, text)
 }
 
+// pastedStartCodex is pastedStart for Codex. A paste of more than
+// codexLargePaste characters shows there as "[Pasted Content N chars]"
+// (codexStandInOf): that is this paste only when N is its own length and
+// nothing else is in the box. A second paste of the same length gets " #2".
 func pastedStartCodex(screen, text string) bool {
-	return startShown(codexInput(screen), text)
+	shown := codexInput(screen)
+	if n := utf8.RuneCountInString(text); n > codexLargePaste && strings.Contains(shown, codexStandInHead) {
+		return codexBoxRows(screen) == codexStandInOf(n)
+	}
+	return startShown(shown, text)
 }
+
+// codexBoxRows is codexInput without the footer: the input line and the rows
+// under it up to the first empty one, which Codex draws below its box.
+func codexBoxRows(screen string) string {
+	lines, at := strings.Split(screen, "\n"), -1
+	clean := func(line string) string { return strings.Join(cleanLines(line), "") }
+	for i, line := range lines {
+		if t := strings.TrimSpace(clean(line)); strings.HasPrefix(t, composerMark) && !menuChoice.MatchString(t) {
+			at = i
+		}
+	}
+	if at < 0 {
+		return ""
+	}
+	b := strings.TrimPrefix(strings.TrimSpace(clean(lines[at])), composerMark)
+	for _, line := range lines[at+1:] {
+		if line = clean(line); line == "" {
+			break
+		}
+		b += line
+	}
+	return noSpace(b)
+}
+
+// codexLargePaste is LARGE_PASTE_CHAR_THRESHOLD of Codex's
+// codex-rs/tui/src/bottom_pane/chat_composer.rs (rust-v0.179.0), which counts
+// Unicode characters; next_large_paste_placeholder there writes the words,
+// held here without their spaces, as codexInput reads the box.
+const (
+	codexLargePaste  = 1000
+	codexStandInHead = "[PastedContent"
+)
+
+func codexStandInOf(n int) string { return codexStandInHead + strconv.Itoa(n) + "chars]" }
 
 func startShown(shown, text string) bool {
 	start := []rune(noSpace(text))
@@ -1101,6 +1145,10 @@ func hiddenRune(r rune) bool {
 // space (the reply is one line), and the result is cut to MaxReplyRunes
 // characters and MaxSendBytes bytes. cut says text was dropped.
 func CleanReply(text string) (cleaned string, cut bool) {
+	return cleanReplyUpTo(text, MaxReplyRunes, MaxSendBytes)
+}
+
+func cleanReplyUpTo(text string, most, mostBytes int) (cleaned string, cut bool) {
 	var b strings.Builder
 	lastSpace, runes := true, 0
 	for _, r := range text {
@@ -1118,7 +1166,7 @@ func CleanReply(text string) (cleaned string, cut bool) {
 		} else {
 			lastSpace = false
 		}
-		if runes == MaxReplyRunes || b.Len()+len(string(r)) > MaxSendBytes {
+		if runes == most || b.Len()+utf8.RuneLen(r) > mostBytes {
 			cut = true
 			break
 		}
@@ -1150,6 +1198,10 @@ const tabSpaces = "    "
 // the "/", "!" and "#" rule sees it). The result is cut to MaxMessageRunes
 // characters; cut says text was dropped.
 func CleanMessage(text string) (cleaned string, cut bool) {
+	return cleanMessageUpTo(text, MaxMessageRunes, maxMessageBytes)
+}
+
+func cleanMessageUpTo(text string, most, mostBytes int) (cleaned string, cut bool) {
 	var lines []string
 	var line strings.Builder
 	prevCR := false
@@ -1195,7 +1247,7 @@ func CleanMessage(text string) (cleaned string, cut bool) {
 		}
 		blanks = 0
 		for _, r := range next + l {
-			if runes == MaxMessageRunes || b.Len()+utf8.RuneLen(r) > maxMessageBytes {
+			if runes == most || b.Len()+utf8.RuneLen(r) > mostBytes {
 				return strings.TrimRight(b.String(), " \n"), true
 			}
 			b.WriteRune(r)
@@ -1203,6 +1255,69 @@ func CleanMessage(text string) (cleaned string, cut bool) {
 		}
 	}
 	return b.String(), false
+}
+
+func keepsMessageLines(program string) bool {
+	k := programs.ByProgram(program)
+	return k.IsClaudeCode() || k.IsOpenCode() || k.IsGrok()
+}
+
+// MessageLimit is the most characters ReplyMessage types into an agent of
+// program.
+func MessageLimit(program string) int {
+	if keepsMessageLines(program) {
+		return MaxMessageRunes
+	}
+	return MaxReplyRunes
+}
+
+// MessageSize is how many characters of text would arrive in an agent of
+// program: counted after the cleaning ReplyMessage does, with nothing cut.
+func MessageSize(program, text string) int {
+	clean := cleanReplyUpTo
+	if keepsMessageLines(program) {
+		clean = cleanMessageUpTo
+	}
+	whole, _ := clean(text, math.MaxInt, math.MaxInt)
+	return utf8.RuneCountInString(whole)
+}
+
+// TooLongError is a message ReplyMessage did not type because it is longer
+// than Arbor types into the agent's program: nothing was typed.
+type TooLongError struct {
+	Program    string
+	Size, Most int
+	First      bool // typed as a first message, counted in bytes
+}
+
+// TooLong is the TooLongError of text for an agent of program, nil when it
+// fits whole.
+func TooLong(program, text string) *TooLongError {
+	if size, most := MessageSize(program, text), MessageLimit(program); size > most {
+		return &TooLongError{Program: program, Size: size, Most: most}
+	}
+	return nil
+}
+
+// Sizes is "20,000 characters, Codex takes 2,000".
+func (e *TooLongError) Sizes() string {
+	if e.First {
+		return GroupDigits(e.Size) + " bytes, " + programs.ByProgram(e.Program).Name + " takes " + GroupDigits(e.Most) + " in a first message"
+	}
+	return GroupDigits(e.Size) + " characters, " + programs.ByProgram(e.Program).Name + " takes " + GroupDigits(e.Most)
+}
+
+func (e *TooLongError) Error() string {
+	return e.Sizes() + "; shorten it, or open the agent and paste it there"
+}
+
+// GroupDigits writes n with a comma between thousands ("10,000").
+func GroupDigits(n int) string {
+	s := strconv.Itoa(n)
+	for i := len(s) - 3; i > 0; i -= 3 {
+		s = s[:i] + "," + s[i:]
+	}
+	return s
 }
 
 // ReplyPrefixProblem says why text can't be sent as a reply because of its
@@ -1421,7 +1536,7 @@ func (d *Desk) checkedAgent(ctx context.Context, t Target, k programs.Kind) (pid
 		}
 		return 0, current, nil
 	}
-	if k.IsAntigravity() || k.IsOpenCode() || k.IsGrok() || k.IsMuse() {
+	if !k.IsClaudeCode() {
 		if isShell || !IsProgramCommand(k.Program, current, start) {
 			return 0, "", ErrNotAgent
 		}
@@ -1745,14 +1860,18 @@ var replyCounter int64
 // OpenCode agent keeps its line breaks too, and the look after wants the
 // message or OpenCode's own stand-in for it (openCodePasted). For a Codex
 // agent it is Reply: nobody has looked at how Codex shows a paste of several
-// lines, so the message goes as one line.
+// lines, so the message goes as one line. A message longer than the program's
+// limit (MessageLimit) is refused whole, before anything is typed
+// (TooLongError): it is never cut.
 func (d *Desk) ReplyMessage(ctx context.Context, t Target, program, text string) (cut bool, err error) {
-	k := programs.ByProgram(program)
-	if !k.IsClaudeCode() && !k.IsOpenCode() && !k.IsGrok() {
+	if e := TooLong(program, text); e != nil {
+		return false, e
+	}
+	if !keepsMessageLines(program) {
 		return d.Reply(ctx, t, program, text)
 	}
 	text, cut = CleanMessage(text)
-	return cut, d.pasteReply(ctx, t, program, text, k.IsClaudeCode())
+	return cut, d.pasteReply(ctx, t, program, text, programs.ByProgram(program).IsClaudeCode())
 }
 
 // Reply types text into the target pane and presses Enter, as one pasted
@@ -1813,7 +1932,7 @@ func (d *Desk) pasteReply(ctx context.Context, t Target, program, text string, m
 		out, err = d.captureWith(ctx, t.PaneID, true, true, token)
 		look = readOpenCodeLook(out)
 		screen = look.plain()
-	} else if k.IsClaudeCode() || k.IsAntigravity() {
+	} else if k.IsClaudeCode() || k.IsAntigravity() || k.IsCodex() {
 		styled, err = d.captureForPaste(ctx, t.PaneID, true, token)
 		screen = plainOf(styled)
 	} else {
@@ -1846,6 +1965,18 @@ func (d *Desk) pasteReply(ctx context.Context, t Target, program, text string, m
 		if typed, found := AntigravityInputText(styled); !found {
 			return ErrScreenChanged
 		} else if typed != "" {
+			return ErrBoxNotEmpty
+		}
+	}
+	// Codex's placeholder is told from typed text only by its dim style, so a
+	// capture without any style says nothing about the box, except that a
+	// stand-in for a long paste is never the placeholder.
+	if k.IsCodex() {
+		typed, _ := CodexInputText(styled)
+		if strings.Contains(noSpace(typed), codexStandInHead) {
+			return ErrBoxHoldsPaste
+		}
+		if typed != "" && strings.Contains(styled, "\x1b[") {
 			return ErrBoxNotEmpty
 		}
 	}

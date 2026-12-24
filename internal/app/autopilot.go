@@ -493,7 +493,7 @@ func (m *Model) autopilotAgents() map[string]autopilot.Agent {
 			continue
 		}
 		ag := autopilot.Agent{Listed: r.ListID != "", State: r.State, Last: last[r.Key], SessionID: r.SessionID,
-			PID: r.PID, LiveWorkers: r.LiveWorkers}
+			PID: r.PID, LiveWorkers: r.LiveWorkers, Unread: r.Unread}
 		if !k.IsClaudeCode() {
 			ag.PID = 0
 			if r.PID > 1 {
@@ -938,7 +938,7 @@ func paneUsable(r agentsview.RestartRow, ownPane string) (autopilot.Target, stri
 	}
 	switch claudecode.State(r.State) {
 	case claudecode.StateWorking, claudecode.StateIdle, claudecode.StateNeedsYou:
-	case claudecode.StateUnknown:
+	case claudecode.StateUnknown, "":
 		return autopilot.Target{}, name + " shows nothing Arbor can read yet, so it can't tell whether the agent is running; try again in a moment"
 	default:
 		return autopilot.Target{}, name + " is not running"

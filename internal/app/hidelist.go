@@ -35,6 +35,7 @@ func (m *Model) hideList() {
 		m.notice = "Couldn't fill the window with the agent: " + err.Error()
 		return
 	}
+	m.agents.ShownPaneResized()
 	m.notice = zoom
 }
 

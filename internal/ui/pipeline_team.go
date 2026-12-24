@@ -1082,6 +1082,9 @@ func teamHeadSegs(v TeamView, width int) segs {
 		g.add("◇ nothing waits on you", fcDim)
 	}
 	g.add("   ", fcText).add("● "+strconv.Itoa(t.Working)+" working", fcWorking)
+	if t.Live > 0 {
+		g.add("   ", fcText).add("○ "+strconv.Itoa(t.Live)+" live", fcDim)
+	}
 	g.add("   ", fcText).add("○ "+strconv.Itoa(t.Idle)+" idle", fcDim)
 	since := "today"
 	if !s.Since.IsZero() {
@@ -1214,6 +1217,9 @@ func (L *teamLayout) drawNode(n pipeline.TeamNode, b nodeBox) {
 		}
 	default:
 		age := shortAge(L.now, n.Since)
+		if n.SaysHowLong() {
+			age = ""
+		}
 		words := n.Words
 		pad := inner - ansi.StringWidth(words) - ansi.StringWidth(age)
 		if pad < 1 {
@@ -1269,7 +1275,7 @@ func teamLegend() string {
 	parts := []struct {
 		s   string
 		cls fcls
-	}{{"◆ needs you", fcNeeds}, {"● working", fcWorking}, {"○ idle", fcDim}, {"✓ done since you looked", fcDone}, {"✗ findings", fcFind},
+	}{{"◆ needs you", fcNeeds}, {"● working", fcWorking}, {"○ idle or live", fcDim}, {"✓ done since you looked", fcDone}, {"✗ findings", fcFind},
 		{"═══ work path, chips are pieces of work", fcText}, {"┄┄ older or not yet", fcDim}, {"≈ guess", fcDim}}
 	var b strings.Builder
 	b.WriteString(fcStyle(fcText).Render(" "))
@@ -1670,6 +1676,9 @@ func renderTeamOutline(v TeamView, width, height int) []string {
 	if top.Kind == pipeline.NodeLead {
 		g := segs{{" ", fcText}}
 		g = append(g, outNodeName(top)...)
+		if top.Live() {
+			g.add("  live", fcDim)
+		}
 		lead := "  lead"
 		if line := OneLine(top.Line); line != "" {
 			lead += " · " + line
@@ -1695,6 +1704,8 @@ func renderTeamOutline(v TeamView, width, height int) []string {
 			g.add("  asks you", fcNeeds)
 		} else if l.head.Tone == pipeline.ToneOff {
 			g.add("  not running", fcDim)
+		} else if l.head.Live() {
+			g.add("  live", fcDim)
 		}
 		from := g.width()
 		g = append(g, outChips(t, l.head.ID)...)
@@ -1709,6 +1720,9 @@ func renderTeamOutline(v TeamView, width, height int) []string {
 			kg = append(kg, label(ke, k.ID)...)
 			marks := []mark{{a: l.head.ID, b: k.ID, from: 4, to: kg.width() - 1}}
 			kg = append(kg, outPickedName(v, k)...)
+			if k.Live() {
+				kg.add("  live", fcDim)
+			}
 			from := kg.width()
 			kg = append(kg, outChips(t, k.ID)...)
 			team = append(team, outLine{g: kg, id: k.ID, marks: append(marks, chipMarks(steps, k.ID, from, kg.width()-1)...)})

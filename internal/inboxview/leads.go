@@ -33,6 +33,7 @@ type LeadSeen struct {
 	Cwd, SessionID                                 string // its folder and conversation, for the transcript's time and the context figure
 	Runtime                                        string
 	Undriven                                       bool
+	Asking                                         bool
 	Seen                                           time.Time
 	Used                                           float64
 	HasUsed                                        bool
@@ -149,6 +150,8 @@ func LeadFlags(facts []LeadFact, days int, now time.Time) []Item {
 				line, when = "nudged at "+clock(f.Nudge.At, now), f.Nudge.At
 			case f.Undriven:
 				line = "Arbor can't type the nudge: it did not start this agent"
+			case f.Asking:
+				line = "not nudged yet: it waits for your answer, the nudge comes after it"
 			}
 			out = append(out, Item{
 				Kind: KindFlag, ID: id, Key: id + ":" + stamp(f.BriefMod),

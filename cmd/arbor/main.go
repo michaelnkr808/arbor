@@ -10,6 +10,8 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
+	"strings"
 	"syscall"
 	"time"
 
@@ -76,7 +78,9 @@ func main() {
 			fmt.Fprintln(os.Stderr, "arbor mcp:", err)
 			os.Exit(1)
 		}
-		os.Exit(runMCP(flag.Args()[1:], os.Stdout, os.Stderr, realMCPOps(home)))
+		code := runMCP(flag.Args()[1:], os.Stdout, os.Stderr, realMCPOps(home))
+		loginShells.end()
+		os.Exit(code)
 	case "list": // the agents as lines or JSON, read-only (list.go)
 		os.Exit(runList(flag.Args()[1:], *configDir, os.Stdout, os.Stderr))
 	case "setup": // the checklist of existing Claude work to bring in (setup.go)
@@ -153,12 +157,17 @@ func main() {
 	// own terminal had a person at it.
 	seedIfNew := seedIfNewInstall(*configDir)
 	if ok, relaunched := offerAllowed(offerFrom, flag.Args(), isTerminal(os.Stdin), isTerminal(os.Stdout)); ok {
-		if offerSetupOnFirstRun(*configDir, relaunched) {
+		quit, note := offerSetupOnFirstRun(*configDir, relaunched)
+		if quit {
+			loginShells.end()
 			os.Exit(130) // Ctrl-C at the question: nothing was written
 		}
+		tmuxNotice = strings.Join(slices.DeleteFunc([]string{tmuxNotice, note}, func(s string) bool { return s == "" }), "; ")
 	}
 	seedIfNew()
-	if err := run(*session, *configDir, tmuxNotice); err != nil {
+	err := run(*session, *configDir, tmuxNotice)
+	loginShells.end()
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "arbor:", err)
 		os.Exit(1)
 	}

@@ -244,7 +244,9 @@ func (m *State) ownRecord(project, session string) (string, tracking.NameHolder)
 // on a paused agent): tmuxdesk.Desk.RestoreRecorded, so a leftover shell that
 // holds its name is reused rather than the agent starting as name-2. Tests
 // stand in with the start hook (SetBranchOps) or SetRestoreStart.
-func (m *State) startAgain() restorer {
+func (m *State) startAgain() restorer { return m.notedAgain(m.restoreStart()) }
+
+func (m *State) restoreStart() restorer {
 	if f := m.agents.startFn; f != nil {
 		return func(ctx context.Context, o tmuxdesk.StartOptions, _ int) (tmuxdesk.Started, bool, error) {
 			st, err := f(ctx, o)
@@ -567,6 +569,7 @@ type Restored struct {
 	Name, Pane string
 	PID        int
 	Reused     bool
+	Running    bool
 	Fresh      bool
 	// NewID is the id the fresh start gave its new conversation (FreshID).
 	NewID string
@@ -587,8 +590,14 @@ func (m *State) RestoreRefusal() string {
 		return ""
 	}
 	for _, k := range programs.All() {
-		if !k.IsClaudeCode() && k.Allows(programs.BringBack) && m.tmuxRefusalFor(k.Program) == "" {
+		if k.IsClaudeCode() || !k.Allows(programs.BringBack) {
+			continue
+		}
+		switch m.tmuxRefusalFor(k.Program) {
+		case "":
 			return ""
+		case agentStarting:
+			claude = agentStarting
 		}
 	}
 	return claude
@@ -662,12 +671,13 @@ func (m *State) RestoreAgent(ctx context.Context, spec RestoreSpec) (Restored, e
 		m.openCodeIdentityBack(&opts, spec.Role)
 	}
 	m.keepRecordedMode(&opts, id, spec.Dir)
-	typed := ""
+	typed, promptCut, linesCut := "", false, ""
 	if newAgain {
-		first, err := m.identityAgain(k, spec.Role)
+		first, cut, err := m.identityAgain(k, spec.Role)
 		if err != nil {
 			return Restored{}, tmuxdesk.NothingStarted(err)
 		}
+		promptCut = cut
 		if k.FirstPrompt == programs.PromptTyped {
 			typed = first
 		} else if first != "" && k.FirstPrompt == programs.PromptArg {
@@ -681,6 +691,7 @@ func (m *State) RestoreAgent(ctx context.Context, spec RestoreSpec) (Restored, e
 		}
 		start = m.desk.RestoreRecorded
 	}
+	start = m.notedAgain(start)
 	asked := spec.AskedName // the node's: "" for a record saved before it was kept, which keeps its name
 	_, self := m.ownRecord(spec.ProjectID, opts.Name)
 	if spec.Node != "" && spec.ProjectID != "" {
@@ -697,43 +708,50 @@ func (m *State) RestoreAgent(ctx context.Context, spec RestoreSpec) (Restored, e
 	defer cancel()
 	briefedOpts, left := m.briefedKeeping(opts, spec.ID)
 	if newAgain {
-		briefedOpts, left = m.briefed(opts, "")
+		briefedOpts, left, linesCut = m.briefedCut(opts, "", startPos{})
 	}
 	if typed != "" {
 		rules, lines, typedLeft, _ := m.projectParts(opts, "", m.TeamOn(), startPos{})
 		left = firstText(left, typedLeft)
-		typed, _ = joinPromptParts(typed, rules, lines)
+		_, linesCut = joinPromptParts(typed, rules, lines)
+		typed = joinWhole(" ", typed, rules, lines)
 	}
-	st, reused, err := start(ctx, briefedOpts, spec.OldPID)
+	message := NewFirstMessage(typed)
+	message.keeps = true
+	ctx = WithFirstMessage(ctx, message)
+	st, reused, err := start(withStartNode(ctx, spec.Node), briefedOpts, spec.OldPID)
 	if err != nil {
-		return Restored{}, fmt.Errorf("the agent did not start: %w", err)
+		return Restored{}, startFailed(err)
 	}
 	m.carryPositions(opts.Dir, had, st.Name)
 	m.holdRulesLeft(st.Pane, st.PID, left)
+	went := FirstMessageCut(promptCut, linesCut)
 	if typed != "" {
-		if err := m.typeCodexPrompt(ctx, st.Name, typed); err != nil {
+		if err := m.typeFirst(ctx, message, st.Name); err != nil {
+			went = ""
 			m.setRoleNote(common.CleanLine(st.Name, 20) + " started without its " + common.CleanLine(spec.Role, 20) + " identity: its prompt was not typed (" + common.CleanLine(err.Error(), 80) + ")")
 		}
 	}
-	return Restored{Name: st.Name, Pane: st.Pane, PID: st.PID, Reused: reused, Fresh: fresh, NewID: newID}, nil
+	if went != "" {
+		m.setRoleNote(common.CleanLine(st.Name, 20) + ": " + went + fmt.Sprintf(" (cut at %d characters)", tmuxdesk.MaxSendBytes))
+	}
+	return Restored{Name: st.Name, Pane: st.Pane, PID: st.PID, Reused: reused, Running: st.Running, Fresh: fresh, NewID: newID}, nil
 }
 
-func (m *State) identityAgain(k programs.Kind, role string) (string, error) {
+func (m *State) identityAgain(k programs.Kind, role string) (text string, cut bool, err error) {
 	if role == "" || k.FirstPrompt != programs.PromptTyped && k.FirstPrompt != programs.PromptArg {
-		return "", nil
+		return "", false, nil
 	}
 	got, problem := m.resolveRoleOn(role, k.ID)
-	text := ""
 	if problem == "" {
-		var err error
-		if text, _, err = readPromptFor(k.Program, got.PromptFile); err != nil {
+		if text, cut, err = readPromptFor(k.Program, got.PromptFile); err != nil {
 			problem = "its prompt can't be read (" + common.CleanLine(err.Error(), 80) + ")"
 		}
 	}
 	if problem != "" {
-		return "", errors.New("its identity " + common.CleanLine(role, 30) + " can't be used now: " + common.CleanLine(problem, 100))
+		return "", false, errors.New("its identity " + common.CleanLine(role, 30) + " can't be used now: " + common.CleanLine(problem, 100))
 	}
-	return text, nil
+	return text, cut, nil
 }
 
 func (m *State) ProcessReader() func(pids []int) (map[int]string, map[int]bool) {

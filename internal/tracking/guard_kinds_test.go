@@ -181,7 +181,6 @@ var kindsProgramLeft = map[string]string{
 	"internal/agentsview/answer_all.go allCandidates":           kindsTyping,
 	"internal/agentsview/diff_notes.go noteBoxLines":            kindsTyping,
 	"internal/agentsview/diff_notes_msg.go composeNotes":        kindsTyping,
-	"internal/agentsview/diff_notes_msg.go notesSize":           kindsTyping,
 	"internal/agentsview/held.go heldChanged":                   kindsTyping,
 	"internal/agentsview/held.go sendHeld":                      kindsTyping,
 	"internal/agentsview/agents_team.go teamMembers":            "names a team's members; nothing is typed",

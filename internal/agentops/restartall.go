@@ -113,6 +113,7 @@ type restartRun struct {
 	Scope  string
 	Others []restartOther
 	ByHand []string
+	Unsure []string
 }
 
 type restartOther struct {
@@ -199,6 +200,7 @@ type restartStepMsg struct {
 	WasState  string
 	WasStatus tree.NodeStatus
 	Unsure    string
+	Noted     string
 }
 
 // How long a restart waits for the old process to let go of its conversation
@@ -805,14 +807,19 @@ func (m *State) restartStep(i int) tea.Cmd {
 	it := run.Items[i]
 	run.Next = i
 	m.host.SetNotice(fmt.Sprintf("Restarting %s (%d of %d)...", it.Row.Name, i+1, len(run.Items)))
-	wasState, wasStatus := "", tree.StatusIdle
+	wasState, wasStatus, noted := "", tree.StatusIdle, ""
 	if n := m.host.Tree().Get(it.NodeID); n != nil {
-		wasState, wasStatus = n.ClaudeState, n.Status
-		n.Paused, n.ResumeID = true, it.Row.SessionID
-		m.notePaused(n)
+		wasState, wasStatus, n.ResumeID = n.ClaudeState, n.Status, it.Row.SessionID
 		if !it.Own && n.ClaudeCwd == "" {
 			n.ClaudeCwd = it.Row.Cwd
 		}
+		var err error
+		if noted, err = m.noteStop(n, stopNoteOf(stopToRestart, it)); err != nil {
+			out := restartStepMsg{Index: i, Project: m.host.Project().ID, ClaimKey: it.Row.SessionID, WasState: wasState, WasStatus: wasStatus, Err: err}
+			return func() tea.Msg { return out }
+		}
+		n.Paused = true
+		m.notePaused(n)
 		_ = m.host.Tree().SetClaudeState(n.ID, "paused", tree.StatusIdle)
 		m.host.Persist()
 	}
@@ -825,10 +832,13 @@ func (m *State) restartStep(i int) tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 4*foldTimeout)
 		defer cancel()
-		out := restartStepMsg{Index: i, Project: project, ClaimKey: it.Row.SessionID, WasState: wasState, WasStatus: wasStatus}
+		out := restartStepMsg{Index: i, Project: project, ClaimKey: it.Row.SessionID, WasState: wasState, WasStatus: wasStatus, Noted: noted}
 		ctx = tmuxdesk.WithReportSink(ctx, &out.Report)
 		if reported {
 			ctx = tmuxdesk.WithOldReport(tmuxdesk.WithReported(ctx, it.Row.SessionID), oldReport)
+		}
+		if out.Err = checkStarts(host); out.Err != nil {
+			return out
 		}
 		if out.Err = restartStop(ctx, host, it); out.Err != nil {
 			return out
@@ -852,6 +862,12 @@ func (m *State) restartStep(i int) tea.Cmd {
 			// The old process may still be letting go of its conversation.
 			if out.Err == nil && out.Pane.First.PID > 1 {
 				out.Pane.First.Start, out.Pane.Server = identify(ctx, out.Pane.First.PID)
+			}
+			if p, runs := tmuxdesk.LatePane(out.Err); runs {
+				out.Pane = tracking.Pane{Session: p.Session, ID: p.Pane, First: tracking.Proc{PID: p.PID}}
+				if out.Pane.First.Start, out.Pane.Server = identify(ctx, p.PID); out.Pane.First.Start != "" {
+					out.Err = nil
+				}
 			}
 			if out.Err == nil || !strings.Contains(out.Err.Error(), "running right now") ||
 				time.Since(start) > restartRetryFor || ctx.Err() != nil {
@@ -911,6 +927,8 @@ type stopOneMsg struct {
 	// paused: an agent that was not stopped gets them back.
 	WasState  string
 	WasStatus tree.NodeStatus
+	Noted     string
+	Note      stopNote
 }
 
 // StopLikeRestart stops the listed agent with this row key the way :restart
@@ -919,7 +937,11 @@ type stopOneMsg struct {
 // later ... is refused, with :restart's reason as the notice). The engine
 // works on the agent's own project (the shell sees to it). Its node then shows
 // as stopped by a restart.
-func (m *State) StopLikeRestart(key string) tea.Cmd {
+func (m *State) StopLikeRestart(key string) tea.Cmd { return m.stopLikeRestart(key, false) }
+
+func (m *State) StopToStartAgain(key string) tea.Cmd { return m.stopLikeRestart(key, true) }
+
+func (m *State) stopLikeRestart(key string, again bool) tea.Cmd {
 	found, ok := m.restartRowWith(key)
 	var asked []RestartRow
 	if ok {
@@ -962,13 +984,23 @@ func (m *State) StopLikeRestart(key string) tea.Cmd {
 	m.book().stopping[n.ID] = true // until its answer: p again and :restart leave it alone
 	// Held as paused while it stops, so a poll that no longer lists it can't
 	// take it for an ended agent (the restart does the same).
-	wasState, wasStatus := n.ClaudeState, n.Status
-	n.Paused, n.ResumeID = true, it.Row.SessionID
-	m.notePaused(n)
-	tracking.Stopped(n) // its listing is the paused row's while the stop is on its way (tracking Index.Stopped)
+	why := stopLike
+	if again {
+		why = stopToClose
+	}
+	wasState, wasStatus, note := n.ClaudeState, n.Status, stopNoteOf(why, it)
+	n.ResumeID = it.Row.SessionID
 	if n.ClaudeCwd == "" {
 		n.ClaudeCwd = it.Dir
 	}
+	noted, err := m.noteStop(n, note)
+	if err != nil {
+		out := stopOneMsg{NodeID: n.ID, Name: row.Name, Project: m.host.Project().ID, Err: err, WasState: wasState, WasStatus: wasStatus}
+		return func() tea.Msg { return out }
+	}
+	n.Paused = true
+	m.notePaused(n)
+	tracking.Stopped(n) // its listing is the paused row's while the stop is on its way (tracking Index.Stopped)
 	_ = m.host.Tree().SetClaudeState(n.ID, "paused", tree.StatusIdle)
 	m.host.Persist()
 	m.host.SetNotice("Pausing " + common.CleanLine(row.Name, common.MaxTitleRunes) + "...")
@@ -976,7 +1008,14 @@ func (m *State) StopLikeRestart(key string) tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 4*foldTimeout)
 		defer cancel()
-		return stopOneMsg{NodeID: id, Name: name, Project: project, Err: restartStop(ctx, host, it), WasState: wasState, WasStatus: wasStatus}
+		var err error
+		if again {
+			err = checkStarts(host)
+		}
+		if err == nil {
+			err = restartStop(ctx, host, it)
+		}
+		return stopOneMsg{NodeID: id, Name: name, Project: project, Err: err, WasState: wasState, WasStatus: wasStatus, Noted: noted, Note: note}
 	}
 }
 
@@ -999,6 +1038,12 @@ func (m *State) paneOn(id string) string {
 // handleStopOne takes the answer: a stopped agent's node is marked stopped by
 // a restart (w restores it); one that was not stopped goes back as it was.
 func (m *State) handleStopOne(msg stopOneMsg) {
+	startsAgain := false
+	defer func() {
+		if !startsAgain {
+			m.stopAnswered(msg.Noted)
+		}
+	}()
 	if !m.book().stopping[msg.NodeID] {
 		return // not a stop this Arbor is waiting for: never over another's result
 	}
@@ -1022,22 +1067,13 @@ func (m *State) handleStopOne(msg stopOneMsg) {
 		// An agent Arbor did not start: the change a restart makes when it
 		// stopped one and could not start it again. It stays paused, and w
 		// resumes it.
-		session := n.Process.TmuxSession
-		tracking.Unadopt(n)
-		tracking.ClearProcess(n)
-		tracking.Holding(n, session)
-		n.Kept = true
-		n.ClaudeID, n.LiveKey = "", ""
-		n.Paused = true
-		_ = t.SetClaudeState(n.ID, "paused", tree.StatusIdle)
+		m.pauseOutside(n, firstNonEmpty(msg.Note.Session, n.Process.TmuxSession), msg.Note.Flags, msg.Note.OwnerName)
 		m.host.Persist()
 	case n != nil:
-		n.Paused, n.StoppedByRestart = false, true
-		m.notePaused(n)
-		_ = t.SetClaudeState(n.ID, "", tree.StatusIdle)
-		m.host.ForgetMiss(n.ID)
+		m.stoppedAsRestart(n)
 		m.host.Persist()
 	}
+	startsAgain = n != nil && msg.Note.For == stopToClose && m.stopStandsUntilStart(msg.Noted)
 	m.host.SetNotice("Paused " + common.CleanLine(msg.Name, common.MaxTitleRunes) + "; its conversation is kept, w brings it back")
 	m.host.LogEvent("Agent " + common.Quoted(msg.Name) + " paused (stopped as a restart would; w restores it)")
 }
@@ -1060,6 +1096,7 @@ func asWarning(err error, target *interface{ IsWarning() bool }) bool {
 
 func (m *State) handleRestartStep(msg restartStepMsg) tea.Cmd {
 	defer m.releaseStart(msg.ClaimKey) // after the answer is written, under the project's lock (startclaim.go)
+	defer m.stopAnswered(msg.Noted)
 	f := m.fold
 	if f == nil || f.Mode != modeRestartAll || f.Restart == nil || msg.Index != f.Restart.Next {
 		return nil
@@ -1118,7 +1155,13 @@ func (m *State) handleRestartStep(msg restartStepMsg) tea.Cmd {
 		m.host.LogEvent("Agent " + common.Quoted(it.Row.Name) + ": restart refused (" + common.CleanLine(msg.Err.Error(), 100) + ")")
 	default:
 		// Stopped, but not started again: it stays paused, and w resumes it.
-		run.Failed = append(run.Failed, restartFail{it.Row.Name, restartNotStartedWhy(msg.Err)})
+		if _, runs := tmuxdesk.RunsIn(msg.Err); runs {
+			run.Done = append(run.Done, it.Row.Name)
+		} else if startSaysItself(msg.Err) {
+			run.Unsure = append(run.Unsure, common.CleanLine(it.Row.Name, 30))
+		} else {
+			run.Failed = append(run.Failed, restartFail{it.Row.Name, restartNotStartedWhy(msg.Err)})
+		}
 		if n != nil {
 			if n.Outside { // the same change w makes when it stops an adopted agent
 				tracking.Unadopt(n)
@@ -1136,7 +1179,11 @@ func (m *State) handleRestartStep(msg restartStepMsg) tea.Cmd {
 			_ = t.SetClaudeState(n.ID, "paused", tree.StatusIdle)
 			m.host.Persist()
 		}
-		m.host.LogEvent("Agent " + common.Quoted(it.Row.Name) + " stopped by :restart but not started again (" + common.CleanLine(msg.Err.Error(), 100) + ")")
+		if startSaysItself(msg.Err) {
+			m.host.LogEvent("Agent " + common.Quoted(it.Row.Name) + " stopped by :restart; " + common.CleanLine(msg.Err.Error(), 200))
+		} else {
+			m.host.LogEvent("Agent " + common.Quoted(it.Row.Name) + " stopped by :restart but not started again (" + common.CleanLine(msg.Err.Error(), 100) + ")")
+		}
 	}
 	run.Next++
 	return m.restartFrom(run.Next)
@@ -1225,6 +1272,9 @@ func (r *restartRun) finalNotice() string {
 	}
 	if len(r.ByHand) > 0 {
 		s += "; " + r.byHandWords()
+	}
+	if len(r.Unsure) > 0 {
+		s += "; Arbor can't tell yet whether " + strings.Join(r.Unsure, ", ") + " started again (tmux did not answer in time): it says so once it knows"
 	}
 	if len(r.Failed) == 0 {
 		return s

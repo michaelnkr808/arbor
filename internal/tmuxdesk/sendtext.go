@@ -3,6 +3,7 @@ package tmuxdesk
 import (
 	"context"
 	"errors"
+	"math"
 	"regexp"
 	"strings"
 	"time"
@@ -113,6 +114,10 @@ func CleanPromptLinesCut(text string) (cleaned string, cut bool) {
 }
 
 func CleanSendTextCut(text string) (cleaned string, cut bool) {
+	return cleanSendUpTo(text, MaxSendBytes)
+}
+
+func cleanSendUpTo(text string, most int) (cleaned string, cut bool) {
 	var b strings.Builder
 	lastSpace := true // so the text does not start with a space
 	for _, r := range text {
@@ -130,7 +135,7 @@ func CleanSendTextCut(text string) (cleaned string, cut bool) {
 		} else {
 			lastSpace = false
 		}
-		if b.Len()+utf8.RuneLen(r) > MaxSendBytes {
+		if b.Len()+utf8.RuneLen(r) > most {
 			cut = true
 			break
 		}
@@ -223,6 +228,9 @@ func (d *Desk) SendFirstMessage(ctx context.Context, session, text string, wait 
 			if err := d.checkTarget(ctx, target, programs.ByProgram(ProgramCodex)); err != nil {
 				return err
 			}
+			if err := beforePaste(ctx); err != nil {
+				return err
+			}
 			return d.SendText(ctx, pane, text)
 		}
 		if !time.Now().Before(deadline) {
@@ -232,6 +240,68 @@ func (d *Desk) SendFirstMessage(ctx context.Context, session, text string, wait 
 			return ctx.Err()
 		}
 	}
+}
+
+func beforePaste(ctx context.Context) error {
+	if f, ok := ctx.Value(beforePasteKey{}).(func() error); ok && f != nil {
+		return f()
+	}
+	return nil
+}
+
+// FirstMessageSize is how many bytes of text TypeFirstMessage would type:
+// counted after the cleaning SendText does, with nothing cut.
+func FirstMessageSize(text string) int {
+	return len(CleanSendTextWhole(text))
+}
+
+// CleanSendTextWhole is CleanSendText with nothing cut.
+func CleanSendTextWhole(text string) string {
+	whole, _ := cleanSendUpTo(text, math.MaxInt)
+	return whole
+}
+
+// FirstMessageTooLong is the TooLongError of a first message TypeFirstMessage
+// would type into an agent of program, nil when it fits whole.
+func FirstMessageTooLong(program, text string) *TooLongError {
+	if size := FirstMessageSize(text); size > MaxSendBytes {
+		return &TooLongError{Program: program, Size: size, Most: MaxSendBytes, First: true}
+	}
+	return nil
+}
+
+func (d *Desk) TypeFirstMessage(ctx context.Context, t Target, text string) error {
+	if e := FirstMessageTooLong(ProgramCodex, text); e != nil {
+		return e
+	}
+	if _, _, err := d.checkedAgent(ctx, t, programs.ByProgram(ProgramCodex)); err != nil {
+		return err
+	}
+	if in, err := d.PaneInMode(ctx, t.PaneID); err != nil {
+		return err
+	} else if in {
+		return ErrPaneInMode
+	}
+	styled, err := d.CapturePaneStyled(ctx, t.PaneID, 60)
+	if err != nil {
+		return err
+	}
+	if ok, _ := ReplyReady(plainOf(styled), ProgramCodex); !ok {
+		return ErrScreenChanged
+	}
+	switch typed, found := CodexInputText(styled); {
+	case !found:
+		return ErrScreenChanged
+	case typed != "":
+		return ErrBoxNotEmpty
+	}
+	if err := beforePaste(ctx); err != nil {
+		return err
+	}
+	if err := d.SendText(ctx, t.PaneID, text); err != nil {
+		return pasteTried{err}
+	}
+	return nil
 }
 
 // codexPaneOf finds the id of the codex pane of a session.

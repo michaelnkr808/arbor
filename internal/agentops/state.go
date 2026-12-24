@@ -20,6 +20,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/michaelnkr808/arbor/internal/programs"
+	"github.com/michaelnkr808/arbor/internal/tracking"
 	"github.com/michaelnkr808/arbor/internal/tree"
 	"github.com/michaelnkr808/arbor/internal/ui"
 )
@@ -40,6 +41,8 @@ type State struct {
 	ProgramMissing func(programs.Kind) string
 
 	StartAgainRefusal func(*tree.Node) string
+
+	StartUnderWay func() bool
 
 	// stopNode is the agent node s asked "stop it? y/n" about, "" when no
 	// question is open (see agents.go). stopName is how the question names it,
@@ -89,6 +92,8 @@ type State struct {
 	// restart stopped stops waiting for that (restore.go); zero when no R
 	// waits.
 	restoreWait time.Time
+
+	restoreStart bool
 }
 
 // Book is what the agentops engine remembers, in memory only, about the agent
@@ -151,6 +156,15 @@ type Book struct {
 	// read again only when another report comes.
 	reportsJudged map[string]time.Time
 	cut           cutBook
+	stops         stopBook
+	goneOnce      map[string]string
+	bound         map[string]boundAgent
+}
+
+type boundAgent struct {
+	node, key, conv, pane string
+	proc                  tracking.Proc
+	left                  time.Time
 }
 
 // forget drops what the Book remembers about nodes that are gone.
@@ -167,6 +181,8 @@ func (b *Book) forget(gone map[string]bool) {
 		delete(b.pausedAt, id)
 		delete(b.startedUnder, id)
 		delete(b.ownStart, id)
+		delete(b.stops.cut, id)
+		delete(b.goneOnce, id)
 	}
 }
 

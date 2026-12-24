@@ -77,6 +77,18 @@ func antigravityAsks(lines []string) bool {
 	return n >= 2 && !strings.HasPrefix(lines[n-1], antigravityIdleMark) && strings.HasPrefix(strings.TrimSpace(lines[n-2]), antigravityNavigate)
 }
 
+func antigravityHoldsCommand(lines []string) bool {
+	if !antigravityAsks(lines) {
+		return false
+	}
+	for i := len(lines) - 3; i > 1; i-- {
+		if plainRule(lines[i]) {
+			return strings.HasPrefix(strings.TrimSpace(lines[i-1]), antigravityPrompt+" /") && plainRule(lines[i-2])
+		}
+	}
+	return false
+}
+
 // antigravityAtBox reports whether Antigravity sits at its box with text in
 // it or none: a status row under the box's bottom rule that is not the
 // working one, and no question on screen. Once text is typed, the status row
@@ -96,6 +108,8 @@ func antigravityAtBox(lines []string) bool {
 func AntigravityReadiness(screen string) (NotReady, string) {
 	lines := cleanLines(screen)
 	switch {
+	case antigravityHoldsCommand(lines):
+		return NotReadyNoInput, BoxHeldWhy
 	case antigravityAsks(lines):
 		return NotReadyAsking, AntigravityAskingWhy
 	case len(lines) > 0 && strings.HasPrefix(lines[len(lines)-1], antigravityBusyMark):

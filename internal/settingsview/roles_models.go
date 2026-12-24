@@ -115,7 +115,7 @@ func (s *State) listsNote(r workspace.Role, key string) string {
 	case key != "model" && key != "effort" || r.Backend == "":
 		return ""
 	case key == "effort" && len(effortChoices(r)) == 0:
-		return "Effort doesn't apply to " + k.Name
+		return k.Lacks(programs.Effort)
 	case !listed:
 		return ""
 	case tab.reading[k.ID]:
@@ -135,7 +135,7 @@ func roleHint(r workspace.Role, key string) string {
 	if key == "effort" {
 		levels := effortChoices(r)
 		if len(levels) == 0 {
-			return "nothing: effort doesn't apply to " + programs.ByID(r.Backend).Name
+			return "nothing: " + programs.ByID(r.Backend).Lacks(programs.Effort)
 		}
 		return "(none) | " + strings.Join(levels, " | ")
 	}
@@ -147,7 +147,7 @@ func programLines(r workspace.Role) []ui.PageLine {
 	for _, id := range workspace.RoleBackends() {
 		var parts []string
 		if v := r.Models[id]; v != "" {
-			parts = append(parts, common.CleanLine(v, 60))
+			parts = append(parts, common.CleanLine(workspace.OneLevelModel(id, v, r.Efforts[id]), 60))
 		}
 		if v := r.Efforts[id]; v != "" {
 			parts = append(parts, common.CleanLine(v, 20)+" effort")

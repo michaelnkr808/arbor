@@ -757,7 +757,14 @@ func (m *State) pickerView() ui.AgentPicker {
 		case choiceRole:
 			pc.Lead, pc.Enter = "", "↵ start"
 		case choiceFlags:
-			pc.Enter = "↵ edit flags"
+			switch k := pickerKind(c.runWord()); {
+			case k.Has(programs.ExtraFlags):
+				pc.Enter = "↵ edit flags"
+			case p.Flags != "" && p.FlagsFrom == "":
+				pc.Enter = "↵ clear flags"
+			default:
+				pc.Enter = "↵ why no flags"
+			}
 		case choiceProgram:
 			pc.Enter = "↵ next program"
 		case choiceIdentity, choiceModel, choiceEffort:
@@ -1213,13 +1220,20 @@ func (m *State) startAgentAt(opts tmuxdesk.StartOptions, projectID, first string
 		left, linesCut = firstText(left, typedLeft), firstText(linesCut, typedCut)
 		var st tmuxdesk.Started
 		var made *WorktreeMade
+		note := AgentStartedMsg{Program: opts.Program, Skip: opts.SkipPermissions, Model: opts.Model, Dir: opts.Dir, ProjectID: projectID, Requested: requested, Began: began}.withRole(role, opts)
+		if wt != nil {
+			note.Runtime, note.Wt = programs.ByProgram(programOf(opts.Program)).Runtime, &WorktreeMade{Title: wt.title, ParentName: wt.parent}
+		}
+		note.SpecialistRequest, note.SpecialistAttempt, note.Worker = pos.request, pos.attempt, pos.worker
+		asked := &newStart{msg: note, first: firstMessageOf(typed, pos.worker)}
+		startCtx := withNewStart(callCtx, asked)
 		if wt == nil {
-			st, err = startNamed(callCtx, start, briefedOpts)
+			st, err = startNamed(startCtx, start, briefedOpts)
 		} else {
-			made, st, err = startInOwnWorktree(callCtx, g, start, projectID, *wt, briefedOpts)
+			made, st, err = startInOwnWorktree(startCtx, g, start, projectID, *wt, briefedOpts)
 		}
 		final := st.Name
-		msg := AgentStartedMsg{RulesLeft: left, Name: final, Pane: st.Pane, PID: st.PID, Program: opts.Program, Skip: opts.SkipPermissions, Model: opts.Model, Dir: opts.Dir, ProjectID: projectID, FirstMessage: typed, PromptCut: cut, LinesCut: linesCut, Requested: requested, Err: err, Began: began}.withRole(role, opts)
+		msg := AgentStartedMsg{RulesLeft: left, Name: final, Pane: st.Pane, PID: st.PID, Program: opts.Program, Skip: opts.SkipPermissions, Model: opts.Model, Dir: opts.Dir, ProjectID: projectID, FirstMessage: tmuxdesk.CleanSendText(typed), PromptCut: cut, LinesCut: linesCut, Requested: requested, Err: err, Began: began, first: asked.first, late: asked.late}.withRole(role, opts)
 		if err == nil {
 			msg.Start, msg.Server = identify(callCtx, st.PID)
 			msg.Conv = st.SessionID
@@ -1235,7 +1249,10 @@ func (m *State) startAgentAt(opts tmuxdesk.StartOptions, projectID, first string
 // HandleAgentStarted reports the result of a start. The log line has the
 // session name only, never the prompt file, model or folder.
 func (m *State) HandleAgentStarted(msg AgentStartedMsg) tea.Cmd {
-	m.agents.StartingAgent = false
+	m.agents.StartingAgent, m.agents.startFailed = false, msg.Err != nil
+	if strings.Contains(m.host.Notice(), agentStarting) {
+		defer func() { m.host.SetNotice(strings.TrimRight(m.host.Notice(), ". ") + ". " + keyMissedNote) }()
+	}
 	var finish tea.Cmd // an approved specialist's outcome, written off the UI thread (agents_specialists.go)
 	switch {
 	case msg.SpecialistRequest != "" && msg.Worker != nil:
@@ -1262,7 +1279,7 @@ func (m *State) HandleAgentStarted(msg AgentStartedMsg) tea.Cmd {
 		msg.Dir = msg.Wt.Path
 	}
 	delete(m.agents.backs, msg.Requested)
-	m.agents.Started[msg.Name] = StartedAgent{At: time.Now(), Began: msg.Began, Skip: msg.Skip, ProjectID: msg.ProjectID, Pane: msg.Pane, PID: msg.PID, Start: msg.Start, Server: msg.Server, Program: msg.Program, Model: msg.Model, Dir: msg.Dir, Role: msg.Role, Effort: msg.Effort, Permission: msg.Permission, Flags: msg.Flags, Asked: msg.Requested, Conv: msg.Conv}
+	m.agents.Started[msg.Name] = msg.startedAgent()
 	m.host.LogEventIn(msg.ProjectID, "Agent "+common.Quoted(msg.Name)+" started") // filed under the project it was started for
 	notice := StartedNotice(msg)
 	if msg.SpecialistRequest == "" {
@@ -1277,9 +1294,17 @@ func (m *State) HandleAgentStarted(msg AgentStartedMsg) tea.Cmd {
 	}
 	m.remoteStarted(msg)
 	if msg.FirstMessage != "" {
-		return tea.Batch(m.pollNow(), m.sendFirstMessageCmd(msg.Name, msg.FirstMessage, msg.PromptCut, msg.LinesCut, msg.Worker != nil), finish)
+		return tea.Batch(m.pollNow(), m.sendFirstMessageCmd(msg.Name, msg.FirstMessage, msg.PromptCut, msg.LinesCut, msg.Worker != nil, msg.first), finish)
 	}
 	return tea.Batch(m.pollNow(), finish)
+}
+
+func (msg AgentStartedMsg) startedAgent() StartedAgent {
+	program := msg.Program
+	if program == "" {
+		program = programOf(msg.Runtime)
+	}
+	return StartedAgent{At: time.Now(), Began: msg.Began, Skip: msg.Skip, ProjectID: msg.ProjectID, Pane: msg.Pane, PID: msg.PID, Start: msg.Start, Server: msg.Server, Program: program, Model: msg.Model, Dir: msg.Dir, Role: msg.Role, Effort: msg.Effort, Permission: msg.Permission, Flags: msg.Flags, Asked: msg.Requested, Conv: msg.Conv}
 }
 
 // startPick is a start the user made with c: the cursor's key and the count
@@ -1341,7 +1366,7 @@ func StartedNotice(msg AgentStartedMsg) string {
 	if msg.PromptCut && msg.FirstMessage == "" {
 		return "Started " + name + " with only the start of its identity's prompt (the rest did not fit); stuck? Enter shows it"
 	}
-	if msg.LinesCut != "" {
+	if msg.LinesCut != "" && !msg.PromptCut {
 		return "Started " + name + " with its whole identity prompt, but " + cutWords(msg.LinesCut) + " did not fit; stuck? Enter shows it"
 	}
 	return "Started " + name + "; stuck? Enter shows it"

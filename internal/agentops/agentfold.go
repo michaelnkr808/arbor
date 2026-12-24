@@ -293,6 +293,9 @@ func (m *State) parentNotAtRest(p foldPlan) string {
 	}
 	switch parent.ClaudeState {
 	case "idle", "done":
+		if row, ok := m.restartRowWith(parent.LiveKey); ok && row.Unread {
+			return parentUnknownNotice
+		}
 		return ""
 	case "":
 		return parentUnknownNotice
@@ -692,6 +695,9 @@ func (m *State) startFoldSummary() tea.Cmd {
 		if src.Why != "" {
 			why = src.Why
 		}
+		if k := programs.ByRuntime(f.Plan.Runtime); !k.Has(programs.PullRequestSummary) {
+			why = k.Lacks(programs.PullRequestSummary)
+		}
 		return m.foldNoSummary(why, "Not folded: "+f.Plan.ChildName+": "+why)
 	}
 	f.Phase, f.Forked, f.Tail = foldSumming, fork, !fork
@@ -784,8 +790,8 @@ func (m *State) foldSummaryProvider(runtime string, src SideSource, agentModel s
 		want = programs.IDOpenCode
 	}
 	switch why = m.host.BackendNotReady(want); {
-	case !k.IsClaudeCode() && !k.IsCodex() && !k.IsOpenCode():
-		why = "Arbor can't copy a " + k.Name + " session" // never forked as Claude's (an Antigravity agent reaches here by P; planOwn refuses the other programs first)
+	case !k.Has(programs.PullRequestSummary):
+		why = k.Lacks(programs.PullRequestSummary) // never forked as Claude's (an Antigravity agent reaches here by P; planOwn refuses the other programs first)
 	case src.Fork == "":
 		why = "no session of it was found to copy"
 	case why != "":

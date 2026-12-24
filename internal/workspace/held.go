@@ -98,6 +98,7 @@ type HeldMessage struct {
 	RefusedAt time.Time `json:"refused_at,omitempty"`
 	Why       string    `json:"why,omitempty"`
 	From      string    `json:"from,omitempty"`
+	First     bool      `json:"first,omitempty"`
 }
 
 type heldFile struct {

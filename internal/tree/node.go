@@ -222,6 +222,7 @@ type Node struct {
 	// before it existed: those keep their tmux name as it is.
 	AskedName        string `json:"asked_name,omitempty"`
 	StoppedByRestart bool   `json:"stopped_by_restart,omitempty"`
+	EndUnseen        bool   `json:"end_unseen,omitempty"`
 	// OutsideBranch is the branch of the linked worktree an outside agent works
 	// in ("" in the project's own folder). It is read again on every poll and
 	// never saved.
@@ -284,6 +285,9 @@ type Process struct {
 	// also the start time of an agent Arbor started (what a restore checks).
 	ClaudePID   int    `json:"claude_pid,omitempty"`
 	ClaudeStart string `json:"claude_start,omitempty"`
+	Since       int64  `json:"agent_since,omitempty"`
+	GoneOn      string `json:"gone_on,omitempty"`
+	GreetedAt   int64  `json:"greeted_at,omitempty"`
 }
 
 // TreeState is everything that gets saved to disk.

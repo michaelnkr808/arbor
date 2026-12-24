@@ -472,7 +472,7 @@ func (u *startUncertain) Unwrap() error { return u.err }
 
 func StartMayHaveRun(err error) bool {
 	var u *startUncertain
-	return errors.As(err, &u)
+	return errors.As(err, &u) || StartUnsure(err)
 }
 
 // startedNothingErr marks an error a start returned before it sent any
@@ -821,6 +821,18 @@ func CheckOpenCodeModel(model string) error {
 // checkStartOptions validates the options, makes o.Dir absolute, and returns
 // the sanitized name (the folder name when none was given).
 func checkStartOptions(o *StartOptions) (string, error) {
+	turn, err := takeFirstTurn(o)
+	if err != nil {
+		return "", err
+	}
+	name, err := checkOptions(o)
+	if len(turn) > 0 {
+		o.Args = slices.Concat(o.Args, turn)
+	}
+	return name, err
+}
+
+func checkOptions(o *StartOptions) (string, error) {
 	if err := checkProgramFields(o); err != nil {
 		return "", err
 	}
@@ -887,7 +899,7 @@ func checkStartOptions(o *StartOptions) (string, error) {
 	}
 	if len(o.ExtraFlags) > 0 {
 		if !startKind(o.Program).Launch().ExtraFlags {
-			return "", fmt.Errorf("extra flags are for Claude Code agents only")
+			return "", fmt.Errorf("extra flags are for Claude Code agents only: %s", startKind(o.Program).Lacks(programs.ExtraFlags))
 		}
 		if err := CheckExtraFlags(o.ExtraFlags); err != nil {
 			return "", err
@@ -1049,6 +1061,8 @@ func (d *Desk) hasSession(ctx context.Context, name string) (bool, error) {
 func startArgs(name, programPath string, o StartOptions) []string {
 	k := startKind(o.Program)
 	l := k.Launch()
+	var turn []string
+	o.Args, turn = splitFirstTurn(o)
 	args := []string{"new-session", "-d", "-s", name}
 	args = append(args, openCodeEnvArgs(l, o)...)
 	if o.Dir != "" {
@@ -1129,7 +1143,11 @@ func startArgs(name, programPath string, o StartOptions) []string {
 		}
 		args = append(args, launchFlags(l, o)...)
 		args = append(args, gitWords...)
-		return append(args, codexMCPWords(k, o)...)
+		args = append(args, codexMCPWords(k, o)...)
+		if n := len(turn); n > 0 {
+			args = append(append(args, turn[:n-1]...), tmuxSafe(turn[n-1]))
+		}
+		return args
 	}
 	if o.NameAsSession {
 		o.Args = append([]string{"--name", name}, o.Args...) // o is a copy: the caller's Args stay as they were

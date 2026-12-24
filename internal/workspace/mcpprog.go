@@ -141,7 +141,7 @@ func MCPHandoffFor(program string, servers []MCPServer, arbor, home, fingerprint
 
 var mcpProgramLabel = map[string]string{
 	MCPClaude: "Claude Code", MCPCodex: "Codex", MCPOpenCode: "OpenCode",
-	MCPGrok: "Grok", MCPMuse: "Muse", MCPAntigravity: "Antigravity",
+	MCPGrok: "Grok", MCPMuse: "Muse Code", MCPAntigravity: "Antigravity",
 }
 
 type mcpTranslation struct {
@@ -161,7 +161,7 @@ func (t mcpTranslation) check() string {
 		return "its name is not one Arbor hands on (letters, digits, _ and -, at most 64)"
 	}
 	if t.program == MCPGrok && t.s.Name[0] >= '0' && t.s.Name[0] <= '9' {
-		return "Grok takes only a server name that starts with a letter or _: rename it"
+		return "Grok Build takes only a server name that starts with a letter or _: rename it"
 	}
 	if !d.Remote() {
 		return ""
@@ -179,7 +179,7 @@ func (t mcpTranslation) check() string {
 		case MCPOpenCode:
 			return "its headers come from a command (headersHelper), and OpenCode has no way to run one"
 		case MCPMuse:
-			return "its headers come from a command (headersHelper), and Arbor knows no way to hand one to Muse"
+			return "its headers come from a command (headersHelper), and Arbor knows no way to hand one to Muse Code"
 		default:
 			return "its headers come from a command (headersHelper), and Arbor won't copy that command into a line for you to run: add the server in " + t.label + " yourself"
 		}
@@ -204,7 +204,7 @@ func (t mcpTranslation) check() string {
 		case mcpVarRef.MatchString(v):
 		case mcpBearerRef.MatchString(v):
 			if t.program == MCPMuse {
-				return "Muse fills a header from a variable only when the variable is the whole value: write the header " + k + " as ${VAR}, with VAR holding all of it"
+				return "Muse Code fills a header from a variable only when the variable is the whole value: write the header " + k + " as ${VAR}, with VAR holding all of it"
 			}
 			if t.program == MCPCodex && !strings.EqualFold(k, "Authorization") {
 				return "Codex fills \"Bearer ${VAR}\" only in Authorization: write the header " + k + " as ${VAR}"

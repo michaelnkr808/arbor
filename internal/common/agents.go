@@ -33,6 +33,7 @@ type AgentEvent struct {
 	Key string
 	// Worker is the blocked worker's name, for EventBlocked only.
 	Worker string
+	Moved  bool
 }
 
 // AgentListener is a function that wants to know what happened to the agents.

@@ -69,6 +69,7 @@ type RestartRow struct {
 	ProcStart string
 	Outside   bool // an agent Arbor did not start (found running in tmux)
 	NotIdle   string
+	Unread    bool
 }
 
 // OwnTmuxSession is the tmux session Arbor itself runs in, "" outside tmux or
@@ -105,7 +106,7 @@ func (m *State) RestartRows() []RestartRow {
 			e.State, e.ListID, e.Cwd = treeState(r), r.TmuxName, r.PaneDir
 			for _, p := range m.panesOf(k) {
 				if p.Name == r.TmuxName {
-					e.Pane, e.NotIdle = p.PaneID, p.NotIdle
+					e.Pane, e.NotIdle, e.Unread = p.PaneID, p.NotIdle, p.Unread
 				}
 			}
 		case r.Session != nil:

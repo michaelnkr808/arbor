@@ -11,9 +11,14 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/michaelnkr808/arbor/internal/keys"
+	"github.com/michaelnkr808/arbor/internal/procgroup"
 )
 
-// PATH repair for `arbor report`, `arbor attach` and the desk start.
+// PATH repair for `arbor attach` and the desk start. (`arbor report`, `list`,
+// `--act` and `mcp serve` look with agentprograms.go, which asks the
+// interactive login shell first and the plain one only when that was silent.)
 //
 // The idea in plain words: when another computer runs `ssh mac arbor report`,
 // the command gets a bare PATH (/usr/bin:/bin:/usr/sbin:/sbin), because no
@@ -44,11 +49,12 @@ type pathRepair struct {
 	// AskShell runs the shell with flags ("-lc" or "-ilc") and script (stdin
 	// from /dev/null) and returns what it printed on stdout.
 	AskShell func(ctx context.Context, shell, flags, script string) ([]byte, error)
+	Known    []string
 }
 
 // realPathRepair works on this process.
 func realPathRepair() pathRepair {
-	return pathRepair{LookPath: exec.LookPath, Getenv: os.Getenv, Setenv: os.Setenv, AskShell: askLoginShell}
+	return pathRepair{LookPath: exec.LookPath, Getenv: os.Getenv, Setenv: os.Setenv, AskShell: askLoginShell, Known: knownFolders()}
 }
 
 // repairPath makes sure every program in need is on PATH, asking the login
@@ -65,18 +71,18 @@ func (p pathRepair) missing(need []string) []string {
 	return out
 }
 
-func (p pathRepair) repair(need []string) error {
-	gone := p.missing(need)
-	if len(gone) == 0 {
-		return nil
-	}
+func (p pathRepair) shell() string {
 	shell := p.Getenv("SHELL")
 	if shell == "" || !filepath.IsAbs(shell) {
-		shell = "/bin/sh"
+		return "/bin/sh"
 	}
+	return shell
+}
+
+func (p pathRepair) ask(shell, flags string, timeout time.Duration) (string, bool) {
 	marker, err := newMarker()
 	if err != nil {
-		return err
+		return "", false
 	}
 	// The marker is printed from two halves, so the script's own text never
 	// holds it (a shell that echoes its command line can't fake the answer).
@@ -86,16 +92,24 @@ func (p pathRepair) repair(need []string) error {
 		value = "(string join : $PATH)"
 	}
 	script := fmt.Sprintf("printf '\\n%%s%%s%%s\\n' '%s' '%s' %s", marker[:half], marker[half:], value)
-	if loginShellOff {
-		return fmt.Errorf("%s not found on PATH; install %s or add %s to your PATH",
-			strings.Join(gone, " and "), plainList(gone, "it", "them"), plainList(gone, "its folder", "their folders"))
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	out, _ := p.AskShell(ctx, shell, flags, script) // a shell that fails may still have answered
+	return parseShellPath(out, marker)
+}
+
+func (p pathRepair) repair(need []string) error {
+	gone := p.missing(need)
+	if len(gone) == 0 {
+		return nil
 	}
+	if loginShellOff {
+		return &notOnPath{gone: gone}
+	}
+	shell := p.shell()
 	// The login shell first; an interactive one only if that was not enough.
 	for _, flags := range []string{"-lc", "-ilc"} {
-		ctx, cancel := context.WithTimeout(context.Background(), loginShellTimeout)
-		out, _ := p.AskShell(ctx, shell, flags, script) // a shell that fails may still have answered
-		cancel()
-		if found, ok := parseShellPath(out, marker); ok {
+		if found, ok := p.ask(shell, flags, loginShellTimeout); ok {
 			p.Setenv("PATH", mergePathCallerFirst(found, p.Getenv("PATH")))
 			gone = p.missing(need)
 		}
@@ -103,8 +117,31 @@ func (p pathRepair) repair(need []string) error {
 			return nil
 		}
 	}
-	return fmt.Errorf("%s not found on PATH, nor on the PATH of your login shell (%s); install %s or add %s to your PATH",
-		strings.Join(gone, " and "), shell, plainList(gone, "it", "them"), plainList(gone, "its folder", "their folders"))
+	return &notOnPath{gone: gone, shell: shell}
+}
+
+type notOnPath struct {
+	gone   []string
+	shell  string
+	silent bool
+	at     string
+}
+
+func (e *notOnPath) Error() string {
+	where := "not found on PATH"
+	if e.silent {
+		return fmt.Sprintf("%s %s, and your login shell (%s) gave no answer, so Arbor can't tell whether %s installed; it asks again later",
+			strings.Join(e.gone, " and "), where, e.shell, plainList(e.gone, "it is", "they are"))
+	}
+	if e.at != "" {
+		return fmt.Sprintf("%s %s, but Claude Code is at %s; add its folder to the PATH your login shell (%s) sets",
+			strings.Join(e.gone, " and "), where, e.at, e.shell)
+	}
+	if e.shell != "" {
+		where += ", nor on the PATH of your login shell (" + e.shell + ")"
+	}
+	return fmt.Sprintf("%s %s; install %s or add %s to your PATH",
+		strings.Join(e.gone, " and "), where, plainList(e.gone, "it", "them"), plainList(e.gone, "its folder", "their folders"))
 }
 
 // startNeeds is what the start of a desk wants on PATH. tmux always. claude
@@ -143,12 +180,21 @@ func newMarker() (string, error) {
 // askLoginShell runs the login shell with flags (-lc, or -ilc for an
 // interactive one), with nothing on stdin and stderr thrown away.
 func askLoginShell(ctx context.Context, shell, flags, script string) ([]byte, error) {
+	ctx, left, err := loginShells.enter(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer left()
 	cmd := exec.CommandContext(ctx, shell, flags, script)
 	cmd.Stdin = nil // /dev/null
+	cmd.SysProcAttr = keys.NoTerminal()
+	cmd.Cancel = func() error { procgroup.Kill(cmd); return nil }
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cmd.WaitDelay = time.Second // a startup file that left something running holds the pipe
-	err := cmd.Run()
+	raise := loginShells.endOnSignal()
+	err = cmd.Run()
+	raise(func() { procgroup.Kill(cmd) })
 	return out.Bytes(), err
 }
 
@@ -164,17 +210,21 @@ func parseShellPath(out []byte, marker string) (string, bool) {
 			continue
 		}
 		rest := strings.TrimRight(line[i+len(marker):], "\r\t ")
-		var keep []string
-		for _, dir := range strings.Split(rest, ":") {
-			if filepath.IsAbs(dir) && !strings.ContainsFunc(dir, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
-				keep = append(keep, dir)
-			}
-		}
-		if len(keep) > 0 {
-			found, ok = strings.Join(keep, ":"), true
+		if path := absoluteFolders(rest); path != "" {
+			found, ok = path, true
 		}
 	}
 	return found, ok
+}
+
+func absoluteFolders(path string) string {
+	var keep []string
+	for _, dir := range strings.Split(path, ":") {
+		if filepath.IsAbs(dir) && !strings.ContainsFunc(dir, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
+			keep = append(keep, dir)
+		}
+	}
+	return strings.Join(keep, ":")
 }
 
 // mergePathCallerFirst keeps every folder of the caller's PATH in its order and

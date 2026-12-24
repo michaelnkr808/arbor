@@ -51,6 +51,7 @@ type requestOps struct {
 	ReadFile func(path string) ([]byte, error)    // reads at most limit+1 bytes
 	Getenv   func(string) string
 	Prove    func() (string, error)
+	Unseen   func(program string) string
 }
 
 func realRequestOps(home string) requestOps {
@@ -65,6 +66,7 @@ func realRequestOps(home string) requestOps {
 		ReadFile: readCapped,
 		Getenv:   os.Getenv,
 		Prove:    func() (string, error) { return proveOwnPane(home) },
+		Unseen:   lookForUnseen(home),
 	}
 }
 

@@ -726,7 +726,8 @@ func (m *Model) spentUsageLines(k programs.Kind) []string {
 	return []string{
 		ui.PanelDim(fmt.Sprintf("   %d %s on the list now used ", n, agents)) + ui.PanelText(tokens.Count(spentTotal(spent))+" tokens"),
 		ui.PanelDim("   " + spentBreakdown(spent)),
-		ui.PanelDim("   in, out and reasoning of the agents on the list now: no limit or window, and it changes as agents come and go"),
+		ui.PanelDim("   in, out and reasoning of the agents on the list now, and it changes as agents come and go"),
+		ui.PanelDim("   " + k.Lacks(programs.PlanLimits)),
 	}
 }
 

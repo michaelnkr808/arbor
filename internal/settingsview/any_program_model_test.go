@@ -7,11 +7,11 @@ import (
 	"testing"
 )
 
-func TestAnyProgramSaysWhichLinesToClearFirst(t *testing.T) {
-	for _, c := range []struct{ lines, want, not string }{
-		{"model: opus\n", "set the Model line to (none) first", "Effort line"},
-		{"effort: high\n", "set the Effort line to (none) first", "Model line"},
-		{"model: opus\neffort: high\n", "set the Model and Effort lines to (none) first", ""},
+func TestAnyProgramKeepsThePlainLinesForTheProgramItHad(t *testing.T) {
+	for _, c := range []struct{ lines, want string }{
+		{"model: opus\n", "model.claudecode: opus\n"},
+		{"effort: high\n", "effort.claudecode: high\n"},
+		{"model: opus\neffort: high\n", "model.claudecode: opus\neffort.claudecode: high\n"},
 	} {
 		s, h := identities(t)
 		path := h.real.RolePath("lead.md")
@@ -20,26 +20,21 @@ func TestAnyProgramSaysWhichLinesToClearFirst(t *testing.T) {
 			t.Fatal(err)
 		}
 		s.reloadRoles(h, "lead.md")
-		pickAny := func() {
+		pick := func(choice string) string {
 			openPick(t, s, h, "Lead", "backend")
-			s.page.roles.pickAt = slices.Index(s.page.roles.choices, "any program")
+			s.page.roles.pickAt = slices.Index(s.page.roles.choices, choice)
 			keysPress(s, h, "enter")
+			if msg := s.page.roles.message; msg != "" {
+				t.Errorf("%q to %s: %q", c.lines, choice, msg)
+			}
+			data, _ := os.ReadFile(path)
+			return string(data)
 		}
-		pickAny()
-		if got := s.page.roles.message; !strings.Contains(got, c.want) || c.not != "" && strings.Contains(got, c.not) {
-			t.Errorf("%q: message %q", c.lines, got)
+		if got := pick("any program"); !strings.Contains(got, "backend: any\n"+c.want+"---\n") {
+			t.Errorf("any program:\n%s", got)
 		}
-		if data, _ := os.ReadFile(path); string(data) != text {
-			t.Errorf("the file changed:\n%s", data)
-		}
-		for _, key := range []string{"model", "effort"} {
-			openPick(t, s, h, "Lead", key)
-			s.page.roles.pickAt = slices.Index(s.page.roles.choices, "(none)")
-			keysPress(s, h, "enter")
-		}
-		pickAny()
-		if data, _ := os.ReadFile(path); !strings.Contains(string(data), "backend: any\n") {
-			t.Errorf("following the message did not work (%q):\n%s", s.page.roles.message, data)
+		if got := pick("claudecode"); got != text {
+			t.Errorf("back again:\n%s", got)
 		}
 	}
 }

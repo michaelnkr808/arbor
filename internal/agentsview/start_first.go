@@ -1,0 +1,156 @@
+package agentsview
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"os"
+	"strings"
+
+	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/michaelnkr808/arbor/internal/programs"
+	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
+	"github.com/michaelnkr808/arbor/internal/workspace"
+)
+
+type FirstMessage struct {
+	text, token string
+	typed       string // the part of text one typing carries, when it is not simply its start
+	ws          *workspace.Workspace
+	OnNote      func()
+	keeps       bool
+}
+
+type firstMessageKey struct{}
+
+func NewFirstMessage(text string) *FirstMessage { return &FirstMessage{text: text} }
+
+func WithFirstMessage(ctx context.Context, f *FirstMessage) context.Context {
+	return context.WithValue(ctx, firstMessageKey{}, f)
+}
+
+func firstMessageIn(ctx context.Context) *FirstMessage {
+	f, _ := ctx.Value(firstMessageKey{}).(*FirstMessage)
+	return f
+}
+
+func firstMessageOf(typed string, w *WorkerStarted) *FirstMessage {
+	if typed == "" && w != nil && w.Kickoff {
+		typed = workspace.WorkerTaskText(w.Parent, w.Task)
+	}
+	return NewFirstMessage(typed)
+}
+
+func (f *FirstMessage) note() *workspace.StartFirst {
+	if f == nil || f.text == "" {
+		return nil
+	}
+	return &workspace.StartFirst{Text: f.text}
+}
+
+func (f *FirstMessage) noted(ws *workspace.Workspace, token string) {
+	if f.note() == nil {
+		return
+	}
+	if f.ws, f.token = ws, token; f.OnNote != nil {
+		f.OnNote()
+	}
+}
+
+func (f *FirstMessage) Going() error {
+	if f == nil || f.token == "" {
+		return nil
+	}
+	if err := f.ws.MarkStartFirst(f.token); err != nil {
+		return fmt.Errorf("Arbor could not note that it goes in (%w), so nothing was typed", err)
+	}
+	return nil
+}
+
+func (f *FirstMessage) Settle() {
+	if f != nil && f.token != "" {
+		_ = f.ws.SettleStartFirst(f.token)
+	}
+}
+
+func (f *FirstMessage) Before(ctx context.Context) context.Context {
+	return tmuxdesk.WithBeforePaste(ctx, f.Going)
+}
+
+func (m *State) typeFirst(ctx context.Context, f *FirstMessage, session string) error {
+	err := m.typeCodexPrompt(f.Before(ctx), session, cmp.Or(f.typed, f.text))
+	if ctx.Err() != context.Canceled {
+		f.Settle()
+	}
+	return err
+}
+
+func startFailed(err error) error {
+	if _, runs := tmuxdesk.RunsIn(err); runs || tmuxdesk.StartUnsure(err) {
+		return err
+	}
+	return fmt.Errorf("the agent did not start: %w", err)
+}
+
+func owedSays(f *workspace.StartFirst) string {
+	if f.Going {
+		return "Arbor can't tell whether its first message went in"
+	}
+	return "it started without its first message"
+}
+
+func (m *State) owedFirst(row Row) (owed workspace.StartNote, ok bool) {
+	for _, n := range m.starts.owed {
+		if n.Session == row.TmuxName && n.Project == row.ProjectID && (!ok || n.At.After(owed.At)) {
+			owed, ok = n, true
+		}
+	}
+	return owed, ok
+}
+
+func (m *State) owedNote(row Row, f *workspace.StartFirst) string {
+	learned := m.roles.conversationOf(row.TmuxName, func(k programs.Kind) bool { return k.Learns(programs.ConversationOwnFolder) })
+	switch {
+	case learned != "" || m.agents.Tokens[row.Key].Tokens > 0 || m.agents.Last[row.Key] != "":
+		return owedSays(f) + ", and its conversation has turns already: read it first"
+	case m.heldWorking(row):
+		return owedSays(f) + ", and it is working already"
+	}
+	return owedSays(f)
+}
+
+func (m *State) longPromptFile(row Row, f *workspace.StartFirst) bool {
+	r, _ := m.roles.get(row.TmuxName)
+	role := firstText(m.agents.Started[row.TmuxName].Role, r.Role)
+	if role == "" || len(f.Text) <= tmuxdesk.MaxSendBytes {
+		return false
+	}
+	got, problem := m.resolveRoleOn(role, rowKind(row).ID)
+	if problem != "" {
+		return false
+	}
+	info, err := os.Stat(got.PromptFile)
+	return err == nil && info.Size() > MaxPromptFile
+}
+
+func (m *State) saveOwed(e workspace.HeldMessage, n *workspace.StartNote, who answerTarget) tea.Cmd {
+	e.ID = n.Token[:len(e.ID)]
+	ws, save := m.host.Workspace(), m.saveHeld(e, false, "", who)
+	return func() tea.Msg {
+		msg := heldMsg{kind: heldSaved, name: e.Shown, agent: e.Agent, program: e.Program, text: e.Text}
+		owed, err := ws.StartNotes()
+		if msg.err, msg.gone = err, owed[n.Token].First == nil; err == nil && !msg.gone {
+			msg = save().(heldMsg)
+		}
+		msg.owed, msg.gone, msg.clash = n.Token, msg.gone || msg.clash, false
+		switch {
+		case msg.err != nil:
+		case !msg.gone:
+			_ = ws.DropStartNote(n.Token)
+		case e.Text == strings.TrimSpace(n.First.Text):
+			msg.text = ""
+		}
+		return msg
+	}
+}

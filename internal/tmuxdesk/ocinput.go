@@ -228,6 +228,32 @@ func openCodeFindBox(rows []string) (openCodeBox, bool) {
 	return box, true
 }
 
+func openCodeHoldsCommand(rows []string) bool {
+	rule, width := openCodeLastRule(rows)
+	if rule < 4 || rule+1 >= len(rows) {
+		return false
+	}
+	col := openCodeIndent(rows[rule])
+	if meta, ok := openCodeBordered(rows[rule-1], col, width); !ok || !strings.Contains(meta, openCodeMetaDot) {
+		return false
+	}
+	if pad, ok := openCodeBordered(rows[rule-2], col, width); !ok || pad != "" {
+		return false
+	}
+	first := ""
+	for i := rule - 3; i > 0; i-- {
+		text, ok := openCodeBordered(rows[i], col, width)
+		if !ok {
+			return false
+		}
+		if strings.TrimSpace(text) == "" {
+			return strings.HasPrefix(first, "/")
+		}
+		first = strings.TrimSpace(text)
+	}
+	return false
+}
+
 func (b openCodeBox) typed() string { return strings.TrimSpace(strings.Join(b.text, " ")) }
 
 func openCodeSpinner(word string) bool {
@@ -299,6 +325,8 @@ func openCodeAtBox(rows []string) (openCodeBox, NotReady, string) {
 	switch {
 	case !ok && openCodeAsks(rows):
 		return box, NotReadyAsking, OpenCodeAskingWhy
+	case !ok && openCodeHoldsCommand(rows):
+		return box, NotReadyNoInput, BoxHeldWhy
 	case !ok:
 		return box, NotReadyNoInput, openCodeNoBox
 	case !openCodeStatusIdle(box.status):

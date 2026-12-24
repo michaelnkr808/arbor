@@ -574,7 +574,7 @@ func kindWord(k workspace.RoleKind) string {
 func roleSummaryLines(roles []workspace.Role, r workspace.Role, userHome string) []ui.PageLine {
 	what := common.BackendName(r.Backend) + " " + kindWord(r.Kind)
 	if r.Model != "" {
-		what += " · " + common.CleanLine(r.Model, 40)
+		what += " · " + common.CleanLine(workspace.OneLevelModel(r.Backend, r.Model, r.Effort), 40)
 	}
 	if r.Effort != "" {
 		what += " · " + common.CleanLine(r.Effort, 20) + " effort"
@@ -1072,17 +1072,6 @@ func (s *State) handleTextKey(h Host, msg tea.KeyMsg) tea.Cmd {
 	return cmd
 }
 
-func anyProgramModelReason(r workspace.Role) string {
-	lines := "the Model and Effort lines"
-	switch {
-	case r.Effort == "":
-		lines = "the Model line"
-	case r.Model == "":
-		lines = "the Effort line"
-	}
-	return "Not saved: set " + lines + " to " + noneChoice + " first, then pick " + anyProgramChoice + " again. A model or effort belongs to one program: in the file, name it for each (model.codex: ..., effort.codex: ...)"
-}
-
 // saveRoleField writes one header field of the selected role. When the
 // workspace refuses, the reason goes to the tab's message and nothing is
 // written. It returns whether the change was saved.
@@ -1094,10 +1083,6 @@ func (s *State) saveRoleField(h Host, key, value string) bool {
 	}
 	file := sel.Role.File
 	notice, err := h.Workspace().SetRoleField(file, key, value)
-	if errors.Is(err, workspace.ErrAnyProgramModel) && key == "backend" {
-		tab.message = anyProgramModelReason(*sel.Role)
-		return false
-	}
 	if err != nil {
 		tab.message = "Not saved: " + err.Error()
 		return false

@@ -39,6 +39,7 @@ type Started struct {
 	// "was used since the stop", ...).
 	LeftWhy  string
 	KeptOpen bool
+	Running  bool
 	// SessionID is the id the new conversation was given (StartOptions
 	// SessionID, set by the caller that gave it), "" for none.
 	SessionID string
@@ -95,7 +96,13 @@ func (d *Desk) startRecordedAs(outer context.Context, o StartOptions, name, prog
 	}
 	o = withAttemptEnv(ctx, o, name)
 	o = d.withMail(o, name)
-	args := startArgsWith(name, program, o, givenOf(ctx))
+	args, err := markedArgs(ctx, startArgsWith(name, program, o, givenOf(ctx)), name)
+	if err != nil {
+		if copied {
+			err = NothingStarted(d.dropCopy(outer, program, o, err))
+		}
+		return Started{}, err
+	}
 	// "new-session -d" then -P -F: print the pane's facts.
 	args = append([]string{args[0], args[1], "-P", "-F", startedFormat}, args[2:]...)
 	out, err := d.tmux(ctx, d.StartTimeout, args...)

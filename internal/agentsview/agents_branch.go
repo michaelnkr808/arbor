@@ -97,7 +97,7 @@ func keptNote(err error) string {
 	if !errors.As(err, &k) {
 		return ""
 	}
-	return ". If it did not start, its new worktree folder " + k.folder + " and branch " + k.branch + " were kept: remove them with git worktree remove and git branch -D"
+	return ". Its new worktree folder " + k.folder + " and branch " + k.branch + " are kept"
 }
 
 // starter starts the tmux session and says which pane it made
@@ -138,7 +138,9 @@ func startNamed(ctx context.Context, start starter, opts tmuxdesk.StartOptions) 
 	return st, err
 }
 
-func (m *State) branchStart() starter {
+func (m *State) branchStart() starter { return m.notedNew(m.newStart()) }
+
+func (m *State) newStart() starter {
 	if m.agents.startFn != nil {
 		return m.agents.startFn
 	}
@@ -757,7 +759,12 @@ func (m *State) startBranch(plan *branchPlan) tea.Cmd {
 		m.openCodeIdentityBack(&opts, plan.Role)
 		made := m.newPromptFiles(plan.Project.ID, opts.Name)
 		briefedOpts, _ := m.briefed(opts, plan.Project.ID)
-		st, err := startNamed(cctx, start, briefedOpts)
+		note := AgentStartedMsg{ProjectID: plan.Project.ID, Requested: asked, Runtime: plan.Runtime, Model: opts.Model}
+		if programs.ByRuntime(plan.Runtime).Learns(programs.ConversationNamed) {
+			note = note.withRole(plan.Role, opts)
+		}
+		note.Wt = &WorktreeMade{Path: wt, Branch: branch, Base: plan.Base, ForkPoint: plan.Snap.Commit, ParentNodeID: plan.ParentID, Kind: tree.BranchAgent, Title: plan.title()}
+		st, err := startNamed(withNewStart(cctx, &newStart{msg: note}), start, briefedOpts)
 		if err != nil {
 			if tmuxdesk.StartedNothing(err) {
 				made.drop(briefedOpts.PromptFile)
@@ -859,6 +866,9 @@ func (m *State) recordPendingWorktrees() {
 // for its project's lock to be recorded: the poll's sync makes no record of
 // its own for it meanwhile.
 func (m *State) WaitsToBeRecorded(name string) bool {
+	if name != "" && m.starts.waits[name] {
+		return true
+	}
 	for _, msg := range m.agents.pendingNodes {
 		if name != "" && msg.Name == name {
 			return true
@@ -1080,8 +1090,12 @@ func (m *State) startAgentInWorktree(plan *wherePlan) tea.Cmd {
 		}
 		briefedOpts, left, linesCut := m.briefedCut(opts, target.Id, startPos{})
 		typed, typedLeft, typedCut := m.typedBriefed(opts, first, target.Id, false, false)
-		left, msg.LinesCut, msg.FirstMessage = firstText(left, typedLeft), firstText(linesCut, typedCut), typed
-		wt, branch, st, err := startInWorktree(cctx, g, start, repoDir, target.Id, slug, plan.Base, briefedOpts)
+		left, msg.LinesCut, msg.FirstMessage = firstText(left, typedLeft), firstText(linesCut, typedCut), tmuxdesk.CleanSendText(typed)
+		note := msg
+		note.Runtime, note.Wt = programs.ByProgram(programOf(opts.Program)).Runtime, &WorktreeMade{Title: name}
+		asked := &newStart{msg: note, first: firstMessageOf(typed, nil)}
+		msg.first = asked.first
+		wt, branch, st, err := startInWorktree(withNewStart(cctx, asked), g, start, repoDir, target.Id, slug, plan.Base, briefedOpts)
 		if err != nil {
 			msg.Err = err
 			return msg
@@ -1106,6 +1120,7 @@ func startInWorktree(ctx context.Context, g gitOps, start starter, repoDir, proj
 	if err != nil {
 		return "", "", tmuxdesk.Started{}, err
 	}
+	newStartIn(ctx).madeIn(wt, branch, base)
 	opts.Dir = wt
 	// Its session is tagged with its project, as a start in the project
 	// folder is (startAgentAs): a record follows a relaunch of the agent (a

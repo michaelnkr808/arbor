@@ -72,11 +72,15 @@ func (m *State) agentsDetail(width, height int) string {
 	if node == nil {
 		return ui.RenderEmptyDetail("That node no longer exists.", width, height)
 	}
-	return ui.RenderClaudeDetail(ui.ClaudeDetail{
+	d := ui.ClaudeDetail{
 		Name: "[" + node.ID + "] " + node.Title, Project: m.projectNameOf(row.ProjectID),
 		State: common.NodeStateWords(node),
 		Hint:  "Press enter to open its node; answer it there.",
-	}, width, height)
+	}
+	if line := m.HeldLine(row); line != "" {
+		d.Answer = []string{line}
+	}
+	return ui.RenderClaudeDetail(d, width, height)
 }
 
 // nodeProjectName is the name of the project whose records hold the node, the

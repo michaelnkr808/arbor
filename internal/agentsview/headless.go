@@ -63,7 +63,8 @@ type Headless struct {
 	// context (which is safe from anywhere).
 	// tmuxOK says the latest poll could ask tmux (no server running is an
 	// answer; tmux missing or failing is not). Only Poll writes it.
-	tmuxOK bool
+	tmuxOK  bool
+	panesOK bool
 
 	closed    atomic.Bool
 	closeOnce sync.Once
@@ -129,7 +130,7 @@ func (h *Headless) Poll() bool {
 		h.st.agents.Polling = false
 		return false
 	}
-	h.tmuxOK = msg.Tmux.Ok
+	h.tmuxOK, h.panesOK = msg.Tmux.Ok, msg.Codex.Ok
 	_ = h.st.handlePoll(msg) // the next tick, the preview and the trust probe: dropped unrun
 	h.st.agents.TickPending = false
 	h.readToday()
@@ -151,11 +152,32 @@ func (h *Headless) readToday() {
 // every listed session looks like one outside tmux, which is false.
 func (h *Headless) TmuxOK() bool { return h.tmuxOK }
 
+func (h *Headless) PanesOK() bool { return h.panesOK }
+
 // PollDelay is the pause between two polls, as the TUI waits it.
 func (h *Headless) PollDelay() time.Duration { return h.st.PollDelay() }
 
 // PollErr is why the latest poll failed, "" when it worked.
 func (h *Headless) PollErr() string { return h.st.agents.PollErr }
+
+func (h *Headless) ClaudeListErr() string {
+	if !h.st.agents.ClaudeListFailed {
+		return ""
+	}
+	return h.st.agents.PollErr
+}
+
+// ClaudeListEmpty reports whether the latest poll read Claude Code's list and
+// it named no session.
+func (h *Headless) ClaudeListEmpty() bool {
+	return !h.st.ClaudeListUnread() && len(h.st.agents.Sessions) == 0
+}
+
+func (h *Headless) HurryClaude(limit time.Duration) {
+	if h.st.claude != nil {
+		h.st.claude.Timeout = min(h.st.claude.Timeout, limit)
+	}
+}
 
 // Close cancels any claude call in flight; Poll does nothing after it. It is
 // safe to call more than once and from another goroutine than Poll.

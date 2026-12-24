@@ -6,9 +6,12 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf16"
 
 	"github.com/michaelnkr808/arbor/internal/sqlread"
 )
@@ -105,12 +108,18 @@ type openCodeSession struct {
 	updated int64
 	model   string
 	spent   Spent
+	title   string
+
+	child, answered, left bool
 }
 
 type OpenCodeAgent struct {
 	Dir     string
 	Since   time.Time
 	Session string
+	Shared  bool
+	Taken   []string
+	Title   string
 }
 
 func ReadOpenCode(path string, agents []OpenCodeAgent) (figs map[int]Figure) {
@@ -132,7 +141,7 @@ func ReadOpenCode(path string, agents []OpenCodeAgent) (figs map[int]Figure) {
 			if !ok {
 				continue
 			}
-			fig := Figure{Tokens: msg.Tokens.sum(), Spent: s.spent, Model: msg.Model.name(), Last: msg.text(), Asked: !msg.replied && EndsAsking(msg.text())}
+			fig := Figure{Tokens: msg.Tokens.sum(), Spent: s.spent, Model: msg.Model.name(), Last: msg.text(), Asked: !s.left && !msg.replied && EndsAsking(msg.text())}
 			if fig.Model == "" {
 				fig.Model = s.model
 			}
@@ -165,9 +174,12 @@ func openCodeSessionsOf(db *sqlread.DB, agents []OpenCodeAgent, unused bool) map
 			return nil
 		}
 	}
+	titled := t.Col("title")
 	type want struct {
 		raw, real string
 		from      int64
+		shows     string
+		home      bool
 	}
 	wants := map[int]want{}
 	for i, a := range agents {
@@ -175,53 +187,69 @@ func openCodeSessionsOf(db *sqlread.DB, agents []OpenCodeAgent, unused bool) map
 			continue
 		}
 		raw := filepath.Clean(a.Dir)
-		wants[i] = want{raw: raw, real: cleanDir(raw), from: a.Since.Truncate(time.Second).UnixMilli()}
+		w := want{raw: raw, real: cleanDir(raw), from: a.Since.Truncate(time.Second).UnixMilli()}
+		if titled >= 0 {
+			w.shows, w.home = openCodePaneTitle(a.Title)
+		}
+		wants[i] = w
 	}
 	if len(wants) == 0 {
 		return nil
 	}
 	realOf := map[string]string{}
-	best := map[int]openCodeSession{}
+	best, own, shown := map[int]openCodeSession{}, map[int]openCodeSession{}, map[int]openCodeSession{}
+	showing := map[int]int{}
 	err = t.Rows(false, func(r *sqlread.Row) bool {
-		got, _ := r.Text(col["directory"])
-		if got == "" {
-			return true
-		}
-		got = filepath.Clean(got)
-		var match []int
-		for i, w := range wants {
-			if got == w.raw || got == w.real {
-				match = append(match, i)
-			}
-		}
-		if len(match) == 0 {
-			real, seen := realOf[got]
-			if !seen {
-				if len(realOf) < maxOpenCodeFolders {
-					real = cleanDir(got)
-					realOf[got] = real
-				} else {
-					real = got
-				}
-			}
-			for i, w := range wants {
-				if real == w.real {
-					match = append(match, i)
-				}
-			}
-		}
-		if len(match) == 0 {
-			return true
-		}
-		if parent, _ := r.Text(col["parent_id"]); parent != "" || !r.Null(col["time_archived"]) {
-			return true
-		}
-		created, ok := r.Int(col["time_created"])
-		if !ok {
+		if !r.Null(col["time_archived"]) {
 			return true
 		}
 		var s openCodeSession
-		s.id, _ = r.Text(col["id"])
+		if s.id, _ = r.Text(col["id"]); s.id == "" {
+			return true
+		}
+		if titled >= 0 {
+			s.title, _ = r.Text(titled)
+		}
+		parent, _ := r.Text(col["parent_id"])
+		s.child = parent != ""
+		var named, seen []int
+		for i, w := range wants {
+			if agents[i].Session == s.id {
+				named = append(named, i)
+			}
+			if w.shows != "" && shortOpenCodeTitle(s.title) == w.shows {
+				seen = append(seen, i)
+			}
+		}
+		var match []int
+		if got, _ := r.Text(col["directory"]); got != "" && !s.child {
+			got = filepath.Clean(got)
+			for i, w := range wants {
+				if got == w.raw || got == w.real {
+					match = append(match, i)
+				}
+			}
+			if len(match) == 0 {
+				real, seen := realOf[got]
+				if !seen {
+					if len(realOf) < maxOpenCodeFolders {
+						real = cleanDir(got)
+						realOf[got] = real
+					} else {
+						real = got
+					}
+				}
+				for i, w := range wants {
+					if real == w.real {
+						match = append(match, i)
+					}
+				}
+			}
+		}
+		if len(match) == 0 && len(named) == 0 && len(seen) == 0 {
+			return true
+		}
+		created, dated := r.Int(col["time_created"])
 		s.updated, _ = r.Int(col["time_updated"])
 		in, _ := r.Int(col["tokens_input"])
 		out, _ := r.Int(col["tokens_output"])
@@ -230,17 +258,26 @@ func openCodeSessionsOf(db *sqlread.DB, agents []OpenCodeAgent, unused bool) map
 		write, _ := r.Int(col["tokens_cache_write"])
 		s.spent = Spent{In: int(in), Out: int(out), Reasoning: int(reasoning), CacheRead: int(read), CacheWrite: int(write)}
 		s.spent.Cost, _ = r.Float(col["cost"])
-		if s.id == "" || !unused && in+out+reasoning+read+write <= 0 {
-			return true
-		}
+		s.answered = unused || in+out+reasoning+read+write > 0
 		if raw, ok := r.Text(col["model"]); ok {
 			var m openCodeModel
 			if json.Unmarshal([]byte(raw), &m) == nil {
 				s.model = m.name()
 			}
 		}
+		for _, i := range named {
+			own[i] = s
+		}
+		for _, i := range seen {
+			shown[i] = s
+			showing[i]++
+		}
 		for _, i := range match {
-			if created < wants[i].from {
+			a, w := agents[i], wants[i]
+			if a.Session != "" || a.Shared || !dated || created < w.from || !s.answered || slices.Contains(a.Taken, s.id) {
+				continue
+			}
+			if w.shows != "" && shortOpenCodeTitle(s.title) != w.shows || w.home && !unnamedOpenCode(s.title) {
 				continue
 			}
 			if b, ok := best[i]; !ok || s.updated > b.updated {
@@ -252,7 +289,51 @@ func openCodeSessionsOf(db *sqlread.DB, agents []OpenCodeAgent, unused bool) map
 	if err != nil {
 		return nil
 	}
+	for i, w := range wants {
+		a := agents[i]
+		mine, known := own[i]
+		in, open := shown[i]
+		moved := open && showing[i] == 1 && !in.child && !slices.Contains(a.Taken, in.id) && (!known || shortOpenCodeTitle(mine.title) != w.shows)
+		switch {
+		case moved:
+			best[i] = in
+		case known:
+			mine.left = w.home && !unnamedOpenCode(mine.title)
+			best[i] = mine
+		}
+		if !best[i].answered {
+			delete(best, i)
+		}
+	}
 	return best
+}
+
+var openCodeUnnamed = regexp.MustCompile(`^(New session|Child session) - \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$`)
+
+func unnamedOpenCode(title string) bool { return title == "" || openCodeUnnamed.MatchString(title) }
+
+const openCodeTitlePrefix = "OC | "
+
+func OpenCodeShowsSession(paneTitle string) bool {
+	shows, _ := openCodePaneTitle(paneTitle)
+	return shows != ""
+}
+
+func openCodePaneTitle(title string) (shows string, home bool) {
+	if rest, ok := strings.CutPrefix(title, openCodeTitlePrefix); ok {
+		return strings.TrimSpace(rest), false
+	}
+	return "", strings.TrimSpace(title) == "OpenCode"
+}
+
+func shortOpenCodeTitle(title string) string {
+	if unnamedOpenCode(title) {
+		return ""
+	}
+	if units := utf16.Encode([]rune(title)); len(units) > 40 {
+		title = string(utf16.Decode(units[:37])) + "…"
+	}
+	return strings.TrimSpace(title)
 }
 
 func lastOpenCodeAnswers(db *sqlread.DB, sessions map[int]openCodeSession) map[string]openCodeMessage {

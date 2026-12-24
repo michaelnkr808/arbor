@@ -464,6 +464,9 @@ func Chips(boards []Board) map[string]string {
 			if step == NeedsYou && it.From != "" {
 				step = it.From
 			}
+			if step == Working && it.PR.Draft {
+				step = Draft
+			}
 			chip := "#" + strconv.Itoa(it.PR.Number) + " " + string(step) + TrackMark(it)
 			for _, a := range it.Agents {
 				if _, ok := out[a.Key]; !ok {

@@ -140,6 +140,7 @@ type closeState struct {
 	// model, permissions, effort, flags and settings, and its record says so
 	// from then on.
 	outside   *closeOutside
+	first     *agentsview.FirstMessage
 	lead      bool   // the project's lead: its new conversation gets a first message
 	briefPath string // a lead's brief
 	// ritual is what the close types: the owner's /close or Arbor's
@@ -239,6 +240,8 @@ type (
 		agy        *agentsview.AntigravityFresh
 		skip       bool
 		permission string
+		first      *agentsview.FirstMessage
+		cut        string
 	}
 	// closeWatchedMsg is the watch of a new conversation's start a moment
 	// after closeStarted recorded it (closeWatch): err says it ended right
@@ -348,6 +351,7 @@ func (m *Model) closeClear(r *closeState) tea.Cmd {
 	if r.cancel != nil {
 		r.cancel() // a typing command (or a renewal) still running stops and gives back a claim it wrote
 	}
+	first := r.first
 	var release tea.Cmd
 	if r.token != "" {
 		k := m.keeper()
@@ -355,6 +359,7 @@ func (m *Model) closeClear(r *closeState) tea.Cmd {
 		k.givingBack(r.token)
 		ws, key, token, name, until, keep, maybe := m.ws, r.claimKey, r.token, r.shown(), r.claimUntil, m.closeJournalKeep(r), r.maybeSent
 		release = func() tea.Msg {
+			first.Settle()
 			if keep {
 				_ = ws.UpdateCloseJournal(key, token, func(e *workspace.CloseJournalEntry) { e.Told, e.MaybeSent = true, e.MaybeSent || maybe })
 			} else {
@@ -403,7 +408,7 @@ type closeOutside struct {
 
 // closeStop is the stop :restart makes, on one agent (StopLikeRestart).
 // Tests wrap it.
-var closeStop = func(m *Model, key string) tea.Cmd { return m.tv.StopLikeRestart(key) }
+var closeStop = func(m *Model, key string) tea.Cmd { return m.tv.StopToStartAgain(key) }
 
 // closeWatch watches the process :close started (pid, its start time start,
 // given conversation id id) a moment, as a w resume is watched
@@ -426,6 +431,9 @@ var closeStart = func(m *Model) func(ctx context.Context, dir, name string, skip
 
 // CloseFirstText is the first message of a lead's new conversation.
 func CloseFirstText(briefPath, decisions, transcript string) string {
+	if transcript == "" {
+		transcript = "(not known)"
+	}
 	return "You were closed by Arbor. Read your brief (" + briefPath + ") and the team file, then the decisions log if there is one (" +
 		decisions + "), and carry on. Your previous conversation is at " + transcript + " if you need a detail."
 }
@@ -682,21 +690,27 @@ func (m *Model) closePrompt() string {
 		}
 		return m.closing.shown() + ": " + closeMaybeError{c}.Error() + ". y: it was not sent, so forget that (" + after + "); n or Esc leaves it as it is"
 	}
+	name := m.closing.shown()
+	if m.askedYou(m.closing.key) {
+		name += " (" + askedYouWords + ")"
+	}
 	switch m.closing.pick {
 	case pickStop:
-		return "Close " + m.closing.shown() + "? " + c.Its() + " finished before Arbor quit: Arbor stops it and starts it again as a new conversation, without typing " + c.shown() + " again. y/n"
+		return "Close " + name + "? " + c.Its() + " finished before Arbor quit: Arbor stops it and starts it again as a new conversation, without typing " + c.shown() + " again. y/n"
 	case pickWait:
-		return "Close " + m.closing.shown() + "? " + c.Its() + " from before Arbor quit has not finished: Arbor waits for it, then starts it again as a new conversation. y/n"
+		return "Close " + name + "? " + c.Its() + " from before Arbor quit has not finished: Arbor waits for it, then starts it again as a new conversation. y/n"
 	case pickStale:
 		was, again := closeRitualOf(m.closing.pickEntry), ""
 		if was.command == c.command {
 			again = " again"
 		}
-		return "Close " + m.closing.shown() + "? " + was.Its() + " from before Arbor quit finished, but it has worked since: Arbor runs " + c.shown() + again + ", then starts it again as a new conversation. y/n"
+		return "Close " + name + "? " + was.Its() + " from before Arbor quit finished, but it has worked since: Arbor runs " + c.shown() + again + ", then starts it again as a new conversation. y/n"
 	case pickNone:
 	}
-	return "Close " + m.closing.shown() + "? It runs " + c.shown() + ", then starts again as a new conversation. y/n"
+	return "Close " + name + "? It runs " + c.shown() + ", then starts again as a new conversation. y/n"
 }
+
+const askedYouWords = "it asked you something"
 
 // closeLine is the bottom line while a close runs, "" when none does.
 func (m *Model) closeLine() string {
@@ -863,6 +877,11 @@ func (m *Model) closeTypeTry(r *closeState) tea.Cmd {
 		defer lock.Release()
 		if msg.err = ctx.Err(); msg.err != nil {
 			return msg // cancelled before the claim
+		}
+		if !pick.pickUp() {
+			if msg.err = ws.CanNoteStart(); msg.err != nil {
+				return msg
+			}
 		}
 		if mustHold && lost(key, token) { // a claim held since y, lost meanwhile: nothing is typed
 			msg.err = errClaimLost
@@ -1050,6 +1069,10 @@ func (m *Model) closeUpdateOne(r *closeState, msg tea.Msg) (tea.Cmd, bool) {
 			return release, true
 		case errors.Is(msg.err, errClaimLost):
 			return m.closeTakenOver(r, "typing "+what), true
+		case workspace.CantNoteStart(msg.err):
+			release := m.closeClear(r)
+			m.notice = "Not closed: " + name + ": " + msg.err.Error() + ", so nothing was typed"
+			return release, true
 		case errors.Is(msg.err, errAutopilotOwns):
 			release := m.closeClear(r)
 			m.notice = "Not closed: " + name + ": " + msg.err.Error() + "; nothing was typed"
@@ -1159,7 +1182,11 @@ func (m *Model) closeUpdateOne(r *closeState, msg tea.Msg) (tea.Cmd, bool) {
 		if msg.token != r.token || r.phase != closeWaiting {
 			return nil, true
 		}
-		r.busy, r.readSize = false, msg.size
+		r.busy = false
+		if msg.done && m.closeUnread(r) {
+			return nil, true
+		}
+		r.readSize = msg.size
 		if msg.done {
 			return m.closeStopNow(r), true
 		}
@@ -1280,6 +1307,11 @@ func (m *Model) closeRow(r *closeState) (agentsview.RestartRow, bool) {
 	return agentsview.RestartRow{}, false
 }
 
+func (m *Model) closeUnread(r *closeState) bool {
+	row, ok := m.closeRow(r)
+	return ok && row.Unread
+}
+
 // closeAuto lets a poll move a close on (closePollTick). Tests that drive the
 // steps one by one turn it off and call closeAfterPoll.
 var closeAuto = true
@@ -1333,9 +1365,9 @@ func (m *Model) closeAfterPollOne(r *closeState) tea.Cmd {
 			return nil
 		}
 		row, listed := m.closeRow(r)
-		idle := listed && row.State == "idle" && row.LiveWorkers == 0 && !row.Startup
+		idle := listed && row.State == "idle" && row.NotIdle == "" && !row.Unread && row.LiveWorkers == 0 && !row.Startup
 		if r.ritual.oc || r.ritual.gk {
-			idle = listed && (row.State == "idle" || row.State == "") && row.NotIdle == "" && row.LiveWorkers == 0 && !row.Startup
+			idle = listed && (row.State == "idle" || row.State == "") && row.NotIdle == "" && !row.Unread && row.LiveWorkers == 0 && !row.Startup
 		}
 		if listed {
 			r.lastSeen = now
@@ -1349,7 +1381,7 @@ func (m *Model) closeAfterPollOne(r *closeState) tea.Cmd {
 				}
 				m.closeShowWait(r)
 			}
-			if owner := row.State == "needs-you" || (r.prose && idle); !owner && !r.ownerSince.IsZero() {
+			if owner := row.State == "needs-you" || (r.prose && (idle || row.State == "idle" || row.Unread)); !owner && !r.ownerSince.IsZero() {
 				// The owner answered: the time it waited for them does not count.
 				r.until = r.until.Add(now.Sub(r.ownerSince))
 				r.ownerSince = time.Time{}
@@ -1404,7 +1436,7 @@ func (m *Model) closeAfterPollOne(r *closeState) tea.Cmd {
 				m.notice = "Closed " + name + "; it is busy already, so Arbor did not type its first message: " + closeBriefHint(path)
 				return tea.Batch(renew, release)
 			}
-			if t, why := autopilotUsable(x, m.agents.OwnPane()); why == "" && x.State == "idle" {
+			if t, why := autopilotUsable(x, m.agents.OwnPane()); why == "" && x.State == "idle" && !m.agents.Inner().TokensWait[x.Key] && !m.askedYou(x.Key) {
 				target, found, sessionID = t, true, x.SessionID
 			}
 		}
@@ -1414,6 +1446,7 @@ func (m *Model) closeAfterPollOne(r *closeState) tea.Cmd {
 		}
 		r.busy = true
 		text := CloseFirstText(r.briefPath, r.decisions, closeTranscript(m.userHome, r.dir, r.oldID))
+		first := r.first
 		ws, newTranscript, token, key, lost := m.ws, closeTranscript(m.userHome, r.dir, sessionID), r.token, r.claimKey, m.closeLostCheck()
 		return tea.Batch(renew, func() tea.Msg {
 			// Right before typing: the claim is still this window's, no
@@ -1430,7 +1463,7 @@ func (m *Model) closeAfterPollOne(r *closeState) tea.Cmd {
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
-			return closeGreetedMsg{token: token, err: send(ctx, target, text)}
+			return closeGreetedMsg{token: token, err: send(first.Before(ctx), target, text)}
 		})
 	case closeStopping, closeStarting:
 		return m.closeRenewClaim(r) // the claim holds through the stop and the start too
@@ -1630,21 +1663,28 @@ func (m *Model) closeStopped(r *closeState) tea.Cmd {
 	// id (no randomness to be had) Claude Code picks one, as before.
 	id, _ := tmuxdesk.NewSessionID()
 	ws, key := m.ws, r.claimKey
+	brief, transcript := r.briefPath, closeTranscript(m.userHome, r.dir, r.oldID)
 	recorded, oldID, permission := m.agents.RecordedMode, r.oldID, n.AgentPermission
 	return func() tea.Msg {
 		_ = ws.StageCloseJournal(key, token, workspace.CloseStarting, id)
 		mode := recorded(oldID, dir)
 		skip, permission := agentsview.ModeFlags(mode, skip, permission)
-		st, err := start(agentsview.WithKeptMode(context.Background(), mode), dir, name, skip, id)
+		ctx, decisions := agentsview.WithKeptMode(context.Background(), mode), ""
+		var first *agentsview.FirstMessage
+		if lead {
+			decisions = newestDecisionsLog(dir)
+			first = agentsview.NewFirstMessage(CloseFirstText(brief, decisions, transcript))
+			first.OnNote = func() {
+				_ = ws.UpdateCloseJournal(key, token, func(e *workspace.CloseJournalEntry) { e.Lead = false })
+			}
+			ctx = agentsview.WithFirstMessage(ctx, first)
+		}
+		st, err := start(ctx, dir, name, skip, id)
 		var pstart, server string
 		if err == nil {
 			pstart, server = identify(context.Background(), st.PID)
 		}
-		decisions := ""
-		if lead {
-			decisions = newestDecisionsLog(dir)
-		}
-		return closeStartedMsg{token: token, project: project, st: st, id: id, start: pstart, server: server, decisions: decisions, err: err, skip: skip, permission: permission}
+		return closeStartedMsg{token: token, project: project, st: st, id: id, start: pstart, server: server, decisions: decisions, err: err, skip: skip, permission: permission, first: first}
 	}
 }
 
@@ -1661,9 +1701,27 @@ func (m *Model) closeStarted(r *closeState, msg closeStartedMsg) tea.Cmd {
 	name := r.shown()
 	t := m.keyStore().tree
 	n := t.Get(r.node)
+	if session, runs := tmuxdesk.RunsIn(msg.err); runs || tmuxdesk.StartUnsure(msg.err) {
+		if n != nil {
+			n.Paused, n.StoppedByRestart, n.EndUnseen = false, true, false
+			_ = t.SetClaudeState(n.ID, "", tree.StatusIdle)
+			m.persistKeys()
+		}
+		why := common.CleanLine(msg.err.Error(), 200)
+		_ = m.closeLog(r, "Close of "+common.Quoted(name)+": stopped, and of its new conversation: "+why)
+		if runs && tmuxdesk.StartUnsure(msg.err) {
+			m.closeMarkClosed(r)
+		}
+		release := m.closeClear(r)
+		m.notice = "Close of " + name + ": it was stopped, and of its new conversation: " + why
+		if runs && tmuxdesk.StartUnsure(msg.err) {
+			m.notice = "Closed " + name + ": its new conversation runs in tmux session " + common.CleanLine(session, 30) + ", though tmux did not say so in time; its row follows it in a moment"
+		}
+		return release
+	}
 	if msg.err != nil {
 		if n != nil {
-			n.Paused, n.StoppedByRestart = false, true
+			n.Paused, n.StoppedByRestart, n.EndUnseen = false, true, false
 			_ = t.SetClaudeState(n.ID, "", tree.StatusIdle)
 			m.persistKeys()
 		}
@@ -1747,7 +1805,7 @@ func (m *Model) closeStarted(r *closeState, msg closeStartedMsg) tea.Cmd {
 		return closeCmds(release, watch)
 	}
 	r.phase, r.until, r.busy, r.lastTry = closeGreeting, m.oneNow().Add(closeGreetWait), false, time.Time{}
-	r.newName, r.newPane, r.newPID, r.decisions = st.Name, st.Pane, st.PID, msg.decisions
+	r.newName, r.newPane, r.newPID, r.decisions, r.first = st.Name, st.Pane, st.PID, msg.decisions, msg.first
 	session, pane := r.claimHolds()
 	m.keeper().hold(r.claimKey, workspace.CloseClaim{Token: r.token, Session: session, Pane: pane, Until: r.claimUntil}) // the keeper's claim names its new pane
 	r.gen++

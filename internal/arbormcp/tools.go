@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -257,8 +258,12 @@ func (s *server) agents(ctx context.Context, who caller, args json.RawMessage) (
 	if err != nil {
 		return "", err
 	}
+	unseen, err := s.unseen(who, list)
+	if err != nil {
+		return "", err
+	}
 	if len(list) == 0 {
-		return "No agents are listed in " + who.Project.Name + ".", nil
+		return strings.TrimRight("No agents are listed in "+who.Project.Name+".\n"+unseen, "\n"), nil
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "The agents of %s:\n", who.Project.Name)
@@ -277,7 +282,53 @@ func (s *server) agents(ctx context.Context, who caller, args json.RawMessage) (
 		}
 		b.WriteString(line + "\n")
 	}
+	b.WriteString(unseen)
 	return strings.TrimRight(b.String(), "\n"), nil
+}
+
+func (s *server) unseenWhy(program string) string {
+	if s.c.Backend.Unseen == nil {
+		return ""
+	}
+	return s.c.Backend.Unseen(program)
+}
+
+func (s *server) unseen(who caller, listed []Agent) (string, error) {
+	members, err := s.c.Workspace.MailMembers()
+	if err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	named := map[string]bool{}
+	for _, m := range members {
+		why := s.unseenWhy(m.Program)
+		if why == "" || m.Project.ID != who.Project.ID || slices.ContainsFunc(listed, func(a Agent) bool { return a.is(m.Name) }) {
+			continue
+		}
+		b.WriteString(m.Name + joined(", ", m.Program) + ": not known (" + why + ")\n")
+		named[m.Program] = true
+	}
+	for _, k := range programs.All() {
+		if why := s.unseenWhy(k.Program); why != "" && !named[k.Program] && k.OnPath(nil) {
+			b.WriteString("This list may not be whole: " + why + ".\n")
+		}
+	}
+	return b.String(), nil
+}
+
+func (s *server) notRunning(who caller, name string) string {
+	members, err := s.c.Workspace.MailMembers()
+	if err == nil {
+		for _, m := range members {
+			if why := s.unseenWhy(m.Program); why != "" && m.Project.ID == who.Project.ID && workspace.SameAgentName(m.Name, name) {
+				if strings.HasPrefix(why, "Arbor can't tell") {
+					return name + " may or may not be running: " + why + "."
+				}
+				return "Arbor can't tell whether " + name + " is running: " + why + "."
+			}
+		}
+	}
+	return name + " is not running now."
 }
 
 func joined(sep, word string) string {
@@ -347,7 +398,7 @@ func (s *server) wait(ctx context.Context, who caller, args json.RawMessage) (st
 		}
 		switch {
 		case state == "":
-			return name + " is not running now.", nil
+			return s.notRunning(who, name), nil
 		case !busy(state):
 			return name + " is " + state + ".", nil
 		}

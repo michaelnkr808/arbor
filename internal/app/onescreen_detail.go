@@ -32,6 +32,21 @@ func modelOnly(row agentsview.Row) *ui.OneDetail {
 // shown beside Arbor. Otherwise nil, and the welcome stays. It reuses what the
 // poll already read; nothing new is read here.
 func (m *Model) oneDetail() *ui.OneDetail {
+	d := m.oneDetailNoHeld()
+	row, ok := m.agents.CursorRow()
+	if !ok || m.agents.IsShown() || row.Remote != nil || !oneIsAgent(row) {
+		return d
+	}
+	if line := m.agents.HeldLine(row); line != "" {
+		if d == nil {
+			d = &ui.OneDetail{Name: row.Name, Model: row.ShownModel, Program: oneProgramOf(row).ID}
+		}
+		d.Held = line
+	}
+	return d
+}
+
+func (m *Model) oneDetailNoHeld() *ui.OneDetail {
 	d := m.oneDetailRaw()
 	row, ok := m.agents.CursorRow()
 	if !ok || m.agents.IsShown() || row.Remote != nil || !oneIsAgent(row) || row.NodeID != "" {

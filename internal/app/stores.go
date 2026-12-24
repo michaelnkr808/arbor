@@ -545,6 +545,7 @@ func (m *Model) refreshOther(s *projectStore) {
 	}
 	m.noteChanged(s.proj.ID, s.tree.State(), fresh, s.disk.ids)
 	gone, continued := mergeFresh(s.tree.State(), fresh, s.disk.ids)
+	s.book.NoteLeft(s.tree)
 	m.trackStale()
 	s.disk = mark
 	if len(gone) == 0 {

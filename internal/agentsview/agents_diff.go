@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/michaelnkr808/arbor/internal/programs"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -120,6 +121,14 @@ func sharedDir(n *tree.Node) string {
 		return ""
 	}
 	return n.ClaudeCwd
+}
+
+func (m *State) handStartedDiffGap(key string) string {
+	k, id, ok := programs.OfKey(key)
+	if _, started := m.agents.Started[id]; !ok || !k.Known() || started {
+		return ""
+	}
+	return k.Lacks(programs.HandStartedDiff)
 }
 
 func folderDiff(info tree.BranchInfo) bool {
@@ -272,6 +281,10 @@ func (m *State) cycleDiff(key string) tea.Cmd {
 		return m.cycleOutsideDiff(key, info)
 	}
 	if info.Worktree == "" {
+		if why := m.handStartedDiffGap(key); why != "" {
+			m.host.SetNotice(why)
+			return nil
+		}
 		m.host.SetNotice("Arbor doesn't know which folder that agent works in yet")
 		return nil
 	}

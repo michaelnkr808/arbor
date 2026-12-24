@@ -3,7 +3,6 @@ package agentsview
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
 
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
@@ -97,7 +96,7 @@ func (m *State) StartFreshAs(ctx context.Context, dir, name string, skip bool, i
 	briefedOpts, left := m.briefed(opts, "")
 	st, _, err := m.startAgain()(ctx, briefedOpts, 0)
 	if err != nil {
-		return tmuxdesk.Started{}, fmt.Errorf("the agent did not start: %w", err)
+		return tmuxdesk.Started{}, startFailed(err)
 	}
 	m.holdRulesLeft(st.Pane, st.PID, left)
 	m.notes.add(name, notedOf(st), false) // :close logs the note itself

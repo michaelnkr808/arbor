@@ -137,8 +137,8 @@ func workerRequestLines(r workspace.Request, alone bool, unproven string) []stri
 		out = append(out, "Arbor could not prove this request came from "+cleanArg(r.Lead)+"'s own pane ("+cleanArg(unproven)+"), so it never starts by itself, whatever the owner's setting, and the inbox marks it unproven. Ask from your own pane.")
 	}
 	out = append(out, "Its task goes in as its first message. It reports back to you with arbor send.")
-	if k.IsGrok() || k.IsAntigravity() {
-		out = append(out, k.Name+" gets no arbor MCP tools, so it reports with the arbor send command from its own shell.")
+	if !k.Has(programs.ArborTools) {
+		out = append(out, k.Name+" gets no arbor MCP tools, so it reports with the arbor send command from its own shell. "+k.Lacks(programs.ArborTools)+".")
 	}
 	if !workspace.MailProgram(k.Program) {
 		out = append(out, "arbor send can't reach "+k.Article()+" "+k.Name+" agent yet, so after its task you can't send it more; read its pane instead.")

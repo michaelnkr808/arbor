@@ -2,15 +2,15 @@
 ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
 │                                                                                                                      │
 │ Arbor keeps this file · now                                                                                          │
-│ Every agent Arbor starts in this project is told where this file is, and to ask the agent whose area a piece of work │
-│ is in instead of doing it itself. Each line comes from the summary model, once per agent. e changes a line (yours    │
-│ then stays); :team refresh asks the model again.                                                                     │
+│ Claude Code agents Arbor starts in this project are told where this file is, and to ask the agent whose area a piece │
+│ of work is in instead of doing it itself; on another program, only the ones started with an identity. Each line      │
+│ comes from the summary model, once per agent. e changes a line (yours then stays); :team refresh asks the model      │
+│ again.                                                                                                               │
 │                                                                                                                      │
 │ • arbor-live-one: no summary yet                                                                                     │
 │ • bg-one: Finds and summarizes papers for the project's questions.                                                   │
 │ • needy: Plans the project and splits the work between the agents.                                                   │
 │ • term: no summary yet                                                                                               │
-│                                                                                                                      │
 │                                                                                                                      │
 │                                                                                                                      │
 │                                                                                                                      │

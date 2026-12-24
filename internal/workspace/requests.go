@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/tree"
@@ -645,10 +646,12 @@ func (w *Workspace) AskSpecialist(a SpecialistAsk, now time.Time) (Request, erro
 // checkSpecialistAsk refuses a missing why or a name no agent can start
 // under, and returns the why made one clean line.
 func checkSpecialistAsk(a SpecialistAsk) (string, error) {
-	why := cleanOneLine(a.Why, maxWhy)
-	switch {
+	why := cleanOneLine(a.Why, len(a.Why)+1)
+	switch n := utf8.RuneCountInString(why); {
 	case strings.TrimSpace(why) == "":
 		return "", errors.New("say in one line why the specialist is needed (--why)")
+	case n > maxWhy:
+		return "", fmt.Errorf("the why (--why) is %d characters and may have at most %d; shorten it", n, maxWhy)
 	case !ValidAgentName(a.Name):
 		return "", fmt.Errorf("%q is not a name Arbor can start an agent under: letters, digits, - and _, starting with a letter or digit, up to 41 characters", cleanOneLine(a.Name, 60))
 	}
@@ -1083,7 +1086,7 @@ func requestFacts(r Request, role Role) string {
 	if asked := r.Program + r.Model; role.Backend != "" && asked == "" {
 		return RoleFacts(on)
 	}
-	on.Backend = BackendClaudeCode
+	on.Model, on.Backend = OneLevelModel(program, on.Model, on.Effort), BackendClaudeCode
 	return "on " + programs.ByID(program).Name + " · " + RoleFacts(on)
 }
 
@@ -1119,6 +1122,19 @@ func (r Role) skipsOn() []string {
 	return out
 }
 
+func OneLevelModel(program, model, effort string) string {
+	l := programs.ByID(program).Launch()
+	if !l.ListedEfforts || effort == "" {
+		return model
+	}
+	for _, level := range l.HelpEfforts {
+		if base, ok := strings.CutSuffix(model, "-"+level); ok && base != "" {
+			return base
+		}
+	}
+	return model
+}
+
 // RoleFacts is what an identity starts with, in one line: its model, effort,
 // permission mode and whether it skips permission prompts.
 func RoleFacts(r Role) string {
@@ -1128,7 +1144,7 @@ func RoleFacts(r Role) string {
 			parts = append(parts, k+" "+cleanOneLine(v, 40))
 		}
 	}
-	add("model", r.Model)
+	add("model", OneLevelModel(r.Backend, r.Model, r.Effort))
 	add("effort", r.Effort)
 	add("permission", r.Permission)
 	if r.SkipPermissions {

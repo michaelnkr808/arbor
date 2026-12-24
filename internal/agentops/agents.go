@@ -150,6 +150,10 @@ func (m *State) SyncClaudeNodes(polledAt time.Time) {
 		structural = true
 		m.host.Persist()
 	}
+	if m.healCutStops() {
+		structural = true
+		m.host.Persist()
+	}
 	if m.healCutStarts() {
 		structural = true
 		m.host.Persist()
@@ -212,6 +216,9 @@ func (m *State) SyncClaudeNodes(polledAt time.Time) {
 		startPane := m.startedPane(e)
 		heldStart := e.PID != e.StartedPID && (recorded[startPane] || ix.StartHeld(startPane, e.ID))
 		match := plan.Listings[e.Key]
+		if match.Step == tracking.Make && m.leftBehind(e, polledAt) {
+			continue
+		}
 		if owner := m.pausedOwnerRuns(e, match, followed, polledAt); owner != nil {
 			match, structural = tracking.Match{Step: tracking.Follow, Node: owner.ID}, true
 		}
@@ -276,6 +283,7 @@ func (m *State) SyncClaudeNodes(polledAt time.Time) {
 			structural = true
 		}
 		byKey[e.Key], followed[node.ID] = node, true
+		m.noteBound(node, e)
 		if node.Type == tree.NodeAgent && node.Status == tree.StatusKilled {
 			if t.ReviveAgent(node.ID) == nil { // an ended link whose agent is back
 				structural = true
@@ -322,6 +330,7 @@ func (m *State) SyncClaudeNodes(polledAt time.Time) {
 			learners = append(learners, l)
 		}
 		m.host.ForgetMiss(node.ID)
+		structural = m.notGone(node) || structural
 		delete(m.book().legacyWaits, node.ID)
 		delete(m.book().unprovenWaits, e.Key)
 		m.markSeen(node)
@@ -343,6 +352,7 @@ func (m *State) SyncClaudeNodes(polledAt time.Time) {
 		}
 		changed = m.followAgent(node, e.State) || changed
 	}
+	m.book().dropUnbound(entries, followed)
 	structural = m.learnConversations(learners, polledAt, allEntries) || structural
 
 	structural = m.syncReview(allEntries) || structural
@@ -375,6 +385,7 @@ func (m *State) SyncClaudeNodes(polledAt time.Time) {
 		switch plan.Fates[n.ID] {
 		case tracking.Running: // bound to a listing not on this project's list: it still runs
 			m.host.ForgetMiss(n.ID)
+			structural = m.notGone(n) || structural
 			if sg, ok := ix.Sighting(project, n.ID); ok {
 				if s := m.host.SessionByID(sg.ListID); s != nil {
 					changed = m.followAgent(n, string(s.State)) || changed
@@ -385,7 +396,9 @@ func (m *State) SyncClaudeNodes(polledAt time.Time) {
 		case tracking.Ended:
 			m.host.ForgetMiss(n.ID)
 			structural = m.endRecord(n, entries) || structural
-		case tracking.Unchanged, tracking.Wait, tracking.Missing:
+		case tracking.Missing:
+			structural = m.noteGone(n) || structural
+		case tracking.Unchanged, tracking.Wait:
 		}
 	}
 	if structural {
@@ -393,6 +406,84 @@ func (m *State) SyncClaudeNodes(polledAt time.Time) {
 	}
 	if structural || changed {
 	}
+}
+
+func listedAgent(e AgentEntry) boundAgent {
+	b := boundAgent{key: e.Key, conv: e.SessionID, pane: e.Pane, proc: tracking.Proc{PID: e.PID, Start: e.ProcStart}}
+	if e.PID <= 1 && e.ListedPanePID > 1 {
+		b.pane, b.proc = e.ListedPane, tracking.Proc{PID: e.ListedPanePID, Start: e.ListedPaneStart}
+	}
+	return b
+}
+
+func (b boundAgent) lists(now boundAgent) bool {
+	if b.proc.PID > 1 && now.proc.PID > 1 {
+		return b.proc.PID == now.proc.PID && sameIfKnown(b.proc.Start, now.proc.Start)
+	}
+	return b.key == now.key && sameIfKnown(b.pane, now.pane) && sameIfKnown(b.conv, now.conv)
+}
+
+func (m *State) noteBound(n *tree.Node, e AgentEntry) {
+	if n.Type != tree.NodeAgent {
+		return
+	}
+	b := m.book()
+	if b.bound == nil {
+		b.bound = map[string]boundAgent{}
+	}
+	a := listedAgent(e)
+	a.node = n.ID
+	b.bound[e.Key] = a
+}
+
+func (b *Book) dropUnbound(entries []AgentEntry, followed map[string]bool) {
+	listed := map[string]bool{}
+	for _, e := range entries {
+		listed[e.Key] = true
+	}
+	for key, a := range b.bound {
+		if !listed[key] || a.left.IsZero() && !followed[a.node] {
+			delete(b.bound, key)
+		}
+	}
+}
+
+func (b *Book) NoteLeft(t *tree.Manager) {
+	for key, a := range b.bound {
+		if a.left.IsZero() && !stillHolds(t.Get(a.node), a) {
+			a.left = time.Now()
+			b.bound[key] = a
+		}
+	}
+}
+
+func stillHolds(n *tree.Node, a boundAgent) bool {
+	if n == nil || !tracking.LiveClaim(n) {
+		return false
+	}
+	held := n.Process.TmuxPID
+	if tracking.BindsByProcess(n) {
+		held = tracking.FactsOf("", n, false).Claude.PID
+	}
+	return held <= 1 || a.proc.PID <= 1 || held == a.proc.PID
+}
+
+func (m *State) leftBehind(e AgentEntry, polledAt time.Time) bool {
+	if e.Worker || polledAt.IsZero() {
+		return false
+	}
+	now, b := listedAgent(e), m.book()
+	for key, a := range b.bound {
+		if !a.lists(now) {
+			continue
+		}
+		if a.left.IsZero() {
+			a.left = time.Now()
+			b.bound[key] = a
+		}
+		return !polledAt.After(a.left)
+	}
+	return false
 }
 
 func (m *State) startedPane(e AgentEntry) tracking.Pane {
@@ -612,7 +703,7 @@ func (m *State) syncRecord(project string, n *tree.Node, polledAt time.Time) tra
 		r.Facts = tracking.RecordFacts{Project: project, Node: n.ID, ListID: n.ClaudeID, Live: !n.Paused && !n.StoppedByRestart &&
 			!n.EndedByYou && n.Status != tree.StatusKilled && n.Status != tree.StatusFolded, Pane: tracking.Pane{Session: n.Process.TmuxSession}}
 		r.Starting = !r.Facts.Live && (m.startClaimed(n, project) || m.book().cut.held[n.ID])
-		r.PausedAfterPoll = (n.Paused || n.StoppedByRestart) && (m.book().stopping[n.ID] || !polledAt.IsZero() && m.book().pausedAt[n.ID].After(polledAt))
+		r.PausedAfterPoll = (n.Paused || n.StoppedByRestart) && (m.book().stopping[n.ID] || m.book().stops.under[n.ID] || !polledAt.IsZero() && m.book().pausedAt[n.ID].After(polledAt))
 		r.Paused = n.Paused || r.PausedAfterPoll
 		r.StartedSincePause = n.Paused && m.book().startedUnder[n.ID]
 		if restartCandidate(n) && n.Process.TmuxPID > 1 {

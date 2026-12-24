@@ -31,7 +31,12 @@ type projectReply struct {
 	kept     string
 	mixed    bool
 	others   []string
+	agents   []projectAgent
 	keptBy   map[string]*keptReply
+}
+
+type projectAgent struct {
+	name, program string
 }
 
 type projectPick struct {
@@ -134,7 +139,10 @@ func (m *State) BeginProjectReply(id, name string, out func(Row) string) {
 		}
 	}
 	program, others, mixed := projectKinds(picks)
-	pr.others, pr.mixed = others, mixed
+	pr.others, pr.mixed, pr.agents = others, mixed, nil
+	for _, p := range picks {
+		pr.agents = append(pr.agents, projectAgent{name: p.name, program: p.t.Program})
+	}
 	a.Reply = replyBox{Open: true, Limit: max(1, limit), Project: id, Who: answerTarget{Program: program, Shown: name}}
 	a.Reply.Input.ready()
 	if pr.keptFor == id && pr.kept != "" {
@@ -161,6 +169,39 @@ func projectKinds(picks []projectPick) (program string, others []string, mixed b
 		}
 	}
 	return program, others, lines && len(others) > 0
+}
+
+func (pr *projectReply) tooLongFor(text string) (first projectAgent, more int, ok bool) {
+	for _, a := range pr.agents {
+		if tmuxdesk.TooLong(a.program, text) == nil {
+			continue
+		}
+		if !ok {
+			first, ok = a, true
+			continue
+		}
+		more++
+		if tmuxdesk.MessageLimit(a.program) < tmuxdesk.MessageLimit(first.program) {
+			first = a
+		}
+	}
+	return first, more, ok
+}
+
+// tooLongWords are, for a text too long for one of the agents, who that is
+// ("cx and 1 more"), the sizes, and the one agent to open; who is "" when
+// every agent takes it whole.
+func (pr *projectReply) tooLongWords(text string) (who, sizes, open string) {
+	a, more, ok := pr.tooLongFor(text)
+	if !ok {
+		return "", "", ""
+	}
+	open = common.CleanLine(a.name, 40)
+	who = open
+	if more > 0 {
+		who += " and " + strconv.Itoa(more) + " more"
+	}
+	return who, tmuxdesk.TooLong(a.program, text).Sizes(), open
 }
 
 func (pr *projectReply) namesOthers(fallback string) string {
@@ -294,6 +335,10 @@ func (m *State) ProjectReplyKey(msg tea.KeyMsg) tea.Cmd {
 			m.host.SetNotice("The reply " + why)
 			return nil
 		}
+		if who, sizes, open := pr.tooLongWords(text); who != "" {
+			m.host.SetNotice("Not sent to any of them: too long for " + who + " (" + sizes + "); shorten it, or open " + open + " and paste it there")
+			return nil
+		}
 		id := box.Project
 		m.closeProjectBox()
 		pr.id = id
@@ -355,7 +400,17 @@ func (m *State) ProjectReplyLines(width int) []string {
 	if below := total - top - len(rows); below > 0 {
 		lines = append(lines, "  ↓ "+moreLines(below)+" below")
 	}
-	if n := utf8.RuneCountInString(in.Value()); box.Limit > 0 && n*5 >= box.Limit*4 {
+	if who, sizes, open := pr.tooLongWords(in.Value()); who != "" {
+		said := "Too long for " + who + ", so Enter sends nothing: " + sizes + ". Shorten it, or open " + open + " and paste it there."
+		return append(lines, strings.Split(ansi.Wordwrap(said, box.Width, ""), "\n")...)
+	}
+	n := 0
+	for _, a := range pr.agents {
+		if tmuxdesk.MessageLimit(a.program) == box.Limit {
+			n = max(n, tmuxdesk.MessageSize(a.program, in.Value()))
+		}
+	}
+	if box.Limit > 0 && n*5 >= box.Limit*4 {
 		lines = append(lines, groupDigits(n)+" of "+groupDigits(box.Limit)+" characters")
 	}
 	return lines

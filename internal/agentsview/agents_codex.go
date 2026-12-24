@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -33,9 +34,7 @@ import (
 const (
 	// codexTailLines is how many lines of a Codex pane are read each poll.
 	codexTailLines = 20
-	// maxCodexPanes caps how many Codex panes are read per poll, so a pile of
-	// sessions cannot make a poll slow.
-	maxCodexPanes = 12
+	screenNotRead  = "its screen was not read at the last poll, so Arbor can't tell that it is still idle; try again in a moment"
 
 	// The two stable lines of Codex's approval prompt.
 	codexApprovalQuestion = "Would you like to run the following command?"
@@ -69,6 +68,8 @@ type CodexState string
 // composer "› Ask Codex to do anything" is at the bottom with no such line.
 const (
 	codexWorkingMark = "esc to interrupt"
+	codexBootsOne    = "Booting MCP server"
+	codexBootsMany   = "Starting MCP servers"
 	codexComposer    = "›"
 	// How far up from the bottom each mark is looked for.
 	codexWorkingWindow  = 8
@@ -153,6 +154,9 @@ func CodexScreenState(screen string) CodexState {
 	}
 	lines := nonBlankTail(screen, codexTailLines)
 	if anyContains(lines, codexWorkingWindow, codexWorkingMark) {
+		if codexBoots(lastLines(lines, codexWorkingWindow)) {
+			return CodexStarting
+		}
 		return CodexWorking
 	}
 	for _, line := range lastLines(lines, codexComposerWindow) {
@@ -161,6 +165,20 @@ func CodexScreenState(screen string) CodexState {
 		}
 	}
 	return CodexStarting
+}
+
+func codexBoots(lines []string) bool {
+	boots := false
+	for _, line := range lines {
+		if !strings.Contains(line, codexWorkingMark) {
+			continue
+		}
+		if !strings.Contains(line, codexBootsOne) && !strings.Contains(line, codexBootsMany) {
+			return false
+		}
+		boots = true
+	}
+	return boots
 }
 
 // lastLines is the last n of lines (all of them when there are fewer).
@@ -186,11 +204,19 @@ type CodexPane struct {
 	Model       string
 	Asks        string
 	NotIdle     string
+	Unread      bool
 	PanePID     int
 	PaneStart   string
 	PaneArgv    []string
 	Failed      bool
+	Size        string
+	Active      int64
+	proc        int
+	unsettled   int
+	kept        bool
 }
+
+func (p CodexPane) who() string { return p.PaneID + " " + strconv.Itoa(p.proc) }
 
 // CodexResult is what one poll learned about Codex agents.
 type CodexResult struct {
@@ -219,40 +245,35 @@ func askAllPanes(ctx context.Context, desk *tmuxdesk.Desk, ws *workspace.Workspa
 	if err != nil {
 		return CodexResult{}, CodexResult{}, CodexResult{}
 	}
+	for i := range cx {
+		cx[i].Program = tmuxdesk.ProgramCodex
+	}
 	for i := range oc {
 		oc[i].Program = programs.ByID(programs.IDOpenCode).Program
 	}
-	return paneResult(ctx, desk, ws, cx, true), paneResult(ctx, desk, ws, oc, false), paneResult(ctx, desk, ws, bs, false)
+	all := paneResult(ctx, desk, ws, slices.Concat(cx, oc, bs), true).Panes
+	if len(all) > 0 {
+		if sizes, pids, err := desk.PaneSizesAndPIDs(ctx); err == nil {
+			for i := range all {
+				all[i].Size, all[i].proc = sizes[all[i].PaneID], pids[all[i].PaneID]
+			}
+		}
+	}
+	part := func(from, n int) CodexResult { return CodexResult{Ok: true, Panes: slices.Clone(all[from : from+n])} }
+	return part(0, len(cx)), part(len(cx), len(oc)), part(len(cx)+len(oc), len(bs))
 }
 
-func paneResult(ctx context.Context, desk *tmuxdesk.Desk, ws *workspace.Workspace, found []tmuxdesk.CodexPane, screen bool) CodexResult {
+func paneResult(ctx context.Context, desk *tmuxdesk.Desk, ws *workspace.Workspace, found []tmuxdesk.CodexPane, screens bool) CodexResult {
 	res := CodexResult{Ok: true}
-	for _, p := range found {
-		if len(res.Panes) == maxCodexPanes {
-			break
-		}
-		pane := CodexPane{Name: p.Session, State: CodexStarting, Created: p.Created, Path: p.Path, PaneID: p.PaneID}
+	notes := make([]tmuxdesk.ScreenNote, len(found))
+	if screens {
+		notes = desk.ReadScreens(ctx, found, codexTailLines, screenLook)
+	}
+	for i, p := range found {
+		pane := CodexPane{Name: p.Session, Created: p.Created, Path: p.Path, PaneID: p.PaneID, Active: p.Active}
 		pane.Runtime = programs.ByProgram(p.Program).Runtime
-		// The codex pane itself is read (a session may have other panes). A
-		// failed capture leaves the state at "working": no evidence of a prompt.
-		read := screenReaderOf(p.Program)
-		pane.NotIdle = unreadNotIdle(p.Program)
-		switch {
-		case screen:
-			if text, err := desk.CapturePaneByID(ctx, p.PaneID, codexTailLines); err == nil {
-				pane.State, pane.Asks = CodexScreenState(text), codexStartAsks(text)
-			}
-		case read != nil:
-			if text, err := desk.CapturePaneByID(ctx, p.PaneID, codexTailLines); err == nil {
-				pane.State, pane.Model = read(text)
-				if asks := screenAsksOf(p.Program); asks != nil && pane.State == CodexNeedsYou {
-					pane.Asks = asks(text)
-				}
-				pane.NotIdle = screenNotIdle(p.Program, text)
-				pane.Failed = screenFailed(p.Program, pane.State, text)
-			}
-		default:
-			pane.State = ""
+		if screenLook(p.Program) != nil {
+			pane.takeNote(p.Program, notes[i])
 		}
 		if proj, ok, err := projectForDir(ws, p.Path); err == nil && ok {
 			pane.ProjectID, pane.ProjectName, pane.Found = proj.ID, proj.Name, true
@@ -260,6 +281,40 @@ func paneResult(ctx context.Context, desk *tmuxdesk.Desk, ws *workspace.Workspac
 		res.Panes = append(res.Panes, pane)
 	}
 	return res
+}
+
+func (p *CodexPane) takeNote(program string, note tmuxdesk.ScreenNote) {
+	p.State, p.Model, p.Asks, p.NotIdle, p.Failed, p.Unread = CodexState(note.State), note.Model, note.Asks, note.NotIdle, note.Failed, note.Unread
+	switch {
+	case note.State == "":
+		p.State, p.NotIdle = CodexStarting, unreadNotIdle(program)
+	case !note.Unread || p.State != CodexIdle:
+	case note.Unsettled && !programs.ByProgram(program).IsCodex():
+		p.State, p.NotIdle = CodexStarting, unreadNotIdle(program)
+	default:
+		p.NotIdle = screenNotRead
+	}
+}
+
+func screenLook(program string) func(text string) tmuxdesk.ScreenNote {
+	if programs.ByProgram(program).IsCodex() {
+		return func(text string) tmuxdesk.ScreenNote {
+			state := CodexScreenState(text)
+			return tmuxdesk.ScreenNote{State: string(state), Asks: codexStartAsks(text), Rests: state == CodexIdle}
+		}
+	}
+	read := screenReaderOf(program)
+	if read == nil {
+		return nil
+	}
+	return func(text string) tmuxdesk.ScreenNote {
+		state, model := read(text)
+		note := tmuxdesk.ScreenNote{State: string(state), Model: model, Rests: state == CodexIdle, NotIdle: screenNotIdle(program, text), Failed: screenFailed(program, state, text)}
+		if asks := screenAsksOf(program); asks != nil && state == CodexNeedsYou {
+			note.Asks = asks(text)
+		}
+		return note
+	}
 }
 
 func unreadNotIdle(program string) string {
@@ -534,10 +589,20 @@ func ReadPromptText(path string) (text string, cut bool, err error) {
 }
 
 func readPromptFor(program, path string) (string, bool, error) {
+	if programs.ByProgram(program).FirstPrompt == programs.PromptTyped {
+		return readPromptWith(path, cleanTyped)
+	}
 	if programs.ByProgram(program).Launch().PromptLines {
 		return readPromptWith(path, tmuxdesk.CleanPromptLinesCut)
 	}
 	return ReadPromptText(path)
+}
+
+// cleanTyped cleans a text that is typed in as a first message and keeps all
+// of it: cut says that one typing carries only its start.
+func cleanTyped(text string) (whole string, cut bool) {
+	whole = tmuxdesk.CleanSendTextWhole(text)
+	return whole, len(whole) > tmuxdesk.MaxSendBytes
 }
 
 func readPromptWith(path string, clean func(string) (string, bool)) (text string, cut bool, err error) {
@@ -574,12 +639,15 @@ type PromptSentMsg struct {
 // sendFirstMessageCmd types the role prompt into a new Codex agent. It waits
 // for Codex's input line first (SendFirstMessage), so it runs as a command,
 // off the Update loop.
-func (m *State) sendFirstMessageCmd(session, text string, cut bool, linesCut string, task bool) tea.Cmd {
+func (m *State) sendFirstMessageCmd(session, text string, cut bool, linesCut string, task bool, first *FirstMessage) tea.Cmd {
 	desk, ctx := m.desk, m.agents.Ctx
 	return func() tea.Msg {
 		callCtx, cancel := context.WithTimeout(ctx, CodexComposerWait+desk.SettleDelay+callTimeout)
 		defer cancel()
-		err := desk.SendFirstMessage(callCtx, session, text, CodexComposerWait)
+		err := desk.SendFirstMessage(first.Before(callCtx), session, text, CodexComposerWait)
+		if ctx.Err() == nil {
+			first.Settle()
+		}
 		return PromptSentMsg{Name: session, Cut: cut, LinesCut: linesCut, Err: err, Task: task}
 	}
 }

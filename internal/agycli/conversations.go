@@ -6,11 +6,13 @@ package agycli
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/michaelnkr808/arbor/internal/codexcli"
@@ -109,6 +111,48 @@ func Fresh(agy, dir string, since time.Time, ended []string) string {
 		return ""
 	}
 	return id
+}
+
+func Began(agy, dir string, since time.Time, ended []string) ([]string, error) {
+	byFolder, _, ok := last(agy)
+	if _, err := os.Stat(filepath.Join(agy, "cache", "last_conversations.json")); !ok && !os.IsNotExist(err) {
+		return nil, errors.New("its list of each folder's last conversation can't be read")
+	}
+	folders := []string{filepath.Clean(dir)}
+	if real, err := filepath.EvalSymlinks(dir); err == nil && real != folders[0] {
+		folders = append(folders, real)
+	}
+	var ids []string
+	for _, folder := range folders {
+		id := byFolder[folder]
+		if at, ok := written(agy, id); ok && !at.Before(since) && !slices.Contains(ended, id) && !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	return ids, nil
+}
+
+func Unlisted(agy string, since time.Time, known []string) []string {
+	byFolder, _, ok := last(agy)
+	files, err := os.ReadDir(filepath.Join(agy, "conversations"))
+	if !ok || err != nil {
+		return nil
+	}
+	listed := map[string]bool{}
+	for _, id := range byFolder {
+		listed[id] = true
+	}
+	var ids []string
+	for _, f := range files {
+		id, db := strings.CutSuffix(f.Name(), ".db")
+		if !db || listed[id] || slices.Contains(known, id) {
+			continue
+		}
+		if at, ok := written(agy, id); ok && !at.Before(since) {
+			ids = append(ids, id)
+		}
+	}
+	return ids
 }
 
 // Owns reports whether conversation id in agy (Antigravity's own folder) is

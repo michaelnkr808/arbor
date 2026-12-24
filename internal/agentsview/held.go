@@ -202,8 +202,6 @@ type heldMsg struct {
 	// waiting (why, for the row's line), or gone from the file meanwhile.
 	sent, leftInBox, gone bool
 	tried                 error
-	cut                   bool
-	limit                 int
 	refused, wait         string
 	// changed: the message was dropped or changed while it was being sent
 	// (the person's change won); replaced: a new one is held instead.
@@ -228,6 +226,8 @@ type heldMsg struct {
 	program string
 	id      string
 	from    string
+	filed   string
+	owed    string
 	pass    workspace.Delivered
 	passIn  string
 	passes  map[string][]workspace.Delivered
@@ -312,9 +312,6 @@ func (m *State) handleHeldKind(msg heldMsg) tea.Cmd {
 			note := "Sent the held message to " + name
 			if msg.afterAll {
 				note += " after all (it had been marked as interrupted)"
-			}
-			if msg.cut {
-				note += " (cut to " + groupDigits(firstLimit(msg.limit)) + " characters)"
 			}
 			m.host.SetNotice(note)
 			m.logAnswer(msg.agent, "sent the held message to "+name) // never the text
@@ -425,8 +422,12 @@ func (m *State) tellHeld(key, note string) {
 
 // keepHeldText keeps the text of a hold that was not written, for r.
 func (m *State) keepHeldText(msg heldMsg, why string) {
+	if msg.text == "" {
+		m.host.SetNotice(why)
+		return
+	}
 	a := &m.agents.Answer
-	a.Kept = &keptReply{Who: answerTarget{Name: msg.agent, Program: msg.program, Shown: msg.name}, Text: msg.text}
+	a.Kept = &keptReply{Who: answerTarget{Name: msg.agent, Program: msg.program, Shown: msg.name}, Text: msg.text, Owed: msg.owed}
 	m.host.SetNotice(why + ". Your message is kept: r on " + common.CleanLine(firstText(msg.name, msg.agent), common.MaxTitleRunes) + " brings it back")
 }
 
@@ -439,7 +440,7 @@ func (m *State) keepHeldText(msg heldMsg, why string) {
 func (m *State) heldNext() tea.Cmd {
 	a := &m.agents
 	h := &a.Answer.Held
-	if !a.Polled || a.Stopped || h.sending != "" || m.desk == nil || len(h.All) == 0 && len(h.Mail) == 0 {
+	if !a.Polled && a.Polls == 0 || a.Stopped || h.sending != "" || m.desk == nil || len(h.All) == 0 && len(h.Mail) == 0 {
 		return nil
 	}
 	keys := make([]string, 0, len(h.All))
@@ -451,7 +452,12 @@ func (m *State) heldNext() tea.Cmd {
 	for _, key := range keys {
 		e := h.All[key]
 		name := common.CleanLine(firstText(e.Shown, e.Agent), common.MaxTitleRunes)
-		if a.ClaudeUnknown && programs.ByProgram(e.Program).IsClaudeCode() {
+		if why := m.listUnread(e.Program); why != "" && e.State != workspace.HeldSending {
+			if e.State == workspace.HeldWaiting && !m.heldDraft(e) {
+				if _, _, _, missing, _ := m.heldAgent(e); missing { // no row to say it on
+					m.tellHeld(key, "The held message for "+name+" waits: "+why)
+				}
+			}
 			continue
 		}
 		switch {
@@ -542,6 +548,31 @@ func (m *State) heldNext() tea.Cmd {
 		return m.sendHeld(key, e, t)
 	}
 	return m.mailNext()
+}
+
+// listUnread says why the list that shows the agents of program could not be
+// read, "" when it was: a message to one of them waits, since Arbor can't tell
+// that it is still the same agent. Claude Code lists its own agents; those of
+// every other program come from tmux's list of panes.
+func (m *State) listUnread(program string) string {
+	why, _ := m.listUnreadWords(program)
+	return why
+}
+
+func (m *State) listUnreadWords(program string) (why, short string) {
+	a := &m.agents
+	k := programs.ByProgram(program)
+	switch {
+	case !k.IsClaudeCode():
+		if a.PanesUnread {
+			return "tmux can't list its panes, so " + k.Name + "'s agents can't be seen now", "tmux fails"
+		}
+	case a.ClaudeUnknown:
+		return k.Name + " wasn't found on PATH, so its agents can't be seen", "no " + k.Program
+	case a.ClaudeListFailed, a.EmptyPolls > 0:
+		return k.Name + "'s agent list can't be read (" + common.CleanLine(a.PollErr, 100) + ")", k.Program + " fails"
+	}
+	return "", ""
 }
 
 // heldAgent finds the agent a message was written for, by its project and
@@ -673,6 +704,25 @@ func fixHeldNow(ws *workspace.Workspace, key string, e workspace.HeldMessage, no
 	return res
 }
 
+// fileHeldMail is fileMail for another agent's message that is held already.
+func fileHeldMail(ws *workspace.Workspace, key string, e workspace.HeldMessage, why string, now time.Time, tell func(why, path string)) heldMsg {
+	did := false
+	path, err := ws.KeepUndelivered(e.ID, e.From, e.Agent, e.Text, now)
+	if err != nil {
+		return heldMsg{kind: heldMailMoved, key: key, name: e.Shown, agent: e.Agent, from: e.From, err: err}
+	}
+	pruned, err := ws.ChangeHeld(func(all map[string]workspace.HeldMessage) {
+		if cur, ok := all[key]; ok && cur.ID == e.ID && cur.State == workspace.HeldWaiting {
+			delete(all, key)
+			did = true
+		}
+	})
+	if did && err == nil {
+		tell(why, path)
+	}
+	return heldMsg{kind: heldMailMoved, key: key, name: e.Shown, agent: e.Agent, from: e.From, refused: why, filed: path, sent: did, err: err, pruned: pruned}
+}
+
 // sendHeld tries to send one held message (off the Update loop).
 func (m *State) sendHeld(key string, e workspace.HeldMessage, t answerTarget) tea.Cmd {
 	desk, ctx, ws := m.desk, m.agents.Ctx, m.host.Workspace()
@@ -688,6 +738,10 @@ func (m *State) sendHeld(key string, e workspace.HeldMessage, t answerTarget) te
 	cards, _ := m.cardOps()
 	now := m.now()
 	clock := m.now
+	tell := func(string, string) {}
+	if e.From != "" {
+		tell = m.mailSender(e.Project, e.From, e.Agent)
+	}
 	return func() tea.Msg {
 		res := heldMsg{kind: heldTried, key: key, name: t.shownName(), agent: t.Name}
 		name := common.CleanLine(t.shownName(), common.MaxTitleRunes)
@@ -699,6 +753,13 @@ func (m *State) sendHeld(key string, e workspace.HeldMessage, t answerTarget) te
 				cur.Stopped = why
 				return true
 			})
+		}
+		if long := heldTooLong(t.Program, e.Text, e.First); long != nil {
+			why := "it is too long (" + long.Sizes() + ")"
+			if e.From != "" { // an agent's message: as in mailNext, it goes, so the next one is not kept waiting
+				return fileHeldMail(ws, key, e, why, now, tell)
+			}
+			return stop(why)
 		}
 		// Codex: the same run as when it was written (a Codex started again in
 		// the same pane is another foreground process group).
@@ -811,9 +872,12 @@ func (m *State) sendHeld(key string, e workspace.HeldMessage, t answerTarget) te
 			heldStamped()
 			return nil
 		})
-		res.cut, err = desk.ReplyMessage(sctx, t.Pane, t.Program, took.Text)
+		if took.First && programs.ByProgram(t.Program).FirstPrompt == programs.PromptTyped {
+			err = desk.TypeFirstMessage(sctx, t.Pane, took.Text)
+		} else {
+			_, err = desk.ReplyMessage(sctx, t.Pane, t.Program, took.Text)
+		}
 		cancel()
-		res.limit = replyLimit(t.Program, true)
 		// The end of the send, in the file. Only the same message (by id) is
 		// touched: one dropped or changed meanwhile stays as the person left it.
 		// One another window marked interrupted meanwhile (it can only have
@@ -920,6 +984,13 @@ func heldRefusal(err error) string {
 	return common.CleanLine(err.Error(), 100)
 }
 
+func heldTooLong(program, text string, first bool) *tmuxdesk.TooLongError {
+	if first && programs.ByProgram(program).FirstPrompt == programs.PromptTyped {
+		return tmuxdesk.FirstMessageTooLong(program, text)
+	}
+	return tmuxdesk.TooLong(program, text)
+}
+
 // screenPrint is a short fingerprint of a screen.
 func screenPrint(screen string) string {
 	sum := sha256.Sum256([]byte(screen))
@@ -958,14 +1029,24 @@ func (m *State) openHold(t answerTarget, row Row, mode holdMode) {
 	m.agents.Answer.Reply = box
 	m.agents.Answer.Reply.Input.ready()
 	if mode == holdEdit {
-		if _, e, ok := m.heldFor(row.ProjectID, t.Name); ok {
-			m.agents.Answer.Reply.HoldID = e.ID
-			m.agents.Answer.Reply.HoldNote = m.heldStatus(e)
+		box := &m.agents.Answer.Reply
+		_, e, held := m.heldFor(row.ProjectID, t.Name)
+		if held {
+			box.HoldID, box.HoldNote = e.ID, m.heldStatus(e)
 			if e.From != "" {
-				m.agents.Answer.Reply.HoldNote = "a message from " + common.CleanLine(e.From, common.MaxTitleRunes) + " (arbor send), not yours; " + m.agents.Answer.Reply.HoldNote
+				box.HoldNote = "a message from " + common.CleanLine(e.From, common.MaxTitleRunes) + " (arbor send), not yours; " + box.HoldNote
 			}
-			m.agents.Answer.Reply.Input.SetValue(e.Text)
+		} else if n, owed := m.owedFirst(row); owed {
+			box.HoldOwed, box.HoldNote, e.Text, e.First = &n, m.owedNote(row, n.First), n.First.Text, true
+			box.HoldCut = m.longPromptFile(row, n.First)
+			if k := m.agents.Answer.Kept; k != nil && k.Owed == n.Token {
+				e.Text, m.agents.Answer.Kept = k.Text, nil
+			}
 		}
+		if e.First && programs.ByProgram(t.Program).FirstPrompt == programs.PromptTyped {
+			box.HoldFirst, box.Limit = true, tmuxdesk.MaxSendBytes
+		}
+		box.Input.SetValue(e.Text)
 		return
 	}
 	if k := m.agents.Answer.Kept; k != nil && k.Who.Name == t.Name && k.LeadID == "" && k.Prefix == "" {
@@ -983,9 +1064,11 @@ func (m *State) holdKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 	switch msg.String() {
 	case "esc":
 		typed := strings.TrimSpace(box.Input.Value()) != ""
-		mode := box.Hold
+		mode, owed := box.Hold, box.HoldOwed
 		m.closeReply()
 		switch {
+		case owed != nil:
+			m.host.SetNotice("The first message for " + name + " is not sent; r opens it again")
 		case mode == holdEdit:
 			m.host.SetNotice("The held message for " + name + " is unchanged")
 		case typed:
@@ -996,21 +1079,18 @@ func (m *State) holdKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 		if box.Hold != holdEdit {
 			return nil, false
 		}
-		who, key, id := box.Who, workspace.HeldKey(box.HoldProject, box.Who.Name), box.HoldID
-		m.closeReply()
-		return m.dropHeld(who, key, id), true
+		return m.dropBoxed(), true
 	case "enter":
 		text := strings.TrimSpace(box.Input.Value())
 		if text == "" {
-			who, mode, key, id := box.Who, box.Hold, workspace.HeldKey(box.HoldProject, box.Who.Name), box.HoldID
-			m.closeReply()
-			if mode == holdEdit {
-				return m.dropHeld(who, key, id), true
+			if box.Hold == holdEdit {
+				return m.dropBoxed(), true
 			}
+			m.closeReply()
 			m.host.SetNotice("Nothing held: the box was empty")
 			return nil, true
 		}
-		if why := tmuxdesk.ReplyPrefixProblem(text); why != "" {
+		if why := tmuxdesk.ReplyPrefixProblem(text); why != "" && !box.HoldFirst {
 			m.host.SetNotice("The message " + why) // the box stays open to edit it
 			return nil, true
 		}
@@ -1022,17 +1102,35 @@ func (m *State) holdKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 			m.host.SetNotice("The message " + why)
 			return nil, true
 		}
+		if long := heldTooLong(box.Who.Program, text, box.HoldFirst); long != nil {
+			m.host.SetNotice("Not held: " + tooLongSays(long, box.Who.shownName()))
+			return nil, true
+		}
 		e := workspace.HeldMessage{
 			ID: workspace.NewHeldID(), State: workspace.HeldWaiting,
 			Project: box.HoldProject, Agent: box.Who.Name, Shown: box.Who.Shown, Program: box.Who.Program,
 			Pane: box.Who.Pane.PaneID, PID: box.Who.Pane.PID, Conversation: box.HoldConv,
-			Text: text, At: m.now().UTC(),
+			Text: text, At: m.now().UTC(), First: box.HoldFirst,
 		}
-		edit, was, who := box.Hold == holdEdit, box.HoldID, box.Who
+		edit, was, who, owed := box.Hold == holdEdit, box.HoldID, box.Who, box.HoldOwed
 		m.closeReply()
+		if owed != nil {
+			return m.saveOwed(e, owed, who), true
+		}
 		return m.saveHeld(e, edit, was, who), true
 	}
 	return nil, false
+}
+
+func (m *State) dropBoxed() tea.Cmd {
+	box := m.agents.Answer.Reply
+	m.closeReply()
+	if n, ws := box.HoldOwed, m.host.Workspace(); n != nil {
+		return func() tea.Msg {
+			return heldMsg{kind: heldDropped, name: box.Who.shownName(), agent: box.Who.Name, err: ws.DropStartNote(n.Token)}
+		}
+	}
+	return m.dropHeld(box.Who, workspace.HeldKey(box.HoldProject, box.Who.Name), box.HoldID)
 }
 
 // saveHeld writes a held message, a new one with a new id: it replaces the
@@ -1108,14 +1206,25 @@ func (m *State) dropHeld(t answerTarget, key, id string) tea.Cmd {
 // only a draft (not sent: older than a day, its agent changed, or it may be
 // in the agent's box).
 func (m *State) HeldOf(row Row) (held, draft bool) {
+	row = m.heldRow(row)
 	if row.TmuxName == "" || row.Remote != nil || row.Head {
 		return false, false
 	}
 	_, e, ok := m.heldFor(row.ProjectID, row.TmuxName)
 	if !ok {
-		return false, false
+		_, owed := m.owedFirst(row)
+		return owed, owed
 	}
 	return true, m.heldDraft(e)
+}
+
+func (m *State) heldRow(row Row) Row {
+	if row.TmuxName == "" && IsLookingRow(row) {
+		if n := m.rowRecord(row); n != nil {
+			row.TmuxName = n.Process.TmuxSession
+		}
+	}
+	return row
 }
 
 // heldDraft reports whether e is not to be sent until r, Enter.
@@ -1129,13 +1238,32 @@ func (m *State) HeldLine(row Row) string {
 	if held, _ := m.HeldOf(row); !held {
 		return ""
 	}
-	key, e, _ := m.heldFor(row.ProjectID, row.TmuxName)
+	row = m.heldRow(row)
+	key, e, ok := m.heldFor(row.ProjectID, row.TmuxName)
+	if n, owed := m.owedFirst(row); !ok && owed {
+		if IsLookingRow(row) {
+			return ui.HeldMark + " " + owedSays(n.First)
+		}
+		return ui.HeldMark + " " + owedSays(n.First) + "; r opens it, and you send it"
+	}
 	first, _, _ := strings.Cut(e.Text, "\n")
 	status := m.heldStatus(e)
-	if w := m.agents.Answer.Held.wait[key]; w != "" && !m.heldDraft(e) && e.State == workspace.HeldWaiting {
+	if w := m.agents.Answer.Held.wait[key]; w != "" && !m.heldDraft(e) && e.State == workspace.HeldWaiting && m.listUnread(e.Program) == "" {
 		status = w
 	}
 	return ui.HeldMark + " held: " + common.CleanLine(first, 60) + " · " + status
+}
+
+func (m *State) HeldShort(row Row) string {
+	line := m.HeldLine(row)
+	row = m.heldRow(row)
+	_, e, ok := m.heldFor(row.ProjectID, row.TmuxName)
+	_, why := m.listUnreadWords(e.Program)
+	if line == "" || !ok || m.heldDraft(e) || e.State != workspace.HeldWaiting || why == "" {
+		return line
+	}
+	first, _, _ := strings.Cut(e.Text, "\n")
+	return "waits: " + why + " · " + common.CleanLine(first, 60)
 }
 
 // heldStatus says what happens to e, in words.
@@ -1158,6 +1286,9 @@ func (m *State) heldStatus(e workspace.HeldMessage) string {
 		return "not sent: " + e.Stopped + "; Enter holds it again"
 	case m.now().Sub(e.At) > heldMaxAge:
 		return "older than a day, so not sent; Enter holds it again"
+	}
+	if why := m.listUnread(e.Program); why != "" {
+		return "waiting: " + why
 	}
 	return "sent when " + name + " is at rest"
 }

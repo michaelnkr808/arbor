@@ -3,7 +3,6 @@ package agentsview
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
 
 	"github.com/michaelnkr808/arbor/internal/common"
@@ -34,12 +33,13 @@ func (m *State) StartGrokFresh(ctx context.Context, dir, name, id string) (tmuxd
 	}
 	r, _ := m.roles.get(opts.Name)
 	launchBack(&opts, r.Model, r.Effort)
+	promptCut := false
 	if r.Role != "" {
 		role, problem := m.resolveRoleOn(r.Role, k.ID)
 		text := ""
 		if problem == "" {
 			var err error
-			if text, _, err = readPromptFor(k.Program, role.PromptFile); err != nil {
+			if text, promptCut, err = readPromptFor(k.Program, role.PromptFile); err != nil {
 				problem = "its prompt can't be read (" + common.CleanLine(err.Error(), 80) + ")"
 			}
 		}
@@ -56,11 +56,16 @@ func (m *State) StartGrokFresh(ctx context.Context, dir, name, id string) (tmuxd
 	m.givenNamesAgain(&opts, asked, self)
 	ctx, cancel := context.WithTimeout(ctx, m.host.StartTimeout()+30*time.Second)
 	defer cancel()
-	briefedOpts, left := m.briefed(opts, "")
+	briefedOpts, left, linesCut := m.briefedCut(opts, "", startPos{})
+	briefedOpts, err := tmuxdesk.WithFirstTurn(briefedOpts, firstTurnIn(ctx))
+	if err != nil {
+		return tmuxdesk.Started{}, tmuxdesk.NothingStarted(err)
+	}
 	st, _, err := m.startAgain()(tmuxdesk.WithoutAttempt(ctx), briefedOpts, 0)
 	if err != nil {
-		return tmuxdesk.Started{}, fmt.Errorf("the agent did not start: %w", err)
+		return tmuxdesk.Started{}, startFailed(err)
 	}
+	tellStartCut(ctx, FirstMessageCut(promptCut, linesCut))
 	m.holdRulesLeft(st.Pane, st.PID, left)
 	m.notes.add(name, notedOf(st), false)
 	if st.SessionID == "" {

@@ -87,6 +87,8 @@ type AgentStartedMsg struct {
 	// SpecialistRequest is the id of the approved request this agent was
 	// started for (agents_specialists.go), "" for any other start.
 	SpecialistRequest string
+	first             *FirstMessage
+	late              bool
 	SpecialistAttempt string
 	RulesLeft         string
 	Worker            *WorkerStarted
@@ -170,6 +172,7 @@ type tmuxResult struct {
 	// PanePIDs is the pane's own first process for each of them: for an agent
 	// Arbor did not start it is recorded with the pane (agents_outside.go).
 	PanePIDs map[string]int
+	Active   map[string]int64
 	// Projects is the @arbor-project option of each agent's session: the
 	// project id Arbor started it for (see tmuxdesk.ProjectOption).
 	Projects map[string]string
@@ -274,7 +277,7 @@ func askTmux(ctx context.Context, desk *tmuxdesk.Desk, sessions []claudecode.Ses
 	if desk == nil || !desk.Available() {
 		return tmuxResult{}
 	}
-	res := tmuxResult{Ok: true, Names: map[string]string{}, Panes: map[string]string{}, PanePIDs: map[string]int{}, Projects: map[string]string{}, Flags: map[string]string{}, MCP: map[string]tmuxdesk.MCPRecord{}, MCPTools: map[string]string{}, Asked: map[string]string{}, Own: knownOwn}
+	res := tmuxResult{Ok: true, Names: map[string]string{}, Panes: map[string]string{}, PanePIDs: map[string]int{}, Active: map[string]int64{}, Projects: map[string]string{}, Flags: map[string]string{}, MCP: map[string]tmuxdesk.MCPRecord{}, MCPTools: map[string]string{}, Asked: map[string]string{}, Own: knownOwn}
 	if start, _, noted, err := desk.ServerStartNotes(ctx); err == nil { // which server: a restart replaces it (agents_restore.go)
 		res.Server, res.ServerRead = start, true
 		// A session arbor attach looks after for a viewer from another
@@ -347,6 +350,7 @@ func askTmux(ctx context.Context, desk *tmuxdesk.Desk, sessions []claudecode.Ses
 		if panePID, owner, ok := tmuxdesk.ResolvePanePID(owners, parents, s.PID); ok {
 			res.Names[s.ID] = owner.Session
 			res.PanePIDs[s.ID] = panePID
+			res.Active[s.ID] = owner.Active
 			if owner.PaneID != "" {
 				res.Panes[s.ID] = owner.PaneID
 			}
@@ -971,6 +975,8 @@ func (m *State) tmuxRefusalFor(program string) string {
 
 // agentStarting is tmuxRefusalFor's reason while an agent is starting.
 const agentStarting = "An agent is still starting"
+
+const keyMissedNote = "The key you pressed while it started did nothing: press it again"
 
 // ProgramMissing says why the program of kind k is not there to start an
 // agent (agentops.State.ProgramMissing): tmuxRefusalFor's reason about the

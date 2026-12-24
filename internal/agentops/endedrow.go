@@ -82,7 +82,7 @@ func (m *State) reviveAndRestore(n *tree.Node) tea.Cmd {
 	if n.Status == tree.StatusKilled {
 		_ = m.host.Tree().ReviveAgent(n.ID)
 	}
-	n.StoppedByRestart = true
+	n.StoppedByRestart, n.EndUnseen = true, false
 	_ = m.host.Tree().SetClaudeState(n.ID, "", tree.StatusIdle)
 	m.host.ForgetMiss(n.ID)
 	m.host.Persist()

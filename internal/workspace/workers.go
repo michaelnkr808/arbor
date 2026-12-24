@@ -282,7 +282,7 @@ func workerFacts(r Request, role Role, hasRole bool) string {
 			on.Effort = r.Effort
 		}
 	}
-	on.Backend = BackendClaudeCode
+	on.Model, on.Backend = OneLevelModel(r.Program, on.Model, on.Effort), BackendClaudeCode
 	return "on " + programs.ByID(r.Program).Name + " · " + RoleFacts(on) + " · in a worktree of its own"
 }
 

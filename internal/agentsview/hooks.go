@@ -133,7 +133,7 @@ func (m *State) hooksListener(events []common.AgentEvent) {
 	}
 	var wanted []common.AgentEvent
 	for _, ev := range events {
-		if word := hookWord(ev.Kind); word != "" && cfg.Has(word) {
+		if word := hookWord(ev.Kind); word != "" && !ev.Moved && cfg.Has(word) {
 			wanted = append(wanted, ev)
 		}
 	}

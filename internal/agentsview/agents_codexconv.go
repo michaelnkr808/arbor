@@ -92,8 +92,8 @@ func (m *State) codexOwnThread(p CodexPane) (id, path string) {
 }
 
 func (r codexRecord) conversation(ws *workspace.Workspace, home, dir string) string {
+	var reported []codexcli.Reported
 	if ws != nil && r.reportAs != "" {
-		var reported []codexcli.Reported
 		for _, t := range ws.TurnReportsOf(r.reportAs) {
 			if codexcli.ThreadIDShaped(t.Thread) {
 				reported = append(reported, codexcli.Reported{ID: t.Thread, At: t.At})
@@ -107,7 +107,7 @@ func (r codexRecord) conversation(ws *workspace.Workspace, home, dir string) str
 	case r.conv == "":
 	case r.reported && codexcli.Kept(home, r.conv, dir):
 		return r.conv
-	case r.reportAs == "" && codexcli.StandingOf(home, r.conv, dir, r.since, r.prev...) == codexcli.Alone:
+	case len(reported) == 0 && codexcli.StandingOf(home, r.conv, dir, r.since, r.prev...) == codexcli.Alone:
 		return r.conv
 	}
 	return ""

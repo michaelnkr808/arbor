@@ -83,6 +83,7 @@ If you get lost, `?` lists the keys that work where you are, and `~` opens Home,
 - [docs/reference](docs/reference): every view, key, command and setting. Start with [Views and keys](docs/reference/views-and-keys.md) and [Agents](docs/reference/agents.md).
 - [MCP servers](docs/reference/mcp.md): one list of MCP servers for Claude Code, Codex, OpenCode and Muse Code agents (Grok Build and Antigravity keep their own), and Arbor's own tools for agents. `arbor mcp` and the MCP tab in Settings manage it.
 - [What each turn changed, and undo](docs/reference/branches.md#turns): `D` on an agent shows its folder turn by turn, and `u` undoes a turn after a preview and your `y`.
+- [What each program can do](docs/reference/programs.md): what differs between the six programs, and what is not built yet.
 - [Safety](docs/reference/safety.md): what Arbor writes, and where, and what it does outside your machine.
 - [Identities](docs/reference/roles.md): the Lead, Worker and other identities Arbor writes for you, and how to edit them.
 - [Your own commands](docs/reference/your-commands.md): palette words of your own that run your scripts on the agent under the cursor.

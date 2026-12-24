@@ -3,7 +3,6 @@ package agentsview
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
 
 	"github.com/michaelnkr808/arbor/internal/programs"
@@ -41,9 +40,13 @@ func (m *State) StartOpenCodeFresh(ctx context.Context, dir, name, id string) (t
 	ctx, cancel := context.WithTimeout(ctx, m.host.StartTimeout()+30*time.Second)
 	defer cancel()
 	briefedOpts, left := m.briefed(opts, "")
+	briefedOpts, err := tmuxdesk.WithFirstTurn(briefedOpts, firstTurnIn(ctx))
+	if err != nil {
+		return tmuxdesk.Started{}, tmuxdesk.NothingStarted(err)
+	}
 	st, _, err := m.startAgain()(tmuxdesk.WithoutAttempt(ctx), briefedOpts, 0)
 	if err != nil {
-		return tmuxdesk.Started{}, fmt.Errorf("the agent did not start: %w", err)
+		return tmuxdesk.Started{}, startFailed(err)
 	}
 	m.holdRulesLeft(st.Pane, st.PID, left)
 	m.notes.add(name, notedOf(st), false)

@@ -42,6 +42,8 @@ import (
 // closeAllAtOnce is how many closes of a project's close run at the same time.
 const closeAllAtOnce = 3
 
+const closeScreenWait = time.Minute
+
 // closeBatch is a project's close.
 type closeBatch struct {
 	projectID, project string // the project, its name as the heading shows it
@@ -79,6 +81,7 @@ type closeItem struct {
 	result          string      // the last thing its close said (a notice of a single :close)
 	closed          bool        // started again as a new conversation
 	boxText         bool
+	unreadSince     time.Time
 	done            bool // its close ended (closed or not)
 	// watching says its new conversation's watch has not answered yet
 	// (closeWatched): the run's summary waits for it. ended says that
@@ -414,9 +417,16 @@ func (m *Model) closeAllText(width, _ int) string {
 		"its old conversation stays on disk. "+fmt.Sprint(closeAllAtOnce)+" at a time at most, the lead last, once its team is done.")
 	out = append(out, "", head(" Will close:"))
 	for _, it := range b.items {
-		line := "   " + it.name
+		var notes []string
 		if it.lead {
-			line += " (the lead, last)"
+			notes = append(notes, "the lead, last")
+		}
+		if m.askedYou(it.key) {
+			notes = append(notes, askedYouWords)
+		}
+		line := "   " + it.name
+		if len(notes) > 0 {
+			line += " (" + strings.Join(notes, "; ") + ")"
 		}
 		out = append(out, text(line))
 	}
@@ -491,7 +501,7 @@ func (m *Model) closeAllStep() tea.Cmd {
 			if running >= closeAllAtOnce || it.lead && (running > 0 || held) {
 				break // the lead starts only once every other close is done
 			}
-			if it.run == nil && m.closeItemWaitsForList(it) {
+			if it.run == nil && (m.closeItemWaitsForList(it) || m.closeItemWaitsForScreen(it)) {
 				held = true
 				continue
 			}
@@ -537,6 +547,21 @@ func (m *Model) closeItemWaitsForList(it *closeItem) bool {
 			return programs.ByRuntime(r.Runtime).IsClaudeCode()
 		}
 	}
+	return false
+}
+
+func (m *Model) closeItemWaitsForScreen(it *closeItem) bool {
+	for _, r := range m.agents.RestartRows() {
+		if r.Key != it.key || !r.Unread {
+			continue
+		}
+		now := m.oneNow()
+		if it.unreadSince.IsZero() {
+			it.unreadSince = now
+		}
+		return now.Sub(it.unreadSince) <= closeScreenWait
+	}
+	it.unreadSince = time.Time{}
 	return false
 }
 

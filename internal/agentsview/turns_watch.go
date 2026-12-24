@@ -108,6 +108,13 @@ func screenTurnRead(s CodexState) turnRead {
 	return turnUnread
 }
 
+func paneTurnRead(p CodexPane) turnRead {
+	if p.Unread && p.State == CodexIdle {
+		return turnUnread
+	}
+	return screenTurnRead(p.State)
+}
+
 func (m *State) turnReads(msg ClaudePollMsg) []turnSeen {
 	a := &m.agents
 	panes := map[string]turnRead{}
@@ -120,7 +127,7 @@ func (m *State) turnReads(msg ClaudePollMsg) []turnSeen {
 			}
 			read := turnUnread
 			if ok && counts {
-				read = screenTurnRead(p.State)
+				read = paneTurnRead(p)
 			}
 			panes[key] = read
 		}

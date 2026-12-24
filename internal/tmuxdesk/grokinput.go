@@ -33,7 +33,7 @@ const (
 	GrokWorkingWhy   = "Grok Build is working"
 	GrokDraftWhy     = "it has a draft in its box"
 	GrokUnreadWhy    = "Arbor can't read Grok Build's screen as idle at an empty box"
-	GrokMenuWhy      = "a list is open over Grok Build's box"
+	GrokMenuWhy      = "a list is open over Grok Build's box, which already holds text; open the agent and send or clear it"
 	GrokUnfocusedWhy = "Grok Build's box is not focused"
 	GrokNotIdleWhy   = "it can't read Grok Build's screen as idle"
 	grokWorkedFor    = "Worked for "

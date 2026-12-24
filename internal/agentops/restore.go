@@ -78,8 +78,9 @@ type RestoreResult struct {
 	// Pane is where it runs: its tmux session (its old name, or name-2 when
 	// that was taken), the pane and the pane's process, whose start and
 	// server are the new process's identity (Host.Identifier).
-	Pane   tracking.Pane
-	Reused bool // the leftover shell session was reused (respawn-pane)
+	Pane    tracking.Pane
+	Reused  bool // the leftover shell session was reused (respawn-pane)
+	Running bool
 	// Fresh says it started as a new conversation: Claude Code had no
 	// transcript of its old one (it was never spoken to), so there was
 	// nothing to continue and nothing to lose.
@@ -106,6 +107,7 @@ type restoreItem struct {
 	OldReport  string
 	Claim      string
 	FoundSince string
+	MayBe      string
 }
 
 // restoreRound is one R (or w): how many of its restores are still running,
@@ -454,7 +456,7 @@ func restartCandidate(n *tree.Node) bool {
 		return false
 	case n.Paused || n.EndedByYou || n.StoppedByRestart:
 		return false
-	case n.Status == tree.StatusKilled || n.Status == tree.StatusFolded:
+	case n.Status == tree.StatusKilled || n.Status == tree.StatusFolded, tracking.SeenGone(n):
 		return false
 	}
 	return true
@@ -488,7 +490,7 @@ func UndecidedNodes(b *Book, t *tree.Manager, misses int) map[string]bool {
 // markStoppedByRestart turns the node into a "stopped by a restart" row. It
 // returns true when the node changed.
 func (m *State) markStoppedByRestart(n *tree.Node) bool {
-	n.StoppedByRestart = true
+	n.StoppedByRestart, n.EndUnseen = true, m.endUnseen(n)
 	_ = m.host.Tree().SetClaudeState(n.ID, "", tree.StatusIdle)
 	m.host.ForgetMiss(n.ID)
 	m.host.LogEvent("Agent " + common.Quoted(agentName(n)) + " was stopped by a restart; R restores it")
@@ -541,6 +543,7 @@ func BringBackRefusal(n *tree.Node) string {
 type restoreRef struct {
 	Project string
 	NodeID  string
+	Unseen  bool
 }
 
 // ---- R and w ----
@@ -597,14 +600,19 @@ func (m *State) BeginRestoreAll() tea.Cmd {
 // then calls RestoreAfterLoad, as it does after each poll.
 type RestoreWaitMsg struct{}
 
-// RestoreWaiting reports whether an R is waiting for Arbor to read the agents.
-func (m *State) RestoreWaiting() bool { return !m.restoreWait.IsZero() }
+// RestoreWaiting reports whether an R is waiting for Arbor to read the agents,
+// or for a start under way to end.
+func (m *State) RestoreWaiting() bool { return !m.restoreWait.IsZero() || m.restoreStart }
+
+func (m *State) RestoreWaitsForStart() bool { return m.restoreStart }
+
+func (m *State) newStartUnderWay() bool { return m.StartUnderWay != nil && m.StartUnderWay() }
 
 // CancelRestoreWait drops an R that waits (Esc): no question comes up later.
 // It reports whether one was waiting.
 func (m *State) CancelRestoreWait() bool {
 	was := m.RestoreWaiting()
-	m.restoreWait = time.Time{}
+	m.restoreWait, m.restoreStart = time.Time{}, false
 	return was
 }
 
@@ -613,6 +621,17 @@ func (m *State) CancelRestoreWait() bool {
 // has the keyboard now (a box, a question, a panel): then it only says to
 // press R again, so no question opens under the owner's hands.
 func (m *State) RestoreAfterLoad(busy bool) tea.Cmd {
+	if m.restoreStart {
+		if m.newStartUnderWay() {
+			return nil
+		}
+		m.restoreStart = false
+		if busy || m.fold != nil || m.stopNode != "" || m.RestorePending() {
+			m.host.SetNotice("Press R again to restore the stopped agents: it waited for the start, and something else is open now")
+			return nil
+		}
+		return m.beginRestoreAll()
+	}
 	if m.restoreWait.IsZero() || m.restoreEarly() && time.Now().Before(m.restoreWait) {
 		return nil
 	}
@@ -659,7 +678,13 @@ func (m *State) beginRestoreAll() tea.Cmd {
 				missing[why] = append(missing[why], common.CleanLine(agentName(n), 30))
 				continue
 			}
-			ask = append(ask, restoreRef{e.host.Project().ID, n.ID})
+			if n.ResumeID == "" {
+				if _, why := e.restoreItemFor(n); why != "" {
+					skipped = append(skipped, why)
+					continue
+				}
+			}
+			ask = append(ask, restoreRef{e.host.Project().ID, n.ID, n.EndUnseen})
 		}
 	}
 	switch {
@@ -674,6 +699,10 @@ func (m *State) beginRestoreAll() tea.Cmd {
 		return nil
 	}
 	if why := m.host.RestoreRefusal(); why != "" {
+		if m.newStartUnderWay() {
+			m.restoreStart = true
+			why = "R asks about the stopped agents as soon as the start under way is through"
+		}
 		m.host.SetNotice(why)
 		return nil
 	}
@@ -735,11 +764,14 @@ func agentNames(names []string) string {
 
 // RestorePrompt is the question for the bottom line.
 func (m *State) RestorePrompt() string {
-	var names []string
+	var names, unseen []string
 	for _, r := range m.restoreAsk {
 		if e := m.engineOf(r.Project); e != nil {
 			if n := e.host.Tree().Get(r.NodeID); n != nil {
 				names = append(names, agentName(n))
+				if r.Unseen {
+					unseen = append(unseen, agentName(n))
+				}
 			}
 		}
 	}
@@ -748,7 +780,19 @@ func (m *State) RestorePrompt() string {
 		skipped = "; not offered: " + common.CleanLine(m.restoreSkipped, 160)
 	}
 	return "Restore " + common.Plural(len(m.restoreAsk), "agent") + "? y/n (" + agentNames(names) +
-		"; each resumes its conversation, or starts fresh" + skipped + ")"
+		"; each resumes its conversation, or starts fresh" + unseenWords(unseen, len(names)) + skipped + ")"
+}
+
+func unseenWords(unseen []string, asked int) string {
+	switch {
+	case len(unseen) == 0:
+		return ""
+	case len(unseen) < asked:
+		return "; Arbor did not see the end of " + agentNames(unseen) + ", so can't tell if it had quit by itself"
+	case asked == 1:
+		return "; Arbor did not see its end, so can't tell if it had quit by itself"
+	}
+	return "; Arbor did not see their end, so can't tell if one had quit by itself"
 }
 
 // RestoreKey answers the question: only y restores, any other key means not
@@ -847,9 +891,9 @@ func (m *State) restoreItemFor(n *tree.Node) (restoreItem, string) {
 		return restoreItem{}, name + ": " + why
 	}
 	id, why := m.conversationNow(n)
-	fresh, found := false, ""
+	fresh, found, mayBe := false, "", ""
 	if why != "" {
-		id, found, why, fresh = m.conversationFromDisk(n, why)
+		id, found, mayBe, why, fresh = m.conversationFromDisk(n, why)
 	}
 	switch {
 	case why != "":
@@ -865,7 +909,7 @@ func (m *State) restoreItemFor(n *tree.Node) (restoreItem, string) {
 		Role: n.AgentRole, Effort: n.AgentEffort, Permission: n.AgentPermission, Flags: n.AgentFlags, OwnerName: n.AgentName, AskedName: n.AskedName,
 		OldPID: n.Process.TmuxPID, OldStart: n.Process.ClaudeStart, OldPane: n.Process.TmuxPane, ProjectID: m.host.Project().ID, Node: n.ID,
 		NoConversation: fresh,
-	}, Reported: reports(n) && !fresh && found == "", Claim: id, FoundSince: found}
+	}, Reported: reports(n) && !fresh && found == "", Claim: id, FoundSince: found, MayBe: mayBe}
 	if reports(n) {
 		it.OldReport = n.ReportAs
 	}
@@ -1115,8 +1159,12 @@ func (m *State) handleRestoreDone(msg restoreDoneMsg) tea.Cmd {
 			m.host.Persist()
 		}
 		failed = it.Name + ": " + common.CleanLine(msg.Err.Error(), 120)
-		m.host.SetNotice("Not restored " + it.Name + ": " + common.CleanLine(msg.Err.Error(), 300) + "." + back + " It stays stopped; w tries again")
-		m.host.LogEvent("Agent " + common.Quoted(it.Name) + ": restore failed (" + common.CleanLine(msg.Err.Error(), 100) + ")")
+		m.host.SetNotice(startNotice("Not restored", it.Name, msg.Err, 300, "."+back+" It stays stopped; w tries again"))
+		if startSaysItself(msg.Err) {
+			m.host.LogEvent("Agent " + common.Quoted(it.Name) + ": " + common.CleanLine(msg.Err.Error(), 200))
+		} else {
+			m.host.LogEvent("Agent " + common.Quoted(it.Name) + ": restore failed (" + common.CleanLine(msg.Err.Error(), 100) + ")")
+		}
 		return nil
 	}
 	t := m.host.Tree()
@@ -1169,8 +1217,10 @@ func (m *State) handleRestoreDone(msg restoreDoneMsg) tea.Cmd {
 		how = "in its leftover shell session"
 	}
 	switch {
+	case msg.Res.Running:
+		m.host.LogEvent("Agent " + common.Quoted(it.Name) + " was running already, in tmux session " + msg.Res.Pane.Session + " (" + msg.Res.Pane.ID + " " + strconv.Itoa(msg.Res.Pane.First.PID) + "): its record follows it, and nothing new was started")
 	case msg.Res.Fresh && it.Spec.NoConversation:
-		m.host.LogEvent("Agent " + common.Quoted(it.Name) + " started fresh " + how + " (" + msg.Res.Pane.Session + ") in " + it.Spec.Dir + ": it stopped before Arbor learned which conversation it was in")
+		m.host.LogEvent("Agent " + common.Quoted(it.Name) + " started fresh " + how + " (" + msg.Res.Pane.Session + ") in " + it.Spec.Dir + ": it stopped before Arbor learned which conversation it was in" + it.MayBe)
 	case msg.Res.Fresh:
 		m.host.LogEvent("Agent " + common.Quoted(it.Name) + " started fresh " + how + " (" + msg.Res.Pane.Session + ") in " + it.Spec.Dir + ": it had no conversation to continue")
 	default:
@@ -1178,6 +1228,8 @@ func (m *State) handleRestoreDone(msg restoreDoneMsg) tea.Cmd {
 	}
 	note := "Restored " + it.Name + ", continuing its own conversation"
 	switch {
+	case msg.Res.Running:
+		note = "Restored " + it.Name + ": it was running already, so its row follows it and nothing new was started"
 	case msg.Res.Fresh && it.Spec.NoConversation:
 		note = "Restored " + it.Name + " as a new conversation: it stopped before Arbor learned which conversation it was in"
 	case msg.Res.Fresh:

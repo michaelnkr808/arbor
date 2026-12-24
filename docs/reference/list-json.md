@@ -10,11 +10,11 @@ arbor --config-dir DIR list --json
 
 ## What it does and does not do
 
-- It is read-only. It writes nothing (no home folder, no lock file), starts no tmux, never types into or touches a pane, and works whether or not an Arbor window is running.
+- It is read-only. It writes nothing (no home folder, no lock file) except the note `login-path.json` described below, starts no tmux, never types into or touches a pane, and works whether or not an Arbor window is running.
 - It takes about a second (two looks at Claude Code and tmux, so the list is as settled as the Agents view). That is fine for a script and too slow for a status bar that refreshes every second: cache its answer.
-- If `claude` or `tmux` is not on a short PATH (a cron job, a status bar), it asks your login shell for its PATH, which runs your shell startup files and can add a few seconds. `arbor report` does the same.
+- If `claude` or `tmux` is not on a short PATH (a cron job, a status bar), it asks your login shell for its PATH, so it finds the program your own shell would run. That runs your shell startup files and can add a few seconds. It keeps the answer in `login-path.json` in Arbor's home for 10 minutes, so a status bar that calls it every few seconds doesn't start a shell each time; when a program it found there is gone, it asks again at once. The shell is asked as for a terminal (`-ilc`), and once more as a plain login shell (`-lc`) only when that gave no answer, both within 8 seconds, and never gets your terminal. It ends with Arbor when you interrupt it. While it gives no answer, Arbor looks in the usual folders (`~/.local/bin`, `~/.npm-global/bin`, Homebrew's and the like), and asks the shell again after half a minute.
 - It looks at the tmux server your shell would reach: inside tmux, the one you are in; outside, the default socket. An Arbor on a private tmux socket is not seen from outside it.
-- An error goes to stderr with a non-zero exit status, and stdout stays empty: you never get half a document. With no Arbor home yet, or no agents, the answer is an empty list (`{"version":1,"agents":[]}`, or `No agents.`) and exit status 0. Claude Code missing from the PATH is an error, because Arbor cannot see any agents then. So is tmux missing or failing while sessions are listed (one line on stderr, exit 1): without tmux's answer every session would look like a terminal one and none like it needs you. No tmux server running at all is a true answer: those sessions really are in terminals.
+- An error goes to stderr with a non-zero exit status, and stdout stays empty: you never get half a document. With no Arbor home yet, or no agents, the answer is an empty list (`{"version":1,"agents":[]}`, or `No agents.`) and exit status 0. With Claude Code missing from the PATH, the other programs' agents are still listed when one of those programs is installed, the JSON says so in [`unseen`](#programs-that-were-not-looked-at), and so does one line on stderr: a `needs_you` count is then not the whole answer. The same goes for a `claude` that is there but fails (it ends with an error, prints something that is not its list, or gives no answer within 15 seconds). With no other program installed, a failing `claude` is an error. With no agent program found at all it is an error, and so is tmux missing, or tmux failing while sessions are listed or while Claude Code is missing (one line on stderr, exit 1): without tmux's answer every session would look like a terminal one and none like it needs you. No tmux server running at all is a true answer: those sessions really are in terminals.
 - It carries no message text and nothing from a conversation. It does carry folders, and names: an agent's name and tmux session are whatever the person typed when starting it.
 
 ## Order
@@ -24,6 +24,16 @@ Always the same, whatever folder you run it in: by project name (case-insensitiv
 ## The promise
 
 The top level is `{"version": 1, "agents": [...]}`. Within version 1, fields and state words may be added, never renamed or removed. Read the fields you know and ignore the rest. Treat a state word you do not know as `unknown`. The one thing you can always rely on is `needs_you`. A change that would break a reader gets version 2.
+
+## Programs that were not looked at
+
+`unseen` is there only when Arbor could not look at a program's running agents, so with every program looked at the document has no such field. It is a list of objects with `program` (the same word an agent's `program` has) and `reason` (a sentence for a person). Today only Claude Code can be in it, when `claude` is not on your PATH, when it fails, or when Arbor isn't sure it asked the right one: your login shell gave no answer, so Arbor asked a `claude` in a usual folder, and that one listed no agents (the reason names it). For one that fails the reason says that its agents couldn't be read, and what `claude` answered. For one that is not on your PATH the reason says which of three things is true: Claude Code wasn't found; it sits in a usual folder that is not on the PATH your login shell sets (the reason names it, and Arbor doesn't use it); or Arbor can't tell whether it is installed because your login shell gave no answer (its agents may then be running):
+
+```json
+{"version":1,"agents":[],"unseen":[{"program":"claude","reason":"Claude Code wasn't found on PATH, so its running agents can't be seen"}]}
+```
+
+A status bar that shows how many agents need you should show that the count is not complete while `unseen` is there.
 
 ## Fields of an agent
 
@@ -38,11 +48,11 @@ A field Arbor does not really know is left out, not guessed: absent means unknow
 | `model` | string | The model the agent was started with, as Arbor recorded it (for example `opus`). Absent when Arbor did not start it or recorded none. It is not read from the running agent. |
 | `state` | string | One of the state words below. Always there. |
 | `needs_you` | boolean | Whether a person is being waited for: true exactly when the Agents list counts the agent as needing you (the same test as its "needs you" section and `arbor waiting`). Always there. |
-| `folder` | string | The folder the agent works in, when known. |
-| `origin` | string | How the agent came to be, see below. Absent for a Codex agent and for a worker. |
+| `folder` | string | The folder the agent works in, when known. Arbor hasn't built it for running OpenCode, Grok Build, Antigravity and Muse Code agents yet. |
+| `origin` | string | How the agent came to be, see below. Absent for a Codex agent, for a worker, and for a running agent of any program but Claude Code: Arbor hasn't built it for those yet. |
 | `tmux_session` | string | The tmux session it runs in, when it has one. |
 | `tmux_pane` | string | Its tmux pane (`%12`), when it has one. A worker has none: its lead's pane shows it. |
-| `started_at` | string | When the agent's current process started, as UTC time (RFC 3339). A restart or a resume starts a new process, so it changes then: it is not when the agent was first created. Absent when not known. |
+| `started_at` | string | When the agent's current process started, as UTC time (RFC 3339). A restart or a resume starts a new process, so it changes then: it is not when the agent was first created. Absent when not known. Arbor hasn't built it for running OpenCode, Grok Build, Antigravity and Muse Code agents yet. |
 
 There is no "in this state since" field. Arbor learns when a state began only by watching it for minutes, and this command looks once.
 

@@ -134,7 +134,11 @@ func doAct(ctx context.Context, ops actOps, req machines.ActRequest) machines.Ac
 	case a == nil && paneSeen:
 		return refused("the agent in pane " + req.Pane + " is not the one you picked any more; look again")
 	case a == nil:
-		return refused("pane " + req.Pane + " is not one of the agents there")
+		why := "pane " + req.Pane + " is not one of the agents there"
+		if u, ok := ops.(interface{ Unseen() string }); ok && u.Unseen() != "" {
+			why += " that can be seen: " + u.Unseen()
+		}
+		return refused(why)
 	case a.Why != "":
 		return refused(a.Why)
 	}
@@ -150,8 +154,11 @@ func doAct(ctx context.Context, ops actOps, req machines.ActRequest) machines.Ac
 		}
 		defer release()
 		cut, err := ops.Reply(ctx, a.Target, a.Program, req.Text)
+		if errors.Is(err, tmuxdesk.ErrPasteTried) {
+			return machines.ActResult{Said: "the reply to " + name + " may have arrived: " + err.Error(), Arrived: machines.ActArrivedMaybe}
+		}
 		if err != nil {
-			return refused("nothing sent to " + name + ": " + err.Error())
+			return machines.ActResult{Said: "nothing sent to " + name + ": " + err.Error(), Arrived: machines.ActArrivedNo}
 		}
 		said := "sent to " + name
 		if cut {
@@ -252,11 +259,11 @@ type realActOps struct {
 }
 
 func openActOps(configDir string) (actOps, error) {
-	if err := repairPath([]string{"tmux", "claude"}); err != nil {
-		return nil, err
-	}
 	home, err := arborHome(configDir)
 	if err != nil {
+		return nil, err
+	}
+	if err := findAgentPrograms(home, false); err != nil {
 		return nil, err
 	}
 	h, err := openHeadless(configDir)
@@ -267,24 +274,18 @@ func openActOps(configDir string) (actOps, error) {
 }
 
 func (o *realActOps) Agents(ctx context.Context) ([]actAgent, error) {
-	if !o.h.Poll() {
-		return nil, errors.New("the poll could not start")
+	rows, unseen, err := lookAtAgents(ctx, o.h)
+	if err != nil {
+		return nil, err
 	}
-	select {
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	case <-time.After(reportSettle):
-	}
-	o.h.Poll()
-	if why := o.h.PollErr(); why != "" {
-		return nil, errors.New(why)
-	}
-	rows := o.h.Rows()
 	host, _ := os.Hostname()
 	snap := snapshot(host, rows)
 	out := make([]actAgent, 0, len(snap.Rows))
 	for i, sr := range snap.Rows {
 		t, program, why := actTarget(rows[i], sr.Pane)
+		if why == "" && unseen != "" && !notClaudeCode(programs.ByProgram(program)) {
+			why = unseen
+		}
 		out = append(out, actAgent{Row: sr, Target: t, Program: program, Why: why})
 	}
 	return out, nil
@@ -309,6 +310,8 @@ func (o *realActOps) Screen(ctx context.Context, pane string) (string, error) {
 func (o *realActOps) Answer(ctx context.Context, t tmuxdesk.Target, p tmuxdesk.Prompt, n int) (string, error) {
 	return o.desk.AnswerChoice(ctx, t, p, n)
 }
+
+func (o *realActOps) Unseen() string { return programUnseen(claudeProgramWord) }
 
 func (o *realActOps) Release() { o.h.Close() }
 

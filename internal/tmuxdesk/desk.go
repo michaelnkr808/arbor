@@ -56,8 +56,11 @@ type Desk struct {
 	ReportExe, ReportHome string
 	// reports are the reports this Desk's starts gave, by pane and process
 	// (ReportOf), guarded by reportsMu.
-	reportsMu sync.Mutex
-	reports   map[string]Report
+	reportsMu  sync.Mutex
+	reports    map[string]Report
+	screens    screenMemory
+	quietTurns paneTurns
+	ScreenTime time.Duration
 	// Socket, when not empty, is a tmux socket name passed as "-L socket" to
 	// every call, so a test can talk to its own private tmux server instead of
 	// the owner's. Leave it empty in the app.

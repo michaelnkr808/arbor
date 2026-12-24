@@ -596,7 +596,10 @@ func (d *Desk) respawnIn(ctx context.Context, o StartOptions, name, program, pan
 		return Started{}, NothingStarted(err)
 	}
 	o = d.withMail(o, name)
-	args := startArgsWith(name, program, o, givenOf(ctx))
+	args, err := markedArgs(ctx, startArgsWith(name, program, o, givenOf(ctx)), name)
+	if err != nil {
+		return Started{}, err
+	}
 	command := args[indexOf(args, "--")+1:] // env, the key variables it removes, the program and its flags
 	respawn := append(append(append([]string{"respawn-pane", "-k", "-c", o.Dir}, openCodeEnvArgs(startKind(o.Program).Launch(), o)...), "-t", pane, "--"), command...)
 	if restoreBeforeRespawn != nil {

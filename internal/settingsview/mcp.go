@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/michaelnkr808/arbor/internal/programs"
 	"maps"
 	"os"
 	"strconv"
@@ -518,7 +519,7 @@ func (s *State) mcpRowList() []mcpRow {
 		rows = append(rows, mcpRow{kind: mcpRowServer, server: sv, row: r, name: name, place: place})
 	}
 	if len(tab.cfg.Servers) == 0 && tab.cfg.Refused == "" {
-		note("No servers yet", "Claude agents Arbor starts get the servers of this list that are on for their project.", false)
+		note("No servers yet", programs.With(programs.MCPServers)+" agents Arbor starts get the servers of this list that are on for their project. "+programs.Without(programs.MCPServers), false)
 		rows[len(rows)-1].row.Head = head
 	}
 	for _, why := range tab.cfg.LeftOut {
@@ -1240,7 +1241,7 @@ func (s *State) mcpOpenParts() (title string, body []string, question string, ke
 		return name, body, "Remove " + name + " from Arbor's list? y/n", ""
 	case askOn:
 		where := mcpview.WhereOn(o.target, tab.names)
-		body = append(body, "It will run in Claude agents Arbor starts or restarts: "+where+".")
+		body = append(body, "It will run in "+programs.With(programs.MCPServers)+" agents Arbor starts or restarts: "+where+".")
 		body = append(body, mcpview.ServerLines(o.name, o.def, where, nil)...)
 		body = append(body, o.warn...)
 		return name, body, "Turn " + name + " " + where + "? y/n", ""

@@ -115,4 +115,4 @@ Say `~/work` holds `app` and `api`, and you want one manager agent that keeps th
 4. With the cursor on the manager's row, run `:lead`. It is now `work`'s lead and gets a `◆`.
 5. Ask the manager to write the brief (or press `e` on `work`'s heading and write it yourself).
 
-From then on every agent you start in `app` or `api` is told where `work`'s brief is and to send additions to `manager`. When you restart the manager (`:restart`), its prompt lists `app` and `api` with the paths of their briefs. Give `app` a lead of its own the same way and its agents read both briefs, `app`'s first.
+From then on every Claude Code agent you start in `app` or `api`, and every agent on another program that you start there with an identity, is told where `work`'s brief is and to send additions to `manager`. (Arbor hasn't built telling the other programs' agents when they start without an identity: see [What each program can do](programs.md).) When you restart the manager (`:restart`), its prompt lists `app` and `api` with the paths of their briefs. Give `app` a lead of its own the same way and its agents read both briefs, `app`'s first.

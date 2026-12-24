@@ -1,6 +1,10 @@
 package ui
 
-import "strconv"
+import (
+	"strconv"
+
+	"github.com/michaelnkr808/arbor/internal/programs"
+)
 
 // This file is the one table of keys.
 //
@@ -267,7 +271,7 @@ var KeyTable = []KeyDef{
 	{View: KeyOne, Keys: []string{","}, Label: ",", Does: "open Settings"},
 	{View: KeyOne, Keys: []string{"~"}, Label: "~", Does: "open Home: what Arbor is, the keys to start with, and every place (Settings, the Guide, the inbox, the projects ...); ~ again or Esc closes it", Bar: map[string]string{"*": "~ home"}},
 	{View: KeyOne, Keys: []string{"<", ">"}, Label: "< >", Does: "make the list narrower or wider (while no agent is shown beside Arbor)"},
-	{View: KeyOne, Keys: []string{"s"}, Label: "s", Does: "hide or show the dim lines under the agents (recap, handoff, last said), so each agent is one line", Bar: map[string]string{HintRemote: "s dim lines", HintRemoteHead: "s dim lines", HintRemoteFold: "s dim lines"}},
+	{View: KeyOne, Keys: []string{"s"}, Label: "s", Does: "hide or show the dim lines under the agents (recap and handoff on " + programs.With(programs.Recap) + "; last said on " + programs.With(programs.LastMessage) + "), so each agent is one line", Bar: map[string]string{HintRemote: "s dim lines", HintRemoteHead: "s dim lines", HintRemoteFold: "s dim lines"}},
 	{View: KeyOne, Keys: []string{"b"}, Label: "b", Does: "branch the agent into a new worktree (type what it does first, then Enter)", Bar: map[string]string{HintAgentsSession: "b branch", HintAgentsBranch: "b branch"}},
 	{View: KeyOne, Keys: []string{"u"}, Label: "u", Does: "fold the agent's branch into its parent", Bar: map[string]string{HintAgentsSession: "u fold"}},
 	{View: KeyOne, Keys: []string{"P"}, Label: "P", Does: "ship the agent's branch (commit, push, pull request)"},

@@ -2,6 +2,7 @@ package agentsview
 
 import (
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -20,6 +21,13 @@ type programTarget struct {
 	Since    time.Time
 	OpenCode bool
 	Grok     bool
+	Session  string
+	Shared   bool
+	Taken    []string
+	Title    string
+	Who      string
+	Idle     bool
+	Active   int64
 }
 
 func programTargets(home string, openCode, basic []CodexPane, conversationOf func(session string) string, seen *openCodeSeen) []programTarget {
@@ -36,15 +44,21 @@ func programTargets(home string, openCode, basic []CodexPane, conversationOf fun
 			}
 		}
 		oc := programs.ByID(programs.IDOpenCode)
+		sessions := seen.sessionsOf(openCode)
+		outside := seen.outsideSessions(ours)
 		for _, p := range openCode {
 			if p.Path == "" || p.Created.IsZero() {
 				continue
 			}
 			dir := realDir(p.Path)
-			if folders[dir] != 1 || seen.outsider(dir, ours) {
+			shared := folders[dir] != 1 || seen.outsider(dir, ours)
+			session := sessions[p.Name]
+			title := seen.titles[p.PaneID]
+			if shared && session == "" && !tokens.OpenCodeShowsSession(title) {
 				continue
 			}
-			out = append(out, programTarget{Key: oc.RowKey(p.Name), DB: tokens.OpenCodeDB(home), Dir: p.Path, Since: p.Created, OpenCode: true})
+			out = append(out, programTarget{Key: oc.RowKey(p.Name), DB: tokens.OpenCodeDB(home), Dir: p.Path, Since: p.Created, OpenCode: true,
+				Session: session, Shared: shared, Taken: seen.takenFrom(p.Name, sessions, outside), Title: title})
 		}
 	}
 	agy := agycli.Home(home)
@@ -52,7 +66,7 @@ func programTargets(home string, openCode, basic []CodexPane, conversationOf fun
 		k := programs.ByRuntime(p.Runtime)
 		if k.IsGrok() && conversationOf != nil {
 			if id := conversationOf(p.Name); tmuxdesk.NamedSessionID(k, id) {
-				out = append(out, programTarget{Key: k.RowKey(p.Name), DB: tokens.GrokUsageFile(home, id), Grok: true})
+				out = append(out, programTarget{Key: k.RowKey(p.Name), DB: tokens.GrokUsageFile(home, id), Grok: true, Who: p.who(), Idle: p.State != CodexWorking, Active: p.Active})
 			}
 			continue
 		}
@@ -63,77 +77,72 @@ func programTargets(home string, openCode, basic []CodexPane, conversationOf fun
 		if !agycli.IDShaped(id) || agycli.StandingOf(agy, id, p.Path) != codexcli.Alone {
 			continue
 		}
-		out = append(out, programTarget{Key: k.RowKey(p.Name), DB: filepath.Join(agy, "conversations", id+".db")})
-	}
-	if len(out) > maxTokenTargets {
-		out = out[:maxTokenTargets]
+		out = append(out, programTarget{Key: k.RowKey(p.Name), DB: filepath.Join(agy, "conversations", id+".db"), Who: p.who(), Idle: p.State != CodexWorking, Active: p.Active})
 	}
 	return out
 }
 
-func readPrograms(cache *tokens.Cache, targets []programTarget) map[string]tokens.Figure {
-	out := map[string]tokens.Figure{}
-	keys := map[string]bool{}
-	type group struct {
-		keys   []string
-		agents []tokens.OpenCodeAgent
+type programRead struct {
+	key, stamp string
+	rows       []string
+	agents     []tokens.OpenCodeAgent
+	want       tokens.Want
+	read       func() map[int]tokens.Figure
+}
+
+func oneFigure(read func(string) (tokens.Figure, bool), path string) func() map[int]tokens.Figure {
+	return func() map[int]tokens.Figure {
+		if fig, ok := read(path); ok {
+			return map[int]tokens.Figure{0: fig}
+		}
+		return nil
 	}
-	byDB := map[string]*group{}
-	var order []string
+}
+
+func readPrograms(cache *tokens.Cache, targets []programTarget) map[string]tokens.Figure {
+	var reads []*programRead
+	byDB := map[string]*programRead{}
 	for _, t := range targets {
 		if t.Grok {
-			key := "grok\x00" + t.DB
-			keys[key] = true
-			figs := cache.Stored(key, sqlread.Stamp(t.DB), func() map[int]tokens.Figure {
-				if fig, ok := tokens.ReadGrok(t.DB); ok {
-					return map[int]tokens.Figure{0: fig}
-				}
-				return nil
-			})
-			if fig, ok := figs[0]; ok {
-				out[t.Key] = fig
-			}
+			reads = append(reads, &programRead{key: "grok\x00" + t.DB, stamp: sqlread.Stamp(t.DB), rows: []string{t.Key}, want: tokens.Want{Who: t.Who, Idle: t.Idle, Active: t.Active}, read: oneFigure(tokens.ReadGrok, t.DB)})
 			continue
 		}
 		if !t.OpenCode {
-			key := "agy\x00" + t.DB
-			keys[key] = true
-			figs := cache.Stored(key, sqlread.Stamp(t.DB), func() map[int]tokens.Figure {
-				if fig, ok := tokens.ReadAntigravity(t.DB); ok {
-					return map[int]tokens.Figure{0: fig}
-				}
-				return nil
-			})
-			if fig, ok := figs[0]; ok {
-				out[t.Key] = fig
-			}
+			reads = append(reads, &programRead{key: "agy\x00" + t.DB, stamp: sqlread.Stamp(t.DB), rows: []string{t.Key}, want: tokens.Want{Who: t.Who, Idle: t.Idle, Active: t.Active}, read: oneFigure(tokens.ReadAntigravity, t.DB)})
 			continue
 		}
 		g := byDB[t.DB]
 		if g == nil {
-			g = &group{}
+			g = &programRead{key: "opencode\x00" + t.DB, stamp: sqlread.Stamp(t.DB), want: tokens.Want{Always: true}}
+			g.read = func() map[int]tokens.Figure { return tokens.ReadOpenCode(t.DB, g.agents) }
 			byDB[t.DB] = g
-			order = append(order, t.DB)
+			reads = append(reads, g)
 		}
-		g.keys = append(g.keys, t.Key)
-		g.agents = append(g.agents, tokens.OpenCodeAgent{Dir: t.Dir, Since: t.Since})
+		a := tokens.OpenCodeAgent{Dir: t.Dir, Since: t.Since, Session: t.Session, Shared: t.Shared, Taken: t.Taken, Title: t.Title}
+		g.rows, g.agents = append(g.rows, t.Key), append(g.agents, a)
+		if g.stamp != "" {
+			g.stamp = strings.Join([]string{g.stamp, a.Dir, a.Since.UTC().Format(time.RFC3339Nano), a.Session, strconv.FormatBool(a.Shared), strings.Join(a.Taken, " "), a.Title}, "\x00")
+		}
 	}
-	for _, db := range order {
-		g := byDB[db]
-		key := "opencode\x00" + db
-		keys[key] = true
-		stamp := sqlread.Stamp(db)
-		if stamp != "" {
-			parts := []string{stamp}
-			for _, a := range g.agents {
-				parts = append(parts, a.Dir, a.Since.UTC().Format(time.RFC3339Nano))
-			}
-			stamp = strings.Join(parts, "\x00")
+	keys := map[string]bool{}
+	wants := make([]tokens.Want, len(reads))
+	for i, r := range reads {
+		keys[r.key] = true
+		wants[i] = r.want
+		wants[i].Key, wants[i].New = r.key, cache.NewStamp(r.key, r.stamp)
+	}
+	places := cache.Turns(turnPrograms, wants, min(maxTokenReads, maxAllReads-cache.Used(turnTranscripts)))
+	out := map[string]tokens.Figure{}
+	for _, r := range reads {
+		var figs map[int]tokens.Figure
+		if p := places[r.key]; p.Due {
+			figs = cache.Stored(r.key, r.stamp, r.read)
+		} else if p.Had {
+			figs = cache.LastStored(r.key)
 		}
-		figs := cache.Stored(key, stamp, func() map[int]tokens.Figure { return tokens.ReadOpenCode(db, g.agents) })
-		for i, k := range g.keys {
+		for i, row := range r.rows {
 			if fig, ok := figs[i]; ok {
-				out[k] = fig
+				out[row] = fig
 			}
 		}
 	}

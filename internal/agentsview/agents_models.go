@@ -41,6 +41,13 @@ func (c *modelCache) model(path string) (string, time.Time) {
 	return name, at
 }
 
+func (c *modelCache) last(path string) (string, time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	e := c.files[path]
+	return e.model, e.at
+}
+
 func (c *modelCache) keep(paths map[string]bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -60,6 +67,13 @@ func readModelsAt(cache *modelCache, paths *tokens.Cache, targets []tokenTarget)
 	out, times := map[string]string{}, map[string]time.Time{}
 	seen := map[string]bool{}
 	for _, t := range targets {
+		if t.Later {
+			seen[t.Last] = true
+			if name, at := cache.last(t.Last); t.Had && name != "" {
+				out[t.Key], times[t.Key] = name, at
+			}
+			continue
+		}
 		path := t.path(paths)
 		if path == "" {
 			continue

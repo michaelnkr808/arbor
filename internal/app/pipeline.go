@@ -452,15 +452,16 @@ func (m *Model) pipelineFacts() pipeline.Facts {
 		case a.Lead:
 			pa.Role = "lead"
 		}
-		word, _ := oneStateOf(r)
+		listed := listedState(r)
+		word, shown := listed.word, listed.shown
 		if r.Worker {
-			word = r.State
+			word, shown = r.State, r.State
 		}
-		pa.Words = common.CleanLine(word, 30)
+		pa.Words = common.CleanLine(shown, 30)
 		switch {
 		case a.NeedsYou:
 			pa.State = pipeline.StateNeedsYou
-		case word == "work" || r.Worker && r.State == "running" || r.State == agentsview.OpenCodeRunning && agentsview.ReadsScreenStates(r.Runtime):
+		case word == "work" || listed.quiet || r.Worker && r.State == "running":
 			pa.State = pipeline.StateWorking
 		default:
 			pa.State = pipeline.StateIdle
@@ -493,6 +494,18 @@ func (m *Model) pipelineFacts() pipeline.Facts {
 		f.PRs = append(f.PRs, pipeline.PR{Repo: p.Repo, Number: p.Number, Title: p.Title, URL: p.URL, HeadRef: p.HeadRef, Draft: p.Draft, ProjectID: p.ProjectID, Updated: p.Updated, Pull: p.Pull})
 	}
 	return f
+}
+
+type listedAs struct {
+	word, shown string
+	class       ui.OneClass
+	quiet       bool
+}
+
+func listedState(r agentsview.Row) listedAs {
+	word, class := oneStateOf(r)
+	row := oneTrueState(r, ui.OneRow{State: word, Class: class})
+	return listedAs{word: word, shown: row.State, class: class, quiet: row.KeepState && row.Warn}
 }
 
 func namesBranch(task, branch string) bool {
@@ -1095,7 +1108,11 @@ func (m *Model) pipelineExport() {
 		}
 		for _, s := range t.Steps() {
 			for _, it := range s.Items {
-				add(it, "in "+s.Name)
+				where := "in " + s.Name
+				if s.Step == pipeline.InReview && it.Block == pipeline.Working {
+					where = "draft"
+				}
+				add(it, where)
 			}
 		}
 		if len(work) > 0 {
@@ -1164,7 +1181,7 @@ func (m *Model) pipelineStatus() pipeline.Status {
 	for _, a := range agents {
 		r := a.Row
 		ta := pipeline.TeamAgent{Key: r.Key, ProjectID: r.ProjectID, Name: common.CleanLine(r.Name, 60), Role: pipeline.RoleAgent, Needs: a.NeedsYou}
-		word, class := oneStateOf(r)
+		listed := listedState(r)
 		switch {
 		case r.Worker:
 			ta.Role, ta.OwnerKey = pipeline.RoleWorker, r.LeadKey
@@ -1173,8 +1190,8 @@ func (m *Model) pipelineStatus() pipeline.Status {
 		case a.Specialist:
 			ta.Role = pipeline.RoleSpecialist
 		}
-		ta.Word = common.CleanLine(word, 30)
-		ta.Working = !a.NeedsYou && class == ui.OneWorking
+		ta.Word = common.CleanLine(listed.shown, 30)
+		ta.Working = !a.NeedsYou && listed.class == ui.OneWorking
 		ta.Running = a.Running
 		f.Agents = append(f.Agents, ta)
 	}
@@ -1327,6 +1344,9 @@ func (m *Model) pipelineAct(msg tea.KeyMsg, opens bool) (tea.Cmd, bool) {
 	}
 	if strings.HasSuffix(m.notice, listBackSuffix) {
 		m.notice = strings.TrimSuffix(m.notice, listBackSuffix) + pipelineBackSuffix
+	}
+	if m.tv.RestoreWaiting() && m.restoreKeySeq == m.one.keySeq {
+		m.restoreFrom = m.restoreSpot()
 	}
 	m.pipe.over = true
 	m.pipe.gen++

@@ -33,9 +33,10 @@ import (
 const (
 	// quietLines is how many lines back from the bottom of a pane are read.
 	quietLines = previewLines
-	// maxQuietTargets caps how many panes are read per check, so a pile of
-	// agents cannot make a poll slow.
-	maxQuietTargets = 16
+	// maxQuietReads caps how many panes are read per check, so a pile of
+	// agents cannot make a poll slow; the others get their turn at the next
+	// checks, longest wait first.
+	maxQuietReads = 16
 	// quietStatusMark is the status line that holds the spinner and the
 	// elapsed time. A line with it is left out of the fingerprint whole.
 	quietStatusMark = "esc to interrupt"
@@ -51,6 +52,15 @@ type quietTrack struct {
 	Changed  time.Time // when the fingerprint last differed from the one before
 	Marked   bool      // quiet for long enough: the row says so
 	Notified bool      // this quiet spell has been announced
+	Pane     PaneLook
+	Resized  bool
+	Redrawn  bool
+}
+
+type PaneLook struct{ ID, Size string }
+
+func (p PaneLook) resizedFrom(was PaneLook) bool {
+	return p.ID == was.ID && p.Size != "" && was.Size != "" && p.Size != was.Size
 }
 
 // QuietTarget is one pane to read: the pane an agent runs in, and the name of
@@ -65,6 +75,7 @@ type QuietTarget struct {
 type QuietResult struct {
 	Ran    bool
 	Prints map[string]string
+	Panes  map[string]PaneLook
 }
 
 // ---- reading ----
@@ -118,17 +129,34 @@ func AskQuiet(ctx context.Context, desk *tmuxdesk.Desk, run bool, targets []Quie
 	if !run || desk == nil || !desk.Available() {
 		return QuietResult{}
 	}
-	res := QuietResult{Ran: true, Prints: map[string]string{}}
+	res := QuietResult{Ran: true, Prints: map[string]string{}, Panes: map[string]PaneLook{}}
+	panes := make([]string, len(targets))
 	for i, t := range targets {
-		if i == maxQuietTargets {
-			break
+		panes[i] = t.PaneID
+	}
+	turn := desk.QuietTurn(panes, maxQuietReads)
+	for _, t := range targets {
+		if !slices.Contains(turn, t.PaneID) {
+			continue
 		}
 		// Joined lines: a narrow pane wraps the status line, and the half
 		// without "esc to interrupt" would otherwise be taken for output.
 		screen, err := desk.CapturePaneJoined(ctx, t.PaneID, quietLines)
 		if err == nil {
 			res.Prints[t.Name] = Fingerprint(screen)
+			res.Panes[t.Name] = PaneLook{ID: t.PaneID}
 		}
+	}
+	if len(res.Panes) == 0 {
+		return res
+	}
+	sizes, err := desk.PaneSizes(ctx)
+	if err != nil {
+		return res
+	}
+	for name, p := range res.Panes {
+		p.Size = sizes[p.ID]
+		res.Panes[name] = p
 	}
 	return res
 }
@@ -214,7 +242,8 @@ func (m *State) runQuietCheck() bool {
 
 // ApplyQuiet takes in one poll's fingerprints. It forgets agents that are no
 // longer working (that is what clears the mark when the state changes), starts
-// a new spell for a screen that changed, marks a screen that has stood still
+// a new spell for a screen that changed (a change that comes with a new pane
+// size keeps the spell), marks a screen that has stood still
 // for the threshold, and returns one event per spell for the poll to give to
 // the listeners. The mark follows the threshold on every check: raise it in
 // the middle of a spell and the mark clears until the new time is reached, and
@@ -242,12 +271,17 @@ func (m *State) ApplyQuiet(res QuietResult, at time.Time) []common.AgentEvent {
 	now := m.QuietNow(at)
 	var events []common.AgentEvent
 	for _, name := range slices.Sorted(maps.Keys(res.Prints)) {
-		hash, track := res.Prints[name], a.Quiet[name]
+		hash, track, pane := res.Prints[name], a.Quiet[name], res.Panes[name]
+		resized := track != nil && pane.ID == track.Pane.ID && (pane.resizedFrom(track.Pane) || track.Redrawn)
 		switch {
 		case !working[name]:
-		case track == nil || track.Hash != hash:
-			a.Quiet[name] = &quietTrack{Hash: hash, Changed: now} // a new spell starts: unmarked, unannounced
+		case track == nil || track.Hash != hash && !resized && !(track.Resized && pane.ID == track.Pane.ID):
+			a.Quiet[name] = &quietTrack{Hash: hash, Changed: now, Pane: pane} // a new spell starts: unmarked, unannounced
 		default:
+			if pane.Size == "" && pane.ID == track.Pane.ID {
+				pane.Size = track.Pane.Size
+			}
+			track.Hash, track.Pane, track.Resized, track.Redrawn = hash, pane, resized, false
 			quiet := now.Sub(track.Changed) >= after
 			track.Marked = quiet
 			if quiet && !track.Notified {

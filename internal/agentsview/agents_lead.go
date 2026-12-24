@@ -107,7 +107,7 @@ func (m *State) SetProjectLead() string {
 		return "Could not set the lead: " + err.Error()
 	}
 	m.reloadProjectInMemory(r.ProjectID)
-	return common.CleanLine(name, 30) + " is now the lead of " + project + ". It keeps the brief; agents started from now on read it."
+	return common.CleanLine(name, 30) + " is now the lead of " + project + ". It keeps the brief; " + programs.With(programs.PlainStart) + " agents started from now on read it. " + programs.Without(programs.PlainStart)
 }
 
 // leadSwap is a lead change waiting for the owner's y.
@@ -149,28 +149,35 @@ func (m *State) answerLeadSwap(key string) tea.Cmd {
 		return nil
 	}
 	m.reloadProjectInMemory(swap.ProjectID)
-	newCodex, oldCodex := m.codexAgentIn(swap.ProjectID, swap.Name), m.codexAgentIn(swap.ProjectID, swap.Old)
+	newKind, oldKind := m.kindOfAgentIn(swap.ProjectID, swap.Name), m.kindOfAgentIn(swap.ProjectID, swap.Old)
+	newCloses, oldCloses := !newKind.Has(programs.AgainOnResume), !oldKind.Has(programs.AgainOnResume)
+	gap := ""
+	for _, k := range []programs.Kind{newKind, oldKind} {
+		if why := k.Lacks(programs.PlainStart); why != "" && !strings.Contains(gap, why) {
+			gap += why + ". "
+		}
+	}
 	when := "Each gets its new position's lines on its next start or :restart."
 	switch {
-	case newCodex && oldCodex:
+	case newCloses && oldCloses:
 		when = "Each gets its new position's lines on its next :close or start."
-	case newCodex:
+	case newCloses:
 		when = common.CleanLine(swap.Name, 30) + " gets its new position's lines on its next :close or start, " + common.CleanLine(swap.Old, 30) + " on its next start or :restart."
-	case oldCodex:
+	case oldCloses:
 		when = common.CleanLine(swap.Name, 30) + " gets its new position's lines on its next start or :restart, " + common.CleanLine(swap.Old, 30) + " on its next :close or start."
 	}
 	m.host.SetNotice(common.CleanLine(swap.Name, 30) + " is now the lead of " + project + " and " + common.CleanLine(swap.Old, 30) +
-		" a specialist under it. " + when)
+		" a specialist under it. " + gap + when)
 	return nil
 }
 
-func (m *State) codexAgentIn(projectID, name string) bool {
+func (m *State) kindOfAgentIn(projectID, name string) programs.Kind {
 	for _, r := range m.agentRowsWith(false) {
 		if r.ProjectID == projectID && !r.Head && workspace.SameAgentName(leadAgentName(r), name) {
-			return programs.ByRuntime(r.Runtime).IsCodex()
+			return rowKind(r)
 		}
 	}
-	return false
+	return programs.ByRuntime("")
 }
 
 // answerLeadClear takes the answer to "take the lead off NAME?": y removes
@@ -219,12 +226,17 @@ func (m *State) SetProjectSpecialist() string {
 		return "Could not mark the specialist: " + common.CleanLine(err.Error(), 80)
 	}
 	m.reloadProjectInMemory(r.ProjectID)
+	k := rowKind(r)
 	when := "on its next start or :restart"
-	if m.codexAgentIn(r.ProjectID, name) || programs.ByRuntime(r.Runtime).IsCodex() {
+	if !k.Has(programs.AgainOnResume) {
 		when = "on its next :close or start"
 	}
+	gap := ""
+	if !k.Has(programs.PlainStart) {
+		gap = k.Lacks(programs.PlainStart) + ". With one: "
+	}
 	return common.CleanLine(name, 30) + " is now a specialist of " + project + " under " + common.CleanLine(lead, 30) +
-		". It gets its position's lines " + when + "."
+		". " + gap + "It gets its position's lines " + when + "."
 }
 
 // clearProjectSpecialist takes the agent under the cursor off its project's
@@ -362,6 +374,9 @@ func (m *State) briefedKeeping(opts tmuxdesk.StartOptions, before ...string) (tm
 type startPos struct {
 	specialist bool
 	workerOf   string
+	request    string
+	attempt    string
+	worker     *WorkerStarted
 }
 
 func (p startPos) positions() workspace.Positions {
@@ -397,8 +412,8 @@ func (m *State) typedBriefedAt(opts tmuxdesk.StartOptions, first, projectID stri
 	if !ok {
 		return first, left, ""
 	}
-	text, cut = joinPromptParts(first, rules, lines)
-	return text, left, cut
+	_, cut = joinPromptParts(first, rules, lines)
+	return joinWhole(" ", first, rules, lines), left, cut
 }
 
 func (m *State) projectParts(opts tmuxdesk.StartOptions, projectID string, team bool, pos startPos) (rules, lines, left string, ok bool) {
@@ -406,6 +421,9 @@ func (m *State) projectParts(opts tmuxdesk.StartOptions, projectID string, team 
 	clean := tmuxdesk.CleanSendTextCut
 	if programs.ByProgram(opts.Program).Launch().PromptLines {
 		clean = tmuxdesk.CleanPromptLinesCut
+	}
+	if programs.ByProgram(opts.Program).FirstPrompt == programs.PromptTyped {
+		clean = cleanTyped
 	}
 	if projectID == "" {
 		p, found, err := projectForDir(ws, opts.Dir)
@@ -431,18 +449,12 @@ func joinPromptParts(identity, rules, lines string) (string, string) {
 	return joinPromptWith(identity, rules, lines, " ", tmuxdesk.CleanSendTextCut)
 }
 
+func joinWhole(sep string, parts ...string) string {
+	return strings.Join(slices.DeleteFunc(parts, func(part string) bool { return part == "" }), sep)
+}
+
 func joinPromptWith(identity, rules, lines, sep string, clean func(string) (string, bool)) (string, string) {
-	full := identity
-	for _, part := range []string{rules, lines} {
-		switch {
-		case part == "":
-		case full == "":
-			full = part
-		default:
-			full += sep + part
-		}
-	}
-	text, over := clean(full)
+	text, over := clean(joinWhole(sep, identity, rules, lines))
 	rulesCut := rules != "" && len(identity)+len(sep)+len(rules) > tmuxdesk.MaxSendBytes
 	switch {
 	case !over:
@@ -565,7 +577,12 @@ func (m *State) composed(opts tmuxdesk.StartOptions, projectID string, team bool
 		pos.Rules = rules.Text
 		left = rules.Left
 	}
+	leadCut := false
+	pos.LeadPromptCut = &leadCut
 	path, changed, err := ws.ComposeAgentPromptWith(projectID, opts.Name, opts.PromptFile, team, pos)
+	if err == nil && leadCut {
+		m.setRoleNote(common.CleanLine(opts.Name, 20) + " gets only the start of the lead prompt " + common.CleanLine(filepath.Base(pos.LeadPrompt), 40) + ": Arbor reads its first 64 KB")
+	}
 	if err != nil && pos.Rules != "" {
 		left = "Arbor couldn't write its prompt file with the current rules in rules.md (" + common.CleanLine(err.Error(), 80) + ")"
 	}

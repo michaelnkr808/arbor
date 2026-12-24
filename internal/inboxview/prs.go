@@ -446,6 +446,7 @@ func (p Poller) mergedToday(call func(args ...string) ([]byte, error), repo stri
 
 type flowPR struct {
 	Number     int    `json:"number"`
+	IsDraft    bool   `json:"isDraft"`
 	HeadRefOid string `json:"headRefOid"`
 	Commits    []struct {
 		Oid           string    `json:"oid"`
@@ -477,7 +478,7 @@ func parseFlowPulls(out []byte) map[int]*pipeline.GHPull {
 		if g.Number <= 0 {
 			continue
 		}
-		pull := &pipeline.GHPull{Number: g.Number, HeadRefOid: commitID(g.HeadRefOid)}
+		pull := &pipeline.GHPull{Number: g.Number, IsDraft: g.IsDraft, HeadRefOid: commitID(g.HeadRefOid)}
 		for _, c := range g.Commits {
 			if oid := commitID(c.Oid); oid != "" {
 				pull.Commits = append(pull.Commits, pipeline.GHCommit{Oid: oid, CommittedDate: c.CommittedDate})

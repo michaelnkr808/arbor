@@ -412,6 +412,9 @@ func (m *State) HistoryListener(events []common.AgentEvent) {
 		}
 		key := firstNonEmpty(ev.Tmux, ev.Name)
 		f, listed := now[key]
+		if listed && ev.Moved {
+			continue
+		}
 		if !listed {
 			var ok bool
 			if f, ok = m.history.Known[key]; !ok {
@@ -536,12 +539,13 @@ func RecordKeys(recs []workspace.HistoryRecord) []string {
 
 func (m *State) recentEnded(listed map[string][]Row) ([]workspace.HistoryRecord, []string) {
 	alive := m.aliveAgents(listed)
+	lives := m.agentLives(alive)
 	all := RecordKeys(m.history.Today)
 	seen := map[string]bool{}
 	var recs []workspace.HistoryRecord
 	var keys []string
 	for i, r := range m.history.Today {
-		who := recordAgent(r)
+		who := firstNonEmpty(lives(r), recordAgent(r))
 		if who != "" && (seen[who] || alive[who]) {
 			continue
 		}
@@ -552,6 +556,34 @@ func (m *State) recentEnded(listed map[string][]Row) ([]workspace.HistoryRecord,
 		}
 	}
 	return recs, keys
+}
+
+func (m *State) agentLives(alive map[string]bool) func(workspace.HistoryRecord) string {
+	type life struct {
+		key, project string
+		n            *tree.Node
+	}
+	lives := map[string][]life{}
+	for _, p := range m.host.ProjectTrees() {
+		for _, n := range ui.AllNodes(p.Tree) {
+			if n.Type != tree.NodeAgent || n.Process.TmuxSession == "" {
+				continue
+			}
+			l := life{key: "record\x00" + p.ID + "\x00" + n.ID, project: p.ID, n: n}
+			if tracking.Current(n) {
+				alive[l.key] = true
+			}
+			lives[n.Process.TmuxSession] = append(lives[n.Process.TmuxSession], l)
+		}
+	}
+	return func(r workspace.HistoryRecord) string {
+		for _, l := range lives[r.Tmux] {
+			if (r.ProjectID == "" || l.project == r.ProjectID) && tracking.WasIn(l.n, r.Tmux, r.Ended) {
+				return l.key
+			}
+		}
+		return ""
+	}
 }
 
 func recordAgent(r workspace.HistoryRecord) string {
@@ -583,11 +615,14 @@ func (m *State) aliveAgents(listed map[string][]Row) map[string]bool {
 			if r.Session != nil && r.Session.SessionID != "" {
 				alive[conversationKey(r.Session.SessionID)] = true
 			}
-			t := m.treeOf(project)
-			if t == nil || r.NodeID == "" {
+			t, node := m.treeOf(project), r.NodeID
+			if r.Session == nil {
+				node = m.rowAgent(r).node
+			}
+			if t == nil || node == "" {
 				continue
 			}
-			if n := t.Get(r.NodeID); n != nil {
+			if n := t.Get(node); n != nil {
 				for _, c := range append([]string{n.ResumeID}, n.PrevResumeIDs...) {
 					if c != "" {
 						alive[conversationKey(c)] = true
@@ -630,7 +665,7 @@ func (m *State) recentBlock(listed map[string][]Row, honorFolds bool) []Row {
 
 func (m *State) pausedAgent(key string, f agentFacts) bool {
 	if f.SessionID != "" {
-		if n := m.recordNode(f.ProjectID, f.SessionID); n != nil && n.Paused {
+		if n := m.recordNode(f.ProjectID, f.SessionID); n != nil && (n.Paused || n.StoppedByRestart) {
 			return true
 		}
 	}
@@ -642,7 +677,7 @@ func (m *State) pausedAgent(key string, f agentFacts) bool {
 			continue
 		}
 		for _, n := range ui.AllNodes(p.Tree) {
-			if n.Type.IsAgent() && n.Paused && n.Process.TmuxSession == key {
+			if n.Type.IsAgent() && (n.Paused || n.StoppedByRestart) && n.Process.TmuxSession == key {
 				return true
 			}
 		}

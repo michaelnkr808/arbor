@@ -51,7 +51,11 @@ func runReport(args []string, configDir string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "arbor report: unexpected argument", strconv.Quote(fs.Arg(0)))
 		return 2
 	}
-	if err := repairPath([]string{"tmux", "claude"}); err != nil {
+	home, err := arborHome(configDir)
+	if err == nil {
+		err = findReportPrograms(home)
+	}
+	if err != nil {
 		fmt.Fprintln(stderr, "arbor report:", err)
 		return 1
 	}
@@ -71,35 +75,38 @@ func runReport(args []string, configDir string, stdout, stderr io.Writer) int {
 	host, _ := os.Hostname()
 
 	if *once {
-		if !h.Poll() {
-			fmt.Fprintln(stderr, "arbor report: could not list the agents")
-			return 1
-		}
-		select {
-		case <-ctx.Done():
-			return 0
-		case <-time.After(reportSettle):
-		}
-		h.Poll()
+		rows, why, err := lookAtAgents(ctx, h)
 		if ctx.Err() != nil {
 			return 0
 		}
-		if why := h.PollErr(); why != "" {
-			fmt.Fprintln(stderr, "arbor report: could not list the Claude sessions:", why)
+		if err != nil {
+			fmt.Fprintln(stderr, "arbor report:", err)
 			return 1
 		}
-		if err := machines.Encode(stdout, snapshot(host, h.Rows())); err != nil {
+		if why != "" {
+			fmt.Fprintln(stderr, "arbor report: "+why+"; the other programs' agents are reported")
+		}
+		if err := machines.Encode(stdout, reportWithNote(snapshot(host, rows), agentPrograms.lastUnread(time.Now()))); err != nil {
 			fmt.Fprintln(stderr, "arbor report:", err)
 			return 1
 		}
 		return 0
 	}
 	for {
+		if !onPath(claudeProgramWord) || agentPrograms.due() {
+			if err := findReportPrograms(home); ctx.Err() != nil {
+				return 0
+			} else if err != nil {
+				fmt.Fprintln(stderr, "arbor report:", err)
+				return 1
+			}
+		}
+		h.HurryClaude(claudeFirstTry)
 		h.Poll() // a failed poll keeps the last list, as the TUI does
 		if ctx.Err() != nil {
 			return 0
 		}
-		if err := machines.Encode(stdout, snapshot(host, h.Rows())); err != nil {
+		if err := machines.Encode(stdout, reportWithNote(snapshot(host, h.Rows()), claudeDoubt(h))); err != nil {
 			return 1 // the reader went away (or the line was refused): stop
 		}
 		select {

@@ -135,6 +135,8 @@ func (m *Model) askedNameOf(r agentsview.RestartRow) string {
 	return ""
 }
 
+func (m *Model) askedYou(key string) bool { return m.agents.Inner().Tokens[key].Asked }
+
 // leadActive reports whether a lead row works now: working, needing you, or
 // with workers of its own still going.
 func leadActive(r agentsview.RestartRow) bool {
@@ -183,10 +185,10 @@ func (m *Model) leadKeepTick() tea.Cmd {
 	targets := map[string]leadTarget{}
 	for _, r := range rows {
 		s := leadSeenOf(r, agentSeriesName(r, m.askedNameOf(r)), m.autopilotProjectName(r), m.agents.Inner().Tokens[r.Key])
-		s.Undriven = processUnknown(r)
+		s.Undriven, s.Asking = processUnknown(r), r.State == "needs-you" || m.askedYou(r.Key)
 		seen = append(seen, s)
 		t, why := autopilotUsable(r, m.agents.OwnPane())
-		targets[r.Key] = leadTarget{target: t, usable: why == "", idle: r.State == "idle" && r.LiveWorkers == 0 && !r.Startup}
+		targets[r.Key] = leadTarget{target: t, usable: why == "", idle: r.State == "idle" && !r.Unread && r.LiveWorkers == 0 && !r.Startup && !m.agents.Inner().TokensWait[r.Key] && !m.askedYou(r.Key)}
 	}
 	days := m.keys.settings.LeadBriefStaleAfter()
 	for _, key := range m.closeKeys() {

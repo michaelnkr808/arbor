@@ -18,6 +18,7 @@ type CodexPane struct {
 	Path    string    // the folder the pane is in
 	Created time.Time // when the session was created
 	Program string
+	Active  int64
 }
 
 // CodexPanes lists the panes that run codex, one per session (the first codex
@@ -59,7 +60,7 @@ func (d *Desk) AllAgentPanes(ctx context.Context) (codex, openCode, basic []Code
 	// viewer's pane (viewer.go) gets a "v" before its pane id, so the line is
 	// skipped: it shows another computer, never a Codex agent of this one.
 	out, err := d.tmux(ctx, d.Timeout, "list-panes", "-a", "-F",
-		"#{session_name}\t#{?"+ViewerOption+",v,}#{pane_id}\t#{pane_current_command}\t#{pane_current_path}\t#{session_created}\t#{pane_start_command}")
+		"#{session_name}\t#{?"+ViewerOption+",v,}#{pane_id}\t#{pane_current_command}\t#{pane_current_path}\t#{session_created} #{window_activity}\t#{pane_start_command}")
 	if err != nil {
 		if noServer(err) {
 			return nil, nil, nil, nil
@@ -188,8 +189,12 @@ func parsePanesWithID(out string, runs func(id, current, start string) bool) []C
 		}
 		seen[f[0]] = true
 		pane := CodexPane{Session: f[0], PaneID: f[1], Path: f[3]}
-		if secs, err := strconv.ParseInt(f[4], 10, 64); err == nil {
+		created, active, _ := strings.Cut(f[4], " ")
+		if secs, err := strconv.ParseInt(created, 10, 64); err == nil {
 			pane.Created = time.Unix(secs, 0)
+		}
+		if secs, err := strconv.ParseInt(active, 10, 64); err == nil {
+			pane.Active = secs
 		}
 		panes = append(panes, pane)
 	}

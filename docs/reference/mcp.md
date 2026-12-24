@@ -130,9 +130,9 @@ It is on by default. It is handed to Claude Code, Codex, OpenCode and Muse Code 
 The ten tools:
 
 - `arbor_whoami`: your name, project and position (agent, specialist or lead).
-- `arbor_agents`: the agents of your own project, with position, program and state.
+- `arbor_agents`: the agents of your own project, with position, program and state. When Claude Code can't be found, when `claude` is there but fails, or when Arbor can't tell whether it is installed, the other programs' agents are listed as usual and the project's Claude Code agents are listed as "not known" with the reason, and `arbor_wait` on one says it may or may not be running, or that Arbor can't tell, with the reason; the tools need no particular program for anything else.
 - `arbor_wait`: wait until an agent of your project is no longer working, for at most the time given (60 seconds when none is given, at most 300). It only watches.
-- `arbor_send`: send a message to another agent of your project, the way `arbor send` does: it is typed into that agent's box once it is at rest, marked as from you. Limited to a few a minute and an hour (5 and 40).
+- `arbor_send`: send a message to another agent of your project, the way `arbor send` does: it is typed into that agent's box once it is at rest, marked as from you. To a Claude Code agent that Arbor can't see (`claude` can't be found, or your login shell gave no answer and the `claude` Arbor found in a usual folder lists no agents or fails), the answer says why and that the message may never arrive. Limited to a few a minute and an hour (5 and 40).
 - `arbor_brief`: read the project's brief. The project's lead can also replace it by giving the whole new text; nobody else can write it.
 - `arbor_team`: read the project's team list.
 - `arbor_request_specialist`: lead only. Asks you for a specialist of an identity. Nothing starts until you approve it in Arbor.
@@ -179,14 +179,14 @@ The same refusals as `arbor mcp add` hold: a name Claude Code's own files alread
 
 ## Servers of other programs
 
-The MCP tab also lists the servers that Codex, OpenCode, Muse, Grok and Antigravity keep in their own files, under "Other programs' own (read only)", below Claude Code's. Arbor reads these files in the same background read as Claude Code's, only opens plain files, never starts a program and never writes a file of theirs. A file that can't be read is named in a row of its own.
+The MCP tab also lists the servers that Codex, OpenCode, Muse Code, Grok Build and Antigravity keep in their own files, under "Other programs' own (read only)", below Claude Code's. Arbor reads these files in the same background read as Claude Code's, only opens plain files, never starts a program and never writes a file of theirs. A file that can't be read is named in a row of its own.
 
 Where Arbor looks:
 
 - Codex: `config.toml` in `CODEX_HOME` (else `~/.codex`), the `[mcp_servers.NAME]` tables.
 - OpenCode: `opencode.json` and `opencode.jsonc` in `~/.config/opencode` (`XDG_CONFIG_HOME` when set), the file `OPENCODE_CONFIG` names, and the same two names in each project's folder and its worktrees. Comments and trailing commas are read.
-- Muse: `mcpServers` in `~/.config/muse/settings.json`. A project's `.mcp.json` is Claude Code's row too, so it is shown once, as Claude's.
-- Grok: `~/.grok/config.toml` and `.grok/config.toml` in each project's folder, the `[mcp_servers.NAME]` tables.
+- Muse Code: `mcpServers` in `~/.config/muse/settings.json`. A project's `.mcp.json` is Claude Code's row too, so it is shown once, as Claude's.
+- Grok Build: `~/.grok/config.toml` and `.grok/config.toml` in each project's folder, the `[mcp_servers.NAME]` tables.
 - Antigravity: `mcpServers` in `~/.gemini/config/mcp_config.json`.
 
 Each server is translated into the form Claude Code takes, the one `arbor mcp add` checks: Codex's `env_vars` become `env` entries of the form `NAME: "${NAME}"`, `bearer_token_env_var` becomes `Authorization: Bearer ${VAR}`, `env_http_headers` becomes a header `${VAR}`, and OpenCode's `{env:VAR}` becomes `${VAR}`. A reference to a variable is kept. A value written out in the file is not copied: any plain text in `env` or in a header; the user and password of an address; a path segment of an address that looks like a key, and a query value that looks like a key or sits under a name such as key, token, secret, password, auth, sig, cred or session; and an argument that follows a flag whose name holds key, token, secret, password, passwd, auth or bearer (or is its `=value`), the value of a `-H` or `--header` argument and of a `-e` or `--env` argument that is written out, or any argument that looks like a key (`sk-`, `ghp_`, `github_pat_`, `xox`, `glpat-`, `AKIA`, a JWT, or a long high-entropy string). A plain short value (a name, a number, a folder) stays. Each emptied place stays, empty, and the row lists it as "values to enter" (`env NAME`, `header NAME`, `url login`, `url path N`, `url query N`, `arg N`, where N counts from 1). Settings of the other program that Claude Code has no place for (`enabled`, `cwd`, startup timeouts and the like) are listed on the row as "not carried over". The same server found in several files (same name, same translated definition) is one row that names every file; the same name with a different definition is a row of its own.

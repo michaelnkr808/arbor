@@ -60,6 +60,18 @@ installed, only the bell rings. An event is one of:
 - a worker from a Claude Code lead starts waiting for your approval
   ("Worker <title> is waiting for you").
 
+An agent that Arbor stops and starts again (`:restart`, `w`, `R`, `:close`, a
+project's close, a change of its permission mode) did not finish, so Arbor says
+nothing about the stop or the start, for any program. Neither do the turns Arbor
+asks for itself: the wrap-up of a `:close`, and the first message Arbor gives an
+agent it starts again. When the agent had finished a turn just before and Arbor
+had not said so yet, it says so once. The line Codex shows while it starts its
+MCP servers is not work, so it is never followed by "finished". When the tmux
+server dies, the agents in it did not finish either, so Arbor says nothing about
+them; when an agent's session was the only one in that server, Arbor can't tell
+the server's end from the agent's and says "finished". A first message counts the
+same in every Arbor window that was open by then.
+
 The text holds names only, never the reason an agent waits or anything it
 printed, and nothing is written to the daily log for a notification. There is
 no event during the first 10 seconds after Arbor starts (agents that were

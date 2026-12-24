@@ -412,7 +412,10 @@ func (m *Model) closePickedUp(r *closeState) tea.Cmd {
 			return release
 		}
 		_ = m.closeLog(r, "Close of "+common.Quoted(r.shown())+" picked up after Arbor quit: "+r.ritual.its()+" had finished, so it was not typed again")
-		return m.closeStopNow(r)
+		if !m.closeUnread(r) {
+			return m.closeStopNow(r)
+		}
+		return closeTimer(closeWait, closeTimeoutMsg{token: r.token, gen: r.gen})
 	}
 	_ = m.closeLog(r, "Close of "+common.Quoted(r.shown())+" picked up after Arbor quit: waiting for "+r.ritual.its()+", not typed again")
 	m.notice = "Picked up the close of " + r.shown() + ": Arbor waits for " + r.ritual.its() + ", then starts it again as a new conversation (Esc or :close off cancels)"

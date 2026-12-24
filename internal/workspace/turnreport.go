@@ -188,7 +188,7 @@ func (w *Workspace) TurnReportOf(name string) (thread string, at time.Time, ok b
 // turnReportLockWait is how long a report waits for another one being kept
 // at the same moment (Codex runs its notify for a sub-agent's turn and the
 // agent's own without waiting for either) before it is kept anyway.
-const turnReportLockWait = 2 * time.Second
+const turnReportLockWait = 20 * time.Second
 
 // lockTurnReports takes the exclusive flock of the reports' folder, so two
 // reports kept at once both stay in the file's list; it returns the

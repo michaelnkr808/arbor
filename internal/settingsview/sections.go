@@ -71,7 +71,7 @@ func tabSections(tab Tab) []section {
 	case TabAgents:
 		return []section{
 			{"New agents", []SettingRow{RowAgentModel, RowAgentEffort, RowPermissions}},
-			{"Every agent is told", []SettingRow{RowRules, RowArborTools, RowTeam}},
+			{"What agents are told", []SettingRow{RowRules, RowArborTools, RowTeam}},
 			{"Leads and specialists", []SettingRow{RowLeadPrompt, RowLeadNudge, RowRetire, RowLeadWorkers}},
 		}
 	case TabTheme:

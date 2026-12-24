@@ -250,9 +250,9 @@ func treeState(r Row) string {
 		return string(claudecode.StateDone)
 	case r.Session != nil:
 		return string(r.Session.State)
-	case countsScreen(programs.ByRuntime(r.Runtime)) && r.State == string(CodexWorking):
+	case countsScreen(programs.ByRuntime(r.Runtime)) && (r.State == string(CodexWorking) || r.Rank == RankQuiet):
 		return string(claudecode.StateWorking)
-	case countsScreen(programs.ByRuntime(r.Runtime)) && r.State == string(CodexIdle):
+	case countsScreen(programs.ByRuntime(r.Runtime)) && (r.State == string(CodexIdle) || r.Asked):
 		return string(claudecode.StateIdle)
 	case countsScreen(programs.ByRuntime(r.Runtime)):
 		return ""

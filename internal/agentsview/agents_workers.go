@@ -112,9 +112,9 @@ func (m *State) StartWorker(s WorkerStart) (tea.Cmd, string) {
 		return nil, problem
 	}
 	m.agents.StartingAgent = true
-	start := m.startAgentAt(opts, p.ID, first, cut, role.Name, startPos{workerOf: s.Parent}, &worktreeStart{repoDir: p.Path, title: s.Name, parent: s.Parent})
 	id, attempt := s.RequestID, s.Attempt
 	started := &WorkerStarted{Parent: s.Parent, Task: s.Task, Kickoff: !programs.ByProgram(opts.Program).FirstPromptIsTurn()}
+	start := m.startAgentAt(opts, p.ID, first, cut, role.Name, startPos{workerOf: s.Parent, request: id, attempt: attempt, worker: started}, &worktreeStart{repoDir: p.Path, title: s.Name, parent: s.Parent})
 	return func() tea.Msg {
 		msg, _ := start().(AgentStartedMsg)
 		msg.SpecialistRequest, msg.SpecialistAttempt, msg.Worker = id, attempt, started
@@ -176,6 +176,9 @@ func (m *State) finishWorker(msg AgentStartedMsg) tea.Cmd {
 		pane, pid = msg.Wt.Pane, msg.Wt.PID
 	}
 	return func() tea.Msg {
+		if msg.Err != nil && msg.late {
+			return SpecialistMarkedMsg{ProjectID: msg.ProjectID, Name: msg.Name}
+		}
 		if msg.Err != nil {
 			_, _ = ws.AbandonApprove(msg.SpecialistRequest, msg.SpecialistAttempt, "the start failed: "+msg.Err.Error())
 			return SpecialistMarkedMsg{ProjectID: msg.ProjectID, Name: msg.Name}
@@ -192,9 +195,12 @@ func (m *State) finishWorker(msg AgentStartedMsg) tea.Cmd {
 			problems = append(problems, "the request could not be updated ("+common.CleanLine(err.Error(), 80)+")")
 		}
 		if w.Kickoff {
+			_ = msg.first.Going()
 			err := ws.PostMail(workspace.MailMessage{ID: workspace.NewHeldID(), Project: msg.ProjectID, To: msg.Name, From: w.Parent, Text: workspace.WorkerTaskText(w.Parent, w.Task), At: now.UTC(), Pane: pane, PanePID: pid})
 			if err != nil {
 				problems = append(problems, "its task was not queued as its first message ("+common.CleanLine(err.Error(), 80)+")")
+			} else {
+				msg.first.Settle()
 			}
 		}
 		if len(problems) > 0 {
@@ -214,6 +220,8 @@ func (m *State) MarkStartedWorker(projectID, name, parent string) tea.Cmd {
 }
 
 func (m *State) StartBusy() bool { return m.agents.StartingAgent }
+
+func (m *State) StartFailed() bool { return m.agents.startFailed }
 
 func arborWorkersKey(parentKey string) string { return "arbor-workers:" + parentKey }
 

@@ -365,7 +365,7 @@ func (r SettingRow) Title() string {
 	case RowSweep:
 		return "Tmux sweep: close empty sessions of known agents by itself"
 	case RowArborTools:
-		return "Arbor's tools: hand every agent Arbor's own MCP server"
+		return "Arbor's tools: hand agents Arbor's own MCP server"
 	case RowRetire:
 		return "Offer to retire idle specialists after"
 	case RowLeadNudge:
@@ -423,7 +423,7 @@ func (r SettingRow) explanation() string {
 	case RowVim:
 		return "Adds vim's movement keys (gg, G, Ctrl-d and counts such as 9j) plus : for commands. The single keys work either way. On by default."
 	case RowSummaries:
-		return "Shown draws the dim recap lines under each agent; hidden keeps every agent to one line. s on the list does the same."
+		return "Shown draws the dim lines under an agent (recap, handoff, last said); hidden keeps every agent to one line. s on the list does the same. " + programs.Without(programs.Recap) + " " + programs.Without(programs.LastMessage)
 	case RowNextAfterAnswer:
 		return "After a reply or numbered answer is sent, the cursor jumps to the next agent that needs you, as W does. Off by default."
 	case RowPoll:
@@ -451,15 +451,15 @@ func (r SettingRow) explanation() string {
 	case RowUsageAuto:
 		return "While Arbor is open, asks Claude for a fresh usage figure (one tiny Haiku turn) when the saved one is older than 15 minutes, at most once every 15 minutes across all Arbor windows. Needs claude installed and signed in. :usage refresh still works by hand. On by default."
 	case RowTeam:
-		return "Keeps one line per agent in each project's team file and tells every agent where it is, so work goes to the right teammate. :team shows it. On by default."
+		return "Keeps one line per agent in each project's team file and tells the agents it starts where it is, so work goes to the right teammate. :team shows it. On by default. " + programs.Without(programs.PlainStart) + " " + programs.Without(programs.AgainOnResume)
 	case RowSweep:
 		return "Closes, by itself, the empty tmux sessions Arbor started for agents once they have been quiet for 10 minutes. It never touches a shell or a running program; :sweep does it by hand. On by default."
 	case RowArborTools:
-		return "Gives every agent Arbor starts the arbor MCP server, so it can see its teammates, message them and ask for a specialist or a worker. It can never stop or delete an agent, and starts one only for a worker request while leads may start workers without asking. On by default."
+		return "Gives " + programs.With(programs.ArborTools) + " agents Arbor starts the arbor MCP server, so each can see its teammates, message them and ask for a specialist or a worker. It can never stop or delete an agent, and starts one only for a worker request while leads may start workers without asking. On by default. " + programs.Without(programs.ArborTools)
 	case RowRetire:
 		return "A specialist idle this long shows in the inbox's flags, where p pauses it and w brings it back. 3 days by default."
 	case RowLeadWorkers:
-		return "Lets a lead or specialist start a worker on any program without your y: its request starts as soon as an Arbor window reads it. An OpenCode worker always waits for your y. Off by default."
+		return "Lets a lead or specialist start a worker on any program without your y: its request starts as soon as an Arbor window reads it. An OpenCode worker always waits for your y. " + programs.Without(programs.WorkersWithoutAsking) + " Off by default."
 	case RowLeadNudge:
 		return "If a lead keeps working while its brief stays unchanged this long, Arbor types one reminder into its idle input box, at most once a day. 2 days by default."
 	case RowCodexChecks:
@@ -475,9 +475,9 @@ func (r SettingRow) explanation() string {
 	case RowCodexRead:
 		return "Once a day the checker reads each lead's autopilot decisions log and flags the decisions it questions in the inbox. On by default."
 	case RowRules:
-		return "Your rules.md in Arbor's home, put first in the prompt of the agents Arbor starts in a project. Claude Code agents get it at every start, restart and resume, but not a branch; Codex, OpenCode, Antigravity, Grok Build and Muse Code agents get it only along with a prompt Arbor hands them at the start, such as an identity's, so one started with no prompt gets none. ↵ opens it in your editor; Arbor never writes it."
+		return "Your rules.md in Arbor's home, put first in the prompt of the agents Arbor starts in a project. Claude Code agents get it at every start, restart and resume, but not a branch; Codex, OpenCode, Antigravity, Grok Build and Muse Code agents get it only along with a prompt Arbor hands them at the start, such as an identity's, so one started with no prompt gets none. " + programs.Without(programs.PlainStart) + " ↵ opens it in your editor; Arbor never writes it."
 	case RowLeadPrompt:
-		return "A file whose text Arbor adds to each project lead's prompt at every start; a specialist never gets it. Arbor only reads it, and a missing file is skipped."
+		return "A file whose text Arbor adds to a project lead's prompt at every start on " + programs.With(programs.LeadPrompt) + " (on OpenCode only with an identity); a specialist never gets it. " + programs.Without(programs.LeadPrompt) + " Arbor only reads it, and a missing file is skipped."
 	default:
 		// other rows are explained below
 	}

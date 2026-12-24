@@ -382,14 +382,14 @@ func (w *Workspace) ComposeAgentPromptWith(projectID, agent, basePath string, te
 	if keptText && loadsLead && pos.IdentityBody != "" && !specialist {
 		// The kept text holds the lead prompt as it was then: the identity's own
 		// lines after the lead prompt as it is now.
-		if text, err := readLeadPrompt(pos.LeadPrompt); err == nil {
+		if text, err := pos.readLeadPrompt(); err == nil {
 			base = CombinePrompt(text, pos.IdentityBody)
 		}
 	}
 	switch {
 	case p.Lead != "" && SameAgentName(agent, p.Lead):
 		if pos.LeadPrompt != "" && !loadsLead {
-			if text, err := readLeadPrompt(pos.LeadPrompt); err == nil {
+			if text, err := pos.readLeadPrompt(); err == nil {
 				base = CombinePrompt(base, text)
 			}
 		}
@@ -630,9 +630,18 @@ type Positions struct {
 	// Specialist says the agent is a specialist of the project although the
 	// project does not list it yet: the first start of an approved specialist,
 	// which is marked only after it started. Later starts read the mark.
-	Specialist bool
-	WorkerOf   string
-	Rules      string
+	Specialist    bool
+	WorkerOf      string
+	Rules         string
+	LeadPromptCut *bool
+}
+
+func (pos Positions) readLeadPrompt() (string, error) {
+	text, cut, err := readLeadPrompt(pos.LeadPrompt)
+	if cut && pos.LeadPromptCut != nil {
+		*pos.LeadPromptCut = true
+	}
+	return text, err
 }
 
 // specialistFor says whether the agent is a specialist for this start: marked
@@ -706,14 +715,15 @@ func (w *Workspace) CarryPositions(projectID, from, to string) error {
 // maxLeadPromptRead caps how much of the lead prompt is added, like the brief.
 const maxLeadPromptRead = 64 << 10
 
-func readLeadPrompt(path string) (string, error) {
+func readLeadPrompt(path string) (text string, cut bool, err error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, maxLeadPromptRead))
-	return string(data), err
+	data, err := io.ReadAll(io.LimitReader(f, maxLeadPromptRead+1))
+	cut = len(data) > maxLeadPromptRead
+	return string(data[:min(len(data), maxLeadPromptRead)]), cut, err
 }
 
 // Craft is an identity a lead can start a worker with.

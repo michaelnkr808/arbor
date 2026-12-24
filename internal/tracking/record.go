@@ -32,12 +32,19 @@ func WriteProcess(n *tree.Node, w Written) {
 		Replacing(n, old) // the process this start replaces, still listed until the next poll
 	}
 	r := &n.Process
+	if r.Since == 0 {
+		r.Since = r.ProcAt
+	}
+	n.EndUnseen, r.GoneOn, r.GreetedAt = false, "", 0
 	r.TmuxSession, r.TmuxPane, r.TmuxPID, r.ClaudeStart = p.Session, p.ID, p.First.PID, p.First.Start
 	r.ProcServer, r.PaneStart, r.ProcUnknown = p.Server, p.First.Start, p.First.Start == "" || p.Server == ""
 	r.AgentPID, r.AgentStart = p.First.PID, p.First.Start
 	r.ProcAt = 0
 	if !w.At.IsZero() {
 		r.ProcAt = w.At.UnixMilli()
+	}
+	if r.Since == 0 {
+		r.Since = r.ProcAt
 	}
 }
 
@@ -62,12 +69,13 @@ func ClearProcess(n *tree.Node) {
 	r := &n.Process
 	r.TmuxSession, r.TmuxPane, r.TmuxPID = "", "", 0
 	r.ProcServer, r.PaneStart, r.AgentPID, r.AgentStart, r.ProcAt, r.ProcUnknown = "", "", 0, "", 0, false
+	r.GoneOn, r.GreetedAt = "", 0
 }
 
 // Learn records the claude process a record was bound to (Binds rows 5, 5b,
 // 6a, 6b): from then on only that process binds it.
 func Learn(n *tree.Node, p Proc, server string) {
-	n.Process.AgentPID, n.Process.AgentStart, n.Process.ProcUnknown = p.PID, p.Start, false
+	n.Process.AgentPID, n.Process.AgentStart, n.Process.ProcUnknown, n.Process.GoneOn = p.PID, p.Start, false, ""
 	if server != "" {
 		n.Process.ProcServer = server
 	}
@@ -239,6 +247,8 @@ func claudeOf(n *tree.Node) Proc {
 	p, _ := recorded(n)
 	return p
 }
+
+func ProcessOf(n *tree.Node) Proc { return claudeOf(n) }
 
 // Stopped notes, in memory, that Arbor stops the record's own process on
 // purpose (a pause, p): until a poll no longer lists that process, its

@@ -3,6 +3,7 @@ package setupscan
 import (
 	"bytes"
 	"fmt"
+	"github.com/michaelnkr808/arbor/internal/programs"
 	"io"
 	"math"
 	"os"
@@ -246,6 +247,7 @@ func writeLines(w io.Writer, r Report, home string, now time.Time, opt WriteOpti
 	if r.Unread > 0 {
 		p("  %s of %d recent conversations did not say which folder they were in.", plural(r.Unread, "conversation", "conversations"), r.Transcripts)
 	}
+	p("  %s", programs.Without(programs.SetupScan))
 	p("  Old conversations are only used to find these folders; they are not brought in.")
 	if len(r.Folders) > 0 {
 		p("  Adding a project only writes to Arbor's own folder (%s): nothing in the folder itself,", Tilde(r.ArborHome, home))

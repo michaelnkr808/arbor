@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -63,65 +65,81 @@ func (m *State) conversationOf(n *tree.Node) (id, why string) {
 	return "", "Arbor doesn't know which " + k.Name + " conversation it is in: none was seen in its worktree since it started (" + k.Name + " writes one after the first message), or an older Arbor made its record"
 }
 
-func (m *State) conversationsOnDisk(n *tree.Node) (ids []string, since time.Time, read bool, err error) {
+func (m *State) conversationsOnDisk(n *tree.Node) (ids []string, since time.Time, mayBe string, read bool, err error) {
 	k := programs.ByRuntime(n.AgentRuntime)
-	if k.IsClaudeCode() || k.IsAntigravity() || k.Learns(programs.ConversationNamed) || n.ResumeID != "" {
-		return nil, time.Time{}, false, nil
+	if k.IsClaudeCode() || k.Learns(programs.ConversationNamed) || n.ResumeID != "" {
+		return nil, time.Time{}, "", false, nil
 	}
 	if reports(n) {
 		if _, ok := m.newestReport(n); ok {
-			return nil, time.Time{}, false, nil
+			return nil, time.Time{}, "", false, nil
 		}
 	} else if !k.Learns(programs.ConversationOwnFolder) {
-		return nil, time.Time{}, false, nil
+		return nil, time.Time{}, "", false, nil
 	}
 	since = tracking.ParseStart(n.Process.PaneStart)
 	dir := agentFolder(n)
 	if since.IsZero() || dir == "" {
-		return nil, time.Time{}, false, nil
+		return nil, time.Time{}, "", false, nil
 	}
 	if k.IsMuse() {
 		ids, err = museBegan(dir, since, n.PrevResumeIDs)
-		return ids, since, err == nil, err
+		return ids, since, "", err == nil, err
+	}
+	if k.IsAntigravity() {
+		if ids, err = agyBegan(dir, since, m.knownConversations()); err == nil && len(ids) == 0 {
+			mayBe = m.agyUnlisted(since)
+		}
+		return ids, since, mayBe, err == nil, err
 	}
 	threads, err := codexBegan(since)
 	if err != nil {
-		return nil, since, false, err
+		return nil, since, "", false, err
 	}
 	for _, t := range threads {
 		if t.In(dir) && !slices.Contains(ids, t.ID) && !slices.Contains(n.PrevResumeIDs, t.ID) {
 			ids = append(ids, t.ID)
 		}
 	}
-	return ids, since, true, nil
+	return ids, since, "", true, nil
 }
 
-func (m *State) conversationFromDisk(n *tree.Node, why string) (id, since, stillWhy string, fresh bool) {
-	ids, began, read, err := m.conversationsOnDisk(n)
+func (m *State) knownConversations() []string {
+	var ids []string
+	for _, e := range m.host.ProjectEngines() {
+		for _, n := range e.agentNodes() {
+			ids = append(append(ids, n.PrevResumeIDs...), n.ResumeID)
+		}
+	}
+	return ids
+}
+
+func (m *State) conversationFromDisk(n *tree.Node, why string) (id, since, mayBe, stillWhy string, fresh bool) {
+	ids, began, mayBe, read, err := m.conversationsOnDisk(n)
 	k := programs.ByRuntime(n.AgentRuntime)
 	switch {
 	case err != nil:
-		return "", "", "Arbor couldn't read " + k.Name + "'s sessions for this agent: " + common.CleanLine(err.Error(), 160), false
+		return "", "", "", "Arbor couldn't read " + k.Name + "'s sessions for this agent: " + common.CleanLine(err.Error(), 160), false
 	case !read:
 		if reports(n) && n.ResumeID == "" {
 			if _, ok := m.newestReport(n); !ok {
-				return "", "", "Arbor can't tell whether a " + k.Name + " conversation of its began: its record doesn't say when it started, so Arbor will not guess one", false
+				return "", "", "", "Arbor can't tell whether a " + k.Name + " conversation of its began: its record doesn't say when it started, so Arbor will not guess one", false
 			}
 		}
-		return "", "", why, false
+		return "", "", "", why, false
 	case len(ids) == 0:
-		return "", "", "", true
+		return "", "", mayBe, "", true
 	case len(ids) > 1:
-		return "", "", "more than one " + k.Name + " conversation began in its folder since it started, and Arbor can't tell which one is this agent's", false
+		return "", "", "", "more than one " + k.Name + " conversation began in its folder since it started, and Arbor can't tell which one is this agent's", false
 	case !ownWorktree(n):
-		return "", "", "a " + k.Name + " conversation began in its folder since it started, but other agents can work there too, so Arbor can't tell whether it is this agent's", false
+		return "", "", "", "a " + k.Name + " conversation began in its folder since it started, but other agents can work there too, so Arbor can't tell whether it is this agent's", false
 	}
 	if k.IsMuse() {
 		if w := museRefusal(ids[0], n.WorktreePath, n.Process.TmuxPID); w != "" {
-			return "", "", w, false
+			return "", "", "", w, false
 		}
 	}
-	return ids[0], began.UTC().Format(time.RFC3339Nano), "", false
+	return ids[0], began.UTC().Format(time.RFC3339Nano), "", "", false
 }
 
 // conversationNow is conversationOf for a start about to continue it (:restart
@@ -350,6 +368,23 @@ func agyHomeNow() string {
 // agyFresh is agycli.Fresh in Antigravity's own folder.
 var agyFresh = func(dir string, since time.Time, ended []string) string {
 	return agycli.Fresh(agyHomeNow(), dir, since, ended)
+}
+
+var agyBegan = func(dir string, since time.Time, ended []string) ([]string, error) {
+	return agycli.Began(agyHomeNow(), dir, since, ended)
+}
+
+func (m *State) agyUnlisted(since time.Time) string {
+	const most = 5
+	ids := agycli.Unlisted(agyHomeNow(), since, m.knownConversations())
+	if len(ids) == 0 {
+		return ""
+	}
+	more := ""
+	if len(ids) > most {
+		ids, more = ids[:most], " and "+strconv.Itoa(len(ids)-most)+" more"
+	}
+	return "; Antigravity wrote these conversations since the agent had started and lists them for no folder, so one may be its own: " + strings.Join(ids, ", ") + more + " (agy --conversation ID in the agent's folder opens one)"
 }
 
 // agyOwns is agycli.Owns in Antigravity's own folder.

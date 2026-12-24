@@ -31,6 +31,7 @@ type Agent struct {
 	PID         int    // its Claude process (0 when not known)
 	LiveWorkers int    // crew workers of a lead still going: it waits on them, not on the owner
 	Busy        func() []string
+	Unread      bool
 }
 
 // Deps is everything the runner reads and calls.
@@ -670,6 +671,9 @@ func (r *Runner) typed() { r.lastNote, r.busySince = "", time.Time{} }
 // background command, or showing a question (needs-you) is not nudged.
 func (r *Runner) nudge(ctx context.Context, s *State, ag Agent, seen bool, now time.Time, rep *Report) {
 	idle := seen && ag.Listed && ag.State == "idle"
+	if idle && ag.Unread {
+		return
+	}
 	if !idle {
 		r.idleSince = time.Time{}
 		if seen && ag.Listed && ag.State == "needs-you" && !r.saidAsk {
@@ -748,7 +752,7 @@ func (r *Runner) stopping(ctx context.Context, s *State, ag Agent, seen bool, no
 		return
 	}
 	// The hard stop's pause waits for the wrap-up to be done.
-	idleAgain := seen && ag.Listed && ag.State == "idle" && now.Sub(s.WrapSent) >= time.Minute
+	idleAgain := seen && ag.Listed && ag.State == "idle" && !ag.Unread && now.Sub(s.WrapSent) >= time.Minute
 	if idleAgain || r.saidDone(s, ag) || now.Sub(s.WrapSent) >= WrapWait {
 		r.finish(ctx, s, ag, now, "; wrap-up message sent", rep)
 	}

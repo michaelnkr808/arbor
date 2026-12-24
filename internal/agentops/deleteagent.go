@@ -109,6 +109,7 @@ type deleteDoneMsg struct {
 	Quit    programs.Quit
 	Try     QuitTry
 	Shell   bool
+	Noted   string
 }
 
 // BeginDeleteAgent is d on an agent node: say why not, or ask "Delete ...?
@@ -553,10 +554,11 @@ func (m *State) deleteStartedRun(d agentDelete) tea.Cmd {
 	host.SetNotice("Deleting " + d.Name + "...")
 	finder, canFind := host.(AgentFinder)
 	readPS := host.ProcessReader()
+	noted, _ := m.noteStop(host.Tree().Get(d.NodeID), stopNote{For: stopToDelete})
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), foldTimeout)
 		defer cancel()
-		out := deleteDoneMsg{NodeID: d.NodeID, Project: project, Kind: d.Kind, Quit: d.Quit, Shell: d.Found.Shell}
+		out := deleteDoneMsg{NodeID: d.NodeID, Project: project, Kind: d.Kind, Quit: d.Quit, Shell: d.Found.Shell, Noted: noted}
 		if d.foundByPane() {
 			why := noProcessWords
 			if canFind {
@@ -602,16 +604,18 @@ func (m *State) deleteStartedRun(d agentDelete) tea.Cmd {
 func (m *State) deleteOutsideRun(d agentDelete) tea.Cmd {
 	host, project := m.host, m.host.Project().ID
 	host.SetNotice("Deleting " + d.Name + "...")
+	noted, _ := m.noteStop(host.Tree().Get(d.NodeID), stopNote{For: stopToDelete})
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), stopTimeout)
 		defer cancel()
-		return deleteDoneMsg{NodeID: d.NodeID, Project: project, Kind: d.Kind, Err: host.OutsideStop(ctx, d.ClaudePID, d.ClaudeStart)}
+		return deleteDoneMsg{NodeID: d.NodeID, Project: project, Kind: d.Kind, Noted: noted, Err: host.OutsideStop(ctx, d.ClaudePID, d.ClaudeStart)}
 	}
 }
 
 // handleDeleteDone forgets the agent once its process is over. A refused stop
 // forgets nothing: the agent is still running and still listed.
 func (m *State) handleDeleteDone(msg deleteDoneMsg) tea.Cmd {
+	defer m.stopAnswered(msg.Noted)
 	if msg.Ended != nil {
 		return m.handleEndedStop(msg)
 	}
@@ -664,6 +668,7 @@ func (m *State) finishDelete(n *tree.Node, extra string) {
 	// there, and drops the session at once so a stale answer can't bring it back.
 	m.host.AgentDeleted(m.host.Project().ID, n.ID, key, n.ClaudeID)
 
+	m.dropStopsOf(n)
 	n.EndedByYou = true
 	n.Paused, n.StoppedByRestart, n.Outside, n.Kept = false, false, false, true
 	tracking.Unadopt(n) // Outside was cleared above already

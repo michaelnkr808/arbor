@@ -121,6 +121,13 @@ type Launch struct {
 	// and the agent's folder. nil when the row does not start its program
 	// that way.
 	Resume, Fork, NewSession []string
+	// FirstTurn are the words before a message the program takes as the first
+	// turn of a new conversation at its start, always last on its command
+	// line. nil when it has none, or takes one another way (FirstPrompt).
+	FirstTurn []string
+	// Export are the words after the program that print one of its
+	// conversations, with WordID for its id. nil when Arbor knows none.
+	Export []string
 }
 
 // WordID and WordDir stand for the conversation's id and the agent's folder

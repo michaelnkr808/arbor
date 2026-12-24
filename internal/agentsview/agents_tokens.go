@@ -2,6 +2,8 @@ package agentsview
 
 import (
 	"path/filepath"
+	"slices"
+	"strconv"
 	"sync"
 	"time"
 
@@ -21,8 +23,12 @@ import (
 // show what came back. Nothing is written and no model is asked. A file that
 // cannot be read reliably leaves the row without a figure.
 
-// maxTokenTargets caps how many files are read per poll.
-const maxTokenTargets = 32
+const (
+	maxTokenReads   = 32
+	maxAllReads     = 40
+	turnTranscripts = "transcripts"
+	turnPrograms    = "programs"
+)
 
 // tokenTarget is one agent whose file is read: the row key, and how to find and
 // read its file.
@@ -35,6 +41,61 @@ type tokenTarget struct {
 	// session carries no token mark, as before.
 	TextOnly bool
 	Fresh    bool
+	Who      string
+	Idle     bool
+	Active   int64
+	Later    bool
+	Had      bool
+	Last     string
+}
+
+func inTurn(cache *tokens.Cache, targets []tokenTarget) []tokenTarget {
+	out := slices.Clone(targets)
+	wants := make([]tokens.Want, len(out))
+	for i := range out {
+		t := &out[i]
+		looked, who := true, t.Who
+		if t.Fresh {
+			t.Last = t.Path()
+			who += "\x00" + t.Last
+		} else {
+			t.Last, looked = cache.Found(t.cacheKey())
+		}
+		wants[i] = tokens.Want{Key: t.cacheKey(), Who: who, New: !looked || cache.NewAt(t.Last), Idle: t.Idle, Active: t.Active}
+	}
+	places := cache.Turns(turnTranscripts, wants, maxTokenReads)
+	for i := range out {
+		p := places[wants[i].Key]
+		out[i].Later, out[i].Had = !p.Due, p.Had
+	}
+	return out
+}
+
+func withActivity(targets []tokenTarget, active map[string]int64) []tokenTarget {
+	for i := range targets {
+		if at := active[targets[i].Key]; at > 0 {
+			targets[i].Active = at
+		}
+	}
+	return targets
+}
+
+func claudeActivity(active map[string]int64) map[string]int64 {
+	out := map[string]int64{}
+	for id, at := range active {
+		out[programs.ClaudeKey(id)] = at
+	}
+	return out
+}
+
+func waitingRows(targets []tokenTarget) map[string]bool {
+	out := map[string]bool{}
+	for _, t := range targets {
+		if t.Later {
+			out[t.Key] = true
+		}
+	}
+	return out
 }
 
 func (t tokenTarget) path(cache *tokens.Cache) string {
@@ -62,7 +123,7 @@ func tokenTargets(home, codex string, sessions []claudecode.Session, names map[s
 			continue
 		}
 		path := filepath.Join(dir, s.SessionID+".jsonl")
-		out = append(out, tokenTarget{Key: programs.ClaudeKey(s.ID), Path: func() string { return path }, TextOnly: textOnly})
+		out = append(out, tokenTarget{Key: programs.ClaudeKey(s.ID), Path: func() string { return path }, TextOnly: textOnly, Who: s.SessionID + "\x00" + strconv.Itoa(s.PID), Idle: s.State != claudecode.StateWorking})
 	}
 	inFolder := map[string]int{}
 	for _, p := range panes {
@@ -78,22 +139,19 @@ func tokenTargets(home, codex string, sessions []claudecode.Session, names map[s
 		if len(own) > 0 {
 			id = own[0][p.Name]
 		}
-		t := tokenTarget{Key: programs.CodexKey(p.Name), Codex: true}
+		t := tokenTarget{Key: programs.CodexKey(p.Name), Codex: true, Who: p.who(), Idle: p.State != CodexWorking, Active: p.Active}
 		switch {
 		case id != "":
 			t.Conv = id
 			t.Path = func() string { return codexcli.ThreadFile(codex, id, p.Path) }
 		case inFolder[realDir(p.Path)] == 1:
-			t.Conv = p.PaneID + " " + p.Created.String()
+			t.Conv = p.who()
 			t.Fresh = true
 			t.Path = sync.OnceValue(func() string { return codexOnlyThread(codex, p.Path, p.Created).Path })
 		default:
 			continue
 		}
 		out = append(out, t)
-	}
-	if len(out) > maxTokenTargets {
-		out = out[:maxTokenTargets]
 	}
 	return out
 }
@@ -108,6 +166,16 @@ func readFiles(cache *tokens.Cache, targets []tokenTarget) (map[string]tokens.Fi
 	paths, keys := map[string]bool{}, map[string]bool{}
 	for _, t := range targets {
 		keys[t.cacheKey()] = true
+		if t.Later {
+			paths[t.Last] = true
+			if fig, ok := cache.LastFigure(t.Last); ok && t.Had && !t.TextOnly {
+				out[t.Key] = fig
+			}
+			if text, ok := cache.LastText(t.Last); ok && t.Had {
+				last[t.Key] = clipLast(text)
+			}
+			continue
+		}
 		path := t.path(cache)
 		if path == "" {
 			continue

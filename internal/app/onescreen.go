@@ -439,7 +439,7 @@ func (m *Model) oneLines() []oneLine {
 		if r.Remote != nil { // what the other machine sent; nothing of this one is read
 			return r.Remote.Last
 		}
-		if held := m.agents.HeldLine(r); held != "" { // a message held for it says so first (agentsview/held.go)
+		if held := m.agents.HeldShort(r); held != "" { // a message held for it says so first (agentsview/held.go)
 			return held
 		}
 		if r.ProjectID == agentsview.RecentKey {
@@ -1020,6 +1020,7 @@ func (m *Model) noteLines(msg string, maxLines int) string {
 	case m.height < 12:
 		maxLines = min(maxLines, 2)
 	}
+	msg = m.withRemoteHint(msg, maxLines) // a refused reply to another computer (remote_act.go)
 	var out []string
 	for _, l := range ui.WrapNote(msg, m.width, maxLines) {
 		out = append(out, ui.RenderOneNote(l, m.width))

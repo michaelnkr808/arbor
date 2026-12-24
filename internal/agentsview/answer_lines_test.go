@@ -141,8 +141,8 @@ func TestReplyBoxGrowsThenScrolls(t *testing.T) {
 	}
 }
 
-// The count shows from 80% of the limit; past the limit nothing is taken,
-// and the bottom line says so. For a reply to a lead the prefix counts.
+// The count shows from 80% of the limit; past the limit the text stays whole
+// and the box says so. For a reply to a lead the prefix counts.
 func TestReplyBoxCountAndLimit(t *testing.T) {
 	r := newAnswerRig(t, idleClaudeScreen)
 	r.openBox(t)
@@ -156,8 +156,8 @@ func TestReplyBoxCountAndLimit(t *testing.T) {
 		t.Errorf("the count: %q", got)
 	}
 	r.s.HandleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(strings.Repeat("c", 2050)), Paste: true})
-	if n := len([]rune(r.value())); n != tmuxdesk.MaxMessageRunes || !strings.Contains(r.h.notice, "holds 10,000 characters") {
-		t.Errorf("past the limit: %d characters, notice %q", n, r.h.notice)
+	if n := len([]rune(r.value())); n != 10050 || !strings.Contains(strings.Join(r.s.ReplyBoxLines(200), "\n"), "10,050 characters, Claude Code takes 10,000") {
+		t.Errorf("past the limit: %d characters, box %q", n, last())
 	}
 	r.s.closeReply()
 	r.run(t, r.s.BeginReplyToLead("s1", "build the parser"))

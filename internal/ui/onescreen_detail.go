@@ -19,6 +19,7 @@ type OneDetail struct {
 	Program    string
 	In, Out    []OneDetailLine
 	Note       string
+	Held       string
 	// MCP are the lines about the MCP servers the agent was handed
 	// (agentsview MCPLinesOf), empty for an agent with none to tell.
 	MCP []string
@@ -56,6 +57,10 @@ func RenderOneDetail(d OneDetail, width, height int) []string {
 	}
 	if d.ExtraFlags != "" {
 		wrap(dim, "Extra flags: "+d.ExtraFlags)
+	}
+	if d.Held != "" {
+		blank()
+		wrap(text, d.Held)
 	}
 	if d.Note != "" {
 		blank()

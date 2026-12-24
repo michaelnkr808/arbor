@@ -6,20 +6,23 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 	"unicode"
-	"unicode/utf8"
 
 	"github.com/charmbracelet/bubbles/textarea"
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/michaelnkr808/arbor/internal/agentsview"
 	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/machines"
+	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
 	"github.com/michaelnkr808/arbor/internal/ui"
+	"github.com/michaelnkr808/arbor/internal/workspace"
 )
 
 type remoteMode int
@@ -44,6 +47,7 @@ type remoteActState struct {
 	id      string
 	pane    string
 	name    string
+	program string
 	input   textarea.Model
 	made    bool
 	top     int
@@ -51,6 +55,32 @@ type remoteActState struct {
 	prompt  machines.ActResult
 	picker  remotePicker
 	busyAct string
+	// sending is the reply on its way; drafts are the replies that did not
+	// go through, one for each agent, until they do. back says that the open
+	// box holds such a draft, maybe that it may have arrived already.
+	sending     *remoteDraft
+	drafts      []remoteDraft
+	back, maybe bool
+	who         remoteAgent
+}
+
+// remoteAgent is one agent on another computer: that computer, its project
+// there, its id, and the identity that computer gives an agent whose id
+// changes with /clear or /resume ("" for none; machines.Row.Ident).
+type remoteAgent struct {
+	machine, project, id, ident string
+}
+
+func (a remoteAgent) same(b remoteAgent) bool {
+	return a.machine == b.machine && a.project == b.project && (a.id == b.id || a.ident != "" && a.ident == b.ident)
+}
+
+// remoteDraft is a reply that did not go through. said is the notice that is
+// followed by "press r ..." for as long as this draft is kept (withRemoteHint).
+type remoteDraft struct {
+	who              remoteAgent
+	name, text, said string
+	maybe            bool
 }
 
 type remoteActDoneMsg struct {
@@ -80,6 +110,7 @@ func (s *remoteActState) area() *textarea.Model {
 
 func (s *remoteActState) shut() {
 	s.mode, s.top, s.prompt, s.picker = remoteNone, 0, machines.ActResult{}, remotePicker{}
+	s.back, s.maybe = false, false
 	if s.made {
 		s.input.SetValue("")
 	}
@@ -148,10 +179,19 @@ func (m *Model) remoteActStart(row agentsview.Row, key string) tea.Cmd {
 		return nil
 	}
 	m.remote.machine, m.remote.id, m.remote.pane, m.remote.name, m.remote.key = row.Remote.Machine, row.Remote.ID, row.Remote.Pane, m.remoteName(row), row.Key
+	m.remote.program = programs.ByRuntime(row.Runtime).Program
 	if key == "r" {
 		m.remote.shut()
 		m.remote.mode = remoteReply
 		m.remote.area().Focus()
+		m.remote.who = remoteAgent{machine: row.Remote.Machine, project: row.Remote.Project, id: row.Remote.ID, ident: row.Remote.Ident}
+		m.notice = m.fileGoneDrafts(row.Remote.Machine)
+		if d := m.remote.draftOf(m.remote.who); d != nil {
+			d.who, d.name = m.remote.who, m.remote.name
+			m.remote.back, m.remote.maybe = true, d.maybe
+			m.remote.area().SetValue(d.text)
+			m.notice = strings.TrimPrefix(m.notice+". Your reply is back in the box", ". ")
+		}
 		return nil
 	}
 	m.notice = "Asking " + common.CleanLine(mach.Name, 30) + " for " + m.remote.name + "'s question…"
@@ -227,17 +267,29 @@ func (m *Model) remoteReplyKey(msg tea.KeyMsg) tea.Cmd {
 	in := s.area()
 	switch {
 	case msg.String() == "esc":
-		typed := strings.TrimSpace(in.Value()) != ""
+		text, d := strings.TrimSpace(in.Value()), s.boxDraft()
 		s.shut()
-		if typed {
+		if text != "" {
 			m.notice = "Nothing sent"
+		}
+		if d.text != "" {
+			m.notice = "Nothing sent to " + d.name
+			d.said = m.notice
+			s.keep(d)
+		} else {
+			s.forget(d)
 		}
 		return nil
 	case msg.Type == tea.KeyEnter && !msg.Paste && !msg.Alt:
 		text := strings.TrimSpace(in.Value())
 		if text == "" {
+			s.forget(s.boxDraft())
 			s.shut()
 			m.notice = "Nothing sent: the box was empty"
+			return nil
+		}
+		if why := agentsview.ReplyTooLong(s.program, s.name, text); why != "" {
+			m.notice = "Not sent: " + why
 			return nil
 		}
 		if len(text) > machines.MaxActText {
@@ -253,6 +305,7 @@ func (m *Model) remoteReplyKey(msg tea.KeyMsg) tea.Cmd {
 			m.notice = why
 			return nil
 		}
+		s.sending = &remoteDraft{who: s.who, name: s.name, text: text, maybe: s.maybe}
 		s.shut()
 		m.notice = "Sending to " + s.name + " on " + common.CleanLine(mach.Name, 30) + "…"
 		return m.remoteSend(mach, machines.ActRequest{Act: machines.ActReply, Text: text})
@@ -261,14 +314,14 @@ func (m *Model) remoteReplyKey(msg tea.KeyMsg) tea.Cmd {
 		if len(msg.Runes) == 0 {
 			return nil
 		}
+		if why := agentsview.PasteOverLines(in.Value(), msg.Runes); why != "" {
+			m.notice = why
+			return nil
+		}
 	}
 	in.SetWidth(ui.ReplyAreaWidth(max(1, s.width)))
 	var cmd tea.Cmd
 	*in, cmd = in.Update(msg)
-	if v := in.Value(); utf8.RuneCountInString(v) > tmuxdesk.MaxMessageRunes {
-		in.SetValue(string([]rune(v)[:tmuxdesk.MaxMessageRunes]))
-		m.notice = "The reply box holds " + strconv.Itoa(tmuxdesk.MaxMessageRunes) + " characters; the rest was not taken"
-	}
 	return cmd
 }
 
@@ -333,9 +386,12 @@ func (m *Model) remoteActDone(msg remoteActDoneMsg) tea.Cmd {
 	s := &m.remote
 	s.busy = false
 	where := common.CleanLine(msg.machine, 30)
+	if msg.act == machines.ActReply {
+		m.remoteReplyDone(msg, where)
+		return nil
+	}
 	if msg.err != nil {
 		lead := map[string]string{
-			machines.ActReply:   "Not sent to " + msg.name + " on " + where,
 			machines.ActPrompt:  "Couldn't read " + msg.name + "'s question on " + where,
 			machines.ActAnswer:  "Nothing chosen for " + msg.name + " on " + where,
 			machines.ActClose:   "Not closed: " + msg.name + " on " + where,
@@ -364,6 +420,138 @@ func (m *Model) remoteActDone(msg remoteActDoneMsg) tea.Cmd {
 	}
 	m.notice = "On " + where + ": " + common.CleanLine(msg.res.Said, 200)
 	return nil
+}
+
+// remoteReplyDone ends the send of a reply to another computer. One that did
+// not go through is kept as that agent's draft for the next r there; the box
+// never opens by itself, so it takes no key meant for something else.
+func (m *Model) remoteReplyDone(msg remoteActDoneMsg, where string) {
+	s := &m.remote
+	d := s.sending
+	s.sending = nil
+	if msg.err == nil && msg.res.Done {
+		if d != nil {
+			s.forget(*d)
+		}
+		m.notice = "On " + where + ": " + common.CleanLine(msg.res.Said, 200)
+		return
+	}
+	maybe := remoteMayHaveArrived(msg)
+	switch {
+	case msg.err != nil && maybe:
+		m.notice = "No answer from " + where + ": your reply to " + msg.name + " may have arrived (" + common.CleanLine(msg.err.Error(), 160) + "). Look at " + msg.name + " before sending it again"
+	case msg.err != nil:
+		m.notice = "Not sent to " + msg.name + " on " + where + ": " + common.CleanLine(msg.err.Error(), 200)
+	case maybe:
+		_, why, _ := strings.Cut(msg.res.Said, ": ")
+		m.notice = "On " + where + ": your reply to " + msg.name + " may have arrived (" + common.CleanLine(why, 160) + "). Look at " + msg.name + " before sending it again"
+	default:
+		m.notice = "On " + where + ": " + common.CleanLine(msg.res.Said, 200)
+	}
+	if d == nil {
+		return
+	}
+	d.maybe, d.said = d.maybe || maybe, m.notice
+	s.keep(*d)
+}
+
+// remoteMayHaveArrived reports whether a reply that did not go through may
+// still be with the agent: the connection gave no answer, or the other side
+// says so. An older Arbor there doesn't say, and then only a refusal known to
+// come before anything is typed counts as not sent.
+func remoteMayHaveArrived(msg remoteActDoneMsg) bool {
+	var ae *machines.ActError
+	switch {
+	case errors.As(msg.err, &ae):
+		return ae.Phase == machines.Unreachable
+	case msg.err != nil:
+		return false
+	case msg.res.Arrived != "":
+		return msg.res.Arrived != machines.ActArrivedNo
+	case !strings.HasPrefix(msg.res.Said, "nothing sent to "):
+		return false
+	}
+	_, why, _ := strings.Cut(msg.res.Said, ": ")
+	for _, e := range []error{tmuxdesk.ErrBoxNotEmpty, tmuxdesk.ErrBoxHoldsPaste, tmuxdesk.ErrScreenChanged, tmuxdesk.ErrNotAgent, tmuxdesk.ErrPaneInMode, tmuxdesk.ErrProcessUnread} {
+		if known, _, _ := strings.Cut(e.Error(), ";"); strings.HasPrefix(why, known) {
+			return false
+		}
+	}
+	return !strings.HasPrefix(why, "the reply ")
+}
+
+// boxDraft is the open box as the draft it was opened from, without text when
+// it was opened empty.
+func (s *remoteActState) boxDraft() remoteDraft {
+	d := remoteDraft{who: s.who, name: s.name, maybe: s.maybe}
+	if s.back {
+		d.text = strings.TrimSpace(s.area().Value())
+	}
+	return d
+}
+
+func (s *remoteActState) forget(d remoteDraft) {
+	s.drafts = slices.DeleteFunc(s.drafts, func(x remoteDraft) bool { return x.who.same(d.who) })
+}
+
+func (s *remoteActState) keep(d remoteDraft) {
+	s.forget(d)
+	s.drafts = append(s.drafts, d)
+}
+
+func (s *remoteActState) draftOf(who remoteAgent) *remoteDraft {
+	for i := range s.drafts {
+		if s.drafts[i].who.same(who) {
+			return &s.drafts[i]
+		}
+	}
+	return nil
+}
+
+// fileGoneDrafts takes the drafts of agents that computer does not list any
+// more out of the way: no other agent is offered one, so each text goes to a
+// file (workspace.KeepUndelivered), and the notice returned names it.
+func (m *Model) fileGoneDrafts(machine string) string {
+	st, ok := m.agents.RemoteStatus(machine)
+	if !ok || st.Snap == nil {
+		return ""
+	}
+	listed := func(who remoteAgent) bool {
+		return slices.ContainsFunc(st.Snap.Rows, func(r machines.Row) bool {
+			return who.same(remoteAgent{machine: machine, project: r.Project, id: r.ID, ident: r.Ident})
+		})
+	}
+	var said []string
+	for _, d := range slices.Clone(m.remote.drafts) {
+		if d.who.machine != machine || listed(d.who) {
+			continue
+		}
+		note := "The agent " + d.name + " your kept reply was for is not listed on " + common.CleanLine(machine, 30) + " any more"
+		path, err := m.ws.KeepUndelivered(workspace.NewHeldID(), "you", d.name+" on "+machine, d.text, m.oneNow())
+		if err != nil {
+			said = append(said, note+"; the reply can't be written to a file ("+common.CleanLine(err.Error(), 100)+"), so it is still kept")
+			continue
+		}
+		if d.maybe {
+			note += " (it may have arrived)"
+		}
+		said = append(said, note+"; its text is in "+path)
+		m.remote.forget(d)
+	}
+	return strings.Join(said, ". ")
+}
+
+// withRemoteHint is the notice msg, followed by how to get a kept reply back
+// when it is what was said about one; the notice is shortened when both would
+// not fit in rows rows.
+func (m *Model) withRemoteHint(msg string, rows int) string {
+	i := slices.IndexFunc(m.remote.drafts, func(d remoteDraft) bool { return d.said != "" && d.said == msg })
+	if i < 0 {
+		return msg
+	}
+	hint := "Your reply is kept: press r on " + m.remote.drafts[i].name + " to get it back"
+	room := rows*max(1, m.width-10) - ansi.StringWidth(hint) - 2
+	return strings.TrimSuffix(ansi.Truncate(msg, max(10, room), "…"), ".") + ". " + hint
 }
 
 func (m *Model) remoteStillPicked() bool {
@@ -419,6 +607,9 @@ func (m *Model) remoteLines(width int) []string {
 	in := s.area()
 	li := in.LineInfo()
 	lines := []string{"Reply to " + name + " on " + where + " (Enter sends, Esc cancels):", "Ctrl+J or Alt+Enter: new line"}
+	if s.maybe {
+		lines = append(lines, strings.Split(ansi.Wordwrap("This may have arrived already: look at "+name+" before Enter sends it again.", width, ""), "\n")...)
+	}
 	rows, top, total := ui.RenderReplyBox(ui.ReplyBox{Text: in.Value(), Row: in.Line(), Col: li.StartColumn + li.ColumnOffset, Top: s.top}, width)
 	s.top = top
 	if top > 0 {
@@ -428,7 +619,7 @@ func (m *Model) remoteLines(width int) []string {
 	if below := total - top - len(rows); below > 0 {
 		lines = append(lines, "  ↓ "+strconv.Itoa(below)+" more below")
 	}
-	return lines
+	return append(lines, agentsview.ReplyTooLongLines(s.program, s.name, "", in.Value(), width)...)
 }
 
 const (

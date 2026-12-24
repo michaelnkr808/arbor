@@ -5,11 +5,14 @@ import (
 	"errors"
 	"regexp"
 	"strconv"
+	"strings"
 	"unicode/utf8"
 )
 
 // paneIDPattern matches a tmux pane id.
 var paneIDPattern = regexp.MustCompile(`^%[0-9]+$`)
+
+var paneSizePattern = regexp.MustCompile(`^(%[0-9]+) ([0-9]+x[0-9]+)(?: ([0-9]+))?$`)
 
 const (
 	// MaxCaptureBytes caps what CapturePane returns, so a pane full of very
@@ -66,6 +69,28 @@ func tailBytes(s string, limit int) string {
 		s = s[1:]
 	}
 	return s
+}
+
+func (d *Desk) PaneSizes(ctx context.Context) (map[string]string, error) {
+	sizes, _, err := d.PaneSizesAndPIDs(ctx)
+	return sizes, err
+}
+
+func (d *Desk) PaneSizesAndPIDs(ctx context.Context) (sizes map[string]string, pids map[string]int, err error) {
+	out, err := d.tmux(ctx, d.Timeout, "list-panes", "-a", "-F", "#{pane_id} #{pane_width}x#{pane_height} #{pane_pid}")
+	if err != nil {
+		return nil, nil, err
+	}
+	sizes, pids = map[string]string{}, map[string]int{}
+	for _, line := range strings.Split(out, "\n") {
+		if m := paneSizePattern.FindStringSubmatch(line); m != nil {
+			sizes[m[1]] = m[2]
+			if pid, err := strconv.Atoi(m[3]); err == nil {
+				pids[m[1]] = pid
+			}
+		}
+	}
+	return sizes, pids, nil
 }
 
 // CapturePaneJoined is CapturePaneByID with wrapped lines joined back into the

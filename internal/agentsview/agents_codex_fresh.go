@@ -3,7 +3,6 @@ package agentsview
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
 	"unicode/utf8"
 
@@ -68,7 +67,7 @@ func (m *State) StartCodexFresh(ctx context.Context, dir, name string, skip bool
 	if r.Role != "" {
 		role, problem := m.resolveRoleOn(r.Role, programs.IDCodex)
 		if problem == "" {
-			text, c, err := ReadPromptText(role.PromptFile)
+			text, c, err := readPromptFor(tmuxdesk.ProgramCodex, role.PromptFile)
 			if err != nil {
 				problem = "its prompt can't be read (" + common.CleanLine(err.Error(), 80) + ")"
 			}
@@ -97,14 +96,6 @@ func (m *State) StartCodexFresh(ctx context.Context, dir, name string, skip bool
 		left = firstText(left, typedLeft)
 		first, _ = joinPromptParts(identity, rules, lines)
 	}
-	st, _, err := m.startAgain()(ctx, briefedOpts, 0)
-	if err != nil {
-		return out, fmt.Errorf("the agent did not start: %w", err)
-	}
-	m.holdRulesLeft(st.Pane, st.PID, left)
-	m.notes.add(name, notedOf(st), false)
-	out.Started = st
-	out.Prompted, out.Greeted = identity != "", greeting != ""
 	kept := len(first)
 	if greeting != "" {
 		var c bool
@@ -113,10 +104,21 @@ func (m *State) StartCodexFresh(ctx context.Context, dir, name string, skip bool
 			kept = len(first) - len(greeting) - 1
 		}
 	}
+	message := NewFirstMessage(joinWhole(" ", identity, rules, lines, greeting))
+	message.typed = first
+	ctx = WithFirstMessage(ctx, message)
+	st, _, err := m.startAgain()(ctx, briefedOpts, 0)
+	if err != nil {
+		return out, startFailed(err)
+	}
+	m.holdRulesLeft(st.Pane, st.PID, left)
+	m.notes.add(name, notedOf(st), false)
+	out.Started = st
+	out.Prompted, out.Greeted = identity != "", greeting != ""
 	identityCut, linesCut := cutKindAt(identity, rules, lines, kept)
 	out.PromptCut, out.LinesCut = out.PromptCut || identityCut, linesCut
 	if first != "" {
-		out.PromptErr = m.typeCodexPrompt(ctx, st.Name, first)
+		out.PromptErr = m.typeFirst(ctx, message, st.Name)
 	}
 	return out, nil
 }

@@ -83,6 +83,7 @@ type (
 		StopErr   error  // the stop was refused: nothing was stopped
 		Err       error  // the commit failed: nothing was stopped
 		Warn      string // the agent was put back from beside Arbor, with this warning
+		Noted     string
 	}
 	resumeDoneMsg struct {
 		NodeID  string
@@ -395,6 +396,11 @@ func (m *State) PauseOrResume() tea.Cmd {
 		m.host.SetNotice(why)
 		return nil
 	}
+	if n.Paused && m.healCutStops() {
+		if m.host.Persist(); !n.Paused {
+			return nil
+		}
+	}
 	switch {
 	case n.StoppedByRestart: // its process ended with a restart: start it again (restore.go)
 		return m.restoreOne(n)
@@ -631,12 +637,21 @@ func (m *State) pauseRun() tea.Cmd {
 		}
 	}
 	p, host := f.Plan, m.host
+	noted, err := m.noteStop(m.host.Tree().Get(p.ChildID), stopNote{For: stopToPause})
+	if err != nil {
+		m.host.SetNotice("Not paused: " + common.CleanLine(p.ChildName, common.MaxTitleRunes) + ": " + err.Error())
+		return nil
+	}
 	f.Phase = foldWorking
 	m.host.SetNotice("Pausing " + p.ChildName + "...")
 	// The commit and the stop run once, whoever asks first: the command
 	// Bubbletea runs, or FinishPause on the way out, which then records the
 	// pause itself, so a stop that began always ends as a paused record.
-	job := &pauseJob{work: func() pauseDoneMsg { return pauseWork(g, p, host) }}
+	job := &pauseJob{work: func() pauseDoneMsg {
+		out := pauseWork(g, p, host)
+		out.Noted = noted
+		return out
+	}}
 	f.pause = job
 	return func() tea.Msg { return job.run() }
 }
@@ -748,6 +763,7 @@ func stopOwnAgent(ctx context.Context, host Host, runtime, session, pane string,
 }
 
 func (m *State) handlePauseDone(msg pauseDoneMsg) {
+	defer m.stopAnswered(msg.Noted)
 	f := m.foldOf(msg.NodeID)
 	if f == nil || f.Mode != modePause {
 		return
@@ -969,7 +985,7 @@ func (m *State) handleResumeDone(msg resumeDoneMsg) {
 				m.host.Persist()
 			}
 		}
-		m.host.SetNotice("Not resumed: " + p.ChildName + ": " + common.CleanLine(msg.Err.Error(), 400) + "." + back + resumeFailedTail(msg.Err))
+		m.host.SetNotice(startNotice("Not resumed:", p.ChildName, msg.Err, 400, "."+back+resumeFailedTail(msg.Err)))
 		return
 	}
 	t := m.host.Tree()

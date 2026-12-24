@@ -127,6 +127,7 @@ type outsideStopMsg struct {
 	// before the stop), "" for none: w resumes it under that name again.
 	OwnerName string
 	Err       error
+	Noted     string
 }
 
 // outsideResumeMsg is the answer of resuming an adopted agent that was stopped.
@@ -188,16 +189,22 @@ const stopTimeout = 20 * time.Second
 // after the Agents view re-checks that it is the very process Arbor recorded.
 func (m *State) outsideStopRun(n *tree.Node, pid int, start string) tea.Cmd {
 	id, host, project := n.ID, m.host, m.host.Project().ID
+	noted, err := m.noteStop(n, stopNote{For: stopToPause})
+	if err != nil {
+		m.host.SetNotice("Not stopped: " + agentName(n) + ": " + err.Error())
+		return nil
+	}
 	m.host.SetNotice("Stopping " + agentName(n) + "...")
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), stopTimeout)
 		defer cancel()
 		l, _ := host.LaunchOf(pid, start) // its own --name, while the process is there to read
-		return outsideStopMsg{NodeID: id, Project: project, OwnerName: tracking.OwnerName(l.Args), Err: host.OutsideStop(ctx, pid, start)}
+		return outsideStopMsg{NodeID: id, Project: project, OwnerName: tracking.OwnerName(l.Args), Noted: noted, Err: host.OutsideStop(ctx, pid, start)}
 	}
 }
 
 func (m *State) handleOutsideStop(msg outsideStopMsg) {
+	defer m.stopAnswered(msg.Noted)
 	t := m.host.Tree()
 	n := t.Get(msg.NodeID)
 	if n == nil {
@@ -300,7 +307,7 @@ func (m *State) handleOutsideResume(msg outsideResumeMsg) {
 	}
 	name := agentName(n)
 	if msg.Err != nil {
-		m.host.SetNotice("Not resumed: " + name + ": " + common.CleanLine(msg.Err.Error(), 400) + ". It stays stopped")
+		m.host.SetNotice(startNotice("Not resumed:", name, msg.Err, 400, ". It stays stopped"))
 		return
 	}
 	if n.Status == tree.StatusKilled {

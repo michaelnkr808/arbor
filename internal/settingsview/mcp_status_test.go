@@ -100,8 +100,8 @@ func TestArborToolsRowIsOnByDefaultAndSaved(t *testing.T) {
 	h := &fakeHost{ws: &fakeWS{}}
 	s := newState(t, h, nil)
 	r := RowArborTools
-	if i := indexOfRow(tabSettingRows(TabAgents), r); i < 0 || sectionOfRow(TabAgents, i) != "Every agent is told" {
-		t.Fatalf("%s is not in Agents › Every agent is told", r.Title())
+	if i := indexOfRow(tabSettingRows(TabAgents), r); i < 0 || sectionOfRow(TabAgents, i) != "What agents are told" {
+		t.Fatalf("%s is not in Agents › What agents are told", r.Title())
 	}
 	if r.label() != "Arbor's tools" || r.explanation() == "" || r.keysHint() == "" {
 		t.Errorf("the row's words: %q %q %q", r.label(), r.explanation(), r.keysHint())

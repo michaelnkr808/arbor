@@ -104,8 +104,8 @@ func (e ImportEnv) codexFile() string {
 const (
 	ProgramCodex       = "Codex"
 	ProgramOpenCode    = "OpenCode"
-	ProgramMuse        = "Muse"
-	ProgramGrok        = "Grok"
+	ProgramMuse        = "Muse Code"
+	ProgramGrok        = "Grok Build"
 	ProgramAntigravity = "Antigravity"
 )
 

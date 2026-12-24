@@ -89,8 +89,8 @@ func (m *State) StartSpecialist(s SpecialistStart) (tea.Cmd, string) {
 		return nil, problem
 	}
 	m.agents.StartingAgent = true
-	start := m.startAgentAs(opts, p.ID, first, cut, roleOf(c), true)
 	id, attempt := s.RequestID, s.Attempt
+	start := m.startAgentAt(opts, p.ID, first, cut, roleOf(c), startPos{specialist: true, request: id, attempt: attempt}, nil)
 	return func() tea.Msg {
 		msg, _ := start().(AgentStartedMsg)
 		msg.SpecialistRequest, msg.SpecialistAttempt = id, attempt
@@ -259,6 +259,9 @@ func (m *State) finishSpecialist(msg AgentStartedMsg) tea.Cmd {
 	now := m.QuietNow(time.Time{})
 	project := common.CleanLine(m.projectNameOf(msg.ProjectID), 30)
 	return func() tea.Msg {
+		if msg.Err != nil && msg.late {
+			return SpecialistMarkedMsg{ProjectID: msg.ProjectID, Name: msg.Name}
+		}
 		if msg.Err != nil {
 			r, _ := ws.AbandonApprove(msg.SpecialistRequest, msg.SpecialistAttempt, "the start failed: "+msg.Err.Error())
 			return SpecialistMarkedMsg{ProjectID: msg.ProjectID, Name: msg.Name, Note: InstalledNotStarted(r, msg.Err.Error())}

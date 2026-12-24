@@ -247,7 +247,7 @@ func (m *State) undoBusy(r turnUndoReq) string {
 			}
 			read := turnUnread
 			if counts {
-				read = screenTurnRead(p.State)
+				read = paneTurnRead(p)
 			}
 			panes[key] = read
 		}

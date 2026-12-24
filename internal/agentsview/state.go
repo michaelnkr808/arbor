@@ -19,7 +19,8 @@ type State struct {
 	claude *claudecode.Client
 	agents agentsState
 	// notes are the start notes for the log (agents_startnotes.go).
-	notes startNotes
+	notes  startNotes
+	starts startBook
 	// roles remembers, by tmux session name, the identity each agent Arbor
 	// started was started with (agents_lead.go). The mutex is there because a
 	// resume reads it from a command goroutine.

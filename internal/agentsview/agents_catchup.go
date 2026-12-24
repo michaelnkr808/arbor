@@ -32,6 +32,12 @@ func readCatchUps(cache *tokens.Cache, targets []tokenTarget) map[string]tokens.
 		if t.Codex {
 			continue
 		}
+		if t.Later {
+			if up, ok := cache.LastCatchUp(t.Last); ok && t.Had {
+				out[t.Key] = up
+			}
+			continue
+		}
 		path := t.path(cache)
 		if path == "" {
 			continue

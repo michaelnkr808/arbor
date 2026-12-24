@@ -548,6 +548,7 @@ func (m *Model) takeFresh(fresh *tree.TreeState) {
 	chain := m.cursorChain()
 	m.noteChanged(m.project.ID, m.tree.State(), fresh, m.disk.ids)
 	gone, continued := mergeFresh(m.tree.State(), fresh, m.disk.ids)
+	m.projectStore.book.NoteLeft(m.tree)
 	m.trackStale()
 	m.afterReload(gone, continued, cursorKey, chain)
 }

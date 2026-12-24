@@ -249,11 +249,6 @@ func composeCodexNotes(notes []*diffNote) string {
 // it fits whole: the cleaning cuts what is past the limit, and notes are never
 // cut, so a message that would be cut does not fit.
 func notesSize(text, program string) (n int, fits bool) {
-	clean, cut := tmuxdesk.CleanMessage, false
-	var cleaned string
-	if program == tmuxdesk.ProgramCodex {
-		clean = tmuxdesk.CleanReply
-	}
-	cleaned, cut = clean(text)
-	return utf8.RuneCountInString(cleaned), !cut
+	n = tmuxdesk.MessageSize(program, text)
+	return n, n <= noteLimit(program)
 }
