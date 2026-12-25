@@ -89,14 +89,14 @@ func TestPipelinePageDotStampsNow(t *testing.T) {
 	sc, clock := pageClockScene(t, 120, 34)
 	m := sc.m
 	pageOpen(t, m)
-	if s := oneScreenText(m); !strings.Contains(s, "DONE TODAY") {
+	if s := oneScreenText(m); !strings.Contains(s, "done today") {
 		t.Fatalf("no stamp yet, but the header is not DONE TODAY:\n%s", s)
 	}
 	press(m, ".")
 	if at, ok := pageLooked(t, m, sc.a.ID); !ok || !at.Equal(clock.t) {
 		t.Fatalf(". stamped %v (%v), want %v", at, ok, clock.t)
 	}
-	if s := oneScreenText(m); !strings.Contains(s, "DONE SINCE YOU LOOKED (15:00, just now)") {
+	if s := oneScreenText(m); !strings.Contains(s, "nothing done since you looked 15:00") {
 		t.Errorf("after . the header does not count from now over the diagram:\n%s", s)
 	}
 	if m.one.overlay != ovPipeline {
@@ -123,7 +123,7 @@ func TestPipelinePageShowsWhatWasDoneSinceALookDaysAgo(t *testing.T) {
 		t.Errorf("DONE: %s", got)
 	}
 	s := oneScreenText(m)
-	if !strings.Contains(s, "DONE SINCE YOU LOOKED ("+looked.Format("Mon 15:04")+", 2d ago)") || !strings.Contains(s, "2 ended") {
+	if !strings.Contains(s, "✓ 2 done since you looked "+looked.Format("Mon 15:04")) {
 		t.Errorf("the header does not name the look and its count:\n%s", s)
 	}
 	if from := m.pipelineLookedFrom(); !from.Equal(looked) {
@@ -139,7 +139,7 @@ func TestPipelinePageWithAMissingOrDamagedLookedFileShowsToday(t *testing.T) {
 		t.Fatal(err)
 	}
 	pageOpen(t, m)
-	if s := oneScreenText(m); !strings.Contains(s, "DONE TODAY") || strings.Contains(s, "SINCE YOU LOOKED") {
+	if s := oneScreenText(m); !strings.Contains(s, "✓ nothing done today") || strings.Contains(s, "nothing done since you looked") {
 		t.Fatalf("a damaged looked.json did not fall back to today:\n%s", s)
 	}
 	clock.t = clock.t.Add(10 * time.Second)
@@ -151,7 +151,7 @@ func TestPipelinePageWithAMissingOrDamagedLookedFileShowsToday(t *testing.T) {
 		t.Fatal(err)
 	}
 	pageOpen(t, m)
-	if s := oneScreenText(m); !strings.Contains(s, "DONE TODAY") {
+	if s := oneScreenText(m); !strings.Contains(s, "done today") {
 		t.Errorf("a missing looked.json did not fall back to today:\n%s", s)
 	}
 }
@@ -174,7 +174,7 @@ func TestPipelinePageReadsPastDaysOnceAndOnlyTheLastDays(t *testing.T) {
 	if !m.pipelineCountFrom().Equal(pipeline.OldestCounted(now)) {
 		t.Errorf("the merged search starts at %v, want the cap %v", m.pipelineCountFrom(), pipeline.OldestCounted(now))
 	}
-	if s := oneScreenText(m); !strings.Contains(s, "counting only the last 14 days") {
+	if s := oneScreenText(m); !strings.Contains(s, "✓ 1 done in the last 14 days") {
 		t.Errorf("the header does not say the look is past the cap:\n%s", s)
 	}
 	pageHistory(t, m,
@@ -224,7 +224,7 @@ func TestPipelinePageAt80x24ShowsTheDoneCountAndDListsAllAndScrolls(t *testing.T
 	}
 	pageOpen(t, m)
 	s := oneScreenText(m)
-	if !strings.Contains(s, "· 40 ended") || !strings.Contains(s, " d") || !pageDiagram.MatchString(s) {
+	if !strings.Contains(s, "✓ 40 done") || !strings.Contains(s, " d ") || !pageDiagram.MatchString(s) {
 		t.Fatalf("80x24 does not show the count, d, and the diagram:\n%s", s)
 	}
 	if b := bottomLine(m); !strings.Contains(b, "↵ open agent") {

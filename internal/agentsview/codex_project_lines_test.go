@@ -32,8 +32,8 @@ func TestACodexSpecialistGetsTheProjectLinesInItsFirstMessage(t *testing.T) {
 		t.Errorf("a Codex start was handed %q and %q", got.PromptFile, got.Args)
 	}
 	plain := tmuxdesk.StartOptions{Program: tmuxdesk.ProgramCodex, Name: "cy", Dir: r.alpha.Path}
-	if msg, _ := r.s.startAgentAs(plain, r.alpha.ID, "", false, "", false)().(AgentStartedMsg); msg.FirstMessage != "" {
-		t.Errorf("a Codex start with no identity is to get nothing typed, got %q", msg.FirstMessage)
+	if msg, _ := r.s.startAgentAs(plain, r.alpha.ID, "", false, "", false)().(AgentStartedMsg); !strings.Contains(msg.FirstMessage, ws.BriefPath(r.alpha.ID)) {
+		t.Errorf("a Codex start with no identity is to be told its project's brief, got %q", msg.FirstMessage)
 	}
 }
 
@@ -98,10 +98,11 @@ func TestCodexFreshStartTypesItsProjectLinesAndSaysWhatWasCut(t *testing.T) {
 
 	typed = nil
 	out, err = r.s.StartCodexFresh(ctx, r.alpha.Path, "plain", false, "", "")
-	if err != nil || len(typed) != 0 || out.Prompted || out.PromptCut || out.LinesCut != "" {
+	if err != nil || len(typed) != 1 || !strings.Contains(typed[0], ws.BriefPath(r.alpha.ID)) || out.Prompted || out.PromptCut || out.LinesCut != "" {
 		t.Errorf("a Codex agent with no identity and no greeting: err %v, typed %q, out %+v", err, typed, out)
 	}
 
+	typed = nil
 	greet := "Read your brief."
 	out, err = r.s.StartCodexFresh(ctx, r.alpha.Path, "boss", false, "", greet)
 	if err != nil || len(typed) != 1 {

@@ -121,12 +121,13 @@ func (m *Model) closeStartOpenCodeCmd(r *closeState) tea.Cmd {
 
 func (m *Model) closeStartedOpenCode(r *closeState, msg closeStartedMsg) tea.Cmd {
 	name, st := r.shown(), msg.st
-	t := m.keyStore().tree
+	t, said := m.keyStore().tree, ""
 	if n := t.Get(r.node); n != nil {
 		n.Paused, n.StoppedByRestart = false, false
 		if r.oldID != "" && r.oldID != msg.id && !slices.Contains(n.PrevResumeIDs, r.oldID) {
 			n.PrevResumeIDs = append(n.PrevResumeIDs, r.oldID)
 		}
+		n.LeftResumeIDs = nil
 		n.ResumeID, n.ResumeSince, n.ResumeReported = msg.id, "", false
 		tracking.WriteProcess(n, tracking.Written{Pane: tracking.Pane{Server: msg.server, Session: st.Name, ID: st.Pane, First: tracking.Proc{PID: st.PID, Start: msg.start}}, At: time.Now()})
 		closeKeyAs(n, st.Name)
@@ -134,9 +135,10 @@ func (m *Model) closeStartedOpenCode(r *closeState, msg closeStartedMsg) tea.Cmd
 		m.agents.NoteRestarted(agentsview.RestoreSpec{Runtime: n.AgentRuntime, Dir: r.dir, Name: r.name, Model: n.AgentModel, Skip: n.SkipPermissions,
 			Role: n.AgentRole, Effort: n.AgentEffort, Permission: n.AgentPermission, Flags: n.AgentFlags, OwnerName: n.AgentName, AskedName: n.AskedName, ProjectID: r.projectID},
 			agentsview.Restored{Name: st.Name, Pane: st.Pane, PID: st.PID})
+		said = m.closeModelSaid(r, n)
 		m.persistKeys()
 	}
-	line := "Agent " + common.Quoted(name) + " closed: started again as a new OpenCode session " + msg.id
+	line := "Agent " + common.Quoted(name) + " closed: started again as a new OpenCode session " + msg.id + said
 	if r.oldID != "" {
 		line += "; its old session " + r.oldID + " stays in OpenCode (opencode --session " + r.oldID + " in " + r.dir + ")"
 	}
@@ -149,7 +151,7 @@ func (m *Model) closeStartedOpenCode(r *closeState, msg closeStartedMsg) tea.Cmd
 	_ = m.closeLog(r, line)
 	lead := r.lead
 	release := m.closeClear(r)
-	m.notice = "Closed " + name + ": it starts again as a new session"
+	m.notice = "Closed " + name + ": it starts again as a new session" + said
 	if st.Note != "" {
 		why := "the shell left in its pane " + leftWhy(st)
 		if st.KeptOpen {
@@ -158,7 +160,7 @@ func (m *Model) closeStartedOpenCode(r *closeState, msg closeStartedMsg) tea.Cmd
 		m.notice += ", as " + common.CleanLine(st.Name, 30) + " (" + why + ")"
 	}
 	if lead {
-		m.notice = "Closed " + name + ": it starts again from its brief"
+		m.notice = "Closed " + name + ": it starts again from its brief" + said
 	}
 	return release
 }

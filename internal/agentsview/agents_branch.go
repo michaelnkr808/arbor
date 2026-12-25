@@ -207,6 +207,7 @@ type branchPlan struct {
 	Dir        string // the folder the parent works in
 	Model      string // Claude only: the model the parent used, "" when unknown
 	Role       string
+	ModelFrom  string
 	ParentPane string
 	BaseHint   string // the parent's own base branch when it is a worktree agent
 	Project    workspace.Project
@@ -243,25 +244,59 @@ func transcriptModel(path string) string {
 	return name
 }
 
-func transcriptModelAt(path string) (string, time.Time) {
+func transcriptTail(path string) [][]byte {
 	f, err := os.Open(path)
 	if err != nil {
-		return "", time.Time{}
+		return nil
 	}
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil {
-		return "", time.Time{}
+		return nil
 	}
 	start := max(0, info.Size()-128<<10)
 	buf := make([]byte, info.Size()-start)
 	if _, err := f.ReadAt(buf, start); err != nil && len(buf) == 0 {
-		return "", time.Time{}
+		return nil
 	}
 	lines := bytes.Split(buf, []byte("\n"))
 	if start > 0 && len(lines) > 0 {
 		lines = lines[1:]
 	}
+	return lines
+}
+
+const setModelWords = "<local-command-stdout>Set model to "
+
+func transcriptSetModel(path string) setModel {
+	lines := transcriptTail(path)
+	for i := len(lines) - 1; i >= 0; i-- {
+		if !bytes.Contains(lines[i], []byte("Set model to ")) {
+			continue
+		}
+		var l struct {
+			Type        string `json:"type"`
+			Timestamp   string `json:"timestamp"`
+			IsSidechain bool   `json:"isSidechain"`
+			Message     struct {
+				Content json.RawMessage `json:"content"`
+			} `json:"message"`
+		}
+		var text string
+		if json.Unmarshal(lines[i], &l) != nil || l.Type != "user" || l.IsSidechain || json.Unmarshal(l.Message.Content, &text) != nil {
+			continue
+		}
+		name, ok := strings.CutPrefix(text, setModelWords)
+		at, err := time.Parse(time.RFC3339Nano, l.Timestamp)
+		if ok && name != "" && err == nil {
+			return setModel{name: name, at: at}
+		}
+	}
+	return setModel{}
+}
+
+func transcriptModelAt(path string) (string, time.Time) {
+	lines := transcriptTail(path)
 	for i := len(lines) - 1; i >= 0; i-- {
 		if name, at := lineModelAt(lines[i]); name != "" {
 			return name, at
@@ -328,7 +363,7 @@ func (m *State) BranchSource(key string) BranchSource {
 				id, _ := m.codexOwnThread(p)
 				out := BranchSource{Runtime: tree.RuntimeCodex, Fork: id, Dir: p.Path}
 				if id == "" {
-					out.Why = codexUnknownWhy(m.codexRecords()[name])
+					out.Why = codexUnknownWhy(m.codexRecords()[name], p)
 				}
 				return out
 			}
@@ -382,11 +417,11 @@ func (m *State) BeginAgentBranch(project workspace.Project, parent *tree.Node) t
 		return nil
 	}
 	src := m.BranchSource(key)
-	role := ""
+	role, from := "", ""
 	if programs.ByRuntime(parent.AgentRuntime).Learns(programs.ConversationNamed) && src.Dir != "" {
-		src.Model, role = parent.AgentModel, parent.AgentRole
+		src.Model, role, from = parent.AgentModel, parent.AgentRole, parent.ModelFrom
 		if !tmuxdesk.NamedSessionID(programs.ByRuntime(parent.AgentRuntime), parent.ResumeID) {
-			m.host.SetNotice(namedUnknown(programs.ByRuntime(parent.AgentRuntime)))
+			m.host.SetNotice(tracking.NamedUnknown(parent))
 			return nil
 		}
 		src.Fork = parent.ResumeID
@@ -413,7 +448,7 @@ func (m *State) BeginAgentBranch(project workspace.Project, parent *tree.Node) t
 	}
 	plan := &branchPlan{
 		ParentID: parent.ID, ParentKey: key, ParentName: common.CleanLine(firstText(parent.ClaudeName, parent.Title), 60),
-		Runtime: src.Runtime, ForkID: src.Fork, Dir: src.Dir, Model: src.Model, Role: role, ParentPane: src.Pane, BaseHint: parent.BaseBranch,
+		Runtime: src.Runtime, ForkID: src.Fork, Dir: src.Dir, Model: src.Model, Role: role, ModelFrom: from, ParentPane: src.Pane, BaseHint: parent.BaseBranch,
 		Project: project, RepoDir: project.Path, Outside: parent.Outside,
 	}
 	cmd := m.host.OpenClaudePrompt(StageBranchInstruction, "")
@@ -756,12 +791,13 @@ func (m *State) startBranch(plan *branchPlan) tea.Cmd {
 		if programs.ByRuntime(plan.Runtime).IsCodex() {
 			opts.Model = ""
 		}
-		m.openCodeIdentityBack(&opts, plan.Role)
+		m.openCodeIdentityBack(&opts, plan.Role, plan.ModelFrom)
 		made := m.newPromptFiles(plan.Project.ID, opts.Name)
 		briefedOpts, _ := m.briefed(opts, plan.Project.ID)
 		note := AgentStartedMsg{ProjectID: plan.Project.ID, Requested: asked, Runtime: plan.Runtime, Model: opts.Model}
 		if programs.ByRuntime(plan.Runtime).Learns(programs.ConversationNamed) {
 			note = note.withRole(plan.Role, opts)
+			note.ModelFrom = plan.ModelFrom
 		}
 		note.Wt = &WorktreeMade{Path: wt, Branch: branch, Base: plan.Base, ForkPoint: plan.Snap.Commit, ParentNodeID: plan.ParentID, Kind: tree.BranchAgent, Title: plan.title()}
 		st, err := startNamed(withNewStart(cctx, &newStart{msg: note}), start, briefedOpts)
@@ -775,6 +811,7 @@ func (m *State) startBranch(plan *branchPlan) tea.Cmd {
 		msg.Name, msg.Requested, msg.Runtime, msg.Model, msg.Conv = st.Name, asked, plan.Runtime, opts.Model, st.SessionID
 		if programs.ByRuntime(plan.Runtime).Learns(programs.ConversationNamed) {
 			msg = msg.withRole(plan.Role, opts)
+			msg.ModelFrom = plan.ModelFrom
 		}
 		msg.Snapshot, msg.SnapWarn = plan.Snap.At.Format("15:04:05"), strings.Join(plan.Snap.Warnings, "; ")
 		msg.Wt = &WorktreeMade{
@@ -1083,23 +1120,29 @@ func (m *State) startAgentInWorktree(plan *wherePlan) tea.Cmd {
 			return AgentStartedMsg{ProjectID: target.Id, Requested: requested, Err: err}
 		}
 		msg := AgentStartedMsg{Skip: opts.SkipPermissions, Model: opts.Model, ProjectID: target.Id, FirstMessage: first, PromptCut: cut, Requested: requested}.withRole(roleOf(c), opts)
+		msg.ModelFrom = m.startedModelFrom(cctx, opts, roleOf(c), startPos{named: c.ModelSet})
 		slug, err := g.UniqueSlug(cctx, repoDir, target.Id, wordSlug(name, 40))
 		if err != nil {
 			msg.Err = err
 			return msg
 		}
+		msg.plain = first == "" && len(opts.Args) == 0 && handsLines(programs.ByProgram(opts.Program))
+		opts, first, cut := m.placedFirst(opts, target.Id, roleOf(c), first, cut, startPos{})
+		msg.PromptCut = cut
 		briefedOpts, left, linesCut := m.briefedCut(opts, target.Id, startPos{})
-		typed, typedLeft, typedCut := m.typedBriefed(opts, first, target.Id, false, false)
+		typed, typedLeft, typedCut := m.typedBriefed(opts, first, target.Id, false, true)
 		left, msg.LinesCut, msg.FirstMessage = firstText(left, typedLeft), firstText(linesCut, typedCut), tmuxdesk.CleanSendText(typed)
 		note := msg
 		note.Runtime, note.Wt = programs.ByProgram(programOf(opts.Program)).Runtime, &WorktreeMade{Title: name}
 		asked := &newStart{msg: note, first: firstMessageOf(typed, nil)}
 		msg.first = asked.first
-		wt, branch, st, err := startInWorktree(withNewStart(cctx, asked), g, start, repoDir, target.Id, slug, plan.Base, briefedOpts)
+		wt, branch, st, err := startInWorktree(linesOnly(withNewStart(cctx, asked), opts, briefedOpts), g, start, repoDir, target.Id, slug, plan.Base, briefedOpts)
 		if err != nil {
 			msg.Err = err
 			return msg
 		}
+		asked.first.lines = msg.plain
+		m.noteTold(asked.first, typed != "", opts, target.Id, st, startPos{}, msg.LinesCut)
 		msg.RulesLeft = left
 		msg.Name, msg.Runtime, msg.Conv = st.Name, opts.Program, st.SessionID
 		msg.Wt = &WorktreeMade{Path: wt, Branch: branch, Base: plan.Base, Title: name, Pane: st.Pane, PID: st.PID}

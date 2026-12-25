@@ -28,11 +28,36 @@ func (k Kind) MayResume(words []string, id string) bool {
 	if id == "" || len(resume) < 2 || resume[1] != WordID {
 		return false
 	}
+	after := k.wordsAfter(words)
+	return k.Program != "" && slices.Contains(after, resume[0]) && slices.Contains(after, id)
+}
+
+func (k Kind) ResumeLine(words []string) (id string, resumes bool) {
+	resume := k.Launch().Resume
+	args := k.wordsAfter(words)
+	if k.Program == "" || len(resume) < 2 || resume[1] != WordID || !slices.Contains(args, resume[0]) {
+		return "", false
+	}
+	sub, rest, read := k.invocation.firstWord(args)
+	switch {
+	case !read:
+		return "", true
+	case sub != resume[0]:
+		return "", false
+	}
+	id, _, _ = k.invocation.firstWord(rest)
+	return id, true
+}
+
+func (k Kind) wordsAfter(words []string) []string {
 	at := slices.IndexFunc(words, func(w string) bool {
 		base := strings.TrimSuffix(filepath.Base(w), ".js")
 		return base == k.Program || base == k.Process()
 	})
-	return at >= 0 && k.Program != "" && slices.Contains(words[at+1:], resume[0]) && slices.Contains(words[at+1:], id)
+	if at < 0 {
+		return nil
+	}
+	return words[at+1:]
 }
 
 func (k Kind) WorkFolder(command []string) string {

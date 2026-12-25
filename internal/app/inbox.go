@@ -43,7 +43,8 @@ type inboxFields struct {
 	// inboxOpener opens an address in the browser; nil is openInBrowser.
 	inboxOpener func(ctx context.Context, url string) error
 	// inboxLive runs the background reads even where inboxAuto is off (tests).
-	inboxLive bool
+	inboxLive    bool
+	pollAnswered bool
 	// inboxLoaded is true once the dismiss file has been read.
 	inboxLoaded bool
 	// reqPanel is the request the details panel shows (inbox_requests.go),
@@ -252,6 +253,7 @@ func (m *Model) inboxUpdate(msg tea.Msg) (tea.Cmd, bool) {
 	switch msg := msg.(type) {
 	case inboxPRsMsg:
 		m.inbox.TakePRs(msg.res)
+		m.keepAtWord()
 		return nil, true
 	case inboxFlagsMsg:
 		note := msg.note
@@ -669,11 +671,12 @@ func (m *Model) inboxBarParts() []ui.Hint {
 	return append(parts, ui.InboxBarParts(m.inboxHintContext())...)
 }
 
-// inboxNeedsCount is how many agents need you, for the bottom line's count.
+// inboxNeedsCount is how many agents and requests need you, for the bottom
+// line's count.
 func inboxNeedsCount(items []inboxview.Item) int {
 	n := 0
 	for _, it := range items {
-		if it.Kind == inboxview.KindNeeds {
+		if it.Kind == inboxview.KindNeeds || it.Kind == inboxview.KindRequest {
 			n++
 		}
 	}

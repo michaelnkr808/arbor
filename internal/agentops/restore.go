@@ -47,6 +47,7 @@ type RestoreSpec struct {
 	// effort and permission mode ("" for a plain start).
 	Role, Effort, Permission string
 	Flags                    string // the owner's extra flags for claude (tree.Node.AgentFlags)
+	PromptFile               string
 	// OwnerName is the --name the owner gave it when Arbor did not start it
 	// (tree.Node.AgentName): the start names its conversation with it rather
 	// than with the tmux session's name. "" for none.
@@ -71,6 +72,10 @@ type RestoreSpec struct {
 	NoConversation bool
 	FoundSince     time.Time
 	Ended          []string
+	ModelFrom      string
+
+	ModelSeen, ModelShown string
+	ModelRan              string
 }
 
 // RestoreResult is where a restored agent now runs.
@@ -108,6 +113,7 @@ type restoreItem struct {
 	Claim      string
 	FoundSince string
 	MayBe      string
+	Left       tracking.Left
 }
 
 // restoreRound is one R (or w): how many of its restores are still running,
@@ -119,6 +125,8 @@ type restoreItem struct {
 type restoreRound struct {
 	left     int
 	restored []string
+	without  []tracking.Left
+	cameBack []tracking.Left
 	fresh    int // of restored: started fresh (no conversation to continue)
 	// ended are the restored agents whose new conversation ended right after
 	// it started (handleRestoreWatched); endedStopped of them have a stopped
@@ -182,6 +190,9 @@ func (r *restoreRound) summary() string {
 			note += " (their rows stay: w on each starts it again)"
 		}
 		note += "."
+	}
+	if lost := tracking.LeftList(r.cameBack); lost != "" {
+		note += " " + strings.ToUpper(lost[:1]) + lost[1:] + "."
 	}
 	if len(r.notDone) > 0 {
 		note += " " + notRestoredWords(r.notDone, r.notDoneN, 160)
@@ -291,7 +302,7 @@ func noteResumed(host Host, n *tree.Node, had, oldPane, dir string, p tracking.P
 	}
 	spec := RestoreSpec{Runtime: k.Runtime, ID: n.ResumeID, Dir: dir, Name: had, Model: n.AgentModel,
 		Skip: n.SkipPermissions, Role: n.AgentRole, Effort: n.AgentEffort, Permission: n.AgentPermission,
-		Flags: n.AgentFlags, OwnerName: n.AgentName, AskedName: n.AskedName, ProjectID: host.Project().ID, OldPane: oldPane}
+		Flags: n.AgentFlags, PromptFile: n.AgentPromptFile, OwnerName: n.AgentName, AskedName: n.AskedName, ProjectID: host.Project().ID, OldPane: oldPane, ModelFrom: n.ModelFrom}
 	host.NoteRestarted(spec, RestoreResult{Pane: p})
 }
 
@@ -305,20 +316,23 @@ func hasProcess(n *tree.Node) bool {
 // for an agent in the project folder, the folder (until the poll reads it from
 // the agent itself). It returns true when the node changed.
 func recordStartedWith(n *tree.Node, e AgentEntry) bool {
-	model := e.StartedModel
-	if followsLive(n, e, model) {
-		model = e.LiveModel
+	model, from := e.StartedModel, e.StartedFrom
+	if n.ModelSwitched || from == "" && n.ModelFrom != "" {
+		model, from = n.AgentModel, n.ModelFrom
 	}
-	changed := n.SkipPermissions != e.StartedSkip || n.AgentModel != model
-	n.SkipPermissions, n.AgentModel = e.StartedSkip, model
+	changed := n.SkipPermissions != e.StartedSkip || n.AgentModel != model || n.ModelFrom != from
+	n.SkipPermissions, n.AgentModel, n.ModelFrom = e.StartedSkip, model, from
 	if n.AgentRole != e.StartedRole || n.AgentEffort != e.StartedEffort || n.AgentPermission != e.StartedPermission {
 		n.AgentRole, n.AgentEffort, n.AgentPermission, changed = e.StartedRole, e.StartedEffort, e.StartedPermission, true
 	}
 	// A record found by its marks (after Arbor was started again) knows no
 	// flags: it never blanks what the node saved. Flags can't be changed on a
 	// running agent, so a non-empty value is always the right one.
-	if e.StartedFlags != "" && n.AgentFlags != e.StartedFlags {
+	if e.StartedFlags != "" && n.AgentFlags != e.StartedFlags && !tracking.KeptOf(e.StartedFlags, n.AgentFlags) {
 		n.AgentFlags, changed = e.StartedFlags, true
+	}
+	if e.StartedLost != "" && n.LaunchLost != e.StartedLost && n.AgentFlags == e.StartedFlags {
+		n.LaunchLost, changed = e.StartedLost, true
 	}
 	if n.WorktreePath == "" && n.ClaudeCwd == "" && e.StartedDir != "" {
 		n.ClaudeCwd, changed = e.StartedDir, true
@@ -328,7 +342,7 @@ func recordStartedWith(n *tree.Node, e AgentEntry) bool {
 	if n.AskedName == "" && e.StartedAsked != "" {
 		n.AskedName, changed = e.StartedAsked, true
 	}
-	if e.StartedConv != "" && n.ResumeID != e.StartedConv && programs.ByRuntime(n.AgentRuntime).Learns(programs.ConversationNamed) {
+	if e.StartedConv != "" && n.ResumeID != e.StartedConv && !slices.Contains(n.PrevResumeIDs, e.StartedConv) && programs.ByRuntime(n.AgentRuntime).Learns(programs.ConversationNamed) {
 		n.ResumeID, changed = e.StartedConv, true
 	}
 	return changed
@@ -450,7 +464,7 @@ func restartCandidate(n *tree.Node) bool {
 	switch {
 	case n.Outside || !k.Allows(programs.BringBack):
 		return false
-	case !tracking.BindsByProcess(n) && !k.Learns(programs.ConversationOwnFolder) && !k.Learns(programs.ConversationNamed), tracking.SharedFolderRefusal(n) != "", namedUnknown(n) != "":
+	case !tracking.BindsByProcess(n) && !k.Learns(programs.ConversationOwnFolder) && !k.Learns(programs.ConversationNamed), tracking.SharedFolderRefusal(n) != "", namedUnknown(n) != "", sharesFolder(n) && n.ResumeID == "":
 		return false
 	case n.Process.TmuxSession == "" || n.Process.TmuxPID <= 0 || n.ResumeID == "" && k.Learns(programs.ConversationListed):
 		return false
@@ -544,6 +558,7 @@ type restoreRef struct {
 	Project string
 	NodeID  string
 	Unseen  bool
+	Left    tracking.Left
 }
 
 // ---- R and w ----
@@ -684,7 +699,7 @@ func (m *State) beginRestoreAll() tea.Cmd {
 					continue
 				}
 			}
-			ask = append(ask, restoreRef{e.host.Project().ID, n.ID, n.EndUnseen})
+			ask = append(ask, restoreRef{e.host.Project().ID, n.ID, n.EndUnseen, e.LeftOut(n, common.CleanLine(agentName(n), 30))})
 		}
 	}
 	switch {
@@ -765,22 +780,28 @@ func agentNames(names []string) string {
 // RestorePrompt is the question for the bottom line.
 func (m *State) RestorePrompt() string {
 	var names, unseen []string
+	var without []tracking.Left
 	for _, r := range m.restoreAsk {
 		if e := m.engineOf(r.Project); e != nil {
 			if n := e.host.Tree().Get(r.NodeID); n != nil {
 				names = append(names, agentName(n))
+				without = append(without, r.Left)
 				if r.Unseen {
 					unseen = append(unseen, agentName(n))
 				}
 			}
 		}
 	}
+	lost := tracking.LeftList(without)
+	if lost != "" {
+		lost = "; " + lost
+	}
 	skipped := ""
 	if m.restoreSkipped != "" {
 		skipped = "; not offered: " + common.CleanLine(m.restoreSkipped, 160)
 	}
 	return "Restore " + common.Plural(len(m.restoreAsk), "agent") + "? y/n (" + agentNames(names) +
-		"; each resumes its conversation, or starts fresh" + unseenWords(unseen, len(names)) + skipped + ")"
+		"; each resumes its conversation, or starts fresh" + unseenWords(unseen, len(names)) + lost + skipped + ")"
 }
 
 func unseenWords(unseen []string, asked int) string {
@@ -903,13 +924,18 @@ func (m *State) restoreItemFor(n *tree.Node) (restoreItem, string) {
 	case n.Process.TmuxSession == "":
 		return restoreItem{}, name + ": Arbor has no tmux session name for it"
 	}
+	continued := id
+	if fresh {
+		continued = ""
+	}
+	left := m.leftOutIn(n, common.CleanLine(name, 30), continued, dir)
 	it := restoreItem{NodeID: n.ID, Name: name, Spec: RestoreSpec{
 		Runtime: programs.ByRuntime(n.AgentRuntime).Runtime, ID: id, Dir: dir, Name: n.Process.TmuxSession,
-		Model: n.AgentModel, Skip: n.SkipPermissions,
-		Role: n.AgentRole, Effort: n.AgentEffort, Permission: n.AgentPermission, Flags: n.AgentFlags, OwnerName: n.AgentName, AskedName: n.AskedName,
+		Model: n.AgentModel, Skip: n.SkipPermissions && !left.Barred,
+		Role: n.AgentRole, Effort: n.AgentEffort, Permission: n.AgentPermission, Flags: n.AgentFlags, PromptFile: n.AgentPromptFile, OwnerName: n.AgentName, AskedName: n.AskedName,
 		OldPID: n.Process.TmuxPID, OldStart: n.Process.ClaudeStart, OldPane: n.Process.TmuxPane, ProjectID: m.host.Project().ID, Node: n.ID,
-		NoConversation: fresh,
-	}, Reported: reports(n) && !fresh && found == "", Claim: id, FoundSince: found, MayBe: mayBe}
+		NoConversation: fresh, ModelFrom: n.ModelFrom, ModelSeen: n.ModelSeen, ModelShown: n.ModelShown, ModelRan: n.ModelRan,
+	}, Reported: reports(n) && !fresh && found == "", Claim: id, FoundSince: found, MayBe: mayBe, Left: left}
 	if reports(n) {
 		it.OldReport = n.ReportAs
 	}
@@ -963,6 +989,7 @@ func (m *State) startRestores(nodes []*tree.Node, round *restoreRound) (cmds []t
 		b.restoreClaims[it.Claim] = release
 		it.Round = round
 		round.left++
+		round.without = append(round.without, it.Left)
 		cmds = append(cmds, m.restoreCmd(it))
 	}
 	return cmds, refused
@@ -998,6 +1025,9 @@ func (m *State) restoreNotice(cmds []tea.Cmd, refused []string, refusedN int, ro
 	case len(cmds) > 0:
 		note = "Restoring " + common.Plural(len(cmds), "agent") + "..."
 	}
+	if lost := tracking.LeftList(round.without); lost != "" {
+		note += " " + strings.ToUpper(lost[:1]) + lost[1:]
+	}
 	if note != "" && len(round.elsewhere) > 0 {
 		note += " " + round.elsewhereNote()
 	}
@@ -1022,6 +1052,7 @@ func (m *State) restoreCmd(it restoreItem) tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*foldTimeout)
 		defer cancel()
+		ctx = tracking.StartAgainContext(ctx, it.Left.Barred)
 		out := restoreDoneMsg{Item: it}
 		if it.Tree != "" {
 			if gitErr != nil {
@@ -1204,6 +1235,7 @@ func (m *State) handleRestoreDone(msg restoreDoneMsg) tea.Cmd {
 		}
 	}
 	m.takeReport(n, msg.Report)
+	n.SkipPermissions = n.SkipPermissions && (msg.Res.Running || !it.Left.Barred)
 	tracking.WriteProcess(n, tracking.Written{Pane: msg.Res.Pane, At: time.Now()})
 	m.noteOwnStart(n)
 	// Like a fresh start, the node is known by its tmux name until the list
@@ -1216,15 +1248,23 @@ func (m *State) handleRestoreDone(msg restoreDoneMsg) tea.Cmd {
 	if msg.Res.Reused {
 		how = "in its leftover shell session"
 	}
+	left := ""
+	if !msg.Res.Running {
+		it.Left = saidModel(it.Left, n)
+		left = it.Left.Words()
+		if it.Round != nil {
+			it.Round.cameBack = append(it.Round.cameBack, it.Left)
+		}
+	}
 	switch {
 	case msg.Res.Running:
 		m.host.LogEvent("Agent " + common.Quoted(it.Name) + " was running already, in tmux session " + msg.Res.Pane.Session + " (" + msg.Res.Pane.ID + " " + strconv.Itoa(msg.Res.Pane.First.PID) + "): its record follows it, and nothing new was started")
 	case msg.Res.Fresh && it.Spec.NoConversation:
-		m.host.LogEvent("Agent " + common.Quoted(it.Name) + " started fresh " + how + " (" + msg.Res.Pane.Session + ") in " + it.Spec.Dir + ": it stopped before Arbor learned which conversation it was in" + it.MayBe)
+		m.host.LogEvent("Agent " + common.Quoted(it.Name) + " started fresh " + how + " (" + msg.Res.Pane.Session + ") in " + it.Spec.Dir + ": it stopped before Arbor learned which conversation it was in" + it.MayBe + left)
 	case msg.Res.Fresh:
-		m.host.LogEvent("Agent " + common.Quoted(it.Name) + " started fresh " + how + " (" + msg.Res.Pane.Session + ") in " + it.Spec.Dir + ": it had no conversation to continue")
+		m.host.LogEvent("Agent " + common.Quoted(it.Name) + " started fresh " + how + " (" + msg.Res.Pane.Session + ") in " + it.Spec.Dir + ": it had no conversation to continue" + left)
 	default:
-		m.host.LogEvent("Agent " + common.Quoted(it.Name) + " restored " + how + " (" + msg.Res.Pane.Session + ") in " + it.Spec.Dir)
+		m.host.LogEvent("Agent " + common.Quoted(it.Name) + " restored " + how + " (" + msg.Res.Pane.Session + ") in " + it.Spec.Dir + left)
 	}
 	note := "Restored " + it.Name + ", continuing its own conversation"
 	switch {
@@ -1235,6 +1275,7 @@ func (m *State) handleRestoreDone(msg restoreDoneMsg) tea.Cmd {
 	case msg.Res.Fresh:
 		note = "Restored " + it.Name + ", started fresh: it had no conversation to continue"
 	}
+	note += left
 	if s := msg.Res.Pane.Session; s != it.Spec.Name && (s == "" || s != tmuxdesk.ClashPlainName(it.Spec.Name, it.Spec.AskedName)) {
 		note += ". It runs as " + msg.Res.Pane.Session + ": the session " + it.Spec.Name + " exists and isn't provably the empty shell a restart leaves, so Arbor left it alone"
 	}

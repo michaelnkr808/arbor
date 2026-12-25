@@ -3,6 +3,7 @@ package tracking
 import (
 	"time"
 
+	"github.com/michaelnkr808/arbor/internal/flagwords"
 	"github.com/michaelnkr808/arbor/internal/tree"
 )
 
@@ -35,7 +36,11 @@ func WriteProcess(n *tree.Node, w Written) {
 	if r.Since == 0 {
 		r.Since = r.ProcAt
 	}
+	n.SkipPermissions = SkipAgain(n)
+	n.LaunchGone, n.LaunchLost = flagwords.Lost(n.LaunchGone, n.LaunchLost), ""
 	n.EndUnseen, r.GoneOn, r.GreetedAt = false, "", 0
+	n.ModelSeen, n.ModelShown, n.ModelWas = "", "", ""
+	n.ModelRan, n.ModelSet, n.ModelSetAt, n.ModelSwitched = "", "", 0, false
 	r.TmuxSession, r.TmuxPane, r.TmuxPID, r.ClaudeStart = p.Session, p.ID, p.First.PID, p.First.Start
 	r.ProcServer, r.PaneStart, r.ProcUnknown = p.Server, p.First.Start, p.First.Start == "" || p.Server == ""
 	r.AgentPID, r.AgentStart = p.First.PID, p.First.Start

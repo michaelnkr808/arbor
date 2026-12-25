@@ -465,7 +465,7 @@ func (m *Model) closeCutLook() tea.Cmd {
 			}
 			for key, e := range all {
 				if !e.At.IsZero() && time.Since(e.At) > closeCutKeep {
-					delete(all, key)
+					closeNoteDrop(ws, all, key)
 					continue
 				}
 				if e.Told || (e.TellToken != "" && e.TellUntil.After(time.Now())) || !closeEntryCut(e, key, claims, own) {
@@ -494,7 +494,7 @@ func (m *Model) closeCutLook() tea.Cmd {
 					}
 					text = head + ": Arbor had stopped it, and it was not started again"
 				case row.session != e.OldID || e.OldID == "":
-					delete(all, key)
+					closeNoteDrop(ws, all, key)
 					continue
 				default:
 					its := closeRitualOf(e).its()
@@ -522,6 +522,12 @@ func (m *Model) closeCutLook() tea.Cmd {
 	}
 }
 
+func closeNoteDrop(ws *workspace.Workspace, all map[string]workspace.CloseJournalEntry, key string) {
+	if ws.ReleaseClose(key, all[key].Token, time.Now()) == nil {
+		delete(all, key)
+	}
+}
+
 func (m *Model) closeCutTake(msg closeCutMsg) tea.Cmd {
 	if len(msg.notices) == 0 {
 		return nil
@@ -540,12 +546,11 @@ func (m *Model) closeCutTake(msg closeCutMsg) tea.Cmd {
 				if !ok || e.TellToken != tell {
 					continue
 				}
-				if n.drop {
-					delete(all, n.key)
-					continue
-				}
 				e.Told = true
 				all[n.key] = e
+				if n.drop {
+					closeNoteDrop(ws, all, n.key)
+				}
 			}
 			return nil
 		})

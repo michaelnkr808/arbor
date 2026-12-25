@@ -59,7 +59,52 @@ const (
 	maxOuts    = 200
 	passEarly  = 5 * time.Second
 	passLate   = 30 * time.Minute
+	cellSteps  = 8
+	workReach  = 3.0
+	paceShare  = 5
+	PaceLeast  = 500 * time.Millisecond
 )
+
+func Head(at float64, cells int) float64 {
+	if cells <= 0 {
+		return 0
+	}
+	place := float64(int(min(1, max(0, at))*float64(cells)*cellSteps+0.5)) / cellSteps
+	return place - 0.5
+}
+
+func HeadCell(at float64, cells int) int {
+	return min(cells-1, max(0, int(at*float64(cells))))
+}
+
+func Glow(kind LightKind, head float64, cell, cells, tail int) float64 {
+	behind := head - float64(cell)
+	if kind == LightWork {
+		away := max(behind, -behind)
+		glow := 0.0
+		switch {
+		case away < 1:
+			glow = 0.9 - 0.35*away
+		case away < 2:
+			glow = 0.55 - 0.3*(away-1)
+		case away < workReach:
+			glow = 0.25 * (workReach - away)
+		}
+		return glow * min(1, min(head+0.5, float64(cells)-0.5-head)/1.5)
+	}
+	if behind < 0 {
+		return max(0, 1+behind)
+	}
+	return max(0, 1-behind/float64(tail+1))
+}
+
+func Pace(every, took time.Duration) time.Duration {
+	return max(every, min(took*paceShare, PaceLeast))
+}
+
+func Usual(was, took time.Duration) time.Duration {
+	return was + (min(took, PaceLeast/paceShare)-was)/4
+}
 
 func Fade(since time.Duration) float64 {
 	at := float64(since%FadeEvery) / float64(FadeEvery) * 2

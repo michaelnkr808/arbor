@@ -2,8 +2,10 @@ package app
 
 import (
 	"errors"
+	"maps"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -72,7 +74,8 @@ type ownRunner struct {
 	stopped bool
 	keys    map[string]bool         // claimed keys: running or about to
 	groups  map[*exec.Cmd]time.Time // the shells running now
-	grace   time.Duration           // ownOutputGrace; tests change it
+	names   map[*exec.Cmd]string
+	grace   time.Duration // ownOutputGrace; tests change it
 }
 
 // claim marks a key as running, on the UI goroutine, before the run starts:
@@ -102,6 +105,24 @@ func (r *ownRunner) busy(key string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.keys[key]
+}
+
+func (r *ownRunner) oneRunning() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	first := ""
+	for key := range r.keys {
+		if name, _, _ := strings.Cut(key, "\x00"); first == "" || name < first {
+			first = name
+		}
+	}
+	return first
+}
+
+func (r *ownRunner) shells() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Sorted(maps.Values(r.names))
 }
 
 // running is how many runs are going now.
@@ -161,8 +182,10 @@ func (r *ownRunner) exec(j ownJob) ownResult {
 	}
 	if r.groups == nil {
 		r.groups = map[*exec.Cmd]time.Time{}
+		r.names = map[*exec.Cmd]string{}
 	}
 	r.groups[cmd] = time.Now()
+	r.names[cmd], _, _ = strings.Cut(j.Key, "\x00")
 	r.mu.Unlock()
 	pw.Close()
 	out := &ownCapture{}
@@ -181,6 +204,7 @@ func (r *ownRunner) exec(j ownJob) ownResult {
 	limit.Stop()
 	r.mu.Lock()
 	delete(r.groups, cmd)
+	delete(r.names, cmd)
 	killed, quit := timedOut, r.stopped
 	r.mu.Unlock()
 	grace := r.grace

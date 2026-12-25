@@ -9,7 +9,7 @@ import (
 func TestPinAutopilotRefusesEveryProgramButClaudeCodexAndOpenCode(t *testing.T) {
 	good := agentsview.RestartRow{Key: "k", Name: "the lead", ProjectID: "p1", Runtime: "claude", State: "idle",
 		ListID: "abc", SessionID: "conv", Cwd: "/w/p", TmuxName: "lead", Pane: "%4", PID: 77}
-	for word, want := range map[string]string{"claude": "", "codex": "", "opencode": "", "grok": `"the lead" can't be handed to autopilot: Arbor never types into a Grok Build agent on its own`, "zzz": `"the lead" can't be handed to autopilot: Arbor doesn't know this program, so it does nothing with it`} {
+	for word, want := range map[string]string{"claude": "", "codex": "", "opencode": "", "grok": `"the lead" can't be handed to autopilot: Arbor hasn't built autopilot's done check and usage limit for Grok Build yet`, "zzz": `"the lead" can't be handed to autopilot: Arbor doesn't know this program, so it does nothing with it`} {
 		r := good
 		r.Runtime = word
 		if _, why := autopilotUsable(r, ""); why != want {

@@ -38,7 +38,8 @@ func stateRigOf(t *testing.T, id string) stateRig {
 		c := newCodexCloseEnv(t)
 		return stateRig{m: c.m, name: c.name, poll: func() { c.poll(t) }}
 	case programs.IDOpenCode:
-		c := newOCCloseEnv(t)
+		c, _ := ocShownEnv(t)
+		c.setPanes(ocPaneLineIn(c.name, "%1", c.wt), "%1\tOpenCode")
 		return stateRig{m: c.m, name: c.name, poll: func() { c.poll(t) }}
 	case programs.IDGrok:
 		c := newGKCloseEnv(t)

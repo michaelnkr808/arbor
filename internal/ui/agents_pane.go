@@ -48,7 +48,8 @@ type AgentRow struct {
 	Compacted bool
 	Cold      bool
 	// Asked marks an idle agent whose last message ended in a question. It is
-	// a guess from the transcript, so its State reads "asked?".
+	// a guess from the transcript or the program's own file, or for Grok Build,
+	// Antigravity and Muse Code from the last answer on its screen, so its State reads "asked?".
 	Asked bool
 	// Label is the agent letter drawn in front of the row: the key that
 	// shows this agent beside Arbor. Empty on a row that has none.

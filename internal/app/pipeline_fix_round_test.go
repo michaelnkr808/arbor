@@ -142,7 +142,7 @@ func TestPipelineYouBoxSaysWhatEnterOpens(t *testing.T) {
 	m := flowTeamScene(t).m
 	flowTeamBox(t, m, "you")
 	team, _, _, _ := m.pipelineTeam()
-	if got := m.pipelineDetailKeys(team); !strings.Contains(got, "↵ open needy") || !strings.Contains(got, "r reply") {
+	if got := pipelineHintWords(m); !strings.Contains(got, "↵ open agent") || !strings.Contains(got, "r A reply") {
 		t.Errorf("the you box's keys: %q", got)
 	}
 	sc := requestScene(t)
@@ -158,7 +158,7 @@ func TestPipelineYouBoxSaysWhatEnterOpens(t *testing.T) {
 		you, _ := team.Node(pipeline.YouID)
 		for _, nd := range you.Needs {
 			if nd.RequestID != "" {
-				if got := m.pipelineDetailKeys(team); !strings.Contains(got, "↵ open the lead's request first") || strings.Contains(got, "r reply") {
+				if got := pipelineHintWords(m); !strings.Contains(got, "↵ open request") || strings.Contains(got, "r A reply") {
 					t.Errorf("the you box with a request: %q", got)
 				}
 				return

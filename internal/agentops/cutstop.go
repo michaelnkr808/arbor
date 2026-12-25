@@ -108,7 +108,23 @@ func (m *State) recordOf(p tracking.Proc) *tree.Node {
 }
 
 func stopNoteOf(why string, it restartItem) stopNote {
-	return stopNote{For: why, Session: it.Row.TmuxName, Flags: tmuxdesk.JoinFlags(it.Launch.Flags), OwnerName: tracking.OwnerName(it.Launch.Args)}
+	note := stopNote{For: why, Session: it.Row.TmuxName}
+	tracking.NoteLaunched(&note, launchedBy(it.Launch, ""))
+	return note
+}
+
+func launchedBy(l RestartLaunch, why string) tracking.Launched {
+	out := tracking.Launched{Model: l.Model, Permission: l.Permission, PromptFile: l.PromptFile, Flags: tmuxdesk.JoinFlags(l.Flags),
+		Name: tracking.OwnerName(l.Args), Lost: strings.Join(l.Lost, " ")}
+	for i := 0; i+1 < len(l.Args); i++ {
+		if l.Args[i] == "--effort" {
+			out.Effort = l.Args[i+1]
+		}
+	}
+	if why != "" && out.Lost == "" {
+		out.Lost = tracking.LostAll
+	}
+	return out
 }
 
 func (m *State) stopAnswered(token string) {
@@ -227,6 +243,9 @@ func (m *State) healCutStops() bool {
 			if r := tracking.PutBackStopped(m.host.Tree(), e.Record); r != nil {
 				n, holds, changed = r, true, true
 			} else if r := tracking.HeldStopped(m.host.Tree(), e.Record); r != nil && e.For == stopToClose {
+				if m.startUnderWay(r, e) {
+					continue
+				}
 				says = append(says, m.saysCut(r, e, "w"))
 			}
 		}
@@ -280,7 +299,7 @@ func (m *State) startUnderWay(n *tree.Node, e stopNote) bool {
 		return true
 	}
 	for _, s := range notes {
-		if !s.Taken && s.Project == m.host.Project().ID && (s.Node == n.ID || len(e.Record) > 0 && s.Node == e.Node || s.Node == "" && s.Name == n.Process.TmuxSession) {
+		if !s.Taken && s.Project == m.host.Project().ID && (s.Node == n.ID || len(e.Record) > 0 && s.Node == e.Node || s.Node == "" && s.Name == n.Process.TmuxSession || s.Conv != "" && s.Conv == n.ResumeID) {
 			return true
 		}
 	}
@@ -299,7 +318,7 @@ func (m *State) stopWentThrough(n *tree.Node, e stopNote) (says string, took boo
 	key := "w"
 	switch {
 	case n.Outside:
-		m.pauseOutside(n, firstNonEmpty(e.Session, n.Process.TmuxSession), e.Flags, e.OwnerName)
+		m.pauseOutside(n, firstNonEmpty(e.Session, n.Process.TmuxSession), tracking.NotedLaunch(e))
 	case e.For == stopToPause:
 		n.Paused, n.StoppedByRestart = true, false
 		m.notePaused(n)
@@ -320,6 +339,7 @@ func (m *State) saysCut(n *tree.Node, e stopNote, key string) string {
 	case stopToPause:
 		why = "is paused: Arbor was cut off while it was pausing it; " + key + " brings it back"
 	}
+	why += m.LeftOut(n, "").Words()
 	m.host.LogEvent("Agent " + common.Quoted(agentName(n)) + " " + why)
 	if e.For == stopToClose {
 		m.closeTold(n)
@@ -382,27 +402,12 @@ func (m *State) settleCutStops() bool {
 				m.host.SetNotice(says)
 			}
 			changed = true
-			continue
 		}
-		if n.ResumeID == "" {
-			continue
-		}
-		if n.Outside {
-			m.pauseOutside(n, n.Process.TmuxSession, "", "")
-		} else {
-			n.Paused = true
-			m.notePaused(n)
-			_ = m.host.Tree().SetClaudeState(n.ID, "paused", tree.StatusIdle)
-		}
-		m.host.ForgetMiss(n.ID)
-		m.host.LogEvent("Agent " + common.Quoted(agentName(n)) + " has ended: the stop Arbor was cut off in went through after all, so it is paused; w resumes it")
-		m.host.SetNotice(common.CleanLine(agentName(n), common.MaxTitleRunes) + " has ended after all, so it is paused: w resumes it")
-		changed = true
 	}
 	return changed
 }
 
-func (m *State) pauseOutside(n *tree.Node, session, flags, ownerName string) {
-	tracking.PauseAdopted(n, session, flags, ownerName)
+func (m *State) pauseOutside(n *tree.Node, session string, l tracking.Launched) {
+	tracking.PauseAdopted(n, session, l)
 	_ = m.host.Tree().SetClaudeState(n.ID, "paused", tree.StatusIdle)
 }

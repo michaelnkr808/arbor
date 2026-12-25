@@ -125,6 +125,7 @@ func (m *Model) pageDraw() string {
 		v, keys := m.homePage()
 		m.oneMarkDrawn()
 		lines, spots := ui.RenderHomeSpots(v, m.width, m.height)
+		m.updateDrawn(lines)
 		m.homeSpots, m.homeKeysRow = spots, -1
 		if keys {
 			m.homeKeysRow = len(v.Foot) - 1
@@ -186,11 +187,7 @@ func (m *Model) pageJump(key string) tea.Cmd {
 	if key == flipKey {
 		return m.agents.FlipBack()
 	}
-	m.agents.NextUp()
-	if m.inbox.Open {
-		m.inboxFollowAgents()
-	}
-	return nil
+	return m.nextUp()
 }
 
 // pageReshow runs after every key while an agent put back for a page is
@@ -210,10 +207,10 @@ func (m *Model) pageReshow(key string, pageBefore bool) tea.Cmd {
 	return m.agents.ShowPutBackAgain() // with nothing shown, the flip shows the agent shown last: the one put back
 }
 
-// oneNeedsCount is how many agents need you: the rows pinned at the top of
-// the list.
+// oneNeedsCount is how many need you: the rows pinned at the top of the list,
+// and the requests that wait for an answer.
 func (m *Model) oneNeedsCount() int {
-	n := 0
+	n := len(m.inbox.Requests)
 	for _, l := range m.oneLines() {
 		if l.pinned {
 			n++

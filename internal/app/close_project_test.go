@@ -140,7 +140,7 @@ func TestCloseOnAHeadingCancelled(t *testing.T) {
 func TestCloseOnAHeadingListsTheSkipped(t *testing.T) {
 	r := newCloseEnv(t)
 	m := r.m
-	r.list(map[string]string{"solo": "working"})
+	r.list(map[string]string{"solo": "needs-you"})
 	r.poll(t)
 	m.agents.PointAgentsAt("head:" + r.a.ID)
 	colon(m, "close")
@@ -148,7 +148,7 @@ func TestCloseOnAHeadingListsTheSkipped(t *testing.T) {
 		t.Fatalf("no pane: %q", m.notice)
 	}
 	text := m.closeAllText(100, 40)
-	if !strings.Contains(text, "Skipped:") || !strings.Contains(text, "solo: working right now") || strings.Contains(text, "Close 3") {
+	if !strings.Contains(text, "Skipped:") || !strings.Contains(text, "solo: waiting for you") || strings.Contains(text, "Close 3") {
 		t.Errorf("pane:\n%s", text)
 	}
 }

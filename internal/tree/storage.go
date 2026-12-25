@@ -58,12 +58,13 @@ func savedForm(state *TreeState) *TreeState {
 				ClaudeID:    node.ClaudeID, ClaudeName: node.ClaudeName, ClaudeWorktree: node.ClaudeWorktree,
 				AgentRuntime: node.AgentRuntime, Kept: node.Kept,
 				BranchKind: agentBranchKind(node), WorktreePath: node.WorktreePath, WorktreeBranch: node.WorktreeBranch,
-				BaseBranch: node.BaseBranch, ForkPoint: node.ForkPoint, ParentAgentID: node.ParentAgentID, Paused: node.Paused, ResumeID: node.ResumeID, ResumeSince: node.ResumeSince, ResumeReported: node.ResumeReported, ReportAs: node.ReportAs, ReportOwn: node.ReportOwn, ReportUnread: node.ReportUnread, ClaudeTitle: node.ClaudeTitle, PrevResumeIDs: append([]string(nil), node.PrevResumeIDs...), GivenID: node.GivenID,
+				BaseBranch: node.BaseBranch, ForkPoint: node.ForkPoint, ParentAgentID: node.ParentAgentID, Paused: node.Paused, ResumeID: node.ResumeID, ResumeSince: node.ResumeSince, ResumeReported: node.ResumeReported, ReportAs: node.ReportAs, ReportOwn: node.ReportOwn, ReportUnread: node.ReportUnread, ClaudeTitle: node.ClaudeTitle, PrevResumeIDs: append([]string(nil), node.PrevResumeIDs...), LeftResumeIDs: append([]string(nil), node.LeftResumeIDs...), GivenID: node.GivenID,
 				Summary: summary, MergedNote: node.MergedNote,
 				MergeAsked: node.MergeAsked, MergeAskSummary: node.MergeAskSummary,
 				Outside: node.Outside, ClaudeCwd: node.ClaudeCwd,
-				AgentModel: node.AgentModel, SkipPermissions: node.SkipPermissions,
-				AgentRole: node.AgentRole, AgentEffort: node.AgentEffort, AgentPermission: node.AgentPermission, AgentFlags: node.AgentFlags, AgentName: node.AgentName, AskedName: node.AskedName,
+				AgentModel: node.AgentModel, ModelFrom: node.ModelFrom, ModelSeen: node.ModelSeen, ModelShown: node.ModelShown,
+				ModelRan: node.ModelRan, ModelSet: node.ModelSet, ModelSetAt: node.ModelSetAt, ModelSwitched: node.ModelSwitched, SkipPermissions: node.SkipPermissions,
+				AgentRole: node.AgentRole, AgentEffort: node.AgentEffort, AgentPermission: node.AgentPermission, AgentFlags: node.AgentFlags, AgentPromptFile: node.AgentPromptFile, LaunchLost: node.LaunchLost, LaunchGone: node.LaunchGone, AgentName: node.AgentName, AskedName: node.AskedName,
 				EndedByYou: node.EndedByYou, StoppedByRestart: node.StoppedByRestart, EndUnseen: node.EndUnseen,
 				// The process the tracking rule binds by (internal/tracking).
 				Process: node.Process.saved(),
@@ -102,8 +103,11 @@ type nodeFields Node
 
 // MarshalJSON writes a node as the session file has always had it: the
 // Process fields at the node's own level, under their own keys
-// (tmux_session, agent_pid, ...), beside the node's other fields.
+// (tmux_session, agent_pid, ...), beside the node's other fields. Of the
+// owner's extra flags it writes no value that may hold a secret
+// (flagwords.Keep), and the names of such flags under launch_lost.
 func (n Node) MarshalJSON() ([]byte, error) {
+	n.AgentFlags, n.LaunchLost = n.savedFlags()
 	return json.Marshal(struct {
 		*nodeFields
 		*Process
@@ -131,7 +135,11 @@ func Save(path string, state *TreeState) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("create session directory: %w", err)
 	}
-	return writeFileAtomic(dir, "session-*.tmp", path, data)
+	if err := writeFileAtomic(dir, "session-*.tmp", path, data); err != nil {
+		return err
+	}
+	holdFlags(path, state)
+	return nil
 }
 
 // writeFileAtomic writes data to a new temporary file in dir (named after
@@ -188,6 +196,7 @@ func Load(path string) (*TreeState, error) {
 		}
 	}
 
+	giveHeldFlags(path, &state)
 	for _, node := range state.Nodes {
 		if node.Type != NodeAgent {
 			// Nothing of Arbor's own runs any more, so a root saved as busy

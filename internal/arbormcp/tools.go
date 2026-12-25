@@ -84,7 +84,7 @@ func init() {
 				"program":  str("the program it runs on (claudecode, codex, opencode, grok, antigravity or muse); the identity's own when left out, and needed when no identity is given"),
 				"model":    str("optional: the model, one that program takes; the program's own when left out"),
 				"effort":   str("optional: the effort level, one that program takes"),
-				"identity": str("optional: an identity it starts as"),
+				"identity": str("optional: a saved worker or an identity it starts as; arbor_team lists the workers and what each is for"),
 			}, "name", "task"), (*server).requestWorker, false},
 		{"arbor_propose_identity", "Lead only: propose a new identity, as arbor identity propose does. Nothing is installed until the owner approves it in Arbor.",
 			object(map[string]any{

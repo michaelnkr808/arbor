@@ -184,7 +184,7 @@ func (m *Model) clickList(x, y int) tea.Cmd {
 func (m *Model) listScreen() ([]oneLine, ui.OneScreen) {
 	lines := m.oneLines()
 	rows := make([]ui.OneRow, len(lines))
-	needs := 0
+	needs := len(m.inbox.Requests)
 	for i, l := range lines {
 		rows[i] = l.row
 		if l.pinned {

@@ -12,12 +12,14 @@ import (
 
 // AntigravityFresh is what StartAntigravityFresh started: the agent, and
 // whether its first message went with the start (its identity's prompt,
-// Prompted; a lead's first message, Greeted), cut to fit (PromptCut).
+// Prompted; a lead's first message, Greeted), cut to fit (PromptCut), and
+// which of its rules and project lines did not fit (LinesCut).
 type AntigravityFresh struct {
 	Started   tmuxdesk.Started
 	Prompted  bool
 	Greeted   bool
 	PromptCut bool
+	LinesCut  string
 }
 
 // StartAntigravityFresh starts a stopped Antigravity agent again in dir under
@@ -59,6 +61,7 @@ func (m *State) StartScreenFresh(ctx context.Context, k programs.Kind, dir, name
 	}
 	r, _ := m.roles.get(opts.Name)
 	launchBack(&opts, r.Model, r.Effort)
+	ctx = m.modelNow(ctx, &opts, r.Role, r.ModelFrom, r.Shown)
 	first, cut := "", false
 	if r.Role != "" {
 		role, problem := m.resolveRoleOn(r.Role, k.ID)
@@ -73,6 +76,7 @@ func (m *State) StartScreenFresh(ctx context.Context, k programs.Kind, dir, name
 			return AntigravityFresh{}, tmuxdesk.NothingStarted(errors.New("its identity " + common.CleanLine(r.Role, 30) + " can't be used now: " + common.CleanLine(problem, 100)))
 		}
 	}
+	first, cut = m.placedIdentity(opts, "", r.Role, first, cut, startPos{})
 	out := AntigravityFresh{Prompted: first != "", Greeted: greeting != "", PromptCut: cut}
 	if greeting != "" {
 		var c bool
@@ -88,13 +92,15 @@ func (m *State) StartScreenFresh(ctx context.Context, k programs.Kind, dir, name
 	m.givenNamesAgain(&opts, asked, self)
 	ctx, cancel := context.WithTimeout(ctx, m.host.StartTimeout()+30*time.Second)
 	defer cancel()
-	briefedOpts, left := m.briefed(opts, "")
+	briefedOpts, left, linesCut := m.briefedCut(opts, "", startPos{})
+	out.LinesCut = linesCut
 	st, _, err := m.startAgain()(tmuxdesk.WithoutAttempt(ctx), briefedOpts, 0)
 	if err != nil {
 		return out, startFailed(err)
 	}
 	m.holdRulesLeft(st.Pane, st.PID, left)
 	m.notes.add(name, notedOf(st), false)
+	m.noteTold(nil, false, opts, "", st, startPos{}, linesCut)
 	out.Started = st
 	return out, nil
 }

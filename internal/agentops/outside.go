@@ -121,13 +121,11 @@ func (m *State) refuseOutsideFold(n *tree.Node) bool {
 
 // outsideStopMsg is the answer of stopping an adopted agent.
 type outsideStopMsg struct {
-	NodeID  string
-	Project string // the project whose tree holds the node (MsgProject)
-	// OwnerName is the --name the owner gave it on its command line (read
-	// before the stop), "" for none: w resumes it under that name again.
-	OwnerName string
-	Err       error
-	Noted     string
+	NodeID   string
+	Project  string // the project whose tree holds the node (MsgProject)
+	Launched tracking.Launched
+	Err      error
+	Noted    string
 }
 
 // outsideResumeMsg is the answer of resuming an adopted agent that was stopped.
@@ -143,6 +141,7 @@ type outsideResumeMsg struct {
 	ClaimKey string
 	Held     string
 	HeldOpen bool
+	Left     tracking.Left
 }
 
 // resumable reports whether w resumes this node: an agent that was an adopted
@@ -189,7 +188,9 @@ const stopTimeout = 20 * time.Second
 // after the Agents view re-checks that it is the very process Arbor recorded.
 func (m *State) outsideStopRun(n *tree.Node, pid int, start string) tea.Cmd {
 	id, host, project := n.ID, m.host, m.host.Project().ID
-	noted, err := m.noteStop(n, stopNote{For: stopToPause})
+	launched, note := launchedBy(host.LaunchOf(pid, start)), stopNote{For: stopToPause}
+	tracking.NoteLaunched(&note, launched)
+	noted, err := m.noteStop(n, note)
 	if err != nil {
 		m.host.SetNotice("Not stopped: " + agentName(n) + ": " + err.Error())
 		return nil
@@ -198,8 +199,7 @@ func (m *State) outsideStopRun(n *tree.Node, pid int, start string) tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), stopTimeout)
 		defer cancel()
-		l, _ := host.LaunchOf(pid, start) // its own --name, while the process is there to read
-		return outsideStopMsg{NodeID: id, Project: project, OwnerName: tracking.OwnerName(l.Args), Noted: noted, Err: host.OutsideStop(ctx, pid, start)}
+		return outsideStopMsg{NodeID: id, Project: project, Launched: launched, Noted: noted, Err: host.OutsideStop(ctx, pid, start)}
 	}
 }
 
@@ -218,18 +218,14 @@ func (m *State) handleOutsideStop(msg outsideStopMsg) {
 	}
 	// The process ended; its pane and shell are the owner's and stay. The node
 	// is now a stopped agent that w resumes the way Arbor starts agents.
-	session := n.Process.TmuxSession
-	adoptedAsked(n, session) // the session it ran in, before the record forgets its process (restartall.go)
-	tracking.Unadopt(n)
-	tracking.ClearProcess(n)
-	tracking.Holding(n, session)
-	n.Paused, n.Kept = true, true
-	n.AgentName = msg.OwnerName // w starts it again under the name the owner gave it
-	n.ClaudeID, n.LiveKey = "", ""
-	_ = t.SetClaudeState(n.ID, "paused", tree.StatusIdle)
+	m.pauseOutside(n, n.Process.TmuxSession, msg.Launched)
+	lost := tracking.LostWords(n.LaunchLost)
+	if lost != "" {
+		lost = ", " + lost
+	}
 	m.host.Persist()
-	m.host.LogEvent("Agent " + common.Quoted(name) + " stopped (it was started outside Arbor); its session " + shortID(n.ResumeID) + " can be resumed")
-	m.host.SetNotice("Stopped " + name + ": only its Claude process ended, your terminal is as it was. w resumes it")
+	m.host.LogEvent("Agent " + common.Quoted(name) + " stopped (it was started outside Arbor); its session " + shortID(n.ResumeID) + " can be resumed" + lost)
+	m.host.SetNotice("Stopped " + name + ": only its Claude process ended, your terminal is as it was. w resumes it" + lost)
 }
 
 // startOutsideResume is w on a stopped adopted agent: start it again, continuing
@@ -249,11 +245,13 @@ func (m *State) startOutsideResume(n *tree.Node) tea.Cmd {
 		return nil
 	}
 	identify, runs, panes, held := m.host.Identifier(), m.host.ConversationCheck(), m.host.PaneReader(), n.Process.TmuxSession
-	m.host.SetNotice("Resuming " + name + "... (checking that no other Claude has its conversation)")
+	left := m.leftOutIn(n, name, id, dir)
+	m.host.SetNotice("Resuming " + name + "... (checking that no other Claude has its conversation)" + left.Words())
+	launched := tracking.LaunchedOf(n)
 	job := m.trackStart(key, name, func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 3*foldTimeout)
+		ctx, cancel := context.WithTimeout(tracking.StartAgainContext(tracking.WithLaunched(context.Background(), launched), left.Barred), 3*foldTimeout)
 		defer cancel()
-		out := outsideResumeMsg{NodeID: nodeID, Project: project, ClaimKey: key, Held: held}
+		out := outsideResumeMsg{NodeID: nodeID, Project: project, ClaimKey: key, Held: held, Left: left}
 		if why := conversationRuns(runs, id, dir); why != "" {
 			out.Err = errors.New(why)
 			return out
@@ -314,6 +312,8 @@ func (m *State) handleOutsideResume(msg outsideResumeMsg) {
 		_ = t.ReviveAgent(n.ID)
 	}
 	n.Paused = false
+	lost := msg.Left.Words()
+	n.SkipPermissions = n.SkipPermissions && !msg.Left.Barred
 	tracking.WriteProcess(n, tracking.Written{Pane: msg.Pane, At: time.Now()}) // a new process
 	if msg.Pane.Session != "" {
 		// Like any agent Arbor starts: known by its tmux name until the poll
@@ -324,9 +324,8 @@ func (m *State) handleOutsideResume(msg outsideResumeMsg) {
 	}
 	_ = t.SetClaudeState(n.ID, "", tree.StatusIdle)
 	m.host.Persist()
-	m.host.LogEvent("Agent " + common.Quoted(name) + " resumed in " + n.ClaudeCwd)
-	note := ""
-	note = resumedWhere(msg.Held, msg.Pane.Session, msg.HeldOpen)
+	m.host.LogEvent("Agent " + common.Quoted(name) + " resumed in " + n.ClaudeCwd + lost)
+	note := lost + resumedWhere(msg.Held, msg.Pane.Session, msg.HeldOpen)
 	if msg.Unsure != "" {
 		note += ". " + msg.Unsure
 	}

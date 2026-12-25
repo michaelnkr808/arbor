@@ -19,6 +19,7 @@ import (
 	"github.com/michaelnkr808/arbor/internal/musecli"
 	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
+	"github.com/michaelnkr808/arbor/internal/tracking"
 	"github.com/michaelnkr808/arbor/internal/tree"
 )
 
@@ -80,7 +81,7 @@ func (m *State) resumeConversation(runtime, id, dir string, reported bool, found
 		return id, nil
 	case k.Learns(programs.ConversationNamed):
 		if !tmuxdesk.NamedSessionID(k, id) {
-			return "", errors.New(namedUnknown(k))
+			return "", errors.New(tracking.NamedUnknown(&tree.Node{AgentRuntime: k.Runtime}))
 		}
 		return id, nil
 	case !k.IsClaudeCode():
@@ -359,18 +360,25 @@ func (m *State) resumeAgent(ctx context.Context, runtime, id, dir, name string, 
 		}
 		same = onIt
 	}
-	own := ""
+	own, lost := "", ""
 	if program == tmuxdesk.ProgramClaude {
-		if r, ok := m.roles.get(opts.Name); ok {
-			m.giveRoleBack(&opts, r)
+		r, ok := m.roles.get(opts.Name)
+		if l, given := tracking.LaunchedIn(ctx); given {
+			r, ok = roleRecordOf(l, opts.ProjectID), true
+		}
+		if ok {
+			lost = m.giveRoleBack(&opts, r)
+			ctx = m.modelNow(ctx, &opts, r.Role, r.ModelFrom, r.Shown)
 			own = r.Name
 		}
 	} else {
 		r, _ := m.roles.get(opts.Name)
 		launchBack(&opts, r.Model, r.Effort)
-		m.openCodeIdentityBack(&opts, r.Role)
+		m.openCodeIdentityBack(&opts, r.Role, r.ModelFrom)
+		ctx = m.modelNow(ctx, &opts, r.Role, r.ModelFrom, r.Shown)
 	}
 	m.keepRecordedMode(&opts, id, dir)
+	m.barSkip(ctx, &opts, lost)
 	asked, self := m.ownRecord(opts.ProjectID, opts.Name)                                // its project's record, under the name it had, before it may change
 	opts.Name = m.nameFreerAsked()(opts.Name, asked, startOwnerOf(opts.ProjectID, self)) // its own name, unless another record holds it too (agent-tracking.md, "Names a record keeps")
 	had := opts.Name
@@ -386,19 +394,16 @@ func (m *State) resumeAgent(ctx context.Context, runtime, id, dir, name string, 
 	if fresh || program != tmuxdesk.ProgramClaude || !opts.NoLeftover {
 		ctx = tmuxdesk.WithoutAttempt(ctx)
 	}
-	st, _, err := m.startAgain()(ctx, briefedOpts, oldPID)
+	st, _, err := m.startAgain()(linesOnly(ctx, opts, briefedOpts), briefedOpts, oldPID)
 	if err != nil {
 		return tmuxdesk.Started{}, false, startFailed(err)
 	}
 	m.holdRulesLeft(st.Pane, st.PID, left)
 	m.carryPositions(opts.Dir, had, st.Name)
+	m.tellAgain(opts, st, had, named)
 	m.notes.add(had, notedOf(st), true) // taken in by the next poll
 	m.notes.because(st.Name, renamedWhy(named, had, opts, st.Name, same))
 	return st, fresh, nil
-}
-
-func namedUnknown(k programs.Kind) string {
-	return "Arbor doesn't know which " + k.Name + " session it is in: it was started without a session id of Arbor's (an older Arbor started it), so Arbor will not guess one"
 }
 
 // launchBack gives a start again of an agent of a program other than Claude

@@ -3,6 +3,7 @@ package agentsview
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -746,7 +747,14 @@ func (m *State) crewReplyKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 	for _, w := range m.agents.Crews[row.LeadID].Workers {
 		if w.ID == row.WorkerID {
 			if w.Report.Status != crew.ReportBlocked {
-				m.host.SetNotice("Only a blocked worker can be answered: r on a BLOCKED row")
+				said := "Only a blocked worker can be answered: r on a BLOCKED row"
+				for _, k := range slices.Backward(m.agents.Answer.allKept()) {
+					if k.LeadID == row.LeadID && k.Prefix == workerPrefix(workerName(w)) {
+						said += ". " + m.keptSays(k)
+						break
+					}
+				}
+				m.host.SetNotice(said)
 				return nil, true
 			}
 			return m.BeginReplyToLead(row.LeadID, workerName(w)), true

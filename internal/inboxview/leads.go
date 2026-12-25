@@ -25,6 +25,11 @@ import (
 // counts as nearly full.
 const ContextFull = 0.8
 
+const (
+	NudgeWaits = "not nudged yet: "
+	NudgeCant  = "Arbor can't type the nudge: "
+)
+
 // LeadSeen is a running lead as the list shows it, for the background read.
 type LeadSeen struct {
 	// Plain is its name without a -2 tmux added (the nudge record's key, so a
@@ -34,6 +39,7 @@ type LeadSeen struct {
 	Runtime                                        string
 	Undriven                                       bool
 	Asking                                         bool
+	Held                                           string
 	Seen                                           time.Time
 	Used                                           float64
 	HasUsed                                        bool
@@ -149,9 +155,11 @@ func LeadFlags(facts []LeadFact, days int, now time.Time) []Item {
 			case NudgedNow(f):
 				line, when = "nudged at "+clock(f.Nudge.At, now), f.Nudge.At
 			case f.Undriven:
-				line = "Arbor can't type the nudge: it did not start this agent"
+				line = NudgeCant + "it did not start this agent"
 			case f.Asking:
-				line = "not nudged yet: it waits for your answer, the nudge comes after it"
+				line = NudgeWaits + "it waits for your answer, the nudge comes after it"
+			case f.Held != "":
+				line = f.Held
 			}
 			out = append(out, Item{
 				Kind: KindFlag, ID: id, Key: id + ":" + stamp(f.BriefMod),

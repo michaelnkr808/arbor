@@ -9,7 +9,7 @@ var museStarted = startedProgram{"muse", "Muse Code", "muse"}
 
 func TestKeysOnAMuseCodeRowGiveItsReasonBeforeTheListIsRead(t *testing.T) {
 	for key, want := range map[string]string{
-		"w": "Arbor can't yet tell which Muse Code conversation is this agent's when the folder is shared",
+		"w": "Arbor didn't start this agent in tmux, so it can't stop it to pause it",
 		"P": "Only an agent with its own worktree can do that",
 		"d": "Checking which process pg is...",
 		"b": "Arbor can't branch Muse Code agents yet: Muse Code copies a session only through /fork typed into the running agent, and Arbor does not type it",

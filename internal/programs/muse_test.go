@@ -26,7 +26,7 @@ func TestMuseCodeIsABasicProgramStartedFromThePickerOrAnIdentity(t *testing.T) {
 		t.Error("the picker or an identity can't start it")
 	}
 	for _, a := range Actions() {
-		if a != StartPicker && a != StartIdentity && a != Reply && a != Notify && a != Delete && a != Pause && a != Close && a != Restart && a != BringBack && k.Allows(a) {
+		if a != StartPicker && a != StartIdentity && a != Reply && a != Notify && a != Delete && a != Pause && a != Close && a != Restart && a != BringBack && a != Lead && k.Allows(a) {
 			t.Errorf("action %d is allowed", a)
 		}
 	}

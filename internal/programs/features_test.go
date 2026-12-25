@@ -39,7 +39,7 @@ func TestAFeatureReasonSaysArborHasNotBuiltIt(t *testing.T) {
 	for _, k := range All() {
 		for _, f := range Features() {
 			why := k.Lacks(f)
-			if why == "" || f == NumberedAnswers || f == LeadPrompt && !k.Allows(Drive) {
+			if why == "" || f == NumberedAnswers || f == LeadPrompt && !k.Allows(Lead) {
 				continue
 			}
 			if !strings.HasPrefix(why, "Arbor hasn't built ") || !strings.Contains(why, k.Name) || strings.Contains(why, programWord) {
@@ -52,13 +52,13 @@ func TestAFeatureReasonSaysArborHasNotBuiltIt(t *testing.T) {
 func TestTheLeadPromptIsMissingOnlyWhereAnAgentCanLead(t *testing.T) {
 	for _, k := range All() {
 		why := k.Lacks(LeadPrompt)
-		if k.Allows(Drive) == strings.Contains(why, "can't lead") {
-			t.Errorf("%s can lead: %v, but the lead prompt says %q", k.Name, k.Allows(Drive), why)
+		if k.Allows(Lead) == strings.Contains(why, "can't lead") {
+			t.Errorf("%s can lead: %v, but the lead prompt says %q", k.Name, k.Allows(Lead), why)
 		}
 		if strings.Contains(why, "never types") {
 			t.Errorf("%s takes the mail of arbor send, but the lead prompt says %q", k.Name, why)
 		}
-		if !k.Allows(Drive) && strings.Contains(why, "yet") {
+		if !k.Allows(Lead) && strings.Contains(why, "yet") {
 			t.Errorf("%s can't lead, but the lead prompt is promised: %q", k.Name, why)
 		}
 	}

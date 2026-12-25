@@ -46,8 +46,7 @@ installed, only the bell rings. An event is one of:
   command?") or the folder-trust question ("<agent> needs you"), goes from
   working to idle and is still idle at the next poll ("<agent> finished"), or
   its session disappears after being seen. It is read from its screen the same
-  way as OpenCode's, and a question already on its screen when Arbor first
-  sees the agent stays quiet like every other program's. Arbor never types the
+  way as OpenCode's. Arbor never types the
   answer: on a question the inbox offers Tab and Enter, not r or A, and you
   answer in its pane; on one that finished, r replies as it does to a Codex
   agent;
@@ -74,9 +73,22 @@ same in every Arbor window that was open by then.
 
 The text holds names only, never the reason an agent waits or anything it
 printed, and nothing is written to the daily log for a notification. There is
-no event during the first 10 seconds after Arbor starts (agents that were
-already waiting stay quiet), none on the first successful refresh, and none
+no event during the first 10 seconds after Arbor starts, and none
 for the agent whose tmux session Arbor itself runs in.
+
+An agent of any program that is already waiting for an answer when Arbor first
+sees it says "<agent> needs you" too, once: when Arbor's next look finds it
+still waiting (a question that goes by itself while a program starts is not
+told), and never in those first 10 seconds. Arbor remembers which waits it
+has told you of (`alerted.json` in its home folder), so closing and opening
+Arbor does not tell you of the same one again; once Arbor sees the agent work or
+rest, its next wait is a new one. What happens while Arbor is closed it can't
+see: if you answer the agent in its own pane and it asks something new before
+you open Arbor again, that looks like the same wait, so there is no alert for it
+(the list, Home and the inbox still show that it needs you). Several agents found
+waiting at the same look share one alert, "3 agents need you: ada, bo, cy" (past
+three, the first two names and how many more). This is the bell and the desktop notification only:
+[event hooks](hooks.md) still run for changes Arbor sees happen.
 
 `:mute` in the [Agents view](agents.md) mutes the selected agent (the status line says "Muted
 <name>"); `:mute` again unmutes it ("Unmuted <name>"). Mutes are by name, so a

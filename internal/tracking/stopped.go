@@ -58,7 +58,7 @@ func HeldStopped(t *tree.Manager, record []byte) *tree.Node {
 	return nil
 }
 
-func PauseAdopted(n *tree.Node, session, flags, ownerName string) {
+func PauseAdopted(n *tree.Node, session string, l Launched) {
 	if n.AskedName == "" && session != "" {
 		n.AskedName = session
 	}
@@ -66,5 +66,6 @@ func PauseAdopted(n *tree.Node, session, flags, ownerName string) {
 	ClearProcess(n)
 	Holding(n, session)
 	n.Kept, n.Paused = true, true
-	n.ClaudeID, n.LiveKey, n.AgentFlags, n.AgentName = "", "", flags, ownerName
+	n.ClaudeID, n.LiveKey = "", ""
+	KeepLaunched(n, l)
 }

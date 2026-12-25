@@ -86,7 +86,8 @@ type TreeEntry struct {
 	// ("" for a plain start).
 	StartedRole, StartedEffort, StartedPermission string
 	// StartedFlags are the owner's extra flags it was started with ("" for none).
-	StartedFlags string
+	StartedFlags              string
+	StartedLost, SessionFlags string
 	// StartedAsked is the name the start was asked to take (tree.Node.AskedName),
 	// "" when this window's start record does not know it.
 	StartedAsked string
@@ -102,6 +103,16 @@ type TreeEntry struct {
 	ListedPaneArgv  []string
 	LiveModel       string
 	LiveModelAt     time.Time
+	ByHand          bool
+	StartedFrom     string
+	ShownModel      string
+	ShownPID        int
+	TellsSwitch     bool
+	SwitchedTo      string
+	SwitchedAt      time.Time
+	ShownConv       string
+	ShownConvFrom   string
+	ShownConvPID    int
 }
 
 // TreeEntries lists the open project's agents in the order the Agents view
@@ -143,6 +154,9 @@ func (m *State) TreeEntriesByProject() map[string][]TreeEntry {
 			} else if r.TmuxName != "" {
 				m.ownFacts(&e, *r.Session) // agents_restore.go
 			}
+			if r.Outside == nil {
+				e.SessionFlags = m.agents.TmuxFlags[r.Session.ID]
+			}
 			switch {
 			case w.journal != "" && r.Outside == nil:
 				// This window's start record of this very process (origin
@@ -152,8 +166,9 @@ func (m *State) TreeEntriesByProject() map[string][]TreeEntry {
 				e.StartedHere, e.StartedPane, e.StartedPID = true, st.Pane, st.PID
 				e.StartedStart, e.StartedServer, e.StartedConv = st.Start, st.Server, st.Conv
 				e.StartedModel, e.StartedDir, e.StartedSkip = st.Model, st.Dir, st.Skip
+				e.StartedFrom = st.ModelFrom
 				e.StartedRole, e.StartedEffort, e.StartedPermission = st.Role, st.Effort, st.Permission
-				e.StartedFlags, e.StartedAsked = st.Flags, st.Asked
+				e.StartedFlags, e.StartedLost, e.StartedAsked = st.Flags, st.Lost, st.Asked
 			case w.marks != nil && r.Outside == nil:
 				// Started by Arbor, proven by its marks (origin row 4), with no
 				// record yet: what it was launched with is what a record keeps.
@@ -166,14 +181,27 @@ func (m *State) TreeEntriesByProject() map[string][]TreeEntry {
 		case programs.ByRuntime(r.Runtime).Tracking == programs.TrackByRowKey:
 			e.Runtime, e.ID, e.Worktree = programs.ByRuntime(r.Runtime).Runtime, r.TmuxName, r.PaneDir
 			m.startedByKey(&e)
+			e.ShownModel, e.ShownPID = m.shownInPane(r.TmuxName)
 		case r.TmuxName != "": // started in tmux, not listed by Claude Code yet
 		default:
 			continue // a worker folder or something else with no agent in it
 		}
 		e.LiveModel, e.LiveModelAt = m.liveModel(r.Key, e.Runtime)
+		if set, ok := m.agents.ModelsSet[r.Key]; ok {
+			e.TellsSwitch, e.SwitchedTo, e.SwitchedAt = true, set.name, set.at
+		}
 		out[project] = append(out[project], e)
 	}
 	return out
+}
+
+func (m *State) shownInPane(name string) (string, int) {
+	for _, p := range m.agents.BasicPanes {
+		if p.Name == name && p.Model != "" && p.proc > 1 {
+			return nameAtLevel(p.Model, p.level), p.proc
+		}
+	}
+	return "", 0
 }
 
 func (m *State) liveModel(key, runtime string) (string, time.Time) {
@@ -220,7 +248,8 @@ func (m *State) startedByKey(e *TreeEntry) {
 			pane = p
 		}
 	}
-	e.SessionBegan = pane.Created
+	e.SessionBegan, e.ByHand = pane.Created, pane.byHand
+	e.ShownConv, e.ShownConvFrom, e.ShownConvPID = pane.shown, pane.shownFrom, pane.proc
 	if pane.PaneID != "" && pane.PanePID > 1 {
 		e.ListedPane, e.ListedPanePID, e.ListedPaneStart, e.ListedPaneArgv = pane.PaneID, pane.PanePID, pane.PaneStart, pane.PaneArgv
 	}
@@ -231,6 +260,7 @@ func (m *State) startedByKey(e *TreeEntry) {
 	e.StartedHere, e.StartedPane, e.StartedPID = true, st.Pane, st.PID
 	e.StartedStart, e.StartedServer = st.Start, st.Server
 	e.StartedModel, e.StartedDir, e.StartedSkip = st.Model, st.Dir, st.Skip
+	e.StartedFrom = st.ModelFrom
 	e.StartedEffort, e.StartedAsked, e.StartedConv = st.Effort, st.Asked, st.Conv
 	e.StartedRole = st.Role
 	if m.desk != nil {

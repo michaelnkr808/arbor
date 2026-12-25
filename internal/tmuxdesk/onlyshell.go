@@ -67,6 +67,10 @@ func agentProgram(program string) bool {
 	if programs.ByProgram(program).Known() || ClaudeAt([]string{program, ProgramClaude}) >= 0 {
 		return true
 	}
+	return claudeVersion(program)
+}
+
+func claudeVersion(program string) bool {
 	return strings.Contains(program, ".") && strings.Trim(program, "0123456789.") == ""
 }
 

@@ -17,6 +17,8 @@ import (
 	"github.com/michaelnkr808/arbor/internal/inboxview"
 	"github.com/michaelnkr808/arbor/internal/logview"
 	"github.com/michaelnkr808/arbor/internal/pipeline"
+	"github.com/michaelnkr808/arbor/internal/programs"
+	"github.com/michaelnkr808/arbor/internal/tokens"
 	"github.com/michaelnkr808/arbor/internal/ui"
 	"github.com/michaelnkr808/arbor/internal/workspace"
 )
@@ -88,7 +90,18 @@ type pipelineState struct {
 	doneRoom int
 	needsAt  map[string]time.Time
 
+	whole pipelineWholeState
+
+	wordCache *tokens.Cache
+	words     map[string]agentsview.WorkerSaid
+	tasks     map[string]string
+	branchLog *agentsview.BranchLogs
+	work      map[string]*pipeline.BranchWork
+	pushed    map[string]string
+	atWord    map[string]atWordPR
+
 	over bool
+	look bool
 
 	order map[string][]string
 	pick  string
@@ -122,6 +135,9 @@ type (
 		histOK   bool
 		past     map[string][]workspace.HistoryRecord
 		needsAt  map[string]time.Time
+		words    map[string]agentsview.WorkerSaid
+		tasks    map[string]string
+		work     map[string]*pipeline.BranchWork
 	}
 	pipelineTickMsg struct{ gen int }
 )
@@ -136,6 +152,7 @@ func (m *Model) pipelineOpen() tea.Cmd {
 	m.pipe.box, m.pipe.boxName, m.pipe.boxAt, m.pipe.anchor, m.pipe.left = "", "", 0, "", ""
 	m.pipe.listOn, m.pipe.away = "", false
 	m.pipe.doneOpen, m.pipe.doneTop = false, 0
+	m.pipe.whole = pipelineWholeState{}
 	m.pipe.order, m.pipe.pick = nil, ""
 	m.pipe.project, m.pipe.held, m.pipe.gone = "", "", ""
 	if p, ok := m.cursorProject(); ok {
@@ -156,6 +173,11 @@ func (m *Model) pipelineClosed() {
 	m.pipe.over = false
 	m.pipe.open = false
 	m.pipe.pick, m.pipe.held = "", ""
+	m.pipe.look = false
+	m.agents.LookAt("")
+	if m.pipe.whole.id != "" {
+		m.pipe.whole, m.pipe.doneOpen = pipelineWholeState{}, false
+	}
 }
 
 const (
@@ -281,13 +303,29 @@ func (m *Model) pipelineRead() tea.Cmd {
 			waiting[r.Key] = closeTranscript(m.userHome, r.Session.Cwd, r.Session.SessionID)
 		}
 	}
+	transcripts := map[string]string{}
+	for _, a := range agents {
+		if a.Transcript != "" {
+			transcripts[a.Row.Key] = a.Transcript
+		}
+	}
+	if m.pipe.wordCache == nil {
+		m.pipe.wordCache = &tokens.Cache{}
+	}
+	wordCache := m.pipe.wordCache
+	if m.pipe.branchLog == nil {
+		m.pipe.branchLog = &agentsview.BranchLogs{}
+	}
+	branchLog := m.pipe.branchLog
 	known := map[string]bool{}
 	for day := range m.pipe.pastDays {
 		known[day] = true
 	}
 	return func() tea.Msg {
-		msg := pipelineReadMsg{branches: map[string]pipeBranch{}, git: map[string]pipeline.GitState{}, commits: map[string]time.Time{}, heads: map[string]string{}, readAt: now}
+		msg := pipelineReadMsg{branches: map[string]pipeBranch{}, git: map[string]pipeline.GitState{}, commits: map[string]time.Time{}, heads: map[string]string{}, work: map[string]*pipeline.BranchWork{}, readAt: now}
+		msg.words = agentsview.ReadWorkersSaid(wordCache, transcripts)
 		if ws != nil {
+			msg.tasks = workerTasks(ws)
 			today := now.Format(workspace.DayLayout)
 			if !from.IsZero() && from.Before(pipeline.StartOfDay(now)) {
 				days, _ := ws.HistoryDaysFrom(from.In(now.Location()).Format(workspace.DayLayout))
@@ -328,11 +366,16 @@ func (m *Model) pipelineRead() tea.Cmd {
 				msg.git[d] = pipeline.GitNo
 			}
 		}
+		logs := map[string]bool{}
 		for top := range tops {
 			if h := agentsview.HeadOf(top); h != "" {
 				msg.heads[top] = h
+				w, path := branchLog.Read(top)
+				logs[path] = true
+				msg.work[top] = &pipeline.BranchWork{On: common.CleanLine(w.On, 200), Started: w.Started, Made: w.Made, Unread: w.Unread}
 			}
 		}
+		branchLog.Keep(logs)
 		n := 0
 		for top := range tops {
 			if at, ok := due[top]; ok && now.Sub(at) < pipelineCommitEvery {
@@ -351,6 +394,48 @@ func (m *Model) pipelineRead() tea.Cmd {
 		return msg
 	}
 }
+
+func pipelineGot(k programs.Kind, a agentsview.PipelineAgent) pipeline.TeamLine {
+	var got pipeline.TeamLine
+	if a.Unread != agentsview.UnreadNone && k.Lacks(programs.LastMessage) == "" {
+		return got
+	}
+	for _, h := range a.Passes {
+		if !h.Out && h.At.After(got.At) && (a.Last != "" || a.Recap != "" || h.At.After(a.Row.Since)) {
+			got = pipeline.TeamLine{Text: common.CleanLine(h.Other, 60), At: h.At}
+		}
+	}
+	return got
+}
+
+func pipelineUnread(k programs.Kind, a agentsview.PipelineAgent, wordsRead bool) string {
+	switch why := k.Lacks(programs.LastMessage); {
+	case why != "":
+		return why
+	case a.Row.Worker && !wordsRead || a.Unread == agentsview.UnreadLater:
+		return "not read yet"
+	case a.Unread == agentsview.UnreadLost:
+		return "Arbor can't tell which " + k.Name + " conversation is this agent's"
+	}
+	return ""
+}
+
+func workerTasks(ws *workspace.Workspace) map[string]string {
+	requests, _, _ := ws.ListRequests()
+	out, when := map[string]string{}, map[string]time.Time{}
+	for _, r := range requests {
+		if r.Kind != workspace.RequestWorker || r.State != workspace.RequestStarted || r.Outcome == "" || r.Task == "" {
+			continue
+		}
+		key := workerTaskKey(r.ProjectID, r.Outcome)
+		if !r.Decided.Before(when[key]) {
+			out[key], when[key] = r.Task, r.Decided
+		}
+	}
+	return out
+}
+
+func workerTaskKey(projectID, name string) string { return projectID + "\x00" + name }
 
 // pipelineCommitReader reads one work tree's last commit time with the
 // hardened git of internal/gitwork (read only). Tests replace it.
@@ -377,7 +462,7 @@ func (m *Model) pipelineUpdate(msg tea.Msg) (tea.Cmd, bool) {
 		if msg.histOK {
 			p.history = msg.history
 		}
-		p.needsAt = msg.needsAt
+		p.needsAt, p.words, p.tasks, p.work = msg.needsAt, msg.words, msg.tasks, msg.work
 		m.pipelineKeepPastDays(msg.past, msg.readAt)
 		if p.commits == nil {
 			p.commits, p.commitAt = map[string]time.Time{}, map[string]time.Time{}
@@ -472,6 +557,9 @@ func (m *Model) pipelineFacts() pipeline.Facts {
 			pa.Branch, pa.Top, pa.Detached = b.branch, b.top, b.detached
 		}
 		pa.Head = m.pipe.heads[pa.Top]
+		if w := m.pipe.work[pa.Top]; w != nil && pa.Branch != "" {
+			pa.Work, pa.Pushed = w, m.pipe.pushed[pipelinePushedKey(r.Key, w.On)]
+		}
 		pa.Program, pa.Model = oneProgramOf(r).ID, common.CleanLine(r.ShownModel, 80)
 		f.Agents = append(f.Agents, pa)
 		if a.Lead && a.Asks != "" {
@@ -521,10 +609,121 @@ func (m *Model) pipelineBoards() ([]pipeline.Board, pipeline.Facts) {
 	facts := m.pipelineFacts()
 	var needs []pipeline.Need
 	for _, n := range m.pipelineNeeds() {
-		needs = append(needs, pipeline.Need{Key: n.Key, ProjectID: n.ProjectID, Name: n.Name, Line: n.Line, When: n.When, AgentKey: n.RowKey, RequestID: n.RequestID})
+		needs = append(needs, pipeline.Need{Key: n.Key, ProjectID: n.ProjectID, Name: n.Name, Line: n.Line, Asked: n.Asked, When: n.When, AgentKey: n.RowKey, RequestID: n.RequestID})
 	}
-	boards := pipeline.WithNeeds(pipeline.BuildFlow(facts), needs, facts.Agents)
+	flow := pipeline.BuildFlow(facts)
+	m.pipelineKeepPushed(flow)
+	boards := pipeline.WithNeeds(flow, needs, facts.Agents)
 	return m.pipelineKeepBoards(boards, nil), facts
+}
+
+type atWordPR struct {
+	project, repo string
+	number        int
+}
+
+func (m *Model) flowAtWord() map[string]atWordPR {
+	facts := m.pipelineFacts()
+	for i := range facts.Agents {
+		if facts.Agents[i].State == pipeline.StateNeedsYou {
+			facts.Agents[i].State = pipeline.StateIdle
+		}
+	}
+	out := map[string]atWordPR{}
+	for _, b := range pipeline.BuildFlow(facts) {
+		for _, bl := range b.Blocks {
+			if bl.Block.ID != pipeline.YourWord {
+				continue
+			}
+			for _, it := range bl.Items {
+				if it.PR != nil {
+					out[it.PR.URL] = atWordPR{project: it.PR.ProjectID, repo: it.PR.Repo, number: it.PR.Number}
+				}
+			}
+		}
+	}
+	return out
+}
+
+func (m *Model) keepAtWord() {
+	res := m.inbox.PRs
+	if res.Failed || res.Note == inboxview.NoteNoGH || res.Note == inboxview.NoteNotLogged {
+		return
+	}
+	var word map[string]atWordPR
+	if res.Flow {
+		word = m.flowAtWord()
+	}
+	open := map[string]bool{}
+	for _, p := range res.PRs {
+		open[p.URL] = true
+	}
+	merged := map[string]bool{}
+	for _, p := range res.Merged {
+		merged[strings.ToLower(p.Repo)+"#"+strconv.Itoa(p.Number)] = true
+	}
+	projects, _ := m.agents.PipelineFacts()
+	exists := map[string]bool{}
+	for _, p := range projects {
+		exists[p.ID] = true
+	}
+	for url, e := range m.pipe.atWord {
+		repo := strings.ToLower(e.repo)
+		switch {
+		case merged[repo+"#"+strconv.Itoa(e.number)], !exists[e.project]:
+		case open[url]:
+			if _, still := word[url]; still || !res.Flow {
+				continue
+			}
+		case res.Unsure[repo] || res.Repos[e.project] == "":
+			continue
+		}
+		delete(m.pipe.atWord, url)
+	}
+	for url, e := range word {
+		if m.pipe.atWord == nil {
+			m.pipe.atWord = map[string]atWordPR{}
+		}
+		m.pipe.atWord[url] = e
+	}
+}
+
+func (m *Model) pullsAtWord() int {
+	if !m.inbox.PRs.Flow {
+		return len(m.pipe.atWord)
+	}
+	word := m.flowAtWord()
+	open := map[string]bool{}
+	for _, p := range m.inbox.PRs.PRs {
+		open[p.URL] = true
+	}
+	for url, e := range m.pipe.atWord {
+		if !open[url] {
+			word[url] = e
+		}
+	}
+	return len(word)
+}
+
+func pipelinePushedKey(key, on string) string { return key + "\x00" + on }
+
+func (m *Model) pipelineKeepPushed(boards []pipeline.Board) {
+	for _, b := range boards {
+		for _, it := range b.Items() {
+			if it.PR == nil || !it.Linked || it.PR.HeadRef == "" {
+				continue
+			}
+			for _, a := range it.Agents {
+				if a.Work == nil || a.Work.On == "" || a.Work.On == it.PR.HeadRef {
+					continue
+				}
+				if m.pipe.pushed == nil {
+					m.pipe.pushed = map[string]string{}
+				}
+				m.pipe.pushed[pipelinePushedKey(a.Key, a.Work.On)] = it.PR.HeadRef
+			}
+		}
+	}
 }
 
 func (m *Model) pipelineKeepBoards(boards []pipeline.Board, needs []pipeline.StatusNeed) []pipeline.Board {
@@ -618,6 +817,19 @@ func (m *Model) pipelineTeamFacts(b pipeline.Board, facts pipeline.Facts) pipeli
 		}
 		tm := pipeline.TeamMember{Agent: pa, Specialist: a.Specialist, Since: a.Since, Asks: common.CleanLine(a.Asks, 200), AsksAt: a.AsksAt,
 			Task: common.CleanLine(a.Task, 200)}
+		if words, asked := m.pipelineAsk(a.Row); words != "" {
+			tm.Asks, tm.Asked = common.CleanLine(words, 200), asked
+		}
+		tm.Recap = pipeline.TeamLine{Text: a.Recap, At: a.RecapAt}
+		tm.Last = pipeline.TeamLine{Text: a.Last, At: a.LastAt}
+		if w, ok := m.pipe.words[a.Row.Key]; ok && a.Row.Worker {
+			tm.Last = pipeline.TeamLine{Text: w.Text, At: w.At}
+		}
+		if tm.Task == "" && a.Row.TmuxName != "" {
+			tm.Given = m.pipe.tasks[workerTaskKey(b.Project.ID, a.Row.TmuxName)]
+		}
+		tm.LastSeen, tm.Got = a.LastSeen, pipelineGot(programs.ByID(pa.Program), a)
+		tm.Unread = pipelineUnread(programs.ByID(pa.Program), a, m.pipe.words != nil)
 		switch {
 		case a.Recap != "":
 			tm.Line, tm.LineAt = common.CleanLine(a.Recap, 200), a.RecapAt
@@ -646,11 +858,16 @@ func (m *Model) pipelineTeamFacts(b pipeline.Board, facts pipeline.Facts) pipeli
 		}
 	}
 	for _, n := range m.pipelineNeeds() {
+		for i := range f.Members {
+			if tm := &f.Members[i]; n.RowKey != "" && tm.Agent.Key == n.RowKey && tm.AsksAt.IsZero() {
+				tm.AsksAt = n.When
+			}
+		}
 		pid := n.ProjectID
 		if b.Project.ID == pipeline.ElsewhereID && pid == "" {
 			pid = pipeline.ElsewhereID
 		}
-		need := pipeline.Need{Key: n.Key, ProjectID: pid, Name: n.Name, Line: n.Line, When: n.When, AgentKey: n.RowKey, RequestID: n.RequestID}
+		need := pipeline.Need{Key: n.Key, ProjectID: pid, Name: n.Name, Line: n.Line, Asked: n.Asked, When: n.When, AgentKey: n.RowKey, RequestID: n.RequestID}
 		if w, ok := blocked[n.RowKey]; ok && forWorkers[n.RowKey] {
 			need.AgentKey, need.Name = w.Row.Key, common.CleanLine(w.Row.Name, 60)
 			if w.Asks != "" {
@@ -698,6 +915,9 @@ func (m *Model) pipelineSelectedNode() (pipeline.Team, pipeline.TeamNode, bool) 
 }
 
 func (m *Model) pipelineText(width, height int) string {
+	if m.pipe.whole.id != "" {
+		return m.pipelineWholeText(width, height)
+	}
 	sv := ui.PipelineStatusView{Status: m.pipelineShownStatus(), DoneOpen: m.pipe.doneOpen, DoneTop: m.pipe.doneTop}
 	if m.pipe.doneOpen {
 		m.pipe.doneRoom = ui.PipelineDoneRoom(width, height)
@@ -710,47 +930,8 @@ func (m *Model) pipelineText(width, height int) string {
 		}
 		return ui.PanelDim(" No project to show: add one with :project add PATH.")
 	}
-	k := &m.pipe.lights.kept
-	if !m.pipe.lights.quick || !k.keyed {
-		k.keys, k.keyed = m.pipelineDetailKeys(t), true
-	}
-	v := ui.TeamView{Team: t, Selected: m.pipe.box, Picked: m.pipe.pick, Now: m.oneNow(), Status: sv.Status, Keys: k.keys}
+	v := ui.TeamView{Team: t, Selected: m.pipe.box, Picked: m.pipe.pick, Now: m.oneNow(), Status: sv.Status}
 	return strings.Join(ui.RenderTeam(m.lightsOver(v), width, height), "\n")
-}
-
-func (m *Model) pipelineDetailKeys(t pipeline.Team) string {
-	n, ok := t.Node(m.pipe.box)
-	if !ok {
-		return ""
-	}
-	if m.pipe.pick != "" {
-		return "j k choose the box to swap with   ↵ or s swaps   Esc puts it back"
-	}
-	var parts []string
-	switch {
-	case n.Kind == pipeline.NodeYou && len(n.Needs) > 0:
-		if aim, ok := m.pipelineAim(); ok && aim.request != "" {
-			parts = append(parts, "↵ open the lead's request first")
-		} else if ok {
-			parts = append(parts, "↵ open "+common.CleanLine(aim.name, 40), "r reply")
-		}
-	case n.Agent() && n.Running:
-		parts = append(parts, "↵ open", "r reply", "A answer")
-	case n.Agent():
-		parts = append(parts, "not running: start it from the list")
-	}
-	if it, ok := t.PRFor(n.ID); ok && it.PR != nil {
-		o := "o opens #" + strconv.Itoa(it.PR.Number)
-		if t.PRGuessed(n.ID) {
-			o += " ≈"
-		}
-		parts = append(parts, o)
-	}
-	if m.pipelineCanSwap(t, n) {
-		parts = append(parts, "s swap places with another box")
-	}
-	parts = append(parts, "j k next box", "Tab follows an arrow")
-	return strings.Join(parts, "   ")
 }
 
 func (m *Model) pipelineTitle() string {
@@ -774,6 +955,15 @@ func (m *Model) pipelineKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 			m.pipelinePickAim(key)
 		}
 		return nil, true
+	}
+	if m.pipe.whole.id != "" {
+		if key != "enter" {
+			m.pipelineWholeKey(key)
+			return nil, true
+		}
+		if !m.pipelineWholeLeave() {
+			return nil, true
+		}
 	}
 	if m.pipelineChoiceLeft() && key != "esc" {
 		return nil, true
@@ -869,6 +1059,8 @@ func (m *Model) pipelineKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 		m.pipelinePickStart(t)
 	case "0":
 		m.pipelineResetLayout(t)
+	case " ":
+		m.pipelineWholeOpen(t)
 	case "r", "A", "w", "D", "b", "u", "P", "m", "c", "a", "R":
 		if left {
 			return nil, true
@@ -914,7 +1106,11 @@ func (m *Model) pipelineNoAgent(key string, t pipeline.Team) {
 		}
 		m.notice = common.CleanLine(n.Name, 40) + " is a step, not an agent: " + verb
 	case n.Kind == pipeline.NodeYou:
-		m.notice = "Nothing waits on you: " + verb
+		if t.Word > 0 {
+			m.notice = pipeline.WordWaits(t.Word) + ": " + verb
+		} else {
+			m.notice = "Nothing waits on you: " + verb
+		}
 	case !n.Running:
 		m.notice = common.CleanLine(n.Name, 60) + " is not running: start it from the list"
 	default:
@@ -1141,8 +1337,38 @@ func (m *Model) pipelineExport() {
 
 const pipelinePictureWidth = 170
 
+func (m *Model) pipelineAsk(r agentsview.Row) (line string, asked pipeline.Ask) {
+	words, q := m.agents.AskOf(r)
+	if !q.Read() {
+		return words, asked
+	}
+	asked.Text, line = q.About, strings.ReplaceAll(q.About, "\n", " · ")
+	if q.Choices != "" {
+		asked.Text += "\n" + q.Choices
+		asked.Choices = strings.Count(q.Choices, "\n") + 1
+		line += " · " + strings.ReplaceAll(q.Choices, "\n", " · ")
+	}
+	return line, asked
+}
+
+type pipelineAsked struct {
+	line  string
+	asked pipeline.Ask
+}
+
+func (m *Model) pipelineAsks() map[string]pipelineAsked {
+	out := map[string]pipelineAsked{}
+	for _, r := range m.agents.InboxRows() {
+		if line, asked := m.pipelineAsk(r); line != "" {
+			out[r.Key] = pipelineAsked{line, asked}
+		}
+	}
+	return out
+}
+
 func (m *Model) pipelineNeeds() []pipeline.StatusNeed {
 	_, agents := m.agents.PipelineFacts()
+	asks := m.pipelineAsks()
 	blockedAt := map[string]time.Time{}
 	for _, a := range agents {
 		if a.NeedsYou && !a.BlockedAt.IsZero() {
@@ -1152,6 +1378,10 @@ func (m *Model) pipelineNeeds() []pipeline.StatusNeed {
 	clean := func(s string) string { return common.CleanLine(s, 200) }
 	var out []pipeline.StatusNeed
 	for _, it := range m.inboxNeeds() {
+		var asked pipeline.Ask
+		if a, ok := asks[it.RowKey]; ok {
+			it.Line, asked = a.line, a.asked
+		}
 		when := it.When
 		if at := m.pipe.needsAt[it.RowKey]; !at.IsZero() {
 			when = at
@@ -1159,7 +1389,7 @@ func (m *Model) pipelineNeeds() []pipeline.StatusNeed {
 		if at, ok := blockedAt[it.RowKey]; ok {
 			when = at
 		}
-		out = append(out, pipeline.StatusNeed{ProjectID: it.ProjectID, Project: common.CleanLine(it.Project, 40), Name: common.CleanLine(it.Title, 60), Line: clean(it.Line), When: when, Key: "agent:" + it.RowKey, RowKey: it.RowKey})
+		out = append(out, pipeline.StatusNeed{ProjectID: it.ProjectID, Project: common.CleanLine(it.Project, 40), Name: common.CleanLine(it.Title, 60), Line: clean(it.Line), Asked: asked, When: when, Key: "agent:" + it.RowKey, RowKey: it.RowKey})
 	}
 	for _, it := range m.inbox.Requests {
 		name := it.Short
@@ -1338,6 +1568,7 @@ func (m *Model) pipelineAct(msg tea.KeyMsg, opens bool) (tea.Cmd, bool) {
 	m.one.onPinned = false
 	m.inboxClose()
 	m.one.overlay = ovNone
+	m.agents.LookAt("")
 	_, cmd := m.routeKey(msg)
 	if m.one.overlay == ovNone {
 		m.one.overlay = ovPipeline
@@ -1351,6 +1582,17 @@ func (m *Model) pipelineAct(msg tea.KeyMsg, opens bool) (tea.Cmd, bool) {
 	m.pipe.over = true
 	m.pipe.gen++
 	return tea.Batch(cmd, m.pipelineRead()), true
+}
+
+func (m *Model) pipelineLook() {
+	key := ""
+	if m.one.overlay == ovPipeline && m.pipe.look {
+		if key = m.pipe.whole.id; key == "" {
+			aim, _ := m.pipelineAim()
+			key = aim.key
+		}
+	}
+	m.agents.LookAt(key)
 }
 
 func (m *Model) pipelineSyncAgents() {
@@ -1423,6 +1665,13 @@ func (m *Model) pipelineHints() []ui.Hint {
 }
 
 func (m *Model) pipelineReadHints() []ui.Hint {
+	if m.pipe.whole.id != "" {
+		parts := []string{"j k scroll"}
+		if n, _, ok := m.pipelineWholeNode(); ok && n.Running && !m.pipe.whole.stopped {
+			parts = append(parts, "↵ open agent")
+		}
+		return ui.Hints(parts...)
+	}
 	if m.pipe.doneOpen {
 		return ui.Hints("j k scroll", "d Esc back to the diagram", ". mark all as seen now")
 	}
@@ -1714,4 +1963,180 @@ func (m *Model) pipelineResetLayout(t pipeline.Team) {
 	}
 	m.pipelineCacheOrder(t.Project.ID, nil)
 	m.notice = "Every box is back in its automatic order · order saved"
+}
+
+type pipelineWholeState struct {
+	id, name, project string
+	kind              pipeline.NodeKind
+	top, last         int
+	anchor            ui.PipelineWholePlace
+	anchored          bool
+	anchorAt          int
+	seen              pipeline.TeamNode
+	note              string
+	stopped           bool
+}
+
+func (m *Model) pipelineWholeOpen(t pipeline.Team) {
+	const only = ": Space reads an agent's last message"
+	n, ok := t.Node(m.pipe.box)
+	switch {
+	case !ok:
+		m.notice = "Nothing selected" + only
+	case n.Kind == pipeline.NodeYou:
+		m.notice = "That is you, not an agent" + only
+	case n.Kind == pipeline.NodeStep:
+		m.notice = common.CleanLine(n.Name, 40) + " is a step, not an agent" + only
+	default:
+		m.pipe.whole = pipelineWholeState{id: n.ID, name: n.Name, kind: n.Kind, project: t.Project.ID}
+		m.pipe.doneOpen = true
+		m.notice = ""
+	}
+}
+
+func (m *Model) pipelineWholeShut() {
+	m.pipe.whole, m.pipe.doneOpen = pipelineWholeState{}, false
+	m.notice = ""
+}
+
+func (m *Model) pipelineWholeLeave() bool {
+	n, _, ok := m.pipelineWholeNode()
+	if !ok {
+		m.notice = common.CleanLine(m.pipe.whole.name, 60) + " is not on the diagram any more: Space or Esc goes back"
+		return false
+	}
+	m.pipelineWholeShut()
+	m.pipe.box, m.pipe.boxName = n.ID, n.Name
+	return true
+}
+
+func (m *Model) pipelineWholeKey(key string) {
+	w := &m.pipe.whole
+	scroll := func(top int) {
+		w.top, w.anchored = max(0, min(w.last, top)), false
+	}
+	switch key {
+	case " ", "esc":
+		m.pipelineWholeShut()
+	case "j", "down":
+		scroll(w.top + 1)
+	case "k", "up":
+		scroll(w.top - 1)
+	case "g", "home":
+		scroll(0)
+	case "G", "end":
+		scroll(w.last)
+	default:
+		m.notice = "Reading " + common.CleanLine(w.name, 60) + ": j k scroll, Space or Esc goes back to the diagram"
+	}
+}
+
+func (m *Model) pipelineWholeNode() (node pipeline.TeamNode, note string, ok bool) {
+	w := &m.pipe.whole
+	w.stopped = false
+	boards, facts := m.pipelineBoards()
+	at := slices.IndexFunc(boards, func(b pipeline.Board) bool { return b.Project.ID == w.project })
+	if at < 0 {
+		return node, "", false
+	}
+	f := m.pipelineTeamFacts(boards[at], facts)
+	team := pipeline.BuildTeam(f)
+	node, ok = team.Node(w.id)
+	if !ok || node.Name != w.name {
+		i := slices.IndexFunc(team.Nodes, func(n pipeline.TeamNode) bool {
+			return n.Name == w.name && n.Kind == w.kind && (w.kind == pipeline.NodeLead || w.kind == pipeline.NodeSpecialist)
+		})
+		if i < 0 {
+			return pipeline.TeamNode{}, "", false
+		}
+		node = team.Nodes[i]
+		w.id = node.ID
+	}
+	if !node.Running {
+		if !w.seen.Running {
+			return node, "", true
+		}
+		w.stopped = true
+		last := w.seen
+		last.ID, last.Words, last.Since, last.Got = node.ID, node.Words, time.Time{}, pipeline.TeamLine{}
+		return last, w.note, true
+	}
+	recap := m.pipelineUncut(&f, w.id)
+	node, _ = pipeline.BuildTeam(f).Node(w.id)
+	w.seen, w.note = node, ui.PipelineWholeNote(node.Said, recap)
+	return node, w.note, true
+}
+
+func (m *Model) pipelineUncut(f *pipeline.TeamFacts, key string) (recap string) {
+	_, agents := m.agents.PipelineFacts()
+	asks := map[string]string{}
+	for _, a := range agents {
+		asks[a.Row.Key] = a.Asks
+		if a.Row.Key != key {
+			continue
+		}
+		for i := range f.Members {
+			if tm := &f.Members[i]; tm.Agent.Key == key {
+				tm.Task = a.Task
+				if tm.Asked.Text == "" {
+					tm.Asks = a.Asks
+					if words, _ := m.pipelineAsk(a.Row); words != "" {
+						tm.Asks = words
+					}
+				}
+				recap = tm.Recap.Text
+			}
+		}
+	}
+	lines := map[string]string{}
+	for _, it := range m.inboxNeeds() {
+		lines["agent:"+it.RowKey] = it.Line
+	}
+	for key, a := range m.pipelineAsks() {
+		lines["agent:"+key] = a.line
+	}
+	for i := range f.Needs {
+		n := &f.Needs[i]
+		line, ok := lines[n.Key]
+		if !ok {
+			continue
+		}
+		if n.Key != "agent:"+n.AgentKey && asks[n.AgentKey] != "" {
+			line = asks[n.AgentKey]
+		}
+		if strings.TrimSpace(line) != "" {
+			n.Line = line
+		}
+	}
+	return recap
+}
+
+func (m *Model) pipelineWholeText(width, height int) string {
+	w := &m.pipe.whole
+	now := m.oneNow()
+	n, note, ok := m.pipelineWholeNode()
+	var head, body []string
+	var places []ui.PipelineWholePlace
+	if ok {
+		head = ui.PipelineWholeHead(now, n, width)
+		body, places = ui.PipelineWholeBody(now, n, note, w.stopped, width)
+	} else {
+		head, body = ui.PipelineWholeGoneHead(w.name, width), ui.PipelineWholeGone(w.name, width)
+	}
+	room := ui.PipelineWholeRoom(height)
+	w.last = max(0, len(body)-room)
+	if w.anchored && ok {
+		if i := ui.PipelineWholeFind(places, w.anchor); i >= 0 {
+			w.top, w.anchor.No = i-w.anchorAt, places[i].No
+		} else {
+			w.anchored = false
+		}
+	}
+	w.top = max(0, min(w.last, w.top))
+	for i := w.top; !w.anchored && w.top > 0 && i < len(places); i++ {
+		if places[i].Line != "" {
+			w.anchor, w.anchorAt, w.anchored = places[i], i-w.top, true
+		}
+	}
+	return strings.Join(ui.RenderPipelineWhole(head, body, w.top, width, height), "\n")
 }

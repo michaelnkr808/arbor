@@ -65,6 +65,11 @@ type teamState struct {
 	// teamKey, for the position lines of a start (which may run off the UI
 	// thread, hence the atomic).
 	messages atomic.Pointer[map[string]string]
+
+	workers, workersStamp string
+	workersAt             time.Time
+	workersLooking        bool
+	helpers               workspace.HelperAnswers
 }
 
 // teamAgent is one live agent the list shows under a project.
@@ -395,7 +400,11 @@ func (m *State) syncLeadTeams(ws *workspace.Workspace, members map[string][]team
 
 // teamText is the text a project's team file should have now.
 func (m *State) teamText(projectID string) string {
-	return workspace.RenderTeam(m.projectNameOf(projectID), m.teamLines(projectID))
+	text := workspace.RenderTeam(m.projectNameOf(projectID), m.teamLines(projectID))
+	if workers := m.workerList(); workers != "" {
+		text += "\n" + workers
+	}
+	return text
 }
 
 // teamLines are the file's lines of a project's agents, as of the last poll,
@@ -426,6 +435,9 @@ func (m *State) writeTeam(projectID string) {
 		return
 	}
 	if len(t.members[projectID]) == 0 && t.written[projectID] == "" {
+		return
+	}
+	if m.keepsWorkerList(projectID) {
 		return
 	}
 	text := m.teamText(projectID)

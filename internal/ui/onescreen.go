@@ -102,6 +102,7 @@ type OneRow struct {
 	// ("5m"). "" for an agent with nothing to show. See RenderOneList for when it
 	// is drawn.
 	Catch, CatchAge string
+	Lost            []string
 	// Lead marks the agent that is its project's lead (it keeps the brief): a
 	// small accent diamond after its name.
 	Lead bool
@@ -201,6 +202,8 @@ func RenderOneList(l OneList) []string {
 		r := l.Rows[p.row]
 		r.letterW = lw
 		switch p.part {
+		case oneLineLost:
+			lines = append(lines, renderOneLost(r, l.Width))
 		case oneLineCatch:
 			lines = append(lines, renderOneCatch(r, l.Width))
 		case oneLineUnder:
@@ -217,6 +220,7 @@ func RenderOneList(l OneList) []string {
 
 const (
 	oneLineRow = iota
+	oneLineLost
 	oneLineCatch
 	oneLineUnder
 )
@@ -231,6 +235,9 @@ func oneListPlan(l OneList) (plan []oneListLine, start int) {
 	showUnder := func(r OneRow) bool { return r.Selected && r.Under != "" && !l.HideSummaries }
 	need := len(l.Rows)
 	for _, r := range l.Rows {
+		if len(r.Lost) > 0 {
+			need++
+		}
 		if showCatch(r) {
 			need++
 		}
@@ -245,6 +252,12 @@ func oneListPlan(l OneList) (plan []oneListLine, start int) {
 			selectedAt = len(plan)
 		}
 		plan = append(plan, oneListLine{row: i})
+		if len(r.Lost) > 0 {
+			plan = append(plan, oneListLine{row: i, part: oneLineLost})
+			if r.Selected {
+				below++
+			}
+		}
 		if showCatch(r) && (all || r.Selected) {
 			plan = append(plan, oneListLine{row: i, part: oneLineCatch})
 			if r.Selected {
@@ -597,6 +610,19 @@ func renderOneUnder(text string, shift, width int) string {
 	room := max(1, width-indent-1)
 	text = "“" + strings.TrimSpace(OneLine(text)) + "”"
 	text = ansi.Truncate(text, room, "…")
+	return ThemePad(ThemeOn(ThemeDim).Render(strings.Repeat(" ", indent)+text), width, "")
+}
+
+func renderOneLost(r OneRow, width int) string {
+	indent := 4 + r.letterWidth() + 2*min(r.Depth, 3) + LevelIndent(r.Level, width)
+	for _, left := range []int{indent, 2} {
+		for _, words := range r.Lost[:len(r.Lost)-1] {
+			if text := OneLine(words); left+ansi.StringWidth(text) < width {
+				return ThemePad(ThemeOn(ThemeDim).Render(strings.Repeat(" ", left)+text), width, "")
+			}
+		}
+	}
+	text := ansi.Truncate(OneLine(r.Lost[len(r.Lost)-1]), max(1, width-indent-1), "…")
 	return ThemePad(ThemeOn(ThemeDim).Render(strings.Repeat(" ", indent)+text), width, "")
 }
 

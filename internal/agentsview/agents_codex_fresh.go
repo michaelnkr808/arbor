@@ -63,6 +63,7 @@ func (m *State) StartCodexFresh(ctx context.Context, dir, name string, skip bool
 	}
 	r, _ := m.roles.get(opts.Name)
 	launchBack(&opts, r.Model, r.Effort)
+	ctx = m.modelNow(ctx, &opts, r.Role, r.ModelFrom, r.Shown)
 	first, cut := "", false
 	if r.Role != "" {
 		role, problem := m.resolveRoleOn(r.Role, programs.IDCodex)
@@ -89,12 +90,19 @@ func (m *State) StartCodexFresh(ctx context.Context, dir, name string, skip bool
 		ctx = tmuxdesk.WithOldReport(ctx, oldReport)
 	}
 	briefedOpts, left := m.briefed(opts, "")
-	identity, rules, lines := first, "", ""
-	if first != "" || greeting != "" {
-		var typedLeft string
-		rules, lines, typedLeft, _ = m.projectParts(opts, "", m.TeamOn(), startPos{})
+	first, out.PromptCut = m.placedIdentity(opts, "", r.Role, first, cut, startPos{})
+	identity, plain := first, first == "" && greeting == ""
+	rules, lines, typedLeft, _ := m.projectParts(opts, "", m.TeamOn(), startPos{})
+	switch {
+	case plain && lines == "":
+		rules = ""
+	case plain:
+		lines += " " + thenWait
+	}
+	joinCut := ""
+	if !plain || lines != "" {
 		left = firstText(left, typedLeft)
-		first, _ = joinPromptParts(identity, rules, lines)
+		first, joinCut = joinPromptParts(identity, rules, lines)
 	}
 	kept := len(first)
 	if greeting != "" {
@@ -105,7 +113,7 @@ func (m *State) StartCodexFresh(ctx context.Context, dir, name string, skip bool
 		}
 	}
 	message := NewFirstMessage(joinWhole(" ", identity, rules, lines, greeting))
-	message.typed = first
+	message.typed, message.lines, message.former = first, plain, []string{tmuxdesk.SanitizeName(name)}
 	ctx = WithFirstMessage(ctx, message)
 	st, _, err := m.startAgain()(ctx, briefedOpts, 0)
 	if err != nil {
@@ -116,7 +124,9 @@ func (m *State) StartCodexFresh(ctx context.Context, dir, name string, skip bool
 	out.Started = st
 	out.Prompted, out.Greeted = identity != "", greeting != ""
 	identityCut, linesCut := cutKindAt(identity, rules, lines, kept)
+	linesCut = firstText(linesCut, joinCut)
 	out.PromptCut, out.LinesCut = out.PromptCut || identityCut, linesCut
+	m.noteTold(message, first != "", opts, "", st, startPos{}, linesCut)
 	if first != "" {
 		out.PromptErr = m.typeFirst(ctx, message, st.Name)
 	}

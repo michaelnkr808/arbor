@@ -3,6 +3,7 @@ package modellist
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"maps"
@@ -186,6 +187,18 @@ type lister struct {
 	entries map[string]*entry
 }
 
+func placeOf(kind programs.Kind, env []string) string {
+	return fmt.Sprintf("%s %x", kind.ID, sha256.Sum256([]byte(strings.Join(env, "\x00"))))
+}
+
+func (l *lister) forgetExpired() {
+	for at, e := range l.entries {
+		if e.flight == nil && e.dying == nil && !l.now().Before(e.expires) {
+			delete(l.entries, at)
+		}
+	}
+}
+
 type entry struct {
 	res     Result
 	expires time.Time
@@ -232,12 +245,15 @@ func (l *lister) lookup(ctx context.Context, kind programs.Kind, cat programs.Mo
 	}
 	var f *flight
 	var e *entry
+	env := cleanEnv(kind)
+	at := placeOf(kind, env)
 	for f == nil {
 		l.mu.Lock()
-		e = l.entries[kind.ID]
+		e = l.entries[at]
 		if e == nil {
+			l.forgetExpired()
 			e = &entry{}
-			l.entries[kind.ID] = e
+			l.entries[at] = e
 		}
 		if !e.expires.IsZero() && l.now().Before(e.expires) {
 			res := copyResult(e.res)
@@ -262,7 +278,11 @@ func (l *lister) lookup(ctx context.Context, kind programs.Kind, cat programs.Mo
 			fctx, cancel := context.WithCancelCause(context.WithoutCancel(ctx))
 			f = &flight{done: make(chan struct{}), cancel: cancel}
 			e.flight = f
-			go l.run(fctx, timeout, kind, cat, e, f)
+			path, err := l.lookPath(kind.Program)
+			if err != nil {
+				path = ""
+			}
+			go l.run(fctx, timeout, kind, cat, program{path, env}, e, f)
 		}
 		f.waiters++
 		l.mu.Unlock()
@@ -288,13 +308,28 @@ func (l *lister) lookup(ctx context.Context, kind programs.Kind, cat programs.Mo
 	}
 }
 
+func Known(kind programs.Kind) (Result, bool) { return shared.known(kind) }
+
+func (l *lister) known(kind programs.Kind) (Result, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	e := l.entries[placeOf(kind, cleanEnv(kind))]
+	if e == nil || e.expires.IsZero() || !l.now().Before(e.expires) {
+		return Result{}, false
+	}
+	return copyResult(e.res), true
+}
+
 func (l *lister) waiting(id string) int {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if e := l.entries[id]; e != nil && e.flight != nil {
-		return e.flight.waiters
+	n := 0
+	for at, e := range l.entries {
+		if strings.HasPrefix(at, id+" ") && e.flight != nil {
+			n += e.flight.waiters
+		}
 	}
-	return 0
+	return n
 }
 
 func copyResult(r Result) Result {
@@ -318,8 +353,13 @@ func ctxError(ctx context.Context) error {
 	return ctx.Err()
 }
 
-func (l *lister) run(ctx context.Context, timeout time.Duration, kind programs.Kind, cat programs.ModelCatalog, e *entry, f *flight) {
-	res, err := l.fetch(ctx, timeout, kind, cat)
+type program struct {
+	path string
+	env  []string
+}
+
+func (l *lister) run(ctx context.Context, timeout time.Duration, kind programs.Kind, cat programs.ModelCatalog, from program, e *entry, f *flight) {
+	res, err := l.fetch(ctx, timeout, kind, cat, from)
 	f.cancel(nil)
 	l.mu.Lock()
 	f.res, f.err = res, err
@@ -337,20 +377,19 @@ func (l *lister) run(ctx context.Context, timeout time.Duration, kind programs.K
 	close(f.done)
 }
 
-func (l *lister) fetch(ctx context.Context, timeout time.Duration, kind programs.Kind, cat programs.ModelCatalog) (Result, error) {
+func (l *lister) fetch(ctx context.Context, timeout time.Duration, kind programs.Kind, cat programs.ModelCatalog, from program) (Result, error) {
 	form, ok := formats[cat.Format]
 	if !ok {
 		return Result{}, ErrNoCommand
 	}
-	path, err := l.lookPath(kind.Program)
-	if err != nil {
+	if from.path == "" {
 		return Result{}, ErrNotInstalled
 	}
-	res, err := l.read(ctx, timeout, kind, form, path, cat.Args)
+	res, err := l.read(ctx, timeout, kind, form, from, cat.Args)
 	if err == nil || cat.Fallback == nil || errors.Is(err, ErrNoModels) || ctx.Err() != nil {
 		return res, err
 	}
-	builtin, ferr := l.read(ctx, timeout, kind, form, path, cat.Fallback)
+	builtin, ferr := l.read(ctx, timeout, kind, form, from, cat.Fallback)
 	if ferr != nil {
 		return Result{}, err
 	}
@@ -358,7 +397,7 @@ func (l *lister) fetch(ctx context.Context, timeout time.Duration, kind programs
 	return builtin, nil
 }
 
-func (l *lister) read(ctx context.Context, timeout time.Duration, kind programs.Kind, form format, path string, args []string) (Result, error) {
+func (l *lister) read(ctx context.Context, timeout time.Duration, kind programs.Kind, form format, from program, args []string) (Result, error) {
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	fire, stop := l.timer(timeout)
@@ -374,7 +413,7 @@ func (l *lister) read(ctx context.Context, timeout time.Duration, kind programs.
 	if form.guarded {
 		run = l.runCmd
 	}
-	env := cleanEnv(kind)
+	path, env := from.path, from.env
 	if kind.Launch().KeepsKeys {
 		if srv, names, ok := l.serverKeys(ctx); ok {
 			env = withoutKeys(env)

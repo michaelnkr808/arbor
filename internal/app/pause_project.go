@@ -74,6 +74,7 @@ type pauseItem struct {
 	// node and project are its record and the project that holds it, as
 	// they were right before its pause started (pauseAllIsPaused).
 	node, project string
+	left          tracking.Left
 	done          bool
 	paused        bool   // the run did what it set out to: paused (or, resuming, back)
 	why           string // why it was not paused (a single w's words)
@@ -361,7 +362,11 @@ func (m *Model) pauseAllText(width, height int) string {
 		case it.lead:
 			line += " (the lead, last)"
 		}
-		body = append(body, text(line))
+		if it.left.None() {
+			body = append(body, text(line))
+			continue
+		}
+		wrap(text, "  "+line[3:]+it.left.Words())
 	}
 	if len(b.skipped) > 0 || b.workers > 0 {
 		body = append(body, "", head(" Skipped:"))
@@ -762,6 +767,7 @@ func (m *Model) pauseAllFinish() {
 		failed.label = "not back"
 	}
 	var notes []string
+	var without []tracking.Left
 	fresh := nameGroup{label: freshLabel}
 	unsure := nameGroup{label: unsureLabel}
 	for _, s := range b.skipped { // known when the plan was made
@@ -771,6 +777,7 @@ func (m *Model) pauseAllFinish() {
 		switch {
 		case it.paused:
 			done++
+			without = append(without, it.left.NewlyAsking())
 			if it.note != "" {
 				notes = append(notes, it.note)
 			}
@@ -815,11 +822,16 @@ func (m *Model) pauseAllFinish() {
 	for _, n := range notes {
 		s += "; " + n
 	}
+	lost := tracking.LeftList(without)
+	if lost != "" {
+		lost = "; " + lost
+	}
+	s += lost
 	m.notice = s
 	if ansi.StringWidth(s) > pauseLineWidth {
 		// The short form names who came back fresh, or unsure, too: what
 		// the owner may want to look at is never left to the log alone.
-		m.notice = pauseAllShortGroups(head, "", []nameGroup{stopped, failed, fresh, unsure, left})
+		m.notice = pauseAllShortGroups(head, "", []nameGroup{stopped, failed, fresh, unsure, left}) + lost
 	}
 	project := m.nameOfProject(b.projectID)
 	_ = m.logEventIn(project, s)

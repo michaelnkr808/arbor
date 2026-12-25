@@ -33,7 +33,8 @@ type ScreenPreview struct {
 	Pane string
 	// Prompt is the permission prompt on the pane Arbor identified as this
 	// agent's, when it shows one Arbor knows (answer.go).
-	Prompt tmuxdesk.Prompt
+	Prompt   tmuxdesk.Prompt
+	Question tmuxdesk.Question
 }
 
 // PreviewMsg is the answer to one capture.
@@ -48,8 +49,9 @@ type PreviewMsg struct {
 	// that began before an answer was sent is dropped.
 	Gen int
 
-	asked  bool
-	keySeq int
+	question tmuxdesk.Question
+	asked    bool
+	keySeq   int
 }
 
 // selectedTmuxName is the tmux session of the selected row in the Agents view,
@@ -59,7 +61,7 @@ func (m *State) selectedTmuxName() string {
 	if !m.rowsViewActive() {
 		return ""
 	}
-	row, ok := m.CursorRow()
+	row, ok := m.previewRow()
 	if !ok {
 		return ""
 	}
@@ -71,7 +73,7 @@ func (m *State) selectedTmuxName() string {
 func (m *State) dropStalePreview() {
 	p := &m.agents.Preview
 	if p.Name != "" && (p.Name != m.selectedTmuxName() || p.Pane != m.probeTarget().PaneID) {
-		p.Name, p.Text, p.Pane, p.Prompt = "", "", "", tmuxdesk.Prompt{}
+		p.Name, p.Text, p.Pane, p.Prompt, p.Question = "", "", "", tmuxdesk.Prompt{}, tmuxdesk.Question{}
 	}
 }
 
@@ -95,8 +97,9 @@ func (m *State) fetchPreview() tea.Cmd {
 	a.Preview.Busy = true
 	// Copy what the goroutine needs; it must not read the model.
 	desk, ctx := m.desk, a.Ctx
-	pane := m.probeTarget().PaneID // "" when the agent is not one Arbor may answer
-	gen := a.Answer.Gen            // an answer sent meanwhile makes this read stale
+	target, program := m.probeAgent()
+	pane := target.PaneID // "" when the agent is not one Arbor may answer
+	gen := a.Answer.Gen   // an answer sent meanwhile makes this read stale
 	return func() tea.Msg {
 		if pane == "" {
 			text, err := desk.CapturePane(ctx, name, previewLines)
@@ -106,11 +109,13 @@ func (m *State) fetchPreview() tea.Cmd {
 		// prompt read from it, so they can never be about two different panes.
 		text, err := desk.CapturePaneByID(ctx, pane, previewLines)
 		var prompt tmuxdesk.Prompt
+		var question tmuxdesk.Question
 		if err == nil {
 			prompt = tmuxdesk.ParsePrompt(text)
 			prompt.PaneID = pane
+			question = ScreenQuestion(program, text)
 		}
-		return PreviewMsg{Name: name, Pane: pane, Text: cleanScreen(text), Err: err, Prompt: prompt, Gen: gen}
+		return PreviewMsg{Name: name, Pane: pane, Text: cleanScreen(text), Err: err, Prompt: prompt, question: question, Gen: gen}
 	}
 }
 
@@ -152,10 +157,10 @@ func (m *State) takePreview(msg PreviewMsg) {
 		return // an answer went out after this read began: its screen is old
 	}
 	if msg.Err != nil || msg.Name != m.selectedTmuxName() || msg.Pane != m.probeTarget().PaneID {
-		p.Name, p.Text, p.Pane, p.Prompt = "", "", "", tmuxdesk.Prompt{}
+		p.Name, p.Text, p.Pane, p.Prompt, p.Question = "", "", "", tmuxdesk.Prompt{}, tmuxdesk.Question{}
 		return
 	}
-	p.Name, p.Text, p.Pane, p.Prompt = msg.Name, msg.Text, msg.Pane, msg.Prompt
+	p.Name, p.Text, p.Pane, p.Prompt, p.Question = msg.Name, msg.Text, msg.Pane, msg.Prompt, msg.question
 }
 
 // cleanScreen makes captured text safe to draw: control characters and

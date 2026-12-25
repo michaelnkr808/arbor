@@ -59,7 +59,7 @@ func (m *State) agentsDetail(width, height int) string {
 		sel, _ := m.CurrentSelection()
 		d := m.DetailFor(sel)
 		m.addTitle(&d, row.TmuxName, row.Title) // only here: Home's detail leaves Claude's title out
-		d.ExtraFlags = m.extraFlagsOf(row.ProjectID, row.TmuxName)
+		d.ExtraFlags = m.ExtraFlagsOf(row)
 		m.addCrewNotes(&d, row.Session.ID) // a blocked worker, or the "can't read" note (agents_crew.go)
 		d = m.withAnswer(d, row)
 		d = m.slim(d, row) // tmux, background and terminal Claude rows all get the slim preview

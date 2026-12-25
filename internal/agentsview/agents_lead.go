@@ -12,6 +12,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/michaelnkr808/arbor/internal/common"
+	"github.com/michaelnkr808/arbor/internal/flagwords"
 	"github.com/michaelnkr808/arbor/internal/keys"
 	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
@@ -71,7 +72,7 @@ func (m *State) leadRow() (Row, string) {
 	case r.ProjectID == "" || r.ProjectID == RecentKey || r.ProjectID == workspace.PersonalID:
 		return Row{}, "Only an agent in a project can be its lead"
 	case !programs.ByRuntime(firstText(r.RecordRuntime, r.Runtime)).Known() && !m.IsLead(r):
-		return Row{}, programs.ByRuntime(firstText(r.RecordRuntime, r.Runtime)).Rule(programs.Drive).Reason
+		return Row{}, programs.ByRuntime(firstText(r.RecordRuntime, r.Runtime)).Rule(programs.Lead).Reason
 	}
 	return r, ""
 }
@@ -87,8 +88,8 @@ func (m *State) SetProjectLead() string {
 	if why != "" {
 		return why
 	}
-	if k := programs.ByRuntime(firstText(r.RecordRuntime, r.Runtime)); !m.IsLead(r) && !k.Allows(programs.Drive) {
-		return "It can't lead: " + k.Rule(programs.Drive).Reason
+	if k := programs.ByRuntime(firstText(r.RecordRuntime, r.Runtime)); !m.IsLead(r) && !k.Allows(programs.Lead) {
+		return "It can't lead: " + k.Rule(programs.Lead).Reason
 	}
 	name := leadAgentName(r)
 	project := common.CleanLine(m.projectNameOf(r.ProjectID), 30)
@@ -98,7 +99,7 @@ func (m *State) SetProjectLead() string {
 			m.openQuestion(StageLeadSwap, "Take the lead off "+common.CleanLine(name, 30)+"? Its specialists stop counting until a lead is set. y yes, n or Esc cancels")
 			return ""
 		}
-		m.agents.Prompt.swap = &leadSwap{ProjectID: r.ProjectID, Name: name, Old: old}
+		m.agents.Prompt.swap = &leadSwap{ProjectID: r.ProjectID, Name: name, Old: old, Note: m.sharedFolderNote(r)}
 		m.openQuestion(StageLeadSwap, common.CleanLine(old, 30)+" leads "+project+" now. Make "+common.CleanLine(name, 30)+
 			" the lead and "+common.CleanLine(old, 30)+" a specialist? y yes, n or Esc cancels")
 		return ""
@@ -107,13 +108,50 @@ func (m *State) SetProjectLead() string {
 		return "Could not set the lead: " + err.Error()
 	}
 	m.reloadProjectInMemory(r.ProjectID)
-	return common.CleanLine(name, 30) + " is now the lead of " + project + ". It keeps the brief; " + programs.With(programs.PlainStart) + " agents started from now on read it. " + programs.Without(programs.PlainStart)
+	return common.CleanLine(name, 30) + " is now the lead of " + project + ". " + m.sharedFolderNote(r) + "It keeps the brief; " + programs.With(programs.PlainStart) + " agents started from now on read it." + spaced(programs.Without(programs.PlainStart))
+}
+
+func spaced(s string) string {
+	if s == "" {
+		return ""
+	}
+	return " " + s
 }
 
 // leadSwap is a lead change waiting for the owner's y.
 type leadSwap struct {
 	ProjectID, Name, Old string
 	Clear                bool // the question is "take the lead off Name?", not a swap
+	Note                 string
+}
+
+func (m *State) sharedFolderNote(r Row) string {
+	k := rowKind(r)
+	n := m.recordOfRow(r)
+	if n == nil {
+		if !samePath(r.PaneDir, m.agents.Projects[r.ProjectID].Path) {
+			return ""
+		}
+		n = &tree.Node{AgentRuntime: k.Runtime}
+	}
+	if tracking.SharedFolderRefusal(n) == "" {
+		return ""
+	}
+	return "Arbor can't close or restart " + strings.ToLower(k.Article()) + " " + k.Name + " agent in the shared project folder yet. "
+}
+
+func (m *State) recordOfRow(r Row) *tree.Node {
+	if n := m.rowRecord(r); n != nil {
+		return n
+	}
+	for _, p := range m.host.ProjectTrees() {
+		for _, n := range p.Tree.State().Nodes {
+			if n.Type == tree.NodeAgent && tracking.Current(n) && tracking.RecordKey(n) == r.Key {
+				return n
+			}
+		}
+	}
+	return nil
 }
 
 // answerLeadSwap takes the answer to SetProjectLead's question: y makes the
@@ -167,7 +205,7 @@ func (m *State) answerLeadSwap(key string) tea.Cmd {
 		when = common.CleanLine(swap.Name, 30) + " gets its new position's lines on its next start or :restart, " + common.CleanLine(swap.Old, 30) + " on its next :close or start."
 	}
 	m.host.SetNotice(common.CleanLine(swap.Name, 30) + " is now the lead of " + project + " and " + common.CleanLine(swap.Old, 30) +
-		" a specialist under it. " + gap + when)
+		" a specialist under it. " + swap.Note + gap + when)
 	return nil
 }
 
@@ -377,6 +415,8 @@ type startPos struct {
 	request    string
 	attempt    string
 	worker     *WorkerStarted
+	named      bool
+	shown      bool
 }
 
 func (p startPos) positions() workspace.Positions {
@@ -384,13 +424,20 @@ func (p startPos) positions() workspace.Positions {
 }
 
 func (m *State) argBriefed(opts tmuxdesk.StartOptions, projectID string, team bool, pos startPos) (tmuxdesk.StartOptions, string, string, bool) {
-	if programs.ByProgram(opts.Program).FirstPrompt != programs.PromptArg || len(opts.Args) != 1 {
+	k := programs.ByProgram(opts.Program)
+	if k.FirstPrompt != programs.PromptArg || len(opts.Args) > 1 || opts.Resume != "" || opts.Fork != nil {
 		return opts, "", "", false
 	}
-	keep := programs.ByProgram(opts.Program).Launch().PromptLines
+	keep, plain := k.Launch().PromptLines, len(opts.Args) == 0
 	rules, lines, left, ok := m.projectParts(opts, projectID, team, pos)
-	if !ok {
+	if !ok || plain && lines == "" {
 		return opts, left, "", false
+	}
+	if plain {
+		if k.FirstPromptIsTurn() {
+			lines += " " + thenWait
+		}
+		opts.Args = []string{""}
 	}
 	text, cut := joinPromptParts(opts.Args[0], rules, lines)
 	if keep {
@@ -409,8 +456,11 @@ func (m *State) typedBriefedAt(opts tmuxdesk.StartOptions, first, projectID stri
 		return first, "", ""
 	}
 	rules, lines, left, ok := m.projectParts(opts, projectID, m.TeamOn(), pos)
-	if !ok {
+	if !ok || first == "" && lines == "" {
 		return first, left, ""
+	}
+	if first == "" {
+		lines += " " + thenWait
 	}
 	_, cut = joinPromptParts(first, rules, lines)
 	return joinWhole(" ", first, rules, lines), left, cut
@@ -439,8 +489,13 @@ func (m *State) projectParts(opts tmuxdesk.StartOptions, projectID string, team 
 			rules, _ = clean(workspace.RulesHeading + "\n" + read.Text)
 		}
 	}
-	if path, changed, err := ws.ComposeAgentPromptWith(projectID, opts.Name, "", team, pos.positions()); err == nil && changed {
+	at := pos.positions()
+	at.BriefTool = programs.ByProgram(opts.Program).BriefTool
+	if path, changed, err := ws.ComposeAgentPromptWith(projectID, opts.Name, "", team, at); err == nil && changed {
 		lines, _, _ = readPromptFor(opts.Program, path)
+	}
+	if place, err := ws.PlaceOf(projectID, opts.Name, team, at); err == nil && place == workspace.PlaceLead && lines != "" {
+		lines = joinWhole(" ", m.leadPromptNote(opts.Name), lines)
 	}
 	return rules, lines, left, rules != "" || lines != ""
 }
@@ -537,8 +592,16 @@ func (m *State) composed(opts tmuxdesk.StartOptions, projectID string, team bool
 	}
 	ws := m.host.Workspace()
 	left := ""
-	if opts.Program == tmuxdesk.ProgramCodex || opts.Program == tmuxdesk.ProgramOpenCode && opts.PromptFile == "" || programs.ByProgram(opts.Program).Limited() || opts.Fork != nil && opts.Program != tmuxdesk.ProgramOpenCode {
+	if opts.Program == tmuxdesk.ProgramCodex || programs.ByProgram(opts.Program).Limited() || opts.Fork != nil && opts.Program != tmuxdesk.ProgramOpenCode {
 		return opts, left
+	}
+	byConfig := programs.ByProgram(opts.Program).FirstPrompt == programs.PromptConfig
+	plain := byConfig && opts.PromptFile == ""
+	if plain && opts.Fork != nil {
+		return opts, left
+	}
+	if plain {
+		keep = keepFor{}
 	}
 	kept, useKept := m.keptIdentity(ws, opts, keep)
 	handed := opts.PromptFile
@@ -576,6 +639,15 @@ func (m *State) composed(opts tmuxdesk.StartOptions, projectID string, team bool
 		rules := ws.ReadRules()
 		pos.Rules = rules.Text
 		left = rules.Left
+	}
+	if byConfig {
+		place, err := ws.PlaceOf(projectID, opts.Name, team, pos)
+		if plain && (err != nil || place == "") {
+			return opts, ""
+		}
+		if _, gone := os.Stat(pos.LeadPrompt); place == workspace.PlaceLead && gone != nil {
+			m.leadPromptLeft(opts.Name, pos.LeadPrompt, gone)
+		}
 	}
 	leadCut := false
 	pos.LeadPromptCut = &leadCut
@@ -772,8 +844,11 @@ func (m *State) setRoleNote(note string) {
 type roleRecord struct {
 	Role, Effort, Permission, Model string
 	Flags                           string // the owner's extra flags for claude, tmuxdesk.JoinFlags form
+	PromptFile                      string
 	Project                         string // the project whose record this is ("" when not known)
 	Name                            string // the --name the owner gave it (tree.Node.AgentName), "" for none
+	ModelFrom                       string
+	Shown                           shownModel
 }
 
 // roleBook is the records by tmux session name, safe to read from a command
@@ -793,6 +868,7 @@ type roleBook struct {
 	note       string // what to tell the owner on the next update
 	rulesHeld  map[startedProcess]string
 	rulesReady []rulesLeftNote
+	given      map[startedProcess]givenModel
 }
 
 func askedKey(project, session string) string { return project + "\x00" + session }
@@ -944,14 +1020,16 @@ func (m *State) syncRoles() {
 				r.server, r.pid = n.Process.ProcServer, n.Process.TmuxPID
 			}
 			records[key] = r
-			if n.AgentRole == "" && n.AgentModel == "" && n.AgentFlags == "" && n.AgentPermission == "" && n.AgentEffort == "" && n.AgentName == "" {
+			if n.AgentRole == "" && n.AgentModel == "" && n.ModelFrom == "" && n.AgentFlags == "" && n.AgentPermission == "" && n.AgentEffort == "" && n.AgentName == "" && n.AgentPromptFile == "" {
 				continue // nothing to give back (giveRoleBack gives the permission mode and effort with or without an identity)
 			}
 			name := n.Process.TmuxSession
 			if _, taken := from[name]; taken && m.projectOfName(name) != p.ID {
 				continue
 			}
-			by[name], from[name] = roleRecord{n.AgentRole, n.AgentEffort, n.AgentPermission, n.AgentModel, n.AgentFlags, p.ID, n.AgentName}, p.ID
+			record := roleRecordOf(tracking.LaunchedOf(n), p.ID)
+			record.Shown = shownOf(n)
+			by[name], from[name] = record, p.ID
 		}
 	}
 	server, known := m.TmuxServer()
@@ -993,7 +1071,7 @@ func (m *State) showRoleNote() {
 	m.showRulesLeft()
 }
 
-func (m *State) openCodeIdentityBack(opts *tmuxdesk.StartOptions, role string) {
+func (m *State) openCodeIdentityBack(opts *tmuxdesk.StartOptions, role, from string) {
 	if role == "" || !programs.ByProgram(opts.Program).IsOpenCode() {
 		return
 	}
@@ -1003,16 +1081,54 @@ func (m *State) openCodeIdentityBack(opts *tmuxdesk.StartOptions, role string) {
 		return
 	}
 	opts.PromptFile = got.PromptFile
-	if opts.Model == "" {
+	if opts.Model == "" && from == "" {
 		opts.Model = got.Model
 	}
+}
+
+func roleRecordOf(l tracking.Launched, project string) roleRecord {
+	return roleRecord{Role: l.Role, Effort: l.Effort, Permission: l.Permission, Model: l.Model, Flags: l.Flags, PromptFile: l.PromptFile, Project: project, Name: l.Name, ModelFrom: l.ModelFrom}
+}
+
+func (m *State) ownPromptBack(opts *tmuxdesk.StartOptions, file string) (lost string) {
+	if file == "" || programs.ByProgram(opts.Program).Launch().PromptFlag == "" {
+		return ""
+	}
+	file = inFolder(opts.Dir, file)
+	if info, err := os.Stat(file); err != nil || info.IsDir() {
+		if m.promptKept(opts) {
+			return ""
+		}
+		m.setRoleNote(common.CleanLine(opts.Name, 20) + " started without its own prompt file: Arbor can't find " + common.CleanLine(file, 100))
+		return promptFileFlag
+	}
+	opts.PromptFile = file
+	return ""
+}
+
+const promptFileFlag = "--append-system-prompt-file"
+
+func (m *State) promptKept(opts *tmuxdesk.StartOptions) bool {
+	ws := m.host.Workspace()
+	if ws == nil {
+		return false
+	}
+	_, kept := ws.KeptIdentityOf(opts.Resume)
+	return kept
+}
+
+func inFolder(dir, file string) string {
+	if file == "" || filepath.IsAbs(file) {
+		return file
+	}
+	return filepath.Join(dir, file)
 }
 
 // giveRoleBack puts a recorded identity's effort, permission mode and current
 // prompt on the start options of a resume or restore. When the identity can't
 // be used any more (deleted, renamed, a prompt file gone) the agent starts
 // without it and the owner is told.
-func (m *State) giveRoleBack(opts *tmuxdesk.StartOptions, r roleRecord) {
+func (m *State) giveRoleBack(opts *tmuxdesk.StartOptions, r roleRecord) (lost string) {
 	if r.Model != "" { // the model it was started on wins (the owner may have picked it in the c picker)
 		opts.Model = r.Model
 	}
@@ -1024,8 +1140,9 @@ func (m *State) giveRoleBack(opts *tmuxdesk.StartOptions, r roleRecord) {
 		if why == "" {
 			opts.ExtraFlags = words
 		} else {
+			lost = flagwords.Names(r.Flags)
 			m.roles.mu.Lock()
-			m.roles.note = common.CleanLine(opts.Name, 20) + " started without its extra flags: " + common.CleanLine(why, 100)
+			m.roles.note = common.CleanLine(opts.Name, 20) + " started without its extra flags (" + strings.ReplaceAll(lost, " ", ", ") + "): " + common.CleanLine(why, 100)
 			m.roles.mu.Unlock()
 		}
 	}
@@ -1039,20 +1156,24 @@ func (m *State) giveRoleBack(opts *tmuxdesk.StartOptions, r roleRecord) {
 		opts.Args = append(opts.Args, "--effort", r.Effort)
 	}
 	if r.Role == "" {
-		return
+		return flagwords.Lost(lost, m.ownPromptBack(opts, r.PromptFile))
 	}
 	role, problem := m.resolveRoleOn(r.Role, pickerKind(opts.Program).ID)
 	if problem != "" {
 		m.roles.mu.Lock()
 		m.roles.note = common.CleanLine(opts.Name, 20) + " started without its " + common.CleanLine(r.Role, 20) + " identity: " + common.CleanLine(problem, 80)
 		m.roles.mu.Unlock()
-		return
+		if m.promptKept(opts) {
+			return lost
+		}
+		return flagwords.Lost(lost, promptFileFlag)
 	}
 	opts.PromptFile = role.PromptFile
-	if opts.Model == "" { // nothing recorded: the identity's current model
+	if opts.Model == "" && r.ModelFrom == "" { // nothing recorded: the identity's current model
 		opts.Model = role.Model
 	}
 	if len(role.ExtraEnv) > 0 {
 		opts.ExtraEnv = role.ExtraEnv
 	}
+	return lost
 }

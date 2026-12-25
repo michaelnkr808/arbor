@@ -143,6 +143,7 @@ func (s *State) ToggleProvider(h Host) {
 	}
 	previous := s.Settings
 	s.Settings.Provider = target
+	s.keepUpdateLook(&s.Settings)
 	if err := keys.SaveSettings(s.SettingsPath, s.Settings); err != nil {
 		s.Settings = previous // keep what is on disk and on screen in step
 		h.Notice("Could not save the settings, so the provider stays: " + err.Error())

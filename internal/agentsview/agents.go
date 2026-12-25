@@ -105,10 +105,14 @@ type ClaudePollMsg struct {
 	Tokens     map[string]tokens.Figure // context figures by row key (agents_tokens.go)
 	TokensRead bool                     // the figures were read (the Claude list worked)
 	TokensWait map[string]bool
-	Last       map[string]string         // each agent's last message by row key (agents_slim.go)
+	Last       map[string]string // each agent's last message by row key (agents_slim.go)
+	LastAt     map[string]time.Time
+	Unread     map[string]UnreadWhy
 	CatchUps   map[string]tokens.CatchUp // each Claude agent's recap and handoffs by row key (agents_catchup.go)
 	Models     map[string]string
+	AnswerIn   map[string]string
 	ModelsAt   map[string]time.Time
+	ModelsSet  map[string]setModel
 
 	Quiet QuietResult // the fingerprints of the working tmux agents, every other poll (agents_quiet.go)
 
@@ -196,6 +200,7 @@ type agentsState struct {
 	// The desk: agents that live in tmux sessions (see agents_desk.go).
 	TmuxNames     map[string]string           // Claude session id -> hosting tmux session
 	TmuxPanes     map[string]string           // Claude session id -> the tmux pane it runs in, to read exactly that pane (agents_quiet.go)
+	TmuxFlags     map[string]string           // Claude session id -> the extra flags its tmux session holds (tmuxResult.Flags)
 	PanePIDs      map[string]int              // Claude session id -> its pane's first process (internal/tracking)
 	PaneStarts    map[int]string              // those processes' start times, for the ones that are not the claude itself
 	OwnSession    string                      // the tmux session Arbor runs in, "" outside tmux
@@ -236,9 +241,11 @@ type agentsState struct {
 	// pendingNodes are worktree starts for a project that could not be locked
 	// when they ended; the next polls record them (recordWorktreeStart).
 	pendingNodes  []AgentStartedMsg
-	NewAgent      *newAgent     // the identity "New identity..." is making (agents_newagent.go)
-	PickerSkip    *bool         // the picker's Permissions line for this run of Arbor; nil follows the default_permissions setting (agents_picker.go)
-	Picker        *agentPicker  // non-nil while the c picker is open
+	typingFirst   map[string]bool
+	NewAgent      *newAgent    // the identity "New identity..." is making (agents_newagent.go)
+	PickerSkip    *bool        // the picker's Permissions line for this run of Arbor; nil follows the default_permissions setting (agents_picker.go)
+	Picker        *agentPicker // non-nil while the c picker is open
+	lookAt        string
 	Preview       ScreenPreview // the selected tmux agent's screen, in memory only (agents_preview.go)
 	Diff          diffState     // the right pane's diff mode (agents_diff.go), in memory only
 	Notes         notesState    // notes on lines of a diff (diff_notes.go), in memory only
@@ -270,10 +277,16 @@ type agentsState struct {
 	TokensWait map[string]bool
 	TokenCache *tokens.Cache
 	FailCache  *tokens.Cache
+	ShownMemo  *shownMemo
 	Models     map[string]string
 	ModelsAt   map[string]time.Time
+	ModelsSet  map[string]setModel
 	ModelCache *modelCache
 	Last       map[string]string // each agent's last message by row key, read from its conversation file (agents_slim.go)
+	LastAt     map[string]time.Time
+	Unread     map[string]UnreadWhy
+	lastSeen   map[string]seenWords
+	AnswerIn   map[string]string
 	// The catch-up lines (agents_catchup.go): each Claude agent's recap and
 	// handoffs by row key, the handoffs already logged, and when Arbor first looked.
 	CatchUps    map[string]tokens.CatchUp
@@ -389,10 +402,15 @@ func (m *State) pollNow() tea.Cmd {
 	agyConvOf := m.roles.programConversation
 	codexOf := m.codexRecords()
 	openCodeOf, openCodeHeld := m.openCodeSessions()
+	openCodeLeft := m.openCodeLeft()
 	if a.FailCache == nil {
 		a.FailCache = &tokens.Cache{}
 	}
 	failCache := a.FailCache
+	if a.ShownMemo == nil {
+		a.ShownMemo = &shownMemo{}
+	}
+	shownNow := a.ShownMemo
 	reader, askVersion := m.crewReaderNow(), !a.VersionTried // agents_crew.go
 	shown := m.liveOrigins()                                 // the pane shown beside Arbor and its own session (live.go)
 	ownShown := shown                                        // what this Arbor itself shows, to see whether it is still there
@@ -486,16 +504,24 @@ func (m *State) pollNow() tea.Cmd {
 		msg.Tokens, msg.Last = readFiles(tokenCache, targets)
 		msg.CatchUps = readCatchUps(tokenCache, targets)
 		msg.Models, msg.ModelsAt = readModelsAt(models, tokenCache, targets)
+		msg.ModelsSet = models.setBy(tokenCache, targets)
 		var openCodeNow *openCodeSeen
 		if len(msg.OpenCode.Panes) > 0 {
-			openCodeNow = lookOpenCode(callCtx, desk, openCodeOf, openCodeHeld)
+			if openCodeNow = lookOpenCode(callCtx, desk, openCodeOf, openCodeHeld); openCodeNow != nil {
+				openCodeNow.left = openCodeLeft
+			}
 		}
 		targetsOf := programTargets(userHome, msg.OpenCode.Panes, msg.Basic.Panes, agyConvOf, openCodeNow)
 		markOpenCodeFailed(failCache, tokens.OpenCodeDB(userHome), msg.OpenCode.Panes, openCodeOf, targetsOf)
-		programFigs := readPrograms(tokenCache, targetsOf)
+		markShownSessions(callCtx, desk, shownNow, userHome, msg.OpenCode.Panes, msg.Basic.Panes, openCodeOf, agyConvOf, openCodeNow)
+		programFigs, later := readProgramsInTurn(tokenCache, targetsOf)
 		mergePrograms(programFigs, msg.Tokens, msg.Models)
+		markAskedInFiles(msg.Basic.Panes, programFigs)
+		msg.AnswerIn = answerFiles(targetsOf)
 		mergeProgramTimes(programFigs, msg.ModelsAt)
 		msg.Last = mergeProgramLast(programFigs, msg.Last)
+		msg.LastAt = lastTimes(tokenCache, targets, msg.Last, programFigs)
+		msg.Unread = unreadRows(tokenCache, msg.Sessions, targets, msg.Codex.Panes, slices.Concat(msg.OpenCode.Panes, msg.Basic.Panes), targetsOf, programFigs, later)
 		msg.TokensRead = true
 		if found && err == nil {
 			readCrews(callCtx, &msg, reader, client, askVersion)
@@ -649,7 +675,7 @@ func (m *State) handlePoll(msg ClaudePollMsg) tea.Cmd {
 		}
 		if msg.Tmux.Ok { // a failed tmux call keeps the last mapping
 			a.TmuxNames, a.TmuxPanes, a.OwnSession = msg.Tmux.Names, msg.Tmux.Panes, msg.Tmux.Own
-			a.PanePIDs, a.PaneStarts = msg.Tmux.PanePIDs, msg.PaneStarts
+			a.PanePIDs, a.PaneStarts, a.TmuxFlags = msg.Tmux.PanePIDs, msg.PaneStarts, msg.Tmux.Flags
 			a.Outside, a.Recognised = msg.Outside, msg.Recognised
 			a.MCPPrints = msg.Tmux.MCP
 			m.takeMCPLook(msg.MCPNow, msg.MCPGen)
@@ -660,7 +686,9 @@ func (m *State) handlePoll(msg ClaudePollMsg) tea.Cmd {
 		m.loadFilings(msg) // the m choices: drop those of gone agents, then read (agents_filing.go)
 		m.refile()         // the groups by folder with the choices on top
 		if msg.TokensRead {
-			a.Tokens, a.Last, a.Models, a.ModelsAt = msg.Tokens, msg.Last, msg.Models, msg.ModelsAt
+			a.Tokens, a.Last, a.Models, a.ModelsAt, a.ModelsSet = msg.Tokens, msg.Last, msg.Models, msg.ModelsAt, msg.ModelsSet
+			a.LastAt, a.Unread, a.AnswerIn = msg.LastAt, msg.Unread, msg.AnswerIn
+			a.seeWords()
 			a.TokensWait = msg.TokensWait
 			m.takeCatchUps(msg.CatchUps) // agents_catchup.go
 		}
@@ -683,9 +711,11 @@ func (m *State) handlePoll(msg ClaudePollMsg) tea.Cmd {
 	m.EmitAgentEvents(events) // every listener hears all of this poll's events, once
 	m.checkHooks()            // a problem in hooks.json shows without waiting for an event (hooks.go)
 	m.checkMCP()              // a problem in mcp.json shows before the next start (mcp.go)
-	m.tellMCPOld()            // agents that keep an old MCP list, once (mcp_old.go)
+	m.checkHelpers()
+	m.tellMCPOld() // agents that keep an old MCP list, once (mcp_old.go)
 	m.notePollShape(msg)
-	return tea.Batch(m.scheduleTick(), m.fetchPreview(), m.probeTrust(), team, m.heldTick(), m.mailDropTick(), turns)
+	m.alertWaiting(events)
+	return tea.Batch(m.scheduleTick(), m.fetchPreview(), m.probeTrust(), team, m.heldTick(), m.mailDropTick(), turns, m.lookAtWorkers())
 }
 
 // groupSessions works out each session's project from the folder it runs in.
@@ -721,6 +751,7 @@ type Row struct {
 	// Claude Code, programs.ByRuntime). The row's own Runtime stays unset:
 	// what types into a row, and how it is drawn, read that.
 	RecordRuntime string
+	Lost          string
 	RecentRuntime string
 	RecentProject string
 	Since         time.Time
@@ -973,6 +1004,7 @@ func arborRows(p ProjectTree) []Row {
 				NodeID:        n.ID,
 				ProjectID:     p.ID,
 				RecordRuntime: n.AgentRuntime,
+				Lost:          n.LaunchLost,
 			})
 			continue
 		}
@@ -995,6 +1027,7 @@ func arborRows(p ProjectTree) []Row {
 				NodeID:        n.ID,
 				ProjectID:     p.ID,
 				RecordRuntime: n.AgentRuntime,
+				Lost:          n.LaunchLost,
 			})
 			continue
 		}
@@ -1677,13 +1710,17 @@ func (m *State) enterRow(row Row, ok bool) tea.Cmd {
 			if n.WorktreePath != "" {
 				kept = "; its worktree and branch are kept"
 			}
-			m.host.SetNotice(namedUnknown(programs.ByRuntime(n.AgentRuntime)) + ". d forgets it" + kept)
+			m.host.SetNotice(tracking.NamedUnknown(n) + ". d forgets it" + kept)
 			return nil
 		}
+		lost := tracking.LostWords(row.Lost)
+		if lost != "" {
+			lost = ". It comes back " + lost
+		}
 		if row.State == StoppedByRestartWords {
-			m.host.SetNotice("Stopped by a restart: w restores it, R restores every agent stopped this way")
+			m.host.SetNotice("Stopped by a restart: w restores it, R restores every agent stopped this way" + lost)
 		} else {
-			m.host.SetNotice("Paused: w resumes it, P ships its branch")
+			m.host.SetNotice("Paused: w resumes it, P ships its branch" + lost)
 		}
 		return nil
 	}

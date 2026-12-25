@@ -150,7 +150,10 @@ func WrapNote(msg string, width, maxLines int) []string {
 	if maxLines < 2 {
 		return []string{WordCut(msg, width-2)}
 	}
-	lines := WrapText(msg, width-2)
+	lines := WrapText(wholeFlags(msg), width-2)
+	for i, l := range lines {
+		lines[i] = strings.ReplaceAll(l, heldDash, "-")
+	}
 	if len(lines) > maxLines {
 		rest := strings.Join(lines[maxLines-1:], " ")
 		lines = append(lines[:maxLines-1], WordCut(rest+"…", width-2))
@@ -159,6 +162,14 @@ func WrapNote(msg string, width, maxLines int) []string {
 		}
 	}
 	return lines
+}
+
+const heldDash = string(rune(0xE0FF))
+
+var flagWord = regexp.MustCompile(`(^|[\s(])--?[A-Za-z][A-Za-z0-9-]*`)
+
+func wholeFlags(msg string) string {
+	return flagWord.ReplaceAllStringFunc(msg, func(w string) string { return strings.ReplaceAll(w, "-", heldDash) })
 }
 
 // WrapPrompt splits a y/n question into at most maxLines rows, wrapped at

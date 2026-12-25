@@ -21,6 +21,7 @@ import (
 	"github.com/michaelnkr808/arbor/internal/codexcli"
 	"github.com/michaelnkr808/arbor/internal/codexusage"
 	"github.com/michaelnkr808/arbor/internal/common"
+	"github.com/michaelnkr808/arbor/internal/inboxview"
 	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
 	"github.com/michaelnkr808/arbor/internal/tokens"
@@ -242,27 +243,127 @@ type autopilotSender struct {
 	home string
 	mu   sync.Mutex
 	left map[string]bool // pane id -> Arbor's paste was left in its box
+	said map[string]string
+}
+
+func (s *autopilotSender) answerIn(pane, path string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.said == nil {
+		s.said = map[string]string{}
+	}
+	s.said[pane] = path
+}
+
+func (s *autopilotSender) answerFile(pane string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.said[pane]
 }
 
 func newAutopilotSender(d *tmuxdesk.Desk) *autopilotSender {
 	return &autopilotSender{d: d, left: map[string]bool{}}
 }
 
+func errNoTyping(program string) error {
+	return fmt.Errorf("Arbor has no checked way to type this into %s, so it typed nothing", common.Quoted(program))
+}
+
+var typingPaths = map[string]func(*autopilotSender, context.Context, autopilot.Target, string) error{
+	programs.IDClaudeCode:  (*autopilotSender).sendClaude,
+	programs.IDCodex:       (*autopilotSender).sendCodexText,
+	programs.IDOpenCode:    (*autopilotSender).sendOpenCodeText,
+	programs.IDGrok:        (*autopilotSender).SendGrok,
+	programs.IDAntigravity: (*autopilotSender).SendAntigravity,
+	programs.IDMuse:        (*autopilotSender).SendMuse,
+}
+
+var cardLooks = map[string]func(screen string) string{
+	programs.IDGrok: tmuxdesk.GrokHoldsBack,
+	programs.IDMuse: tmuxdesk.MuseHoldsBack,
+}
+
 // Send types text into the target's pane, or says why it typed nothing.
 func (s *autopilotSender) Send(ctx context.Context, t autopilot.Target, text string) error {
-	switch k := t.Kind(); {
-	case k.IsCodex():
-		text, err := s.codexText(text)
-		if err != nil {
+	id := t.Kind().ID
+	path := typingPaths[id]
+	if path == nil {
+		return errNoTyping(t.Runtime)
+	}
+	if agentsview.ReadsAnswerOnScreen(id) {
+		if err := s.waitsForAnswer(ctx, t, id); err != nil {
 			return err
 		}
-		return s.sendCodexUpTo(ctx, t, text, closeCodexWrapUpMax)
-	case k.IsOpenCode():
-		if why := tmuxdesk.OpenCodeReplyProblem(text); why != "" {
-			return errors.New("the message " + why)
-		}
-		return s.sendOpenCodeUpTo(ctx, t, text, tmuxdesk.MaxReplyRunes)
 	}
+	return path(s, ctx, t, text)
+}
+
+func (s *autopilotSender) waitsForAnswer(ctx context.Context, t autopilot.Target, id string) error {
+	why, _, err := s.screenHolds(ctx, t, id)
+	if err == nil && why != "" {
+		err = errors.New(why)
+	}
+	return err
+}
+
+func (s *autopilotSender) screenHolds(ctx context.Context, t autopilot.Target, id string) (why string, asks bool, err error) {
+	screen, err := s.d.CapturePaneByID(ctx, t.Pane, closeAgyScreenLines)
+	if err != nil {
+		return "", false, err
+	}
+	if look := cardLooks[id]; look != nil {
+		if why := look(screen); why != "" {
+			return why, why == tmuxdesk.HeldByQuestion, nil
+		}
+	}
+	switch asks, read := agentsview.LastAnswer(id, screen, s.answerFile(t.Pane)); {
+	case !read:
+		return "Arbor can't read its last answer", false, nil
+	case asks:
+		return "it asked you something", true, nil
+	}
+	return "", false, nil
+}
+
+func (s *autopilotSender) nudgeHeld(ctx context.Context, t autopilot.Target) (line string, asks bool) {
+	switch active, err := s.d.ActivePanes(ctx); {
+	case err != nil:
+		return inboxview.NudgeWaits + "Arbor can't tell whether you are in its pane", false
+	case active[t.Pane]:
+		return inboxview.NudgeWaits + "you are in its pane, the nudge comes once you leave it", false
+	}
+	id := t.Kind().ID
+	if !agentsview.ReadsAnswerOnScreen(id) {
+		return "", false
+	}
+	why, asks, err := s.screenHolds(ctx, t, id)
+	switch {
+	case err != nil:
+		return inboxview.NudgeWaits + "Arbor can't read its screen", false
+	case why == "":
+		return "", false
+	case why == tmuxdesk.GrokNotIdleWhy:
+		return inboxview.NudgeCant + why, false
+	}
+	return inboxview.NudgeWaits + why, asks
+}
+
+func (s *autopilotSender) sendCodexText(ctx context.Context, t autopilot.Target, text string) error {
+	text, err := s.codexText(text)
+	if err != nil {
+		return err
+	}
+	return s.sendCodexUpTo(ctx, t, text, closeCodexWrapUpMax)
+}
+
+func (s *autopilotSender) sendOpenCodeText(ctx context.Context, t autopilot.Target, text string) error {
+	if why := tmuxdesk.OpenCodeReplyProblem(text); why != "" {
+		return errors.New("the message " + why)
+	}
+	return s.sendOpenCodeUpTo(ctx, t, text, tmuxdesk.MaxReplyRunes)
+}
+
+func (s *autopilotSender) sendClaude(ctx context.Context, t autopilot.Target, text string) error {
 	if n := utf8.RuneCountInString(text); n > tmuxdesk.MaxReplyRunes {
 		return fmt.Errorf("the message is %d characters, more than one paste may have (%d)", n, tmuxdesk.MaxReplyRunes)
 	}
@@ -282,6 +383,9 @@ func (s *autopilotSender) Send(ctx context.Context, t autopilot.Target, text str
 func (s *autopilotSender) SendCommand(ctx context.Context, t autopilot.Target, command string) error {
 	if !tmuxdesk.SlashCommandAllowed(command) {
 		return fmt.Errorf("%q is not a command Arbor types", command)
+	}
+	if !t.Kind().IsClaudeCode() {
+		return errNoTyping(t.Runtime)
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
@@ -326,35 +430,39 @@ func (s *autopilotSender) ready(ctx context.Context, t autopilot.Target) error {
 // in it, and whether the screen shows the box at all.
 type inputBox func(styled string) (typed string, found bool)
 
+var inputBoxes = map[string]struct {
+	read inputBox
+	name string
+}{
+	programs.IDClaudeCode:  {tmuxdesk.ClaudeInputText, "Claude"},
+	programs.IDCodex:       {tmuxdesk.CodexInputText, "Codex"},
+	programs.IDOpenCode:    {tmuxdesk.OpenCodeInputText, "OpenCode"},
+	programs.IDGrok:        {tmuxdesk.GrokInputText, "Grok Build"},
+	programs.IDAntigravity: {tmuxdesk.AntigravityInputText, "Antigravity"},
+	programs.IDMuse:        {museInputBox, "Muse Code"},
+}
+
 // boxOf is how the input box of a program's agent is read, and the
 // program's name for the notices.
 func boxOf(program string) (inputBox, string) {
-	if programs.ByProgram(program).IsCodex() {
-		return tmuxdesk.CodexInputText, "Codex"
+	b, ok := inputBoxes[programs.ByProgram(program).ID]
+	if !ok {
+		return nil, program
 	}
-	if k := programs.ByProgram(program); k.IsAntigravity() {
-		return tmuxdesk.AntigravityInputText, k.Name
-	}
-	if k := programs.ByProgram(program); k.IsOpenCode() {
-		return tmuxdesk.OpenCodeInputText, k.Name
-	}
-	if k := programs.ByProgram(program); k.IsGrok() {
-		return tmuxdesk.GrokInputText, k.Name
-	}
-	if k := programs.ByProgram(program); k.IsMuse() {
-		return museInputBox, k.Name
-	}
-	return tmuxdesk.ClaudeInputText, "Claude"
+	return b.read, b.name
 }
 
 // readyIn is ready for an agent of program (tmuxdesk.ProgramClaude or
 // tmuxdesk.ProgramCodex), each read by its own input box.
 func (s *autopilotSender) readyIn(ctx context.Context, t autopilot.Target, program string) error {
+	box, who := boxOf(program)
+	if box == nil {
+		return errNoTyping(who)
+	}
 	styled, err := s.d.CapturePaneStyled(ctx, t.Pane, autopilotScreenLines)
 	if err != nil {
 		return err
 	}
-	box, who := boxOf(program)
 	typed, found := box(styled)
 	switch {
 	case found && typed == "":

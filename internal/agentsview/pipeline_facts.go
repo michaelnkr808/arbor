@@ -58,6 +58,10 @@ type PipelineAgent struct {
 	Since              time.Time
 	Handoffs           []tokens.Handoff
 	Passes             []tokens.Handoff
+	LastAt             time.Time
+	LastSeen           time.Time
+	Unread             UnreadWhy
+	Transcript         string
 }
 
 type PipelineReport struct {
@@ -97,6 +101,9 @@ func (m *State) PipelineFacts() ([]PipelineProject, []PipelineAgent) {
 		if pa.NeedsYou && r.Session != nil {
 			pa.Asks = r.Session.Reason
 		}
+		if pa.NeedsYou && r.Session == nil {
+			pa.Asks = r.Asks
+		}
 		if r.Session != nil {
 			pa.OwnWorking = r.Session.State == claudecode.StateWorking
 			if _, blocked := m.openBlocked(r.Session.ID); blocked && pa.NeedsYou && r.Session.State != claudecode.StateNeedsYou {
@@ -116,7 +123,7 @@ func (m *State) PipelineFacts() ([]PipelineProject, []PipelineAgent) {
 			}
 			wr := m.workerRow(r, w)
 			wr.ProjectID = r.ProjectID
-			wa := PipelineAgent{Row: wr, Dir: w.WorktreePath, Branch: w.WorktreeBranch, NeedsYou: wr.Warn && wr.Rank == RankNeedsYou, Task: w.Description, Since: w.Report.At}
+			wa := PipelineAgent{Row: wr, Dir: w.WorktreePath, Branch: w.WorktreeBranch, NeedsYou: wr.Warn && wr.Rank == RankNeedsYou, Task: w.Description, Since: w.Report.At, Transcript: w.Transcript}
 			if wa.Since.IsZero() {
 				wa.Since = w.Started
 			}
@@ -139,7 +146,12 @@ func (m *State) PipelineFacts() ([]PipelineProject, []PipelineAgent) {
 func (m *State) pipelineLines(pa *PipelineAgent) {
 	key := pa.Row.Key
 	pa.Specialist = m.IsSpecialist(pa.Row)
-	pa.Last = m.agents.Last[key]
+	pa.Last, pa.LastAt = m.agents.Last[key], m.agents.LastAt[key]
+	pa.LastSeen = m.agents.lastSeen[key].at
+	pa.Unread = m.agents.Unread[key]
+	if m.agents.Last == nil {
+		pa.Unread = UnreadLater
+	}
 	pa.Since = m.agents.Since[key].At
 	pa.Passes = m.passesOf(pa.Row)
 	up, ok := m.agents.CatchUps[key]
@@ -161,6 +173,23 @@ func (m *State) pipelineLines(pa *PipelineAgent) {
 	if up.Recap != "" && !up.RecapStale {
 		pa.Recap, pa.RecapAt = up.Recap, up.RecapAt
 	}
+}
+
+type WorkerSaid struct {
+	Text string
+	At   time.Time
+}
+
+func ReadWorkersSaid(cache *tokens.Cache, transcripts map[string]string) map[string]WorkerSaid {
+	out, paths := map[string]WorkerSaid{}, map[string]bool{}
+	for key, path := range transcripts {
+		paths[path] = true
+		if text, at, ok := cache.Said(path, tokens.LastClaudeSaid); ok {
+			out[key] = WorkerSaid{Text: clipLast(text), At: at}
+		}
+	}
+	cache.Keep(paths, nil)
+	return out
 }
 
 func (m *State) PipelineSpecialists(projectID string) []string {
@@ -239,20 +268,35 @@ func (m *State) PointAtPipelineAgent(key, leadKey string) bool {
 	return m.PointAtAgent(key)
 }
 
-func HeadOf(dir string) string {
+func gitDirsOf(dir string) (gitdir, common string) {
 	if dir == "" || !filepath.IsAbs(dir) {
-		return ""
+		return "", ""
 	}
 	top, dotgit := workTreeTop(dir)
 	if top == "" {
-		return ""
+		return "", ""
 	}
-	gitdir := dotgit
+	gitdir = dotgit
 	if g := linkedWorktreeGitdir(dotgit); g != "" {
 		if !filepath.IsAbs(g) {
 			g = filepath.Join(top, g)
 		}
 		gitdir = g
+	}
+	common = gitdir
+	if c := strings.TrimSpace(readSmallFile(filepath.Join(gitdir, "commondir"))); c != "" {
+		if !filepath.IsAbs(c) {
+			c = filepath.Join(gitdir, c)
+		}
+		common = c
+	}
+	return gitdir, common
+}
+
+func HeadOf(dir string) string {
+	gitdir, common := gitDirsOf(dir)
+	if gitdir == "" {
+		return ""
 	}
 	head := strings.TrimSpace(readSmallFile(filepath.Join(gitdir, "HEAD")))
 	ref, isRef := strings.CutPrefix(head, "ref: ")
@@ -261,13 +305,6 @@ func HeadOf(dir string) string {
 	}
 	if !strings.HasPrefix(ref, "refs/heads/") || strings.Contains(ref, "..") {
 		return ""
-	}
-	common := gitdir
-	if c := strings.TrimSpace(readSmallFile(filepath.Join(gitdir, "commondir"))); c != "" {
-		if !filepath.IsAbs(c) {
-			c = filepath.Join(gitdir, c)
-		}
-		common = c
 	}
 	if oid := fullCommit(strings.TrimSpace(readSmallFile(filepath.Join(common, filepath.FromSlash(ref))))); oid != "" {
 		return oid

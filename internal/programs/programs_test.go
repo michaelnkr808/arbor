@@ -225,7 +225,7 @@ func TestOpenCodeRefusals(t *testing.T) {
 		if a == StartPicker || a == Notify || a == Delete || a == Reply || a == Usage {
 			continue
 		}
-		if a == StartIdentity || a == Pause || a == Branch || a == Close || a == Restart || a == BringBack || a == Fold || a == ReviewManual || a == Headless || a == Drive {
+		if a == StartIdentity || a == Pause || a == Branch || a == Close || a == Restart || a == BringBack || a == Fold || a == ReviewManual || a == Headless || a == Drive || a == Lead {
 			if ok, why := k.May(a); !ok || why != "" || k.Rule(a).Note == "" {
 				t.Errorf("action %d: allowed %v, reason %q", a, ok, why)
 			}

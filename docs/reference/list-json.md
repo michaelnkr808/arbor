@@ -47,7 +47,7 @@ A field Arbor does not really know is left out, not guessed: absent means unknow
 | `program` | string | `claude`, `codex`, `opencode`, `grok`, `agy` or `muse`. An agent saved with no word is Claude Code's and shows `claude`. A saved agent of a program Arbor does not know shows its own saved word (never `claude`) when that word is only letters, digits, dashes and underscores, cut to 20 characters, and `unknown` otherwise; a hook's `agent` object shows the same word. Always there. |
 | `model` | string | The model the agent was started with, as Arbor recorded it (for example `opus`). Absent when Arbor did not start it or recorded none. It is not read from the running agent. |
 | `state` | string | One of the state words below. Always there. |
-| `needs_you` | boolean | Whether a person is being waited for: true exactly when the Agents list counts the agent as needing you (the same test as its "needs you" section and `arbor waiting`). Always there. |
+| `needs_you` | boolean | Whether a person is being waited for: true exactly when the Agents list counts the agent as needing you (the same test as its "needs you" section; `arbor waiting` counts these agents, and the requests of leads that wait for your answer). Always there. |
 | `folder` | string | The folder the agent works in, when known. Arbor hasn't built it for running OpenCode, Grok Build, Antigravity and Muse Code agents yet. |
 | `origin` | string | How the agent came to be, see below. Absent for a Codex agent, for a worker, and for a running agent of any program but Claude Code: Arbor hasn't built it for those yet. |
 | `tmux_session` | string | The tmux session it runs in, when it has one. |
@@ -74,7 +74,7 @@ The Recent group (agents finished today), a lead's "finished" line and leftover 
 | `state` | Means | A person is waited for? |
 | --- | --- | --- |
 | `needs_you` | It stopped and waits for your answer or approval (also: a lead whose worker is blocked, a folder to trust, the Code Mode question). | Yes. `needs_you` is true. |
-| `asked` | It is idle and its last message ended in a question. A guess from its words. Claude Code, Codex and OpenCode only: Arbor reads no last message of Grok Build, Antigravity or Muse Code. | Maybe: it waits for your reply to that question, but Arbor does not count it as needing you (`arbor waiting` shows it apart, as "asked"). |
+| `asked` | It is idle and its last message ended in a question. A guess from its words: from its transcript for Claude Code, Codex and OpenCode, from its own file and the last answer on its screen for Grok Build and Antigravity, from its screen for Muse Code. | Maybe: it waits for your reply to that question, but Arbor does not count it as needing you (`arbor waiting` shows it apart, as "asked"). |
 | `blocked` | A worker that reported it cannot go on. | Its lead is the one waiting, and the lead shows as `needs_you`. The worker itself is not counted. |
 | `quiet` | It is working but its screen has not changed for a while. A guess that it is stuck; how long is the person's "Quiet after" setting, so it differs between machines. | No. Not counted. |
 | `working` | Busy with a turn (or a worker still running). | No. |

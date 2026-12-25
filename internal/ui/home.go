@@ -59,6 +59,11 @@ func homeBlock(width int) (left, blockW int) {
 	return max(homeMargin, (width-blockW)/2), blockW
 }
 
+func HomeNoteWidth(width int) int {
+	_, w := homeBlock(width)
+	return w
+}
+
 // homeAccent is the colour of Home's ">" and tree mark: the accent.
 func homeAccent() lipgloss.Color { return ThemeAccent }
 

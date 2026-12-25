@@ -311,6 +311,9 @@ func (m *State) healCut(e workspace.StartIntent, entry AgentEntry) bool {
 	server, _ := m.host.TmuxServer()
 	pane := tracking.Pane{Server: server, Session: entry.TmuxName, ID: entry.Pane, First: tracking.Proc{PID: entry.PID, Start: entry.ProcStart}}
 	n.Paused = false
+	lost := m.LeftOut(n, "")
+	left := lost.Words()
+	n.SkipPermissions = n.SkipPermissions && !lost.Barred
 	tracking.WriteProcess(n, tracking.Written{Pane: pane, At: time.Now()})
 	n.ResumeID = entry.SessionID
 	n.ClaudeID, n.LiveKey = entry.ID, entry.Key
@@ -323,7 +326,7 @@ func (m *State) healCut(e workspace.StartIntent, entry AgentEntry) bool {
 		m.host.LogEvent("Agent " + common.Quoted(e.Name) + ": its start note could not be removed (" + common.CleanLine(err.Error(), 160) + ")")
 	}
 	m.host.LogEvent("Agent " + common.Quoted(e.Name) + " runs again: Arbor quit while it was bringing it back, and its record follows that start now (" +
-		fmt.Sprintf("%s %d", entry.Pane, entry.PID) + ")")
-	m.host.SetNotice(e.Name + " was being brought back when Arbor quit; it runs again")
+		fmt.Sprintf("%s %d", entry.Pane, entry.PID) + ")" + left)
+	m.host.SetNotice(e.Name + " was being brought back when Arbor quit; it runs again" + left)
 	return true
 }

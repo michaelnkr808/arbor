@@ -308,7 +308,7 @@ func (d *Desk) RestoreRecorded(ctx context.Context, o StartOptions, oldPID int) 
 	if k := startKind(o.Program); k.Learns(programs.ConversationNamed) && namedSession(o) == "" {
 		return Started{}, false, NothingStarted(errors.New("Arbor brings back " + k.Name + " only into a session it named, and none was given"))
 	}
-	program, err := d.programOf(&o)
+	program, _, err := d.programFor(ctx, &o)
 	if err != nil {
 		return Started{}, false, NothingStarted(err)
 	}
@@ -591,7 +591,7 @@ func (d *Desk) respawnIn(ctx context.Context, o StartOptions, name, program, pan
 	if o.childEnv() {
 		o.unset = d.serverEnvStrip(ctx)
 	}
-	o, err := d.besideOwnersOpenCode(ctx, o)
+	o, err := d.besideOwnersOpenCode(ctx, o, program)
 	if err != nil {
 		return Started{}, NothingStarted(err)
 	}
@@ -657,6 +657,7 @@ func (d *Desk) respawnIn(ctx context.Context, o StartOptions, name, program, pan
 	d.setFlagsOption(ctx, name, o)
 	d.setAskedOption(ctx, name, o)
 	d.rememberReport(pane, pid, givenOf(ctx).report)
+	d.watchHelpers(o, pane)
 	return Started{Name: name, Pane: pane, PID: pid}, nil
 }
 

@@ -19,7 +19,7 @@ const UndeliveredDir = "undelivered"
 const MailFromArbor = "Arbor itself"
 
 // KeepUndelivered writes the whole text of a message that is not delivered
-// under its id and returns the file's path. Files it wrote more than heldKeep
+// under its id and returns the file's path, "" when it could not. Files it wrote more than heldKeep
 // ago go; any other file there stays, and a folder that is a link is refused.
 func (w *Workspace) KeepUndelivered(id, from, to, text string, now time.Time) (string, error) {
 	if !heldIDForm.MatchString(id) {
@@ -49,5 +49,8 @@ func (w *Workspace) KeepUndelivered(id, from, to, text string, now time.Time) (s
 	}
 	path := filepath.Join(dir, id+".txt")
 	head := "From " + cleanOneLine(from, 128) + " to " + cleanOneLine(to, 128) + ", not delivered " + now.Format("2006-01-02 15:04") + "\n\n"
-	return path, writeFileAtomicMode(path, []byte(head+text+"\n"), 0o600)
+	if err := writeFileAtomicMode(path, []byte(head+text+"\n"), 0o600); err != nil {
+		return "", err
+	}
+	return path, nil
 }

@@ -144,6 +144,8 @@ type Settings struct {
 	// lists and closes on y. See AutoSweep.
 	SweepOff bool `json:"sweep_off,omitempty"`
 
+	UpdateLookOff bool `json:"update_look_off,omitempty"`
+
 	ArborToolsOff bool `json:"arbor_tools_off,omitempty"`
 
 	LeadsStartWorkers bool `json:"leads_start_workers,omitempty"`
@@ -639,6 +641,8 @@ func (s Settings) LeadBriefStaleAfter() int {
 
 // AutoSweep reports whether the automatic tmux sweep is on (the default).
 func (s Settings) AutoSweep() bool { return !s.SweepOff }
+
+func (s Settings) UpdateLook() bool { return !s.UpdateLookOff }
 
 func (s Settings) AutoUsage() bool { return !s.UsageAutoOff }
 

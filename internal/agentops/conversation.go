@@ -28,7 +28,8 @@ import (
 // (Claude Code), from what the agent's own process reported (Codex started
 // with Arbor's report, reportedConversation), or from the program's own
 // files in a worktree of the agent's own (Codex started without it,
-// learnConversations). It is never guessed.
+// learnConversations), or in any folder from the lock that names the agent's
+// own process (Muse Code, heldConversation). It is never guessed.
 func (m *State) conversationOf(n *tree.Node) (id, why string) {
 	if reports(n) {
 		if id := m.reportedConversation(n); id != "" {
@@ -52,6 +53,9 @@ func (m *State) conversationOf(n *tree.Node) (id, why string) {
 	k := programs.ByRuntime(n.AgentRuntime)
 	if !k.Learns(programs.ConversationOwnFolder) {
 		return "", "Arbor has no conversation id for it"
+	}
+	if sharesFolder(n) {
+		return "", cantTell(k, "it never saw a session that only this agent's own process had open")
 	}
 	if m.book().threads[n.ID] > 1 {
 		return "", "more than one " + k.Name + " conversation ran in its worktree, and Arbor can't tell which one is this agent's"
@@ -149,8 +153,25 @@ func (m *State) conversationFromDisk(n *tree.Node, why string) (id, since, mayBe
 // (standing); otherwise Arbor can no longer tell which is the agent's and
 // continues none.
 func (m *State) conversationNow(n *tree.Node) (id, why string) {
-	id, why = m.conversationOf(n)
+	if id, why = m.conversationKept(n); why != "" || !runsNow(n) {
+		return id, why
+	}
+	return m.conversationOnScreen(n, id)
+}
+
+func (m *State) conversationToEnd(n *tree.Node) (id, why string) {
+	if id, why = m.conversationNow(n); why != "" {
+		return m.conversationKept(n)
+	}
+	return id, ""
+}
+
+func (m *State) conversationKept(n *tree.Node) (id, why string) {
 	k := programs.ByRuntime(n.AgentRuntime)
+	if sharesFolder(n) {
+		return m.heldConversation(n)
+	}
+	id, why = m.conversationOf(n)
 	if why == "" && reports(n) {
 		if !codexKept(id, agentFolder(n)) {
 			return "", codexcli.Missing.Refusal(k.Name, id)
@@ -166,7 +187,11 @@ func (m *State) conversationNow(n *tree.Node) (id, why string) {
 		}
 		return id, ""
 	}
-	if why := standing(n, id).Refusal(k.Name, id); why != "" {
+	stands, wayOut := standing(n, id)
+	if why := stands.Refusal(k.Name, id); why != "" {
+		if stands == codexcli.NotAlone && runsNow(n) {
+			why += wayOut
+		}
 		return "", why
 	}
 	return id, ""
@@ -176,13 +201,14 @@ func (m *State) conversationNow(n *tree.Node) (id, why string) {
 // conversations that began in its worktree since the tmux session it was
 // learned in began (tree.Node.ResumeSince; every one of the worktree's when
 // the record does not say), leaving out the ones :close ended for it
-// (tree.Node.PrevResumeIDs).
-func standing(n *tree.Node, id string) codexcli.Standing {
+// (tree.Node.PrevResumeIDs). wayOut is what puts id back when another ran
+// there since, "" when nothing does.
+func standing(n *tree.Node, id string) (stands codexcli.Standing, wayOut string) {
 	if programs.ByRuntime(n.AgentRuntime).IsAntigravity() {
-		return agyStanding(id, n.WorktreePath)
+		return agyStanding(id, n.WorktreePath), agyWayOut
 	}
 	since, _ := time.Parse(time.RFC3339Nano, n.ResumeSince)
-	return codexStanding(id, n.WorktreePath, since, n.PrevResumeIDs)
+	return codexStanding(id, n.WorktreePath, since, n.PrevResumeIDs), ""
 }
 
 // reports reports whether the agent of record n tells Arbor its own
@@ -215,6 +241,15 @@ func (m *State) reportedConversation(n *tree.Node) string {
 			}
 		}
 		if id := codexAgentConversation(reported, agentFolder(n)); id != "" {
+			at := func(thread string) int {
+				return slices.IndexFunc(reported, func(r codexcli.Reported) bool { return r.ID == thread })
+			}
+			if had := at(n.ResumeID); n.ResumeReported && had >= 0 && had < at(id) {
+				return n.ResumeID
+			}
+			if moved, err := time.Parse(time.RFC3339Nano, n.ResumeSince); err == nil && n.ResumeReported && reported[at(id)].At.Before(moved) {
+				return n.ResumeID
+			}
 			return id
 		}
 	}
@@ -303,16 +338,16 @@ func (m *State) learnReported(n *tree.Node) bool {
 		if n.ResumeReported && n.ResumeID == newest.Thread {
 			return false
 		}
-		if at, seen := b.reportsJudged[n.ID]; seen && at.Equal(newest.At) {
+		if was, seen := b.reportsJudged[n.ID]; seen && was.at.Equal(newest.At) && (was.found || time.Since(was.looked) < codexcli.LookAgain) {
 			return false
 		}
 	}
 	id := m.reportedConversation(n)
 	if ok && (id == newest.Thread || time.Since(newest.At) > codexcli.ReportSettle) {
 		if b.reportsJudged == nil {
-			b.reportsJudged = map[string]time.Time{}
+			b.reportsJudged = map[string]judgedReport{}
 		}
-		b.reportsJudged[n.ID] = newest.At
+		b.reportsJudged[n.ID] = judgedReport{at: newest.At, looked: time.Now(), found: id == newest.Thread}
 	}
 	if id == "" || n.ResumeReported && n.ResumeID == id {
 		return false
@@ -331,10 +366,7 @@ func keepContinued(n *tree.Node, id string) {
 	if id == "" || !reports(n) {
 		return
 	}
-	if n.ResumeID != id {
-		n.ResumeID, n.ResumeSince = id, ""
-	}
-	n.ResumeReported = true
+	n.ResumeID, n.ResumeSince, n.ResumeReported = id, "", true
 }
 
 // codexAgentConversation is codexcli.AgentConversation in Codex's own
@@ -400,6 +432,73 @@ var agyProcesses = func() ([]agycli.Proc, error) {
 func museDataNow() string {
 	home, _ := os.UserHomeDir()
 	return musecli.DataDir(home)
+}
+
+func sharesFolder(n *tree.Node) bool {
+	return programs.ByRuntime(n.AgentRuntime).Learns(programs.ConversationHeld) && !ownWorktree(n)
+}
+
+func runsNow(n *tree.Node) bool { return !n.Paused && !n.StoppedByRestart && n.Process.TmuxPID > 1 }
+
+func cantTell(k programs.Kind, why string) string {
+	return "Arbor can't tell which " + k.Name + " session is this agent's: " + why + ", so it will not guess one"
+}
+
+func (m *State) heldConversation(n *tree.Node) (id, why string) {
+	k := programs.ByRuntime(n.AgentRuntime)
+	others := m.conversationsOfOthers(n)
+	if runsNow(n) {
+		id, why = readMuseLocks(n.Process.TmuxPID).Held(agentFolder(n), n.Process.TmuxPID, n.PrevResumeIDs)
+		if why == "" && slices.Contains(others, id) {
+			why = "another agent's record has session " + id + " too"
+		}
+		if why != "" {
+			return "", cantTell(k, why)
+		}
+		return id, ""
+	}
+	if id, why = m.conversationOf(n); why != "" {
+		return "", why
+	}
+	if slices.Contains(others, id) {
+		return "", cantTell(k, "another agent's record has session "+id+" too")
+	}
+	began := tracking.ParseStart(n.Process.PaneStart)
+	left, err := musecli.ReadLocksSince(museDataNow(), began).Left(n.Process.TmuxPID, began)
+	if err != nil {
+		return "", cantTell(k, "it couldn't read "+k.Name+"'s session locks ("+common.CleanLine(err.Error(), 160)+")")
+	}
+	for _, l := range left {
+		if l != id && !slices.Contains(n.PrevResumeIDs, l) && !slices.Contains(others, l) {
+			return "", cantTell(k, "its last process had session "+l+" open, and its record names "+id)
+		}
+	}
+	if why := museRefusal(id, agentFolder(n), 0); why != "" {
+		return "", why
+	}
+	return id, ""
+}
+
+func (m *State) conversationsOfOthers(n *tree.Node) []string {
+	var ids []string
+	project := m.host.Project().ID
+	for _, e := range m.host.ProjectEngines() {
+		same := e.host.Project().ID == project
+		for _, o := range e.agentNodes() {
+			if o.ResumeID != "" && o.Status != tree.StatusKilled && o.Status != tree.StatusFolded && !(same && o.ID == n.ID) {
+				ids = append(ids, o.ResumeID)
+			}
+		}
+	}
+	return ids
+}
+
+var readMuseLocks = func(pids ...int) musecli.Locks {
+	return musecli.ReadLocks(museDataNow(), pids...)
+}
+
+var museNames = func(id string, pid int) bool {
+	return musecli.Names(museDataNow(), id, pid)
 }
 
 var museLearned = func(dir string, since time.Time, ended []string, pane int) string {
@@ -474,18 +573,28 @@ type learner struct {
 	n     *tree.Node
 	dir   string
 	since time.Time
+	held  bool
 }
 
 // conversationLearner says whether the record n of a listed agent may learn
 // its conversation from its program's own files (programs.ConversationOwnFolder)
 // this poll: it has none yet, it runs in the tmux session its record names,
 // in a worktree of its own, and no other agent of the poll works there
-// (shared). Otherwise the count of conversations seen for it is dropped.
+// (shared), or its program's lock names the process that has a session open
+// (programs.ConversationHeld). Otherwise the count of conversations seen for
+// it is dropped.
 func (m *State) conversationLearner(n *tree.Node, e AgentEntry, shared bool) (learner, bool) {
 	k := programs.ByRuntime(n.AgentRuntime)
 	if n.Type != tree.NodeAgent || n.Outside || n.Paused || n.StoppedByRestart || !k.Learns(programs.ConversationOwnFolder) ||
 		n.Process.TmuxSession == "" || n.Process.TmuxSession != e.TmuxName {
 		return learner{}, false
+	}
+	if sharesFolder(n) {
+		dir := agentFolder(n)
+		return learner{n: n, dir: dir, held: true}, runsNow(n) && !museNames(n.ResumeID, n.Process.TmuxPID) && sameFolder(dir, e.Worktree)
+	}
+	if k.Learns(programs.ConversationHeld) && n.ResumeID != "" && ownWorktree(n) && sameFolder(n.WorktreePath, e.Worktree) {
+		return learner{n: n, dir: n.WorktreePath, held: true}, runsNow(n) && !museNames(n.ResumeID, n.Process.TmuxPID)
 	}
 	if n.ResumeID != "" || reports(n) || e.SessionBegan.IsZero() || !ownWorktree(n) || !sameFolder(n.WorktreePath, e.Worktree) || shared {
 		delete(m.book().threads, n.ID)
@@ -535,9 +644,24 @@ func (m *State) learnConversations(ls []learner, polledAt time.Time, all []Agent
 	changed := false
 	var procs []agycli.Proc
 	probed, probeFailed := false, false
+	var locks *musecli.Locks
 	for _, l := range ls {
 		var ids []string
-		if programs.ByRuntime(l.n.AgentRuntime).IsMuse() {
+		if l.held {
+			if locks == nil {
+				var pids []int
+				for _, o := range ls {
+					if o.held {
+						pids = append(pids, o.n.Process.TmuxPID)
+					}
+				}
+				read := readMuseLocks(pids...)
+				locks = &read
+			}
+			if id, _ := locks.Held(l.dir, l.n.Process.TmuxPID, l.n.PrevResumeIDs); id != "" && id != l.n.ResumeID {
+				ids = []string{id}
+			}
+		} else if programs.ByRuntime(l.n.AgentRuntime).IsMuse() {
 			if id := museLearned(l.dir, l.since, l.n.PrevResumeIDs, l.n.Process.TmuxPID); id != "" {
 				ids = []string{id}
 			}
@@ -558,7 +682,10 @@ func (m *State) learnConversations(ls []learner, polledAt time.Time, all []Agent
 		if len(ids) != 1 {
 			continue
 		}
-		l.n.ResumeID, l.n.ResumeSince = ids[0], l.since.UTC().Format(time.RFC3339Nano)
+		l.n.ResumeID, l.n.ResumeSince = ids[0], ""
+		if !l.held {
+			l.n.ResumeSince = l.since.UTC().Format(time.RFC3339Nano)
+		}
 		k := programs.ByRuntime(l.n.AgentRuntime)
 		m.host.LogEvent("Agent " + common.Quoted(agentName(l.n)) + ": its " + k.Name + " conversation is " + l.n.ResumeID)
 		changed = true
@@ -582,5 +709,5 @@ func namedUnknown(n *tree.Node) string {
 	if !k.Learns(programs.ConversationNamed) || tmuxdesk.NamedSessionID(k, n.ResumeID) {
 		return ""
 	}
-	return "Arbor doesn't know which " + k.Name + " session it is in: it was started without a session id of Arbor's (an older Arbor started it), so Arbor will not guess one"
+	return tracking.NamedUnknown(n)
 }

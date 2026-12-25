@@ -192,7 +192,7 @@ func (m *Model) closeStartedCodex(r *closeState, msg closeStartedMsg) tea.Cmd {
 	if msg.codex != nil {
 		fresh = *msg.codex
 	}
-	t := m.keyStore().tree
+	t, said := m.keyStore().tree, ""
 	if n := t.Get(r.node); n != nil {
 		n.Paused, n.StoppedByRestart = false, false
 		if r.oldID != "" && !slices.Contains(n.PrevResumeIDs, r.oldID) {
@@ -206,9 +206,10 @@ func (m *Model) closeStartedCodex(r *closeState, msg closeStartedMsg) tea.Cmd {
 		m.agents.NoteRestarted(agentsview.RestoreSpec{Runtime: tree.RuntimeCodex, Dir: r.dir, Name: r.name, Model: n.AgentModel, Skip: n.SkipPermissions,
 			Role: n.AgentRole, Effort: n.AgentEffort, Permission: n.AgentPermission, Flags: n.AgentFlags, OwnerName: n.AgentName, AskedName: n.AskedName, ProjectID: r.projectID},
 			agentsview.Restored{Name: st.Name, Pane: st.Pane, PID: st.PID})
+		said = m.closeModelSaid(r, n)
 		m.persistKeys()
 	}
-	line := "Agent " + common.Quoted(name) + " closed: started again as a new Codex conversation"
+	line := "Agent " + common.Quoted(name) + " closed: started again as a new Codex conversation" + said
 	if r.oldID != "" {
 		line += "; its old conversation " + r.oldID + " stays on disk (codex resume " + r.oldID + " in " + r.dir + ")"
 	}
@@ -223,7 +224,7 @@ func (m *Model) closeStartedCodex(r *closeState, msg closeStartedMsg) tea.Cmd {
 	_ = m.closeLog(r, line)
 	lead, path := r.lead, r.briefPath
 	release := m.closeClear(r)
-	m.notice = "Closed " + name + ": it starts again as a new conversation"
+	m.notice = "Closed " + name + ": it starts again as a new conversation" + said
 	if st.Note != "" {
 		why := "the shell left in its pane " + leftWhy(st)
 		if st.KeptOpen {
@@ -232,10 +233,14 @@ func (m *Model) closeStartedCodex(r *closeState, msg closeStartedMsg) tea.Cmd {
 		m.notice += ", as " + common.CleanLine(st.Name, 30) + " (" + why + ")"
 	}
 	switch {
+	case agentsview.FirstHeld(fresh.PromptErr):
+		m.notice += "; its first message waits: " + common.CleanLine(fresh.PromptErr.Error(), 200)
 	case lead && fresh.PromptErr != nil:
-		m.notice = "Closed " + name + ", but Arbor could not type its first message (" + common.CleanLine(fresh.PromptErr.Error(), 80) + "): " + closeBriefHint(path)
+		m.notice = "Closed " + name + ", but Arbor could not type its first message (" + common.CleanLine(fresh.PromptErr.Error(), 80) + "): " + closeBriefHint(path) + said
 	case lead:
-		m.notice = "Closed " + name + ": it starts again from its brief"
+		m.notice = "Closed " + name + ": it starts again from its brief" + said
+	case fresh.PromptErr != nil && !fresh.Prompted:
+		m.notice += "; its project lines were not typed (" + common.CleanLine(fresh.PromptErr.Error(), 80) + ")"
 	case fresh.Prompted && fresh.PromptErr != nil:
 		m.notice += "; its identity prompt was not typed (" + common.CleanLine(fresh.PromptErr.Error(), 80) + "): paste it yourself"
 	case fresh.Prompted:

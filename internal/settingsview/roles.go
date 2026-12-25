@@ -75,8 +75,9 @@ var agentCoreKeys = []string{"name", "description", "model", "effort", "tools", 
 // roleHints are the allowed values shown beside each form row, short.
 var roleHints = map[string]string{
 	"name":             "any name, unique",
-	"kind":             "agent | headless | review",
-	"backend":          "claudecode | codex | opencode | grok | antigravity | muse, or any program (kind agent only)",
+	"kind":             "agent | headless | review | worker",
+	"when":             "one line: when to use this worker (kind worker only)",
+	"backend":          "claudecode | codex | opencode | grok | antigravity | muse, or any program (kind agent or worker)",
 	"model":            "a model name, or none",
 	"permission":       "none | acceptEdits | plan | manual | dontAsk | auto",
 	"skip_permissions": "true | false (kind agent only)",
@@ -193,15 +194,16 @@ type identityGroup int
 
 // The groups, top to bottom.
 const (
-	groupAgents  identityGroup = iota // kind agent
-	groupJobs                         // kind headless: Fold, Crew worker
-	groupReviews                      // kind review
-	groupBad                          // role files that can't be used
-	groupClaude                       // Claude Code's own agents, read-only
+	groupAgents identityGroup = iota // kind agent
+	groupWorkers
+	groupJobs    // kind headless: Fold, Crew worker
+	groupReviews // kind review
+	groupBad     // role files that can't be used
+	groupClaude  // Claude Code's own agents, read-only
 )
 
 // groupHeads are the small dim headings, by group.
-var groupHeads = [...]string{"Agents", "Background jobs", "Reviews", "Can't be used", "From Claude Code (read-only)"}
+var groupHeads = [...]string{"Agents", "Workers", "Background jobs", "Reviews", "Can't be used", "From Claude Code (read-only)"}
 
 // roleGroup is the group of a role's kind.
 func roleGroup(k workspace.RoleKind) identityGroup {
@@ -210,6 +212,8 @@ func roleGroup(k workspace.RoleKind) identityGroup {
 		return groupJobs
 	case workspace.RoleReview:
 		return groupReviews
+	case workspace.RoleWorker:
+		return groupWorkers
 	case workspace.RoleAgent:
 		// the first group, below
 	}
@@ -239,7 +243,7 @@ func (t *rolesTab) entries() []roleEntry {
 		visible = append(visible, roleEntry{group: g, kind: entryRole, idx: slot.Index, depth: slot.Depth, parent: slot.Parent, hasKids: slot.HasChildren, foldOpen: open})
 	}
 	var out []roleEntry
-	for _, g := range []identityGroup{groupAgents, groupJobs, groupReviews} {
+	for _, g := range []identityGroup{groupAgents, groupWorkers, groupJobs, groupReviews} {
 		for _, e := range visible {
 			if e.group == g {
 				out = append(out, e)
@@ -495,7 +499,11 @@ func (s *State) identityDetail(h Host, width, height int) string {
 			d.Prompt, d.PromptHint = nil, ""
 			d.Keys = []string{"j k move", "↵ change", "e prompt", "Esc back"}
 		default:
-			d.Lines = append(d.Lines, roleSummaryLines(tab.roles, r, h.UserHome())...)
+			lines := roleSummaryLines(tab.roles, r, h.UserHome())
+			if r.Kind == workspace.RoleWorker {
+				lines = slices.Insert(lines, 2, workerLines(helperAnswers(h), r)...)
+			}
+			d.Lines = append(d.Lines, lines...)
 			d.Prompt = tab.previews[r.File]
 			if len(d.Prompt) == 0 {
 				d.Prompt = []string{"(no prompt text yet)"}
@@ -531,7 +539,7 @@ func (s *State) identityDetail(h Host, width, height int) string {
 	}
 	switch tab.mode {
 	case RoleKind:
-		d.Question = "New identity: 1 agent  2 background job  3 review (Esc cancels)"
+		d.Question = "New identity: 1 agent  2 background job  3 review  4 worker (Esc cancels)"
 	case RoleName, RoleText:
 		d.Input = tab.input.View()
 	case RoleDelete:
@@ -562,6 +570,8 @@ func kindWord(k workspace.RoleKind) string {
 		return "background job"
 	case workspace.RoleReview:
 		return "review"
+	case workspace.RoleWorker:
+		return "worker"
 	case workspace.RoleAgent:
 		// "agent", below
 	}
@@ -621,7 +631,8 @@ func permissionWords(mode string) string {
 func (s *State) roleFormLines(h Host, r workspace.Role) []ui.PageLine {
 	tab := &s.page.roles
 	var lines []ui.PageLine
-	for i, key := range workspace.RoleFieldKeys() {
+	keys := workspace.FieldKeysOf(r.Kind)
+	for i, key := range keys {
 		mark, style := "  ", ui.PageDim
 		if i == tab.formRow {
 			mark, style = "▸ ", ui.PageText
@@ -630,9 +641,13 @@ func (s *State) roleFormLines(h Host, r workspace.Role) []ui.PageLine {
 		if key == "prompt_file" && r.PromptFile != "" {
 			value = common.DisplayPath(r.PromptFile, h.UserHome())
 		}
-		lines = append(lines, ui.PageLine{Text: mark + key + ": " + common.CleanLine(value, 60), Style: style})
+		value = common.CleanLine(value, 60)
+		if r.Backend != "" && slices.Contains(r.NotUsed(r.Backend), key+" "+value) {
+			value += " (not used on " + common.BackendName(r.Backend) + ")"
+		}
+		lines = append(lines, ui.PageLine{Text: mark + key + ": " + value, Style: style})
 	}
-	hint := roleHint(r, workspace.RoleFieldKeys()[common.ClampTo(tab.formRow, len(workspace.RoleFieldKeys()))])
+	hint := roleHint(r, keys[common.ClampTo(tab.formRow, len(keys))])
 	return append(lines, ui.PageLine{}, ui.PageLine{Label: "allowed:", Text: hint, Style: ui.PageDim})
 }
 
@@ -706,10 +721,12 @@ func roleFieldValue(r workspace.Role, key string) string {
 	case "kind":
 		return string(r.Kind)
 	case "backend":
-		if r.Backend == "" && r.Kind == workspace.RoleAgent {
+		if r.Backend == "" && (r.Kind == workspace.RoleAgent || r.Kind == workspace.RoleWorker) {
 			return anyProgramChoice
 		}
 		return r.Backend
+	case workspace.WhenKey:
+		return r.When
 	case "model":
 		return r.Model
 	case "effort":
@@ -933,7 +950,7 @@ func (s *State) handleRoleDeleteKey(h Host, msg tea.KeyMsg) {
 // handleFormKey moves through the form and starts editing a row.
 func (s *State) handleFormKey(h Host, msg tea.KeyMsg) tea.Cmd {
 	tab := &s.page.roles
-	rows := len(workspace.RoleFieldKeys())
+	rows := len(s.formKeys())
 	switch msg.String() {
 	case "esc":
 		tab.mode, tab.message = RoleList, ""
@@ -961,7 +978,9 @@ func (s *State) beginFieldEdit(h Host) tea.Cmd {
 	}
 	tab.message = ""
 	r := *sel.Role
-	tab.editKey = workspace.RoleFieldKeys()[tab.formRow]
+	keys := workspace.FieldKeysOf(r.Kind)
+	tab.formRow = common.ClampTo(tab.formRow, len(keys))
+	tab.editKey = keys[tab.formRow]
 	tab.choices = s.fieldChoices(r, tab.editKey)
 	if tab.choices == nil {
 		s.beginTextEdit(tab.editKey, roleFieldValue(r, tab.editKey))
@@ -998,7 +1017,7 @@ func pickChoices(r workspace.Role, key string) []string {
 		}
 		return out
 	case "backend":
-		if r.Kind == workspace.RoleAgent {
+		if r.Kind == workspace.RoleAgent || r.Kind == workspace.RoleWorker {
 			return append(workspace.RoleBackends(), anyProgramChoice)
 		}
 		return workspace.RoleBackends()

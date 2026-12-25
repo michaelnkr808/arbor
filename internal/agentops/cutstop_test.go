@@ -14,6 +14,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/michaelnkr808/arbor/internal/claudecode"
+	"github.com/michaelnkr808/arbor/internal/codexcli"
 	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
 	"github.com/michaelnkr808/arbor/internal/tracking"
@@ -31,6 +32,11 @@ type stopRig struct {
 
 func eachStop(t *testing.T, run func(t *testing.T, r *stopRig, stop func() tea.Cmd)) {
 	t.Helper()
+	wasCodex, wasAgy, wasMuse := codexStanding, agyStanding, museRefusal
+	t.Cleanup(func() { codexStanding, agyStanding, museRefusal = wasCodex, wasAgy, wasMuse })
+	codexStanding = func(string, string, time.Time, []string) codexcli.Standing { return codexcli.Alone }
+	agyStanding = func(string, string) codexcli.Standing { return codexcli.Alone }
+	museRefusal = func(string, string, int) string { return "" }
 	ways := map[string]func(r *stopRig) tea.Cmd{
 		":restart": func(r *stopRig) tea.Cmd {
 			r.st.fold = &agentFold{Mode: modeRestartAll, Restart: &restartRun{Items: []restartItem{{NodeID: r.n.ID, Own: true, Session: "keen", Pane: "%1", PanePID: 100,
@@ -38,6 +44,7 @@ func eachStop(t *testing.T, run func(t *testing.T, r *stopRig, stop func() tea.C
 			return r.st.restartStep(0)
 		},
 		"w": func(r *stopRig) tea.Cmd {
+			r.h.sources = map[string]SideSource{agentKey(r.n): {Fork: r.n.ResumeID, Folder: r.n.ClaudeCwd, ListedPane: "%1"}}
 			r.st.fold = &agentFold{Mode: modePause, Phase: foldReady, Plan: foldPlan{ChildID: r.n.ID, ChildName: "keen", Project: "p1", InFolder: true, Runtime: r.k.Runtime,
 				Session: "keen", Pane: "%1", PID: 100, ResumeID: r.n.ResumeID, Worktree: r.n.ClaudeCwd}}
 			return r.st.pauseRun()

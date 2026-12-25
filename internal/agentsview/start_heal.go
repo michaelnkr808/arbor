@@ -65,6 +65,13 @@ func (m *State) settleStart(n workspace.StartNote, look startsLook) bool {
 	}
 	waits := own && !answer.asked && time.Since(answer.at) < wait
 	if runs && m.recordHolds(p) {
+		if !own && n.ModelFrom != "" {
+			_ = m.host.InProject(n.Project, func(t *tree.Manager, persist func()) {
+				if giveModel(t, p.Pane, p.PID, givenModel{model: n.Model, from: n.ModelFrom}) {
+					persist()
+				}
+			})
+		}
 		switch {
 		case n.First == nil:
 			m.dropStart(n)
@@ -325,7 +332,12 @@ func (m *State) stopOfStart(n workspace.StartNote) workspace.StopNote {
 }
 
 func pauseAdopted(r *tree.Node, e workspace.StopNote) {
-	tracking.PauseAdopted(r, firstText(e.Session, r.Process.TmuxSession), firstText(e.Flags, r.AgentFlags), firstText(e.OwnerName, r.AgentName))
+	l := tracking.NotedLaunch(e)
+	if e.Token == "" {
+		l = tracking.LaunchedOf(r)
+	}
+	l.Flags, l.Name = firstText(l.Flags, r.AgentFlags), firstText(l.Name, r.AgentName)
+	tracking.PauseAdopted(r, firstText(e.Session, r.Process.TmuxSession), l)
 }
 
 func (m *State) recordOfStart(t *tree.Manager, n workspace.StartNote) *tree.Node {
@@ -398,6 +410,9 @@ func (m *State) writeStartAgain(t *tree.Manager, r *tree.Node, n workspace.Start
 		r.ResumeReported = n.Conv != "" && n.Report.Name != ""
 	}
 	tracking.WriteProcess(r, tracking.Written{Pane: pane, At: time.Now()})
+	if n.ModelFrom != "" {
+		r.AgentModel, r.ModelFrom = n.Model, n.ModelFrom
+	}
 	if n.Greets && n.First == nil {
 		tracking.NoteGreeted(r, n.At)
 	}

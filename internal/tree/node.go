@@ -157,6 +157,7 @@ type Node struct {
 	// disk untouched, so claude --resume ID in the agent's folder brings one
 	// back by hand. Omitted when empty.
 	PrevResumeIDs []string `json:"prev_resume_ids,omitempty"`
+	LeftResumeIDs []string `json:"left_resume_ids,omitempty"`
 	// GivenID is the id Arbor last gave a new conversation of this agent
 	// itself (claude --session-id: :close's fresh start, or a restore that
 	// starts fresh for want of a transcript), recorded as ResumeID at once so
@@ -193,6 +194,14 @@ type Node struct {
 	// it was running when the machine or tmux went away: its row is dim and R
 	// (or w on it) restores it. All omitted when empty.
 	AgentModel      string `json:"agent_model,omitempty"`
+	ModelFrom       string `json:"model_from,omitempty"`
+	ModelSeen       string `json:"model_seen,omitempty"`
+	ModelShown      string `json:"model_shown,omitempty"`
+	ModelRan        string `json:"model_ran,omitempty"`
+	ModelSet        string `json:"model_set,omitempty"`
+	ModelSetAt      int64  `json:"model_set_at,omitempty"`
+	ModelSwitched   bool   `json:"model_switched,omitempty"`
+	ModelWas        string `json:"-"`
 	SkipPermissions bool   `json:"skip_permissions,omitempty"`
 	EndedByYou      bool   `json:"ended_by_you,omitempty"`
 	// AgentRole is the identity (role) the agent was started with, and
@@ -205,8 +214,12 @@ type Node struct {
 	// AgentFlags are the owner's extra flags for claude, as typed in the c
 	// picker's Command line (words split like a shell, saved in the form
 	// tmuxdesk.JoinFlags writes), given again at every start of the agent.
-	// Empty for none and for old files.
-	AgentFlags string `json:"agent_flags,omitempty"`
+	// Empty for none and for old files. The file gets none of their values that
+	// may hold a secret (MarshalJSON); this window holds them whole.
+	AgentFlags      string `json:"agent_flags,omitempty"`
+	AgentPromptFile string `json:"agent_prompt_file,omitempty"`
+	LaunchLost      string `json:"launch_lost,omitempty"`
+	LaunchGone      string `json:"launch_gone,omitempty"`
 	// AgentName is the --name the owner gave an agent Arbor did not start
 	// (claude --name hd in a tmux session of another name), kept once Arbor
 	// takes the agent over (:restart, :close): every later start (R, w,
@@ -227,6 +240,7 @@ type Node struct {
 	// in ("" in the project's own folder). It is read again on every poll and
 	// never saved.
 	OutsideBranch string `json:"-"`
+	ByHand        bool   `json:"-"`
 	// MergedNote is set when a fold merged this agent's code into its parent
 	// but the agent could not be stopped (so it is still running and keeps its
 	// folder and branch): the fold's summary. The node then stays a live agent,

@@ -198,6 +198,13 @@ func (m *Model) gateID() string {
 			b.WriteString("|inbox:" + it.ID)
 		}
 	}
+	if m.updateAsks() {
+		u := &m.home.update
+		b.WriteString("|update:" + u.found.Version + "|" + u.ready)
+		if u.asks {
+			b.WriteString("|" + u.why)
+		}
+	}
 	return b.String()
 }
 
@@ -287,6 +294,8 @@ func (m *Model) pasteNotTaken(k tea.KeyMsg) bool {
 	return true
 }
 
+const openCodeStartTooClose = " was not taken: it came right behind the text, and an OpenCode start takes it only by itself. Press it again"
+
 // burstGroupTakes holds a burst (several runes in one message, with no text
 // box open), and every key that follows it before burstGap ends, so the
 // whole read is counted before any of it runs (burstFlush).
@@ -341,6 +350,11 @@ func (m *Model) burstGroupTakes(k tea.KeyMsg) (bool, tea.Cmd) {
 		g.lone = false // a space right behind a lone letter: a paste, counted whole
 		g.keys = append(g.keys, k)
 		m.oneKeyArrived() // a check's answer that lands while the read is held came up by itself
+		return true, nil
+	case m.letterHold && !k.Paste && m.agents.OpenCodeStartInView() && m.takesText() && k.Type != tea.KeyEsc && editsText(k):
+		return false, nil
+	case m.letterHold && !k.Paste && !m.gate.quiet && m.agents.OpenCodeStartInView() && m.takesText() && (k.Type == tea.KeyEnter || k.Type == tea.KeyCtrlF):
+		m.notice = k.String() + openCodeStartTooClose
 		return true, nil
 	case m.letterHold && !k.Paste && (m.questionOpen() && !m.lineOverQuestion() && !m.requestTyping() || m.agents.OpenCodeStartInView() || m.inboxAnswersOnRow() && (k.Type != tea.KeyRunes || k.String() == "y" || k.String() == "n")):
 	case m.replyWait.on || m.takesText() || m.agents.NotesTakeKeys():

@@ -44,8 +44,12 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 func (m *Model) routeKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	m.agents.CheckSignInOffer(m.notice)
 	m.notice, m.flowNote = "", ""
+	m.closeSaidOnKey()
 	m.settingsOnKey() // the startup notes have been seen
 	if msg.String() == "ctrl+c" {
+		if m.updateStop() {
+			return m, nil
+		}
 		return m.quit()
 	}
 	if m.heldKeyRefused(msg) { // the open project is held elsewhere: only keys that change nothing (projectlock.go)
@@ -210,17 +214,13 @@ func (m *Model) handleLeftPaneKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	// but Settings it jumps to the next agent that
 	// needs you (agents_nextup.go in agentsview). Vim mode does not use W, and
 	// no view or core flow does, so it works the same with vim on or off.
-	if msg.String() == nextUpKey && m.oneOverlayView() && len(m.agents.NextUpRows()) == 0 {
+	if msg.String() == nextUpKey && m.oneOverlayView() && len(m.agents.NextUpRows())+len(m.inbox.Requests) == 0 {
 		m.notice = "Nothing is waiting for you" // the page stays: there is nowhere to go
 		return m, nil
 	}
 	if msg.String() == nextUpKey && (m.view != common.ViewSettings || m.oneOverlayView()) { // Settings as a page: W too
 		m.closeOverlay() // the next agent is on the list, behind any panel
-		m.agents.NextUp()
-		if m.inbox.Open {
-			m.inboxFollowAgents() // the inbox's cursor goes with it (inbox.go)
-		}
-		return m, nil
+		return m, m.nextUp()
 	}
 	// The flip key works wherever W does.
 	if msg.String() == flipKey && (m.view != common.ViewSettings || m.oneOverlayView()) {

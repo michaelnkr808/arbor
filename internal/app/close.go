@@ -127,6 +127,7 @@ var (
 
 // closeState is the one close this window runs.
 type closeState struct {
+	atWork                     bool
 	phase                      closePhase
 	key, name, projectID, node string // the row key, the agent's (tmux) name, its project, its node id
 	// label is the agent's name as the list shows it (the row's name), which
@@ -140,6 +141,7 @@ type closeState struct {
 	// model, permissions, effort, flags and settings, and its record says so
 	// from then on.
 	outside   *closeOutside
+	left      tracking.Left
 	first     *agentsview.FirstMessage
 	lead      bool   // the project's lead: its new conversation gets a first message
 	briefPath string // a lead's brief
@@ -208,6 +210,7 @@ type (
 		offset      int64 // the transcript's size right before "/close" went in
 		err         error
 		lockBusy    bool // the typing lock stayed taken: nothing was claimed or typed
+		atWork      bool
 	}
 	// closeSummaryMsg is a look at the transcript: done when the last message
 	// after "/close" is /close's closing summary.
@@ -237,11 +240,13 @@ type (
 		// for a Claude agent.
 		codex *agentsview.CodexFresh
 		// agy is what an Antigravity agent's start gave (closeStartAgyCmd).
-		agy        *agentsview.AntigravityFresh
-		skip       bool
-		permission string
-		first      *agentsview.FirstMessage
-		cut        string
+		agy           *agentsview.AntigravityFresh
+		skip          bool
+		hadSkip       bool
+		hadPermission string
+		permission    string
+		first         *agentsview.FirstMessage
+		cut           string
 	}
 	// closeWatchedMsg is the watch of a new conversation's start a moment
 	// after closeStarted recorded it (closeWatch): err says it ended right
@@ -526,7 +531,7 @@ func (m *Model) closeAsk(row agentsview.Row, project, name string, lead bool) te
 // would start (its question up), or the refusal in the words the bottom line
 // shows. A project's :close (close_project.go) runs the same checks for each
 // of its agents.
-func (m *Model) closeCheck(key, project, name string, lead bool, token string) (closeState, string) {
+func (m *Model) closeCheck(key, project, name string, lead bool, token string, workingToo ...bool) (closeState, string) {
 	var rr *agentsview.RestartRow
 	for _, x := range m.agents.RestartRows() {
 		if x.Key == key {
@@ -572,8 +577,13 @@ func (m *Model) closeCheck(key, project, name string, lead bool, token string) (
 			oldID: rr.SessionID, listID: rr.ListID, lead: lead, claimKey: claimKey, pickEntry: entry, ritual: ritual,
 			target: target, pid: rr.PID, procStart: rr.ProcStart, askPane: rr.Pane}, ""
 	}
-	busy := pick == pickWait && (rr.State == "working" || rr.State == "needs-you")
-	if why := m.tv.RestartRefusal(rr.Key); why != "" && !busy {
+	busy, atWork := pick == pickWait && (rr.State == "working" || rr.State == "needs-you"), false
+	if why := m.tv.RestartRefusal(rr.Key); why == agentops.RestartWorking && slices.Contains(workingToo, true) && !busy {
+		if why := m.tv.RestartRefusalOnceIdle(rr.Key); why != "" {
+			return closeState{}, "Not closed: " + name + ": " + why
+		}
+		busy, atWork = true, true
+	} else if why != "" && !busy {
 		return closeState{}, "Not closed: " + name + ": " + why
 	}
 	own, dir, ok := m.tv.RestartOwn(rr.Key)
@@ -650,11 +660,25 @@ func (m *Model) closeCheck(key, project, name string, lead bool, token string) (
 	if n == nil {
 		return closeState{}, "Not closed: Arbor has no record of " + name + " in " + m.keyStore().proj.Name
 	}
-	r := closeState{phase: closeConfirm, key: rr.Key, name: leadName(*rr), label: name, projectID: project, node: n.ID,
+	left := tracking.Left{}
+	if outside == nil {
+		left = tracking.LeftOut(n, name, tracking.Again{IdentityGone: m.identityGone, Mode: func(skip bool, permission string) (bool, string) {
+			return agentsview.ModeFlags(m.agents.RecordedMode(rr.SessionID, dir), skip, permission)
+		}})
+	}
+	r := closeState{phase: closeConfirm, key: rr.Key, name: leadName(*rr), label: name, projectID: project, node: n.ID, left: left,
 		dir: dir, oldID: rr.SessionID, listID: rr.ListID, target: target, lead: lead, claimKey: claimKey, outside: outside,
 		pick: pick, pickOffset: pickAt, pickEntry: entry, pid: rr.PID, procStart: rr.ProcStart, askPane: rr.Pane,
-		briefPath: briefPath, ritual: ritual, transcript: transcript}
+		briefPath: briefPath, ritual: ritual, transcript: transcript, atWork: atWork}
 	return r, ""
+}
+
+func (m *Model) closeModelSaid(r *closeState, n *tree.Node) string {
+	r.left.Model, n.ModelWas = n.ModelWas, ""
+	if it := m.closeItemOf(r); it != nil {
+		it.left.Name, it.left.Model = r.shown(), r.left.Model
+	}
+	return tracking.Left{Model: r.left.Model}.Words()
 }
 
 // leftWhy is what was wrong with the shell a restart left in the agent's
@@ -677,7 +701,7 @@ func (r *closeState) shown() string {
 // closePrompt is the question on the bottom line, "" when none is up.
 func (m *Model) closePrompt() string {
 	if m.quitAsk {
-		return m.quitQuestion()
+		return m.quitFitted(m.quitRows())
 	}
 	if m.closing.phase != closeConfirm {
 		return ""
@@ -694,20 +718,21 @@ func (m *Model) closePrompt() string {
 	if m.askedYou(m.closing.key) {
 		name += " (" + askedYouWords + ")"
 	}
+	left := m.closing.left.NewlyAsking().Words()
 	switch m.closing.pick {
 	case pickStop:
-		return "Close " + name + "? " + c.Its() + " finished before Arbor quit: Arbor stops it and starts it again as a new conversation, without typing " + c.shown() + " again. y/n"
+		return "Close " + name + "? " + c.Its() + " finished before Arbor quit: Arbor stops it and starts it again as a new conversation, without typing " + c.shown() + " again" + left + ". y/n"
 	case pickWait:
-		return "Close " + name + "? " + c.Its() + " from before Arbor quit has not finished: Arbor waits for it, then starts it again as a new conversation. y/n"
+		return "Close " + name + "? " + c.Its() + " from before Arbor quit has not finished: Arbor waits for it, then starts it again as a new conversation" + left + ". y/n"
 	case pickStale:
 		was, again := closeRitualOf(m.closing.pickEntry), ""
 		if was.command == c.command {
 			again = " again"
 		}
-		return "Close " + name + "? " + was.Its() + " from before Arbor quit finished, but it has worked since: Arbor runs " + c.shown() + again + ", then starts it again as a new conversation. y/n"
+		return "Close " + name + "? " + was.Its() + " from before Arbor quit finished, but it has worked since: Arbor runs " + c.shown() + again + ", then starts it again as a new conversation" + left + ". y/n"
 	case pickNone:
 	}
-	return "Close " + name + "? It runs " + c.shown() + ", then starts again as a new conversation. y/n"
+	return "Close " + name + "? It runs " + c.shown() + ", then starts again as a new conversation" + left + ". y/n"
 }
 
 const askedYouWords = "it asked you something"
@@ -935,6 +960,7 @@ func (m *Model) closeTypeTry(r *closeState) tea.Cmd {
 		defer cancelSend()
 		sending = true
 		msg.err = send(sendCtx, target, text)
+		msg.atWork = closeAtWorkErr(msg.err) && ws.DropCloseJournal(key, token) == nil
 		return msg
 	}
 }
@@ -1039,6 +1065,9 @@ func (m *Model) closeUpdateOne(r *closeState, msg tea.Msg) (tea.Cmd, bool) {
 	case leadKeepMsg:
 		m.handleLeadKeep(msg)
 		return nil, true
+	case closeLeftMsg:
+		m.closeLeftTake(msg)
+		return nil, true
 	case closeCutMsg:
 		return m.closeCutTake(msg), true
 	case closeForgotMsg:
@@ -1114,6 +1143,8 @@ func (m *Model) closeUpdateOne(r *closeState, msg tea.Msg) (tea.Cmd, bool) {
 			release := m.closeClear(r)
 			m.notice = "Not closed: " + name + ": " + closeRanOutWhy() + " before " + what + " was typed; nothing was typed, try again"
 			return release, true
+		case msg.atWork && m.closeTurnAgain(r):
+			return nil, true
 		case msg.err != nil:
 			if it := m.closeItemOf(r); it != nil && closeBoxHeldErr(msg.err) {
 				it.boxText = true
@@ -1242,8 +1273,9 @@ func (m *Model) closeUpdateOne(r *closeState, msg tea.Msg) (tea.Cmd, bool) {
 			return nil, true
 		}
 		_ = m.closeLog(r, "Close of "+common.Quoted(r.shown())+": its first message was typed")
+		said := tracking.Left{Model: r.left.Model}.Words()
 		release := m.closeClear(r)
-		m.notice = "Closed " + name + ": it starts again from its brief"
+		m.notice = "Closed " + name + ": it starts again from its brief" + said
 		return release, true
 	}
 	return nil, false
@@ -1318,7 +1350,7 @@ var closeAuto = true
 
 // closePollTick is closeAfterPoll after a successful agents poll.
 func (m *Model) closePollTick() tea.Cmd {
-	look := m.closeCutLook()
+	look := closeCmds(m.closeCutLook(), m.closeLeftLook())
 	if !closeAuto {
 		return look
 	}
@@ -1338,7 +1370,8 @@ func (m *Model) closeAfterPoll() tea.Cmd {
 
 // closeAfterFailedList is closeAfterPoll after a poll whose Claude Code list
 // failed: only the closes of Codex agents, whose states that poll read from
-// their screens, move on. A Claude agent's close waits for a list that worked.
+// their screens, move on, and a project's close with them. A Claude agent's
+// close waits for a list that worked.
 func (m *Model) closeAfterFailedList() tea.Cmd {
 	if !closeAuto {
 		return nil
@@ -1349,7 +1382,7 @@ func (m *Model) closeAfterFailedList() tea.Cmd {
 			cmds = append(cmds, m.closeOn(r, func() tea.Cmd { return m.closeAfterPollOne(r) }))
 		}
 	}
-	return closeCmds(cmds...)
+	return closeCmds(append(cmds, m.closeAllStep())...)
 }
 
 // closeAfterPollOne is closeAfterPoll for one close under way.
@@ -1595,6 +1628,9 @@ func (m *Model) closeStopped(r *closeState) tea.Cmd {
 		m.notice = "Not closed: " + why
 		return release
 	}
+	if n.ResumeID != "" {
+		r.oldID = n.ResumeID
+	}
 	if how := m.closeLostHow(r); how != lostNone {
 		// Stopped, but the claim is lost: this window does not start it.
 		cmd := m.closeTakenOver(r, "starting it again")
@@ -1612,7 +1648,8 @@ func (m *Model) closeStopped(r *closeState) tea.Cmd {
 		// held, which the new start reads (agentsview giveRoleBack, by name).
 		kept := m.agents.WithoutStraySkip(o.launch)
 		n.AgentModel, n.SkipPermissions, n.AgentPermission = o.launch.Model, kept.Skip, kept.Permission
-		n.AgentEffort, n.AgentFlags = o.launch.Effort(), o.flags
+		n.AgentEffort, n.AgentFlags, n.AgentPromptFile = o.launch.Effort(), o.flags, ""
+		n.LaunchLost, n.LaunchGone = "", ""
 		if o.role != "" {
 			n.AgentRole = o.role
 		}
@@ -1664,12 +1701,16 @@ func (m *Model) closeStopped(r *closeState) tea.Cmd {
 	id, _ := tmuxdesk.NewSessionID()
 	ws, key := m.ws, r.claimKey
 	brief, transcript := r.briefPath, closeTranscript(m.userHome, r.dir, r.oldID)
-	recorded, oldID, permission := m.agents.RecordedMode, r.oldID, n.AgentPermission
+	recorded, oldID, permission, barred := m.agents.RecordedMode, r.oldID, n.AgentPermission, tracking.LeftOut(n, name, tracking.Again{IdentityGone: m.identityGone}).Barred
 	return func() tea.Msg {
 		_ = ws.StageCloseJournal(key, token, workspace.CloseStarting, id)
 		mode := recorded(oldID, dir)
 		skip, permission := agentsview.ModeFlags(mode, skip, permission)
-		ctx, decisions := agentsview.WithKeptMode(context.Background(), mode), ""
+		hadSkip, hadPermission := skip, permission
+		if barred {
+			skip, permission = tracking.AskingMode(skip, permission)
+		}
+		ctx, decisions := agentsview.WithKeptMode(tracking.StartAgainContext(context.Background(), barred), mode), ""
 		var first *agentsview.FirstMessage
 		if lead {
 			decisions = newestDecisionsLog(dir)
@@ -1684,7 +1725,7 @@ func (m *Model) closeStopped(r *closeState) tea.Cmd {
 		if err == nil {
 			pstart, server = identify(context.Background(), st.PID)
 		}
-		return closeStartedMsg{token: token, project: project, st: st, id: id, start: pstart, server: server, decisions: decisions, err: err, skip: skip, permission: permission, first: first}
+		return closeStartedMsg{token: token, project: project, st: st, id: id, start: pstart, server: server, decisions: decisions, err: err, skip: skip, permission: permission, hadSkip: hadSkip, hadPermission: hadPermission, first: first}
 	}
 }
 
@@ -1753,9 +1794,15 @@ func (m *Model) closeStarted(r *closeState, msg closeStartedMsg) tea.Cmd {
 		_ = m.closeLog(r, note)
 	}
 	id := st.SessionID // "" when claude does not take --session-id (tmuxdesk.Desk.KnowsSessionID)
+	left := ""
 	var watch tea.Cmd
 	if n != nil {
 		n.Paused, n.StoppedByRestart = false, false
+		r.left = tracking.LeftOut(n, name, tracking.Again{IdentityGone: m.identityGone, Mode: func(bool, string) (bool, string) { return msg.hadSkip, msg.hadPermission }})
+		left = r.left.Words()
+		if it := m.closeItemOf(r); it != nil {
+			it.left = r.left
+		}
 		n.SkipPermissions, n.AgentPermission = msg.skip, msg.permission
 		if r.oldID != "" && !slices.Contains(n.PrevResumeIDs, r.oldID) {
 			n.PrevResumeIDs = append(n.PrevResumeIDs, r.oldID)
@@ -1782,9 +1829,10 @@ func (m *Model) closeStarted(r *closeState, msg closeStartedMsg) tea.Cmd {
 		m.agents.NoteRestarted(agentsview.RestoreSpec{Runtime: tree.RuntimeClaude, Dir: r.dir, Name: r.name, Model: n.AgentModel, Skip: n.SkipPermissions,
 			Role: n.AgentRole, Effort: n.AgentEffort, Permission: n.AgentPermission, Flags: n.AgentFlags, OwnerName: n.AgentName, AskedName: n.AskedName, ProjectID: r.projectID},
 			agentsview.Restored{Name: st.Name, Pane: st.Pane, PID: st.PID})
+		left = m.closeModelSaid(r, n) + left
 		m.persistKeys()
 	}
-	line := "Agent " + common.Quoted(r.shown()) + " closed: started again as a new conversation"
+	line := "Agent " + common.Quoted(r.shown()) + " closed: started again as a new conversation" + left
 	if r.oldID != "" {
 		line += "; its old conversation " + r.oldID + " stays on disk (claude --resume " + r.oldID + " in " + r.dir + ")"
 	}
@@ -1794,7 +1842,7 @@ func (m *Model) closeStarted(r *closeState, msg closeStartedMsg) tea.Cmd {
 	_ = m.closeLog(r, line)
 	if !r.lead {
 		release := m.closeClear(r)
-		m.notice = "Closed " + name + ": it starts again as a new conversation"
+		m.notice = "Closed " + name + ": it starts again as a new conversation" + left
 		if st.Note != "" {
 			why := "the shell left in its pane " + leftWhy(st)
 			if st.KeptOpen {
@@ -1809,7 +1857,7 @@ func (m *Model) closeStarted(r *closeState, msg closeStartedMsg) tea.Cmd {
 	session, pane := r.claimHolds()
 	m.keeper().hold(r.claimKey, workspace.CloseClaim{Token: r.token, Session: session, Pane: pane, Until: r.claimUntil}) // the keeper's claim names its new pane
 	r.gen++
-	m.notice = "Closing " + name + ": started as a new conversation; its first message follows once its input box is ready"
+	m.notice = "Closing " + name + ": started as a new conversation" + left + "; its first message follows once its input box is ready"
 	return closeCmds(closeTimer(closeGreetWait, closeTimeoutMsg{token: r.token, gen: r.gen}), watch)
 }
 

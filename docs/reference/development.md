@@ -4,7 +4,7 @@ How to build and test Arbor.
 
 ## Build and run
 
-From a clone of the repository, `go install ./cmd/arbor` installs the program, and `go build -o arbor ./cmd/arbor` builds it into the current folder. The README has the one-line install.
+From a clone of the repository, `go install ./cmd/arbor` installs the program, and `go build -o arbor ./cmd/arbor` builds it into the current folder. `arbor --version` says `dev` for such a build (or the release's number, when the clone sits on a clean checkout of its tag) and the release's number for a downloaded one. A build from a clone never looks for new versions. The README has the one-line install, which needs no Go.
 
 ## Tests
 
@@ -90,4 +90,5 @@ These keep each new feature from bringing new bugs. They apply to every pull req
 
 - [Agent tracking](agent-tracking.md) is the design of internal/tracking: the one rule that decides which running Claude process is which agent, and whether Arbor started it. Read it before changing how agents are matched to processes.
 - `scripts/check.sh` is the one command to run before calling work done. It first runs the public export's private-string scan on the committed tree (`scripts/export-public.sh` into a throwaway folder, so a ticket id or private name in a comment fails here, not at publish time; uncommitted edits are not scanned; skipped in the public copy, which has no export script), then gofmt, `go vet` (also with the `live` tag), the exhaustive analyzer (a pinned release), `go test -race` with the AI key variables unset and then the scenario suite, and says which step failed.
+- `scripts/release-check.sh VERSION --out FOLDER` builds what a release offers for download: one archive each for macOS and Linux, on Intel/AMD and ARM, and `SHA256SUMS`. The same commit gives the same bytes. `scripts/install.sh` is the installer the README names; its tests run it against a local server with made-up archives, and the `downloads` job of the checks installs the real ones in containers without Go.
 - `contrib/hooks/arbor-lead-prompt.sh` in the repository is the optional Claude Code hook described in [tmux and the desk](tmux-and-desk.md#keeping-the-lead-prompt-after-clear).

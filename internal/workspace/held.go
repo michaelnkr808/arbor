@@ -99,6 +99,7 @@ type HeldMessage struct {
 	Why       string    `json:"why,omitempty"`
 	From      string    `json:"from,omitempty"`
 	First     bool      `json:"first,omitempty"`
+	Edited    bool      `json:"edited,omitempty"`
 }
 
 type heldFile struct {

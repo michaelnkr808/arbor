@@ -1,6 +1,7 @@
 package setupscan
 
 import (
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -24,9 +25,15 @@ func requirements(sys System) []Requirement {
 		claude.Optional = true
 		claude.Detail = "not found; Arbor still starts " + strings.Join(others, ", ") + " agents, which it found"
 	}
+	tmux := program(sys, "tmux", []string{"-V"}, false, "Arbor runs inside tmux and shows agents beside itself with it",
+		HowToInstallTmux(runtime.GOOS, os.Geteuid() == 0, sys.LookPath).Hint)
+	if tmux.Status == Ready && TmuxTooOld(tmux.Detail) {
+		tmux.Status = Broken
+		tmux.Detail += ", older than Arbor needs (" + TmuxNeeds + " or later)"
+		tmux.Fix = "update tmux to " + TmuxNeeds + " or later"
+	}
 	out := []Requirement{
-		program(sys, "tmux", []string{"-V"}, false, "Arbor runs inside tmux and shows agents beside itself with it",
-			pick("brew install tmux", "install tmux with your package manager (for example: sudo apt install tmux)")),
+		tmux,
 		claude,
 		program(sys, "git", []string{"--version"}, false, "each agent gets its own worktree",
 			pick("xcode-select --install", "install git with your package manager (for example: sudo apt install git)")),

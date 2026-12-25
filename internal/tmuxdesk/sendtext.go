@@ -33,7 +33,8 @@ const (
 	// looked for.
 	composerLines = 6
 	// composerMark starts Codex's input line.
-	composerMark = "›"
+	composerMark     = "›"
+	codexPlaceholder = "Ask Codex to do anything"
 )
 
 // ErrComposerNotShown means the pane never showed Codex's input line in time,
@@ -203,8 +204,9 @@ func composerVisibleIn(screen string, window int) bool {
 // SendFirstMessage waits for Codex's input line in the Codex pane of the
 // session, then types text there. It first waits d.SettleDelay (Codex needs a
 // moment to draw), then looks at the pane every d.PollEvery until the input
-// line shows or wait has passed. When it never shows, nothing is typed and
-// the error is ErrComposerNotShown.
+// line shows with nothing typed in it, or wait has passed. When it never
+// shows, nothing is typed and the error is ErrComposerNotShown; when it shows
+// but always holds text, ErrBoxNotEmpty; in copy mode, ErrPaneInMode.
 func (d *Desk) SendFirstMessage(ctx context.Context, session, text string, wait time.Duration) error {
 	if !sleepCtx(ctx, d.SettleDelay) {
 		return ctx.Err()
@@ -220,11 +222,23 @@ func (d *Desk) SendFirstMessage(ctx context.Context, session, text string, wait 
 	}
 	deadline := time.Now().Add(wait)
 	for {
-		screen, err := d.CapturePaneByID(ctx, pane, 20)
+		styled, err := d.CapturePaneStyled(ctx, pane, 20)
 		if err != nil {
 			return err
 		}
-		if ComposerVisible(screen) {
+		refused := ErrComposerNotShown
+		if ComposerVisible(plainOf(styled)) {
+			in, err := d.PaneInMode(ctx, pane)
+			switch typed, found := CodexInputText(styled); {
+			case err == nil && in:
+				refused = ErrPaneInMode
+			case found && typed != "" && typed != codexPlaceholder:
+				refused = ErrBoxNotEmpty
+			case found:
+				refused = nil
+			}
+		}
+		if refused == nil {
 			if err := d.checkTarget(ctx, target, programs.ByProgram(ProgramCodex)); err != nil {
 				return err
 			}
@@ -234,7 +248,7 @@ func (d *Desk) SendFirstMessage(ctx context.Context, session, text string, wait 
 			return d.SendText(ctx, pane, text)
 		}
 		if !time.Now().Before(deadline) {
-			return ErrComposerNotShown
+			return refused
 		}
 		if !sleepCtx(ctx, d.PollEvery) {
 			return ctx.Err()

@@ -3,6 +3,7 @@ package workspace
 import (
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -165,7 +166,7 @@ func CheckWorkerOn(role Role, hasRole bool, program, model, effort string) (stri
 		if err := checkWorkerEffort(k, effort); err != nil {
 			return "", err
 		}
-		if k.Launch().ListedEfforts && model == "" && (!hasRole || role.On(on).Model == "") {
+		if k.Launch().ListedEfforts && model == "" && (!hasRole || role.WorkerOn(on).Model == "") {
 			return "", fmt.Errorf("%s takes an effort only as part of a listed model's name, so --effort needs --model too", k.Name)
 		}
 	}
@@ -216,13 +217,17 @@ func (w *Workspace) AskWorker(a WorkerAsk, now time.Time) (Request, error) {
 	hasRole := strings.TrimSpace(a.Craft) != ""
 	if hasRole {
 		var err error
-		if role, err = w.RequestCraft(a.Craft); err != nil {
+		if role, err = w.RequestWorkerRole(a.Craft); err != nil {
 			return Request{}, err
 		}
 	}
 	on, err := CheckWorkerOn(role, hasRole, a.Program, a.Model, a.Effort)
 	if err != nil {
 		return Request{}, err
+	}
+	home, _ := os.UserHomeDir()
+	if err := promptFileProblem(role, home); err != nil {
+		return Request{}, fmt.Errorf("%s can't be started now, %w: tell the owner, who can fix it on Arbor's Identities page", cleanOneLine(role.Name, 40), err)
 	}
 	lock, err := w.lockRequests()
 	if err != nil {
@@ -272,9 +277,12 @@ func (w *Workspace) checkWorkerAsker(a WorkerAsk, now time.Time) (Project, error
 }
 
 func workerFacts(r Request, role Role, hasRole bool) string {
-	on := Role{Model: r.Model, Effort: r.Effort}
+	on, unused := Role{Model: r.Model, Effort: r.Effort}, ""
 	if hasRole {
-		on = role.On(r.Program)
+		on = role.WorkerOn(r.Program)
+		if unused = role.NotUsedLine(r.Program); unused != "" {
+			unused = " · the identity's " + unused
+		}
 		if r.Model != "" {
 			on.Model = r.Model
 		}
@@ -283,7 +291,7 @@ func workerFacts(r Request, role Role, hasRole bool) string {
 		}
 	}
 	on.Model, on.Backend = OneLevelModel(r.Program, on.Model, on.Effort), BackendClaudeCode
-	return "on " + programs.ByID(r.Program).Name + " · " + RoleFacts(on) + " · in a worktree of its own"
+	return "on " + programs.ByID(r.Program).Name + " · " + RoleFacts(on) + unused + " · in a worktree of its own"
 }
 
 func WorkerLines(project, parent, briefPath, teamPath, exe string) string {
@@ -303,8 +311,10 @@ func (w *Workspace) WorkerPromptPath(projectID, name string) string {
 	return filepath.Join(filepath.Dir(composed), "worker-"+filepath.Base(composed))
 }
 
+const WorkerTaskHead = "Your task, from "
+
 func WorkerTaskText(parent, task string) string {
-	return "Your task, from " + CleanTeamName(parent) + ":\n\n" + strings.TrimSpace(task)
+	return WorkerTaskHead + CleanTeamName(parent) + ":\n\n" + strings.TrimSpace(task)
 }
 
 func (w *Workspace) WriteWorkerPrompt(projectID, name, identity, parent, task string) (string, error) {

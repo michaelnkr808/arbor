@@ -52,6 +52,7 @@ func (m *State) RestartRefusal(key string) string {
 		return "that agent is not on the list any more"
 	}
 	row := &found
+	row.Ends = true
 	run := m.planRestart([]RestartRow{*row})
 	switch {
 	case run.Workers > 0:
@@ -76,6 +77,7 @@ func (m *State) RestartOwn(key string) (own bool, dir string, ok bool) {
 		if r.Key != key {
 			continue
 		}
+		r.Ends = true
 		run := m.planRestart([]RestartRow{r})
 		if len(run.Items) != 1 {
 			return false, "", false
@@ -83,4 +85,22 @@ func (m *State) RestartOwn(key string) (own bool, dir string, ok bool) {
 		return run.Items[0].Own, run.Items[0].Dir, true
 	}
 	return false, "", false
+}
+
+func (m *State) RestartRefusalOnceIdle(key string) string {
+	r, ok := m.restartRowWith(key)
+	if !ok {
+		return "that agent is not on the list any more"
+	}
+	r.State, r.NotIdle, r.LiveWorkers, r.Ends = "idle", "", 0, true
+	run := m.planRestart([]RestartRow{r}, true)
+	switch {
+	case run.Passing:
+		return ""
+	case len(run.Skipped) > 0:
+		return run.Skipped[0].Why
+	case len(run.Items) == 1:
+		return m.paneOn(run.Items[0].NodeID)
+	}
+	return ""
 }

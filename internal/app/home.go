@@ -1,6 +1,7 @@
 package app
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 
@@ -9,6 +10,8 @@ import (
 
 	"github.com/michaelnkr808/arbor/docs"
 	"github.com/michaelnkr808/arbor/internal/common"
+	"github.com/michaelnkr808/arbor/internal/inboxview"
+	"github.com/michaelnkr808/arbor/internal/pipeline"
 	"github.com/michaelnkr808/arbor/internal/ui"
 )
 
@@ -92,7 +95,8 @@ func homePlaces() []homePlace {
 
 // homePanelState is Home's and the Guide's own memory. It is never saved.
 type homePanelState struct {
-	cursor int // the selected place
+	closeSaid closeSaid
+	cursor    int // the selected place
 	// top is the Guide's first line on screen; fromHome is true when the
 	// Guide was opened from Home (Esc goes back there).
 	top      int
@@ -116,6 +120,7 @@ type homePanelState struct {
 	// putBack is the agent (its flip id, agents_flip.go) a page put back to
 	// take the whole window; Esc back to the list shows it again (page.go).
 	putBack string
+	update  updateState
 }
 
 // homeView is what Home draws.
@@ -129,22 +134,52 @@ func (m *Model) homeView() ui.HomeView {
 	status := m.agents.StatusNote()
 	restore := m.agents.RestoreNote()
 	names := m.needsNames()
-	if status != "" && (status != restore || len(names) > 0) {
+	if status != "" && (status != restore || len(names)+len(m.inbox.Requests) > 0) {
 		v.Notes = append(v.Notes, status)
 	}
+	v.Notes = append(v.Notes, m.closeSaidHome()...)
 	switch {
-	case len(names) > 0:
-		v.Needs, v.NeedsYou = needsLine(names, max(10, min(78, m.width-4)-2)), true
+	case len(names)+len(m.inbox.Requests) > 0:
+		v.Needs, v.NeedsYou = needsLineOf(m.needsHead(len(names)), append(names, m.requestNames()...), m.needsRoom()), true
 	case restore != "" && status == restore:
 		v.Needs, v.NeedsYou = restore, true
+		if n := inboxview.Count(m.inboxItems()); n > 0 {
+			if both := restore + " · " + inInbox(n); ansi.StringWidth(both) <= m.needsRoom() {
+				v.Needs = both
+			}
+		}
 	case m.tv.RestoreUnread():
 		v.Needs = ""
+		if n := inboxview.Count(m.inboxItems()); n > 0 {
+			v.Needs = inInbox(n)
+		}
+	default:
+		if waits := m.homeWaits(); waits != "" {
+			v.Needs = waits
+		} else if m.inbox.FirstReadRunning() || !m.pollAnswered && m.agents.Listing() {
+			v.Needs = ""
+		}
 	}
+	v.Notes = append(v.Notes, m.updateNotes(ui.HomeFootWidth(m.width)-1)...)
 	for _, p := range homePlaces() {
 		v.Places = append(v.Places, ui.HomePlace{Name: p.name, Key: p.key, Does: p.does})
 	}
 	return v
 }
+
+func (m *Model) needsRoom() int { return max(10, min(78, m.width-4)-2) }
+
+func (m *Model) homeWaits() string {
+	if n := inboxview.Count(m.inboxItems()); n > 0 {
+		return "no agent needs you · " + inInbox(n)
+	}
+	if word := m.pullsAtWord(); word > 0 {
+		return pipeline.WordWaits(word)
+	}
+	return ""
+}
+
+func inInbox(n int) string { return strconv.Itoa(n) + " in the inbox" }
 
 // needsNames is the names of the agents that need you, in the order of the
 // list's pinned section. The same name in two projects gets its project:
@@ -174,11 +209,80 @@ func (m *Model) needsNames() []string {
 // the whole names that fit, then "and N more". With no room for any name it
 // is just the count.
 func needsLine(names []string, width int) string {
-	verb := " need you"
-	if len(names) == 1 {
-		verb = " needs you"
+	return needsLineOf(common.Plural(len(names), "agent")+needVerb(len(names)), names, width)
+}
+
+func needVerb(n int) string {
+	if n == 1 {
+		return " needs you"
 	}
-	head := common.Plural(len(names), "agent") + verb
+	return " need you"
+}
+
+func (m *Model) needsHead(agents int) string {
+	switch requests := len(m.inbox.Requests); {
+	case requests == 0:
+		return common.Plural(agents, "agent") + needVerb(agents)
+	case agents == 0:
+		return common.Plural(requests, "request") + needVerb(requests)
+	default:
+		return strconv.Itoa(agents+requests) + needVerb(agents+requests)
+	}
+}
+
+func (m *Model) requestNames() []string {
+	var out []string
+	for _, it := range m.inbox.Requests {
+		name := it.Short
+		if name == "" {
+			name = it.Title
+		}
+		out = append(out, common.CleanLine(name, 60))
+	}
+	return out
+}
+
+func (m *Model) nextUp() tea.Cmd {
+	ids := m.requestItems()
+	at := -1
+	if it, ok := m.inbox.Selected(m.inboxItems()); ok && m.inbox.Open {
+		at = slices.Index(ids, it.ID)
+	}
+	switch agents := len(m.agents.NextUpRows()); {
+	case len(ids) == 0:
+	case agents == 0:
+		return m.goToRequest(ids, (at+1)%len(ids))
+	case at >= 0 && at+1 < len(ids), at < 0 && m.agents.OnLastNextUp():
+		return m.goToRequest(ids, at+1)
+	}
+	m.agents.NextUp()
+	if m.inbox.Open {
+		m.inboxFollowAgents()
+	}
+	return nil
+}
+
+func (m *Model) requestItems() (ids []string) {
+	for _, it := range m.inboxItems() {
+		if it.Kind == inboxview.KindRequest {
+			ids = append(ids, it.ID)
+		}
+	}
+	return ids
+}
+
+func (m *Model) goToRequest(ids []string, at int) tea.Cmd {
+	var cmd tea.Cmd
+	if !m.inbox.Open {
+		cmd = m.inboxOpen()
+	}
+	m.showView(common.ViewAgents)
+	m.inbox.Point(ids[at])
+	m.notice = strconv.Itoa(at+1) + " of " + common.Plural(len(ids), "request") + " waiting for your answer: Enter shows it, y or n answers"
+	return cmd
+}
+
+func needsLineOf(head string, names []string, width int) string {
 	for k := len(names); k >= 1; k-- {
 		var list string
 		switch {
@@ -238,6 +342,11 @@ func (m *Model) homePanelKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 		return m.homeOpen(p), true
 	case "tab": // the inbox, as on the list
 		return m.homeOpen(places[1]), true
+	case "y", "n":
+		if !m.updateAsks() || m.answerRefused(msg) || m.updateNotSeen() {
+			return nil, true
+		}
+		return m.updateAnswer(key == "y"), true
 	case ":", "?", "q", ",":
 		return nil, false
 	case "R": // agents a restart stopped: Home says so, and R asks on the list

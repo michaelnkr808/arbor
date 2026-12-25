@@ -12,7 +12,13 @@ import (
 
 const codexUnknownOwn = "Arbor doesn't know which Codex conversation is this agent's, so it won't guess. "
 
-func codexUnknownWhy(records []codexRecord) string {
+func codexUnknownWhy(records []codexRecord, p CodexPane) string {
+	if p.resumedByHand(records) {
+		if p.resumed == "" {
+			return codexUnknownOwn + "It was started with codex resume and Arbor could not read a conversation id on its command line; one started with codex resume ID can be told"
+		}
+		return codexUnknownOwn + "Its command line resumes " + p.resumed + ", but Codex keeps no such conversation in its folder, or another one began there since it started"
+	}
 	if slices.ContainsFunc(records, func(r codexRecord) bool { return r.reportAs != "" }) {
 		return codexUnknownOwn + "It learns it once the agent finishes a turn"
 	}
@@ -52,6 +58,9 @@ func codexConversations(ws *workspace.Workspace, home string, records map[string
 }
 
 func codexOwnID(ws *workspace.Workspace, home string, records []codexRecord, p CodexPane) string {
+	if p.resumedByHand(records) {
+		return p.resumedID(home)
+	}
 	found := ""
 	for i, r := range slices.DeleteFunc(slices.Clone(records), func(r codexRecord) bool {
 		return r.pid > 1 && p.PanePID > 1 && r.pid != p.PanePID
@@ -70,6 +79,9 @@ func (m *State) codexOwnThread(p CodexPane) (id, path string) {
 	if id = codexOwnID(m.host.Workspace(), home, records[p.Name], p); id != "" {
 		return id, codexcli.ThreadFile(home, id, p.Path)
 	}
+	if p.resumes {
+		return "", ""
+	}
 	for _, r := range records[p.Name] {
 		if r.reportAs != "" || r.conv != "" {
 			return "", ""
@@ -80,7 +92,7 @@ func (m *State) codexOwnThread(p CodexPane) (id, path string) {
 			return "", ""
 		}
 	}
-	only := codexOnlyThread(home, p.Path, p.Created)
+	only := codexOnlyThread(home, p.Path, p.conversationSince())
 	for _, held := range records {
 		for _, r := range held {
 			if r.conv == only.ID {
@@ -114,21 +126,23 @@ func (r codexRecord) conversation(ws *workspace.Workspace, home, dir string) str
 }
 
 func codexOnlyThread(home, dir string, since time.Time) codexcli.Thread {
-	var threads []codexcli.Thread
+	if in := codexThreadsIn(home, dir, since); len(in) == 1 {
+		return in[0]
+	}
+	return codexcli.Thread{}
+}
+
+func codexThreadsIn(home, dir string, since time.Time) []codexcli.Thread {
+	var threads, in []codexcli.Thread
 	if since.IsZero() {
 		threads = codexcli.Newest(home)
 	} else {
 		threads = codexcli.BeganKept(home, since.Truncate(time.Second))
 	}
-	var only codexcli.Thread
 	for _, t := range threads {
-		if !t.AgentIn(dir) {
-			continue
+		if t.ID != "" && t.AgentIn(dir) {
+			in = append(in, t)
 		}
-		if only.ID != "" {
-			return codexcli.Thread{}
-		}
-		only = t
 	}
-	return only
+	return in
 }

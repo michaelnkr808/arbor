@@ -100,11 +100,17 @@ func oneFigure(read func(string) (tokens.Figure, bool), path string) func() map[
 }
 
 func readPrograms(cache *tokens.Cache, targets []programTarget) map[string]tokens.Figure {
+	figs, _ := readProgramsInTurn(cache, targets)
+	return figs
+}
+
+func readProgramsInTurn(cache *tokens.Cache, targets []programTarget) (map[string]tokens.Figure, map[string]bool) {
+	later := map[string]bool{}
 	var reads []*programRead
 	byDB := map[string]*programRead{}
 	for _, t := range targets {
 		if t.Grok {
-			reads = append(reads, &programRead{key: "grok\x00" + t.DB, stamp: sqlread.Stamp(t.DB), rows: []string{t.Key}, want: tokens.Want{Who: t.Who, Idle: t.Idle, Active: t.Active}, read: oneFigure(tokens.ReadGrok, t.DB)})
+			reads = append(reads, &programRead{key: "grok\x00" + t.DB, stamp: grokStamp(t.DB), rows: []string{t.Key}, want: tokens.Want{Who: t.Who, Idle: t.Idle, Active: t.Active}, read: oneFigure(tokens.ReadGrokSession, t.DB)})
 			continue
 		}
 		if !t.OpenCode {
@@ -139,6 +145,10 @@ func readPrograms(cache *tokens.Cache, targets []programTarget) map[string]token
 			figs = cache.Stored(r.key, r.stamp, r.read)
 		} else if p.Had {
 			figs = cache.LastStored(r.key)
+		} else {
+			for _, row := range r.rows {
+				later[row] = true
+			}
 		}
 		for i, row := range r.rows {
 			if fig, ok := figs[i]; ok {
@@ -147,11 +157,22 @@ func readPrograms(cache *tokens.Cache, targets []programTarget) map[string]token
 		}
 	}
 	cache.KeepStored(keys)
-	return out
+	return out, later
+}
+
+func grokStamp(usage string) string {
+	used, said := sqlread.Stamp(usage), sqlread.Stamp(tokens.GrokSessionFile(usage))
+	if used == "" && said == "" {
+		return ""
+	}
+	return used + "\x00" + said
 }
 
 func mergePrograms(figs, into map[string]tokens.Figure, models map[string]string) {
 	for key, fig := range figs {
+		if fig.Tokens <= 0 && fig.Spent == (tokens.Spent{}) {
+			continue
+		}
 		into[key] = fig
 		if fig.Model != "" {
 			models[key] = fig.Model
@@ -177,6 +198,25 @@ func mergeProgramLast(figs map[string]tokens.Figure, into map[string]string) map
 		}
 	}
 	return into
+}
+
+func lastTimes(cache *tokens.Cache, targets []tokenTarget, last map[string]string, figs map[string]tokens.Figure) map[string]time.Time {
+	out := map[string]time.Time{}
+	for _, t := range targets {
+		path := t.Last
+		if !t.Later {
+			path = t.path(cache)
+		}
+		if at := cache.LastSaidAt(path); last[t.Key] != "" && !at.IsZero() {
+			out[t.Key] = at
+		}
+	}
+	for key, fig := range figs {
+		if last[key] != "" && !fig.LastAt.IsZero() {
+			out[key] = fig.LastAt
+		}
+	}
+	return out
 }
 
 func (m *State) UsageOf(key string) string {

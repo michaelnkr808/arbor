@@ -34,6 +34,7 @@ type cachedText struct {
 	size int64
 	mod  time.Time
 	text string
+	at   time.Time
 	ok   bool
 }
 
@@ -72,21 +73,29 @@ func (c *Cache) Figure(path string, read func(string) (Figure, bool)) (Figure, b
 // Text is Figure for a file's last message: the text read is remembered by the
 // file's size and modified time. read is LastClaudeText or LastCodexText.
 func (c *Cache) Text(path string, read func(string) (string, bool)) (string, bool) {
+	text, _, ok := c.Said(path, func(path string) (string, time.Time, bool) {
+		text, ok := read(path)
+		return text, time.Time{}, ok
+	})
+	return text, ok
+}
+
+func (c *Cache) Said(path string, read func(string) (string, time.Time, bool)) (string, time.Time, bool) {
 	st, err := os.Stat(path)
 	if err != nil || !st.Mode().IsRegular() {
-		return "", false
+		return "", time.Time{}, false
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if e, ok := c.texts[path]; ok && e.size == st.Size() && e.mod.Equal(st.ModTime()) {
-		return e.text, e.ok
+		return e.text, e.at, e.ok
 	}
-	text, ok := read(path)
+	text, at, ok := read(path)
 	if c.texts == nil {
 		c.texts = map[string]cachedText{}
 	}
-	c.texts[path] = cachedText{size: st.Size(), mod: st.ModTime(), text: text, ok: ok}
-	return text, ok
+	c.texts[path] = cachedText{size: st.Size(), mod: st.ModTime(), text: text, at: at, ok: ok}
+	return text, at, ok
 }
 
 // CatchUp is Text for a file's recap and handoffs (ReadCatchUp): remembered by

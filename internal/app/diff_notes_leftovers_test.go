@@ -53,7 +53,7 @@ func TestQuittingWithUnsentNotesAsksFirst(t *testing.T) {
 		t.Fatalf("q with notes quit without asking: ask %v, notice %q", e.m.quitAsk, e.m.notice)
 	}
 	q := e.m.quitQuestion()
-	if !strings.Contains(q, "2 diff notes (1 agent) are not sent and will be lost if you quit.") || !strings.HasSuffix(q, "y/n") {
+	if !strings.Contains(q, "2 diff notes (1 agent) are not sent; their text is in ") || !strings.HasSuffix(q, "y/n") {
 		t.Fatalf("question %q", q)
 	}
 	_, cmd = e.m.Update(keyMsg("n"))

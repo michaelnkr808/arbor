@@ -3,6 +3,7 @@ package agentsview
 import (
 	"github.com/michaelnkr808/arbor/internal/claudecode"
 	"github.com/michaelnkr808/arbor/internal/common"
+	"github.com/michaelnkr808/arbor/internal/flagwords"
 	"github.com/michaelnkr808/arbor/internal/ui"
 )
 
@@ -35,7 +36,9 @@ func (m *State) addTitle(d *ui.ClaudeDetail, tmux, title string) {
 }
 
 // ExtraFlagsOf is extraFlagsOf for the row of an agent, for the list's right pane.
-func (m *State) ExtraFlagsOf(row Row) string { return m.extraFlagsOf(row.ProjectID, row.TmuxName) }
+func (m *State) ExtraFlagsOf(row Row) string {
+	return flagwords.Shown(m.extraFlagsOf(row.ProjectID, row.TmuxName))
+}
 
 // extraFlagsOf are the owner's extra flags of the agent in a tmux session of a
 // project: from this run's start record, else from the agent's saved record.

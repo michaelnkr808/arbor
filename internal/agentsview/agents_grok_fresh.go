@@ -33,6 +33,7 @@ func (m *State) StartGrokFresh(ctx context.Context, dir, name, id string) (tmuxd
 	}
 	r, _ := m.roles.get(opts.Name)
 	launchBack(&opts, r.Model, r.Effort)
+	ctx = m.modelNow(ctx, &opts, r.Role, r.ModelFrom, r.Shown)
 	promptCut := false
 	if r.Role != "" {
 		role, problem := m.resolveRoleOn(r.Role, k.ID)
@@ -46,7 +47,7 @@ func (m *State) StartGrokFresh(ctx context.Context, dir, name, id string) (tmuxd
 		if problem != "" {
 			return tmuxdesk.Started{}, tmuxdesk.NothingStarted(errors.New("its identity " + common.CleanLine(r.Role, 30) + " can't be used now: " + common.CleanLine(problem, 100)))
 		}
-		if text != "" {
+		if text, promptCut = m.placedIdentity(opts, "", r.Role, text, promptCut, startPos{}); text != "" {
 			opts.Args = []string{text}
 		}
 	}
@@ -68,6 +69,7 @@ func (m *State) StartGrokFresh(ctx context.Context, dir, name, id string) (tmuxd
 	tellStartCut(ctx, FirstMessageCut(promptCut, linesCut))
 	m.holdRulesLeft(st.Pane, st.PID, left)
 	m.notes.add(name, notedOf(st), false)
+	m.noteTold(nil, false, opts, "", st, startPos{}, linesCut)
 	if st.SessionID == "" {
 		st.SessionID = id
 	}

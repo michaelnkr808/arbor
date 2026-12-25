@@ -19,6 +19,7 @@ type CodexPane struct {
 	Created time.Time // when the session was created
 	Program string
 	Active  int64
+	ByHand  bool
 }
 
 // CodexPanes lists the panes that run codex, one per session (the first codex
@@ -68,15 +69,37 @@ func (d *Desk) AllAgentPanes(ctx context.Context) (codex, openCode, basic []Code
 		return nil, nil, nil, err
 	}
 	oneShot := d.handRunOneShots(ctx, out)
+	byHand := handStarted(out)
 	runners := paneRunners()
 	for _, program := range basicPrograms() {
 		for _, p := range parsePanesWithID(out, handRunCounts(program, runners[program], oneShot)) {
-			p.Program = program
+			p.Program, p.ByHand = program, byHand[p.PaneID] && programs.ByProgram(program).Learns(programs.ConversationNamed)
 			basic = append(basic, p)
 		}
 	}
-	return parsePanesWithID(out, handRunCounts(ProgramCodex, IsCodexCommand, oneShot)),
-		parsePanesWithID(out, handRunCounts(ProgramOpenCode, IsOpenCodeCommand, oneShot)), basic, nil
+	openCode = parsePanesWithID(out, handRunCounts(ProgramOpenCode, IsOpenCodeCommand, oneShot))
+	for i := range openCode {
+		openCode[i].ByHand = byHand[openCode[i].PaneID]
+	}
+	return parsePanesWithID(out, handRunCounts(ProgramCodex, IsCodexCommand, oneShot)), openCode, basic, nil
+}
+
+func handStarted(list string) map[string]bool {
+	out := map[string]bool{}
+	for _, line := range strings.Split(list, "\n") {
+		if f := strings.SplitN(line, "\t", 6); len(f) == 6 && paneIDPattern.MatchString(f[1]) {
+			out[f[1]] = !arborStart(f[5])
+		}
+	}
+	return out
+}
+
+func arborStart(start string) bool {
+	words := startWords(start)
+	if len(words) == 1 && strings.ContainsAny(words[0], " \t") {
+		words = startWords(words[0])
+	}
+	return len(words) > 1 && filepath.Base(words[0]) == filepath.Base(envProgram)
 }
 
 func handRunCounts(program string, runs func(current, start string) bool, oneShot map[string]bool) func(id, current, start string) bool {

@@ -32,7 +32,8 @@ func (m *State) StartOpenCodeFresh(ctx context.Context, dir, name, id string) (t
 	}
 	r, _ := m.roles.get(opts.Name)
 	launchBack(&opts, r.Model, r.Effort)
-	m.openCodeIdentityBack(&opts, r.Role)
+	m.openCodeIdentityBack(&opts, r.Role, r.ModelFrom)
+	ctx = m.modelNow(ctx, &opts, r.Role, r.ModelFrom, r.Shown)
 	asked, self := m.ownRecord(opts.ProjectID, opts.Name)
 	opts.Name = m.nameFreerAsked()(opts.Name, asked, startOwnerOf(opts.ProjectID, self))
 	m.backToPlainName(&opts, asked, self)
@@ -44,7 +45,7 @@ func (m *State) StartOpenCodeFresh(ctx context.Context, dir, name, id string) (t
 	if err != nil {
 		return tmuxdesk.Started{}, tmuxdesk.NothingStarted(err)
 	}
-	st, _, err := m.startAgain()(tmuxdesk.WithoutAttempt(ctx), briefedOpts, 0)
+	st, _, err := m.startAgain()(linesOnly(tmuxdesk.WithoutAttempt(ctx), opts, briefedOpts), briefedOpts, 0)
 	if err != nil {
 		return tmuxdesk.Started{}, startFailed(err)
 	}

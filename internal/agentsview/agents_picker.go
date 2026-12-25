@@ -9,6 +9,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/michaelnkr808/arbor/internal/common"
+	"github.com/michaelnkr808/arbor/internal/flagwords"
 	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
 	"github.com/michaelnkr808/arbor/internal/ui"
@@ -368,7 +369,7 @@ func (m *State) identityFlags(p *agentPicker) {
 	}
 	name := common.CleanLine(p.Identity.identityName(), 24)
 	if p.FlagsFrom == "" && p.Flags != "" { // the owner's own flags are never replaced
-		m.host.SetNotice("Kept the flags you typed; " + name + "'s extra_flags (" + common.CleanLine(text, 60) + ") were not added: clear the Command line and pick " + name + " again to use them")
+		m.host.SetNotice("Kept the flags you typed; " + name + "'s extra_flags (" + common.CleanLine(flagwords.Shown(text), 60) + ") were not added: clear the Command line and pick " + name + " again to use them")
 		return
 	}
 	p.FlagsFrom = p.Identity.identityName()
@@ -701,6 +702,8 @@ func startsAsAgent(r workspace.Role) bool {
 		return r.Backend == workspace.BackendClaudeCode
 	case workspace.RoleReview:
 		// reviews are started with R, not here
+	case workspace.RoleWorker:
+		return false
 	}
 	return false
 }
@@ -736,7 +739,8 @@ func (m *State) pickerView() ui.AgentPicker {
 	for i, c := range p.Choices {
 		pc := ui.PickerChoice{Name: c.Label(), Detail: c.Detail(), Skip: c.Skip}
 		if c.Kind == choiceFlags { // the environment settings before "claude", the flags after it
-			pc.Pre, pc.Tail = tmuxdesk.SplitEnvText(c.Flags)
+			env, flags := tmuxdesk.SplitEnvText(c.Flags)
+			pc.Pre, pc.Tail = flagwords.Shown(env), flagwords.Shown(flags)
 			if k := pickerKind(c.runWord()); c.FlagsFrom != "" && k.Known() && !k.IsClaudeCode() {
 				pc.Detail += " · extra_flags apply to Claude Code only, not " + k.Name
 			}
@@ -1143,7 +1147,7 @@ func (m *State) startAgent(c AgentChoice, name string) tea.Cmd {
 	m.host.SetNotice("Starting " + common.CleanLine(name, common.MaxTitleRunes) + "...")
 	m.notePick(opts.Name)
 	m.notePickerBack(opts.Name, c)
-	return m.startAgentWith(opts, m.orOpen(c.Target).Id, first, cut, roleOf(c))
+	return m.startAgentAt(opts, m.orOpen(c.Target).Id, first, cut, roleOf(c), startPos{named: c.ModelSet}, nil)
 }
 
 // roleOf is the identity a choice starts, "" for a plain start.
@@ -1215,8 +1219,11 @@ func (m *State) startAgentAt(opts tmuxdesk.StartOptions, projectID, first string
 		if err != nil {
 			return AgentStartedMsg{ProjectID: projectID, Requested: requested, Err: err}
 		}
+		plain := first == "" && len(opts.Args) == 0 && handsLines(programs.ByProgram(opts.Program))
+		first, cut := first, cut
+		opts, first, cut = m.placedFirst(opts, projectID, role, first, cut, pos)
 		briefedOpts, left, linesCut := m.briefedCut(opts, projectID, pos)
-		typed, typedLeft, typedCut := m.typedBriefedAt(opts, first, projectID, pos, false)
+		typed, typedLeft, typedCut := m.typedBriefedAt(opts, first, projectID, pos, true)
 		left, linesCut = firstText(left, typedLeft), firstText(linesCut, typedCut)
 		var st tmuxdesk.Started
 		var made *WorktreeMade
@@ -1224,17 +1231,21 @@ func (m *State) startAgentAt(opts tmuxdesk.StartOptions, projectID, first string
 		if wt != nil {
 			note.Runtime, note.Wt = programs.ByProgram(programOf(opts.Program)).Runtime, &WorktreeMade{Title: wt.title, ParentName: wt.parent}
 		}
+		note.ModelFrom = m.startedModelFrom(callCtx, opts, role, pos)
 		note.SpecialistRequest, note.SpecialistAttempt, note.Worker = pos.request, pos.attempt, pos.worker
 		asked := &newStart{msg: note, first: firstMessageOf(typed, pos.worker)}
-		startCtx := withNewStart(callCtx, asked)
+		startCtx := linesOnly(withNewStart(callCtx, asked), opts, briefedOpts)
 		if wt == nil {
 			st, err = startNamed(startCtx, start, briefedOpts)
 		} else {
 			made, st, err = startInOwnWorktree(startCtx, g, start, projectID, *wt, briefedOpts)
 		}
 		final := st.Name
-		msg := AgentStartedMsg{RulesLeft: left, Name: final, Pane: st.Pane, PID: st.PID, Program: opts.Program, Skip: opts.SkipPermissions, Model: opts.Model, Dir: opts.Dir, ProjectID: projectID, FirstMessage: tmuxdesk.CleanSendText(typed), PromptCut: cut, LinesCut: linesCut, Requested: requested, Err: err, Began: began, first: asked.first, late: asked.late}.withRole(role, opts)
+		msg := AgentStartedMsg{RulesLeft: left, Name: final, Pane: st.Pane, PID: st.PID, Program: opts.Program, Skip: opts.SkipPermissions, Model: opts.Model, Dir: opts.Dir, ProjectID: projectID, FirstMessage: tmuxdesk.CleanSendText(typed), PromptCut: cut, LinesCut: linesCut, Requested: requested, Err: err, Began: began, first: asked.first, late: asked.late, plain: plain}.withRole(role, opts)
+		msg.ModelFrom = note.ModelFrom
 		if err == nil {
+			asked.first.lines = plain
+			m.noteTold(asked.first, typed != "", opts, projectID, st, pos, linesCut)
 			msg.Start, msg.Server = identify(callCtx, st.PID)
 			msg.Conv = st.SessionID
 		}
@@ -1294,7 +1305,11 @@ func (m *State) HandleAgentStarted(msg AgentStartedMsg) tea.Cmd {
 	}
 	m.remoteStarted(msg)
 	if msg.FirstMessage != "" {
-		return tea.Batch(m.pollNow(), m.sendFirstMessageCmd(msg.Name, msg.FirstMessage, msg.PromptCut, msg.LinesCut, msg.Worker != nil, msg.first), finish)
+		if m.agents.typingFirst == nil {
+			m.agents.typingFirst = map[string]bool{}
+		}
+		m.agents.typingFirst[msg.Name] = true
+		return tea.Batch(m.pollNow(), m.sendFirstMessageCmd(msg.Name, msg.FirstMessage, msg.PromptCut, msg.LinesCut, msg.Worker != nil, msg.plain, msg.first), finish)
 	}
 	return tea.Batch(m.pollNow(), finish)
 }
@@ -1304,7 +1319,7 @@ func (msg AgentStartedMsg) startedAgent() StartedAgent {
 	if program == "" {
 		program = programOf(msg.Runtime)
 	}
-	return StartedAgent{At: time.Now(), Began: msg.Began, Skip: msg.Skip, ProjectID: msg.ProjectID, Pane: msg.Pane, PID: msg.PID, Start: msg.Start, Server: msg.Server, Program: program, Model: msg.Model, Dir: msg.Dir, Role: msg.Role, Effort: msg.Effort, Permission: msg.Permission, Flags: msg.Flags, Asked: msg.Requested, Conv: msg.Conv}
+	return StartedAgent{At: time.Now(), Began: msg.Began, Skip: msg.Skip, ProjectID: msg.ProjectID, Pane: msg.Pane, PID: msg.PID, Start: msg.Start, Server: msg.Server, Program: program, Model: msg.Model, ModelFrom: msg.ModelFrom, Dir: msg.Dir, Role: msg.Role, Effort: msg.Effort, Permission: msg.Permission, Flags: msg.Flags, Lost: msg.Lost, Asked: msg.Requested, Conv: msg.Conv}
 }
 
 // startPick is a start the user made with c: the cursor's key and the count
@@ -1365,6 +1380,9 @@ func StartedNotice(msg AgentStartedMsg) string {
 	}
 	if msg.PromptCut && msg.FirstMessage == "" {
 		return "Started " + name + " with only the start of its identity's prompt (the rest did not fit); stuck? Enter shows it"
+	}
+	if msg.LinesCut != "" && msg.plain {
+		return "Started " + name + ", but " + cutWords(msg.LinesCut) + " did not fit; stuck? Enter shows it"
 	}
 	if msg.LinesCut != "" && !msg.PromptCut {
 		return "Started " + name + " with its whole identity prompt, but " + cutWords(msg.LinesCut) + " did not fit; stuck? Enter shows it"

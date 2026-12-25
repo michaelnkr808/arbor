@@ -21,7 +21,8 @@ import (
 // under a lock. The day's nudge is recorded BEFORE anything is typed (the
 // claim): a window that types and then can't save still holds the day. A try
 // whose typing failed with nothing typed gets one more try after a short
-// wait, that day only; there are never two nudges typed in one day. Arbor
+// wait, that day only, and one refused over text in the lead's box is tried
+// again until the box is empty; there are never two nudges typed in one day. Arbor
 // never edits a brief.
 
 // LeadNudgeFile is the file's name in the Arbor home.
@@ -43,6 +44,7 @@ type LeadNudge struct {
 	// its one retry was claimed.
 	Failed  time.Time `json:"failed,omitempty"`
 	Retried bool      `json:"retried,omitempty"`
+	Draft   bool      `json:"draft,omitempty"`
 }
 
 type leadNudgeFile struct {
@@ -75,7 +77,7 @@ func (w *Workspace) LeadNudges() (map[string]LeadNudge, error) {
 // and records the claim before the caller types anything. It is refused when
 // a claim was made less than every ago, except once: when that day's typing
 // failed with nothing typed (FailLeadNudge) at least retry ago, one retry is
-// claimed.
+// claimed, and the day is counted from it.
 func (w *Workspace) ClaimLeadNudge(key string, now time.Time, every, retry time.Duration) (bool, error) {
 	ok := false
 	err := w.changeLeadNudges(func(all map[string]LeadNudge) {
@@ -89,7 +91,7 @@ func (w *Workspace) ClaimLeadNudge(key string, now time.Time, every, retry time.
 		case n.Failed.IsZero() || n.Retried || now.Sub(n.Failed) < retry:
 			return
 		default:
-			n.Retried = true
+			n.Claimed, n.Retried, n.Draft = now.UTC(), true, false
 		}
 		ok = true
 		all[key] = n
@@ -103,6 +105,14 @@ func (w *Workspace) FailLeadNudge(key string, now time.Time) error {
 	return w.changeLeadNudges(func(all map[string]LeadNudge) {
 		n := all[key]
 		n.Failed = now.UTC()
+		all[key] = n
+	})
+}
+
+func (w *Workspace) HoldLeadNudge(key string, now time.Time) error {
+	return w.changeLeadNudges(func(all map[string]LeadNudge) {
+		n := all[key]
+		n.Claimed, n.Failed, n.Retried, n.Draft = now.UTC(), now.UTC(), false, true
 		all[key] = n
 	})
 }

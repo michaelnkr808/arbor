@@ -275,14 +275,15 @@ func (m *State) ApplyQuiet(res QuietResult, at time.Time) []common.AgentEvent {
 		resized := track != nil && pane.ID == track.Pane.ID && (pane.resizedFrom(track.Pane) || track.Redrawn)
 		switch {
 		case !working[name]:
-		case track == nil || track.Hash != hash && !resized && !(track.Resized && pane.ID == track.Pane.ID):
+		case track == nil || pane.ID != track.Pane.ID || track.Hash != hash && !resized && !track.Resized:
 			a.Quiet[name] = &quietTrack{Hash: hash, Changed: now, Pane: pane} // a new spell starts: unmarked, unannounced
 		default:
 			if pane.Size == "" && pane.ID == track.Pane.ID {
 				pane.Size = track.Pane.Size
 			}
+			drawn := track.Hash != hash && !track.Marked
 			track.Hash, track.Pane, track.Resized, track.Redrawn = hash, pane, resized, false
-			quiet := now.Sub(track.Changed) >= after
+			quiet := now.Sub(track.Changed) >= after && !drawn
 			track.Marked = quiet
 			if quiet && !track.Notified {
 				events = append(events, quietEvent(name, after))

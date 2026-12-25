@@ -17,6 +17,8 @@ const maxDropsPerTick = 20
 
 const mailSweepEvery = 10 * time.Minute
 
+const startShownWithin = time.Minute
+
 type mailDropTaken struct {
 	agent string
 	drop  workspace.MailDrop
@@ -124,7 +126,10 @@ func (m *State) handleMailDrops(msg mailDropsMsg) tea.Cmd {
 			}
 			continue
 		}
-		if why := m.mailDropProblem(t.agent, t.drop); why != "" {
+		if why := m.mailDropProblem(t.agent, t.drop); why != "" && m.startsUnseen(t.drop) {
+			filed = append(filed, m.keepMailDrop(t, why))
+			continue
+		} else if why != "" {
 			m.host.SetNotice("A message from " + from + " was not sent: " + why)
 			m.logAnswer(t.agent, "dropped a message from "+from+": "+why)
 			if to, _, _, _, _ := m.heldAgent(workspace.HeldMessage{Project: t.drop.Project, Agent: t.drop.To}); to.Name != "" && MailProblem(t.agent, t.drop.Text, to.Program) != "" {
@@ -142,6 +147,24 @@ func (m *State) handleMailDrops(msg mailDropsMsg) tea.Cmd {
 		cmds = append(cmds, m.postMailDrops(byTarget[to]))
 	}
 	return tea.Batch(cmds...)
+}
+
+func (m *State) startsUnseen(d workspace.MailDrop) bool {
+	st, ok := m.agents.Started[d.To]
+	since := m.now().Sub(st.At)
+	if !ok || st.ProjectID != d.Project || st.Pane == "" || since < 0 || since > startShownWithin {
+		return false
+	}
+	_, _, gone, missing, _ := m.heldAgent(workspace.HeldMessage{Project: d.Project, Agent: d.To})
+	return missing || gone != ""
+}
+
+func (m *State) keepMailDrop(t mailDropTaken, why string) tea.Cmd {
+	ws := m.host.Workspace()
+	return func() tea.Msg {
+		kept := workspace.WriteMailDrop(tmuxdesk.MailDir(ws.MailDropRoot(), t.agent), t.drop) == nil
+		return mailDropsPosted{{from: t.agent, to: t.drop.To, id: t.drop.ID, kept: kept, err: errors.New(why)}}
+	}
 }
 
 // fileMailDrop keeps the text of a dropped message for the person.

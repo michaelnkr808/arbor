@@ -92,12 +92,12 @@ func TestAProjectCloseSaysWhoWaitsForYou(t *testing.T) {
 }
 
 // Every check of a single :close runs again right before an agent's turn:
-// a lead that started working, that an autopilot run took, or that lost its
-// /close skill since the pane is skipped, with the reason in the summary,
-// and nothing is typed into it.
+// a lead that an autopilot run took, or that lost its /close skill since the
+// pane is skipped, with the reason in the summary, and nothing is typed into
+// it. A lead that started working is waited for and closed once it is at rest.
 func TestAProjectCloseChecksEachAgentAgainAtItsTurn(t *testing.T) {
 	for _, c := range []struct{ name, state, want string }{
-		{"working", "working", "boss (working right now)"},
+		{"working", "working", "waits for boss (working)"},
 		{"autopilot", "idle", "boss (an autopilot run owns it (:autopilot off first))"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -112,7 +112,23 @@ func TestAProjectCloseChecksEachAgentAgainAtItsTurn(t *testing.T) {
 			if inList(r.closeTyped(), bossPane) {
 				t.Fatalf("typed /close into the lead: %v", r.closeTyped())
 			}
-			if r.m.closeAll != nil || !strings.HasPrefix(r.m.notice, "Closed 2 of 3 agents of") || !strings.Contains(closeLogText(r.m), "not closed: "+c.want) {
+			if c.name == "working" {
+				if r.m.closeAll == nil || !strings.Contains(r.m.notice, c.want) {
+					t.Fatalf("not waited for: %q", r.m.notice)
+				}
+				r.set(t, "boss", "idle")
+				if typed := r.closeTyped(); len(typed) != 3 || typed[2] != bossPane {
+					t.Fatalf("at rest: typed %v, notice %q", typed, r.m.notice)
+				}
+				r.set(t, "boss", "working")
+				r.finish(t, "boss")
+				r.list(nil, "boss")
+				r.poll(t)
+				r.afterPoll()
+				if r.m.closeAll != nil || !strings.HasPrefix(r.m.notice, "Closed 3 of 3 agents of") {
+					t.Errorf("summary %q", r.m.notice)
+				}
+			} else if r.m.closeAll != nil || !strings.HasPrefix(r.m.notice, "Closed 2 of 3 agents of") || !strings.Contains(closeLogText(r.m), "not closed: "+c.want) {
 				t.Errorf("summary %q, log %s", r.m.notice, closeLogText(r.m))
 			}
 			if claims, _ := r.m.ws.CloseClaims(time.Now()); len(claims) != 0 {

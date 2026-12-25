@@ -19,6 +19,12 @@ var listModels = func(ctx context.Context, k programs.Kind) (modellist.Result, e
 	return modellist.Listed(ctx, k)
 }
 
+func SetListModels(list func(context.Context, programs.Kind) (modellist.Result, error)) (restore func()) {
+	was := listModels
+	listModels = list
+	return func() { listModels = was }
+}
+
 type modelFetch int
 
 const (

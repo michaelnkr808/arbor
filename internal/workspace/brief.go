@@ -188,6 +188,14 @@ func BriefLines(path, lead string, isLead bool) string {
 		"Send anything the lead should add to the lead; don't edit the brief yourself."
 }
 
+func briefToolLine(tool string) string {
+	if tool == "" {
+		return ""
+	}
+	return " Change it only with the " + tool + " tool, giving it the whole new text: you can't write that file yourself, by an edit or from your shell. " +
+		"If you don't have that tool, ask the owner to turn on Arbor's own tools in Settings and start you again."
+}
+
 // BriefPromptPath is where one agent's composed prompt file goes.
 func (w *Workspace) BriefPromptPath(projectID, agent string) string {
 	sum := sha1.Sum([]byte(agent))
@@ -252,7 +260,7 @@ func (w *Workspace) briefLinesFor(p Project, agent string, pos Positions) (strin
 		isLead := SameAgentName(agent, p.Lead)
 		switch {
 		case isLead:
-			parts = append(parts, BriefLines(w.BriefPath(p.ID), p.Lead, true))
+			parts = append(parts, BriefLines(w.BriefPath(p.ID), p.Lead, true)+briefToolLine(pos.BriefTool))
 			var specialists []string
 			for _, s := range p.Specialists {
 				if !SameAgentName(s, p.Lead) {
@@ -263,10 +271,16 @@ func (w *Workspace) briefLinesFor(p Project, agent string, pos Positions) (strin
 			brief, _ := w.ReadBrief(p.ID)
 			hasRules := brief.Mod.IsZero() || HasLeadRules(brief.Text)
 			parts = append(parts, LeadPositionLines(w.TeamPath(p.ID), specialists, w.Crafts(), hasRules, arborExecutable()))
+			if saved := w.savedWorkerLines(); saved != "" && arborExecutable() != "" {
+				parts = append(parts, saved)
+			}
 		case p.specialistFor(agent, pos):
 			parts = append(parts, SpecialistLines(p.Name, w.BriefPath(p.ID), w.TeamPath(p.ID)))
 			if ask := WorkerAskLines(arborExecutable()); ask != "" {
 				parts = append(parts, ask)
+				if saved := w.savedWorkerLines(); saved != "" {
+					parts = append(parts, saved)
+				}
 			}
 		case p.workerParentFor(agent, pos) != "":
 			parts = append(parts, WorkerLines(p.Name, p.workerParentFor(agent, pos), w.BriefPath(p.ID), w.TeamPath(p.ID), arborExecutable()))
@@ -634,6 +648,7 @@ type Positions struct {
 	WorkerOf      string
 	Rules         string
 	LeadPromptCut *bool
+	BriefTool     string
 }
 
 func (pos Positions) readLeadPrompt() (string, error) {

@@ -115,7 +115,7 @@ func (m *Model) resumeProjectCommand(row agentsview.Row) tea.Cmd {
 			continue
 		}
 		isLead := lead != "" && (workspace.SameAgentName(lead, leadName(rr)) || workspace.SameAgentName(lead, rr.Name))
-		it := &pauseItem{key: rr.Key, name: label, lead: isLead, node: id, project: project}
+		it := &pauseItem{key: rr.Key, name: label, lead: isLead, node: id, project: project, left: m.leftOf(project, id, label)}
 		if isLead {
 			leadItem = it
 			continue
@@ -144,6 +144,16 @@ func (m *Model) resumeProjectCommand(row agentsview.Row) tea.Cmd {
 	}
 	m.pauseAll = b
 	return m.openOverlay(ovPauseAll)
+}
+
+func (m *Model) leftOf(project, id, name string) tracking.Left {
+	var left tracking.Left
+	_ = m.keysIn(project, func() {
+		if n := m.keyStore().tree.Get(id); n != nil {
+			left = m.tv.LeftOut(n, name)
+		}
+	})
+	return left
 }
 
 // resumeRefusalOf is why w on this agent's row would not bring it back as a

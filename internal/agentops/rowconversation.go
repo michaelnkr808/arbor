@@ -8,7 +8,7 @@ import (
 
 // RowConversation is the record of the listed agent with this row key, of a
 // program that does not list its conversations (Codex), and the conversation
-// a later start of it would continue (conversationNow: the one its agent
+// a later start of it would continue (conversationToEnd: the one its agent
 // reported, or the one learned in a worktree of its own, checked against the
 // program's own files), or why Arbor does not know it. :close
 // (internal/app/close.go) reads it before its question and again at y, and
@@ -22,7 +22,7 @@ func (m *State) RowConversation(key string) (n *tree.Node, id, why string) {
 	if n == nil || n.Outside {
 		return nil, "", "Arbor has no record of this " + programs.ByRuntime(r.Runtime).Name + " agent in " + common.CleanLine(m.host.Project().Name, 30)
 	}
-	id, why = m.conversationNow(n)
+	id, why = m.conversationToEnd(n)
 	return n, id, why
 }
 

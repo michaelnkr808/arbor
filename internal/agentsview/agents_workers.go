@@ -3,6 +3,7 @@ package agentsview
 import (
 	"context"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -61,7 +62,7 @@ func (m *State) StartWorker(s WorkerStart) (tea.Cmd, string) {
 	var role workspace.Role
 	hasRole := s.Craft != ""
 	if hasRole {
-		if role, err = ws.RequestCraft(s.Craft); err != nil {
+		if role, err = ws.RequestWorkerRole(s.Craft); err != nil {
 			return nil, common.CleanLine(err.Error(), 120)
 		}
 	}
@@ -101,6 +102,9 @@ func (m *State) StartWorker(s WorkerStart) (tea.Cmd, string) {
 			return nil, "Could not read the identity's prompt file: " + common.CleanLine(err.Error(), 80)
 		}
 		identity = string(data)
+	}
+	if body, loads := m.loadsLeadPrompt(role.Name); hasRole && loads {
+		identity = body
 	}
 	path, err := ws.WriteWorkerPrompt(p.ID, s.Name, identity, s.Parent, s.Task)
 	if err != nil {
@@ -242,6 +246,29 @@ func (m *State) workerParentOf(r Row) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+func (m *State) openWorkersLineOf(r Row) {
+	rows := m.agentRowsWith(false)
+	if r.LeadKey != "" {
+		if i := slices.IndexFunc(rows, func(l Row) bool { return l.Key == r.LeadKey }); i >= 0 {
+			r = rows[i]
+		}
+	}
+	parent, ok := m.workerParentOf(r)
+	if !ok {
+		return
+	}
+	for _, l := range rows {
+		if _, worker := m.workerParentOf(l); worker || l.ProjectID != r.ProjectID || !m.rowCalled(l, parent) {
+			continue
+		}
+		if m.agents.CrewOpen == nil {
+			m.agents.CrewOpen = map[string]bool{}
+		}
+		m.agents.CrewOpen[l.Key] = true
+		return
+	}
 }
 
 func (m *State) rowCalled(r Row, name string) bool {

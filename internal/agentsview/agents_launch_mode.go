@@ -6,9 +6,14 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 
+	"github.com/michaelnkr808/arbor/internal/common"
+	"github.com/michaelnkr808/arbor/internal/flagwords"
 	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
+	"github.com/michaelnkr808/arbor/internal/tracking"
 )
 
 const (
@@ -136,6 +141,22 @@ func (m *State) keepRecordedMode(o *tmuxdesk.StartOptions, id, dir string) {
 		return
 	}
 	o.SkipPermissions, o.Permission = ModeFlags(m.RecordedMode(id, dir), o.SkipPermissions, o.Permission)
+}
+
+func (m *State) barSkip(ctx context.Context, o *tmuxdesk.StartOptions, lost string) {
+	if !tracking.SkipBarredIn(ctx) && !flagwords.Limits(lost) {
+		return
+	}
+	skip, permission := tracking.AskingMode(o.SkipPermissions, o.Permission)
+	o.SkipPermissions = skip
+	if slices.Contains(programs.ByProgram(o.Program).Launch().Permissions, permission) {
+		o.Permission = permission
+	}
+	m.roles.mu.Lock()
+	defer m.roles.mu.Unlock()
+	if own := common.CleanLine(o.Name, 20) + " started without its "; flagwords.Limits(lost) && o.Permission == tracking.ModeThatAsks && strings.HasPrefix(m.roles.note, own) {
+		m.roles.note += tracking.AsksWords
+	}
 }
 
 type keptModeKey struct{}

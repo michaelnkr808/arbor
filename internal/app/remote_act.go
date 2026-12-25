@@ -512,20 +512,29 @@ func (s *remoteActState) draftOf(who remoteAgent) *remoteDraft {
 // more out of the way: no other agent is offered one, so each text goes to a
 // file (workspace.KeepUndelivered), and the notice returned names it.
 func (m *Model) fileGoneDrafts(machine string) string {
-	st, ok := m.agents.RemoteStatus(machine)
-	if !ok || st.Snap == nil {
+	if _, ok := m.agents.RemoteStatus(machine); !ok {
 		return ""
 	}
-	listed := func(who remoteAgent) bool {
-		return slices.ContainsFunc(st.Snap.Rows, func(r machines.Row) bool {
-			return who.same(remoteAgent{machine: machine, project: r.Project, id: r.ID, ident: r.Ident})
-		})
+	return strings.Join(m.fileDrafts(func(d remoteDraft) bool { return d.who.machine == machine }), ". ")
+}
+
+func (m *Model) draftGone(d remoteDraft) bool {
+	st, ok := m.agents.RemoteStatus(d.who.machine)
+	if !ok || st.Snap == nil {
+		return !ok
 	}
+	return !slices.ContainsFunc(st.Snap.Rows, func(r machines.Row) bool {
+		return d.who.same(remoteAgent{machine: d.who.machine, project: r.Project, id: r.ID, ident: r.Ident})
+	})
+}
+
+func (m *Model) fileDrafts(which func(remoteDraft) bool) []string {
 	var said []string
 	for _, d := range slices.Clone(m.remote.drafts) {
-		if d.who.machine != machine || listed(d.who) {
+		if !which(d) || !m.draftGone(d) {
 			continue
 		}
+		machine := d.who.machine
 		note := "The agent " + d.name + " your kept reply was for is not listed on " + common.CleanLine(machine, 30) + " any more"
 		path, err := m.ws.KeepUndelivered(workspace.NewHeldID(), "you", d.name+" on "+machine, d.text, m.oneNow())
 		if err != nil {
@@ -538,7 +547,7 @@ func (m *Model) fileGoneDrafts(machine string) string {
 		said = append(said, note+"; its text is in "+path)
 		m.remote.forget(d)
 	}
-	return strings.Join(said, ". ")
+	return said
 }
 
 // withRemoteHint is the notice msg, followed by how to get a kept reply back

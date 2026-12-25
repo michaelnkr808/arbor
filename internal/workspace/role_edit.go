@@ -63,7 +63,7 @@ func (w *Workspace) SetRoleField(file, key, value string) (notice string, err er
 	if file == "" || filepath.Base(file) != file || !strings.HasSuffix(file, ".md") {
 		return "", fmt.Errorf("%q is not an identity file name", file)
 	}
-	if !slices.Contains(roleKeys, key) {
+	if !slices.Contains(roleKeys, key) && key != WhenKey {
 		return "", fmt.Errorf("%q is not an identity setting", key)
 	}
 	value = strings.TrimSpace(value)
@@ -96,6 +96,13 @@ func (w *Workspace) SetRoleField(file, key, value string) (notice string, err er
 	if err != nil {
 		return "", err
 	}
+	if key == "kind" {
+		var note string
+		if text, note, err = settleWhen(file, string(old), text, RoleKind(value)); err != nil {
+			return "", err
+		}
+		kept = strings.TrimSpace(kept + note)
+	}
 	if text == string(old) {
 		return "", nil // nothing changed, so nothing to back up or write
 	}
@@ -125,7 +132,7 @@ func (w *Workspace) SetRoleField(file, key, value string) (notice string, err er
 
 func settleProgramLines(file, text, key, value string) (changed, notice string, err error) {
 	role, err := parseRole(file, text)
-	if err != nil || role.Kind != RoleAgent || !slices.Contains([]string{"kind", "backend", "model", "effort"}, key) {
+	if err != nil || !role.Kind.startsAgents() || !slices.Contains([]string{"kind", "backend", "model", "effort"}, key) {
 		return text, "", nil
 	}
 	was, now := role.Backend, role.Backend

@@ -52,9 +52,16 @@ type TeamMember struct {
 	Since      time.Time
 	Asks       string
 	AsksAt     time.Time
+	Asked      Ask
 	Task       string
 	Line       string
 	LineAt     time.Time
+	Recap      TeamLine
+	Last       TeamLine
+	LastSeen   time.Time
+	Got        TeamLine
+	Given      string
+	Unread     string
 	Handoffs   []TeamHandoff
 	Passes     []TeamHandoff
 }
@@ -88,6 +95,8 @@ type TeamNode struct {
 	Since    time.Time
 	Line     string
 	LineAt   time.Time
+	Said     Said
+	Got      TeamLine
 	Program  string
 	Model    string
 	Running  bool
@@ -143,10 +152,12 @@ type Team struct {
 	Edges   []TeamEdge
 	Chips   []TeamChip
 	Needs   int
+	Word    int
 	Working int
 	Live    int
 	Idle    int
 	Header  string
+	Stale   bool
 	Notes   []string
 }
 
@@ -356,7 +367,7 @@ func BuildTeam(f TeamFacts) Team {
 	b := f.Board
 	t := Team{Project: b.Project}
 	if b.Flow != nil {
-		t.Header = b.Flow.Header
+		t.Header, t.Stale = b.Flow.Header, b.Flow.Stale
 	}
 	t.Notes = append(t.Notes, b.Notes...)
 	byKey := map[string]TeamMember{}
@@ -380,7 +391,7 @@ func BuildTeam(f TeamFacts) Team {
 				if _, ok := byKey[a.Key]; !ok {
 					m := TeamMember{Agent: a}
 					if it.Need != nil {
-						m.Asks, m.AsksAt = it.Need.Line, it.Need.When
+						m.Asks, m.AsksAt, m.Asked = it.Need.Line, it.Need.When, it.Need.Asked
 					}
 					extra[a.Key] = m
 				}
@@ -401,6 +412,8 @@ func BuildTeam(f TeamFacts) Team {
 	if len(needs) > 0 {
 		you.Tone, you.Words = ToneNeeds, plural(len(needs), "question")+" for you"
 		you.Line, you.LineAt = needs[0].Name+": "+needs[0].Line, needs[0].When
+	} else if t.Word = atWord(b); t.Word > 0 {
+		you.Words = WordWaits(t.Word)
 	}
 	t.Nodes = append(t.Nodes, you)
 
@@ -509,6 +522,22 @@ func BuildTeam(f TeamFacts) Team {
 		}
 	}
 
+	for i := range t.Nodes {
+		n := &t.Nodes[i]
+		if n.Kind == NodeYou || n.Tone != ToneNeeds || n.Said.Kind == SaidAsks {
+			continue
+		}
+		for _, nd := range needs {
+			if nd.AgentKey != "" && nd.AgentKey == n.Key && nd.RequestID == "" && has(nd.Line) {
+				n.Said, n.Got = Said{Kind: SaidAsks, Text: nd.Line, At: nd.When}, TeamLine{}
+				if has(nd.Asked.Text) {
+					n.Said = nd.Asked.said(nd.When)
+				}
+				break
+			}
+		}
+	}
+
 	t.talkEdges(f, byKey, top)
 	t.workChips(f, byKey)
 	t.countTones()
@@ -536,7 +565,7 @@ func memberRank(m TeamMember) int {
 func memberNode(m TeamMember, kind NodeKind, owner string) TeamNode {
 	a := m.Agent
 	n := TeamNode{ID: a.Key, Kind: kind, Name: a.Name, Key: a.Key, LeadKey: a.LeadKey, Owner: owner, Tone: toneOf(a),
-		Words: wordsOf(a), Since: m.Since, Program: a.Program, Model: a.Model, Running: true, Busy: a.State == StateWorking, Handoffs: m.Handoffs, Passes: m.Passes}
+		Words: wordsOf(a), Since: m.Since, Program: a.Program, Model: a.Model, Running: true, Busy: a.State == StateWorking, Handoffs: m.Handoffs, Passes: m.Passes, Said: SaidBy(m), Got: GotBy(m)}
 	if kind == NodeWorker && a.LeadKey != "" {
 		n.Owner = a.LeadKey
 	}
@@ -688,7 +717,14 @@ func (t *Team) workChips(f TeamFacts, byKey map[string]TeamMember) {
 			case Working:
 				if it.PR == nil {
 					c.Text, c.Pending, c.To = it.Label()+" · no PR", true, StepID(InReview)
-					if n, ok := t.Node(owner); ok && (SameName(n.Name, it.Label()) || SameName(n.Name, it.Branch)) {
+					n, ok := t.Node(owner)
+					own := ok && (SameName(n.Name, it.Label()) || SameName(n.Name, it.Branch))
+					switch {
+					case it.PRUnsure && own:
+						continue
+					case it.PRUnsure:
+						c.Text = it.Label()
+					case own:
 						c.Text = "no PR yet"
 					}
 				} else {
@@ -852,6 +888,35 @@ func (t *Team) countTones() {
 			t.Idle++
 		}
 	}
+}
+
+func atWord(b Board) int {
+	seen := map[string]bool{}
+	for _, bl := range b.Blocks {
+		if bl.Block.ID != YourWord {
+			continue
+		}
+		for _, it := range bl.Items {
+			if it.PR != nil {
+				seen[it.ID] = true
+			}
+		}
+	}
+	return len(seen)
+}
+
+func WordWaits(n int) string {
+	if n == 1 {
+		return "1 pull request waits for your word"
+	}
+	return plural(n, "pull request") + " wait for your word"
+}
+
+func WordWaitsShort(n int) string {
+	if n == 1 {
+		return "1 waits for your word"
+	}
+	return strconv.Itoa(n) + " wait for your word"
 }
 
 func plural(n int, word string) string {

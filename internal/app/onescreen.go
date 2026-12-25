@@ -14,6 +14,7 @@ import (
 	"github.com/michaelnkr808/arbor/internal/inboxview"
 	"github.com/michaelnkr808/arbor/internal/keys"
 	"github.com/michaelnkr808/arbor/internal/programs"
+	"github.com/michaelnkr808/arbor/internal/tracking"
 	"github.com/michaelnkr808/arbor/internal/tree"
 	"github.com/michaelnkr808/arbor/internal/ui"
 	"github.com/michaelnkr808/arbor/internal/workspace"
@@ -551,7 +552,7 @@ func (m *Model) oneLines() []oneLine {
 					Kind: ui.OneAgent, Letter: m.oneLetter(r), Name: r.Name, Where: r.RecentProject,
 					State: word, Class: class, Depth: d, Under: under(r),
 					Context: r.Context, ContextTone: m.contextTone(r.Key),
-					Catch: c1, CatchAge: c2, Lead: m.agents.IsLead(r),
+					Catch: c1, CatchAge: c2, Lost: tracking.LostMarks(r.Lost), Lead: m.agents.IsLead(r),
 					Mark:    recordMarkOf(r), // a record of a program Arbor does not know (agentsview.recordMark)
 					Program: oneProgramOf(r),
 				}})
@@ -858,7 +859,7 @@ const inboxShare = 60
 func (m *Model) oneDraw() string {
 	lines := m.oneLines()
 	rows := make([]ui.OneRow, len(lines))
-	projects, agents, needs := 0, 0, 0
+	projects, agents, needs := 0, 0, len(m.inbox.Requests)
 	for i, l := range lines {
 		rows[i] = l.row
 		if l.pinned {
@@ -950,11 +951,11 @@ func (m *Model) oneBottom(needs int) string {
 			if m.height < 8 {
 				return ui.RenderOneNote(notice+"  "+prompt, m.width)
 			}
-			out := m.noteLines(notice, 2) + "\n" + m.promptLines(prompt, 2)
+			out := m.noteLines(notice, 2) + "\n" + m.promptLines(prompt, m.questionRows(2))
 			m.floatRows = strings.Count(out, "\n")
 			return out
 		}
-		out := m.promptLines(prompt, 3)
+		out := m.promptLines(prompt, m.questionRows(max(3, m.quitRows())))
 		m.floatRows = strings.Count(out, "\n")
 		return out
 	}
@@ -984,6 +985,13 @@ func (m *Model) oneBottom(needs int) string {
 		return ui.RenderOneNote(strings.Join(keys, "   "), m.width)
 	}
 	return ui.RenderOneBar(m.oneBar(needs))
+}
+
+func (m *Model) questionRows(usual int) int {
+	if !m.tv.StopPending() {
+		return usual
+	}
+	return max(usual, m.height-8)
 }
 
 // promptLines draws a question on the bottom line, wrapped onto up to maxLines

@@ -100,6 +100,8 @@ type MailMember struct {
 	Project Project
 	Name    string
 	Program string
+	Pane    string
+	PanePID int
 }
 
 func (w *Workspace) MailMembers() ([]MailMember, error) {
@@ -125,7 +127,7 @@ func (w *Workspace) MailMembers() ([]MailMember, error) {
 				continue
 			}
 			seen[n.Process.TmuxSession] = true
-			out = append(out, MailMember{Project: p, Name: n.Process.TmuxSession, Program: programs.ByRuntime(n.AgentRuntime).Program})
+			out = append(out, MailMember{Project: p, Name: n.Process.TmuxSession, Program: programs.ByRuntime(n.AgentRuntime).Program, Pane: n.Process.TmuxPane, PanePID: n.Process.TmuxPID})
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Name < out[j].Name })

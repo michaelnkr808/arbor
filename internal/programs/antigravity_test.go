@@ -20,7 +20,7 @@ func TestAntigravityReadsItsScreenButIsNotFullySupported(t *testing.T) {
 		t.Errorf("flags %q %q", a.SkipFlag(), a.PromptFlag())
 	}
 	for _, act := range Actions() {
-		if want := act == StartPicker || act == StartIdentity || act == Notify || act == Pause || act == Restart || act == BringBack || act == Reply || act == Close || act == Delete || act == Usage; a.Allows(act) != want {
+		if want := act == StartPicker || act == StartIdentity || act == Notify || act == Pause || act == Restart || act == BringBack || act == Reply || act == Close || act == Delete || act == Usage || act == Lead; a.Allows(act) != want {
 			t.Errorf("action %d allowed %v", act, a.Allows(act))
 		}
 	}

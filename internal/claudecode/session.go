@@ -159,6 +159,14 @@ func neutralState(state, status, waitingFor string) (State, string) {
 	return StateUnknown, ""
 }
 
+func OnlyWaits(reason string) bool {
+	switch reason {
+	case "", "needs you", reasonInWords("permission prompt"), reasonInWords("input needed"), reasonInWords("dialog open"):
+		return true
+	}
+	return false
+}
+
 // reasonInWords says why a session needs the user.
 func reasonInWords(waitingFor string) string {
 	switch cleanLine(waitingFor) {

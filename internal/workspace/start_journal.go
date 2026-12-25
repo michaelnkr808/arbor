@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/michaelnkr808/arbor/internal/flagwords"
 )
 
 const StartJournalFile = "start-journal.json"
@@ -46,6 +48,8 @@ type StartNote struct {
 	NewConv     string          `json:"new_conv,omitempty"`
 	Skip        bool            `json:"skip,omitempty"`
 	Permission  string          `json:"permission,omitempty"`
+	Model       string          `json:"model,omitempty"`
+	ModelFrom   string          `json:"model_from,omitempty"`
 	Report      StartReport     `json:"report"`
 	Writer      int             `json:"writer"`
 	WriterStart string          `json:"writer_start"`
@@ -80,6 +84,11 @@ type StopNote struct {
 	Session     string          `json:"session,omitempty"`
 	Flags       string          `json:"flags,omitempty"`
 	OwnerName   string          `json:"owner_name,omitempty"`
+	Model       string          `json:"model,omitempty"`
+	Effort      string          `json:"effort,omitempty"`
+	Permission  string          `json:"permission,omitempty"`
+	PromptFile  string          `json:"prompt_file,omitempty"`
+	Lost        string          `json:"lost,omitempty"`
 	Record      json.RawMessage `json:"record,omitempty"`
 	Writer      int             `json:"writer"`
 	WriterStart string          `json:"writer_start"`
@@ -157,11 +166,25 @@ func (w *Workspace) changeStartFile(change func(*startJournalFile)) error {
 		}
 		return nil
 	}
+	all.keepPlainFlags()
 	data, err := json.MarshalIndent(all, "", "  ")
 	if err != nil {
 		return err
 	}
 	return writeFileAtomic(w.startJournalPath(), data)
+}
+
+func (f *startJournalFile) keepPlainFlags() {
+	for token, n := range f.Notes {
+		n.New = flagwords.KeepIn(n.New, "Flags", "Lost")
+		f.Notes[token] = n
+	}
+	for token, n := range f.Stops {
+		kept, dropped := flagwords.Keep(n.Flags)
+		n.Flags, n.Lost = kept, flagwords.Lost(n.Lost, dropped)
+		n.Record = flagwords.KeepIn(n.Record, "agent_flags", "launch_lost")
+		f.Stops[token] = n
+	}
 }
 
 func (w *Workspace) PutStartIntent(e StartIntent) error {

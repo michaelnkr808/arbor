@@ -18,6 +18,12 @@ type modelEntry struct {
 	mod   time.Time
 	model string
 	at    time.Time
+	set   setModel
+}
+
+type setModel struct {
+	name string
+	at   time.Time
 }
 
 func (c *modelCache) model(path string) (string, time.Time) {
@@ -31,13 +37,17 @@ func (c *modelCache) model(path string) (string, time.Time) {
 		return e.model, e.at
 	}
 	name, at := transcriptModelAt(path)
+	set := transcriptSetModel(path)
+	if e, ok := c.files[path]; ok && set.name == "" {
+		set = e.set
+	}
 	if e, ok := c.files[path]; ok && name == "" {
 		name, at = e.model, e.at
 	}
 	if c.files == nil {
 		c.files = map[string]modelEntry{}
 	}
-	c.files[path] = modelEntry{size: st.Size(), mod: st.ModTime(), model: name, at: at}
+	c.files[path] = modelEntry{size: st.Size(), mod: st.ModTime(), model: name, at: at, set: set}
 	return name, at
 }
 
@@ -46,6 +56,22 @@ func (c *modelCache) last(path string) (string, time.Time) {
 	defer c.mu.Unlock()
 	e := c.files[path]
 	return e.model, e.at
+}
+
+func (c *modelCache) setBy(paths *tokens.Cache, targets []tokenTarget) map[string]setModel {
+	out := map[string]setModel{}
+	for _, t := range targets {
+		path := t.Last
+		if !t.Later {
+			path = t.path(paths)
+		}
+		c.mu.Lock()
+		if e, ok := c.files[path]; ok && !t.Codex {
+			out[t.Key] = e.set
+		}
+		c.mu.Unlock()
+	}
+	return out
 }
 
 func (c *modelCache) keep(paths map[string]bool) {

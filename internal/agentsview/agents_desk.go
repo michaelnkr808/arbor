@@ -53,13 +53,15 @@ type AgentStartedMsg struct {
 	// Model is the model it was started on ("" for the program's default) and
 	// Dir the folder it was started in; both are saved on its node so a restore
 	// after a restart can repeat them (agents_restore.go).
-	Model string
-	Dir   string
+	Model     string
+	ModelFrom string
+	Dir       string
 	// Role is the identity it was started with, and Effort and Permission its
 	// effort and permission mode; "" for a plain start.
 	Role, Effort, Permission string
 	// Flags are the owner's extra flags for claude, in tmuxdesk.JoinFlags form.
 	Flags string
+	Lost  string // the flags among them its start note could not keep, by name
 	Pane  string // the pane tmux made for it and the process in it, as tmux said
 	PID   int
 	// Start and Server are that process's start time and its tmux server
@@ -88,7 +90,7 @@ type AgentStartedMsg struct {
 	// started for (agents_specialists.go), "" for any other start.
 	SpecialistRequest string
 	first             *FirstMessage
-	late              bool
+	late, plain       bool
 	SpecialistAttempt string
 	RulesLeft         string
 	Worker            *WorkerStarted
@@ -228,12 +230,13 @@ type StartedAgent struct {
 	Start, Server string
 	Conv          string
 	// Model and Dir are as on AgentStartedMsg.
-	Model string
-	Dir   string
+	Model     string
+	ModelFrom string
+	Dir       string
 	// Role, Effort and Permission are as on AgentStartedMsg.
 	Role, Effort, Permission string
-	// Flags are the owner's extra flags, as on AgentStartedMsg.
-	Flags string
+	// Flags and Lost are as on AgentStartedMsg.
+	Flags, Lost string
 	// Asked is the name the start was asked to take (AgentStartedMsg.Requested),
 	// written once on the agent's record (tree.Node.AskedName). A start again
 	// (NoteRestarted) leaves it empty: it never changes the record's.
@@ -664,7 +667,7 @@ func (m *State) UnlistedDetail(row Row) ui.ClaudeDetail {
 		d.Reason = row.Name + " is still starting: it is in tmux but Claude Code hasn't listed it yet, so it may be waiting on a prompt"
 	}
 	m.addTitle(&d, row.TmuxName, "")
-	d.ExtraFlags = m.extraFlagsOf(row.ProjectID, row.TmuxName)
+	d.ExtraFlags = m.ExtraFlagsOf(row)
 	return d
 }
 

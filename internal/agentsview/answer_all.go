@@ -386,6 +386,7 @@ func (m *State) runAnswerAll(o *allOffer) tea.Cmd {
 	}
 	a.Busy, a.All.Running = true, true
 	a.Gen++ // reads that began before this are old
+	m.agents.Preview.Question = tmuxdesk.Question{}
 	m.agents.Preview.Prompt = tmuxdesk.Prompt{}
 	m.host.SetNotice("Answering " + common.Plural(len(ready), "agent") + " " + strconv.Itoa(o.Digit) + ", one after another...")
 	desk, ctx, digit, total := m.desk, m.agents.Ctx, o.Digit, len(o.Targets)

@@ -3,8 +3,11 @@ package agentsview
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
+	"maps"
 	"os"
+	"slices"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -20,6 +23,12 @@ type FirstMessage struct {
 	ws          *workspace.Workspace
 	OnNote      func()
 	keeps       bool
+	told        func()
+	late        func()
+	older       func()
+	former      []string
+	lines       bool
+	to          workspace.HeldMessage
 }
 
 type firstMessageKey struct{}
@@ -74,14 +83,98 @@ func (f *FirstMessage) Settle() {
 	}
 }
 
+func (f *FirstMessage) wentIn() {
+	if f != nil && f.older != nil {
+		f.older()
+	}
+	if f != nil && f.told != nil {
+		f.told()
+	}
+}
+
 func (f *FirstMessage) Before(ctx context.Context) context.Context {
 	return tmuxdesk.WithBeforePaste(ctx, f.Going)
+}
+
+type firstHeldError struct{ err error }
+
+func (e firstHeldError) Error() string {
+	return strings.TrimSuffix(e.err.Error(), "; nothing was typed") + "; Arbor keeps it and types it once the agent is at rest with an empty input box"
+}
+
+func (e firstHeldError) Unwrap() error { return e.err }
+
+func FirstHeld(err error) bool {
+	var held firstHeldError
+	return errors.As(err, &held)
+}
+
+func (m *State) holdFirst(f *FirstMessage, text string, err error) error {
+	if f == nil || f.to.Pane == "" || !errors.Is(err, tmuxdesk.ErrComposerNotShown) && !errors.Is(err, tmuxdesk.ErrBoxNotEmpty) && !errors.Is(err, tmuxdesk.ErrPaneInMode) {
+		return err
+	}
+	if f.lines {
+		if f.late == nil {
+			return err
+		}
+		if f.older != nil {
+			f.older()
+		}
+		f.late()
+		return firstHeldError{err}
+	}
+	if m.desk == nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(m.agents.Ctx, callTimeout)
+	defer cancel()
+	process, perr := m.desk.PaneProcess(ctx, f.to.Pane)
+	if perr != nil {
+		return err
+	}
+	e, held := f.to, false
+	e.ID, e.State, e.Process, e.Text, e.At, e.First = workspace.NewHeldID(), workspace.HeldWaiting, process, tmuxdesk.CleanSendText(text), m.now().UTC(), true
+	key := workspace.HeldKey(e.Project, e.Agent)
+	_, herr := m.host.Workspace().ChangeHeld(func(all map[string]workspace.HeldMessage) {
+		if cur, ok := all[key]; ok && (!cur.First || cur.Edited || cur.Process == process || lacksTask(f.text, cur.Text)) {
+			return
+		}
+		all[key], held = e, true
+	})
+	if herr != nil || !held {
+		return err
+	}
+	return firstHeldError{err}
+}
+
+func lacksTask(text, kept string) bool {
+	return strings.Contains(kept, workspace.WorkerTaskHead) && !strings.Contains(text, workspace.WorkerTaskHead)
+}
+
+func (m *State) dropOlderFirst(projects, names []string, text string) {
+	ws, now := m.host.Workspace(), m.now()
+	older := func(_ string, h workspace.HeldMessage) bool {
+		return h.First && !h.Edited && slices.Contains(projects, h.Project) && !lacksTask(text, h.Text) &&
+			(h.State != workspace.HeldSending || heldStale(h.SendingAt, now)) &&
+			slices.ContainsFunc(names, func(name string) bool { return workspace.SameAgentName(h.Agent, name) })
+	}
+	all, _ := ws.LoadHeld()
+	for key, h := range all {
+		if older(key, h) {
+			_, _ = ws.ChangeHeld(func(all map[string]workspace.HeldMessage) { maps.DeleteFunc(all, older) })
+			return
+		}
+	}
 }
 
 func (m *State) typeFirst(ctx context.Context, f *FirstMessage, session string) error {
 	err := m.typeCodexPrompt(f.Before(ctx), session, cmp.Or(f.typed, f.text))
 	if ctx.Err() != context.Canceled {
+		err = m.holdFirst(f, cmp.Or(f.typed, f.text), err)
 		f.Settle()
+	}
+	if err == nil {
+		f.wentIn()
 	}
 	return err
 }
@@ -136,12 +229,16 @@ func (m *State) longPromptFile(row Row, f *workspace.StartFirst) bool {
 
 func (m *State) saveOwed(e workspace.HeldMessage, n *workspace.StartNote, who answerTarget) tea.Cmd {
 	e.ID = n.Token[:len(e.ID)]
-	ws, save := m.host.Workspace(), m.saveHeld(e, false, "", who)
-	return func() tea.Msg {
+	ws := m.host.Workspace()
+	if ws == nil {
+		return m.saveHeld(e, false, "", who)
+	}
+	save := m.writeHeld(ws, e, false, "", who)
+	return m.trackSave(e, who, func() heldMsg {
 		msg := heldMsg{kind: heldSaved, name: e.Shown, agent: e.Agent, program: e.Program, text: e.Text}
 		owed, err := ws.StartNotes()
 		if msg.err, msg.gone = err, owed[n.Token].First == nil; err == nil && !msg.gone {
-			msg = save().(heldMsg)
+			msg = save()
 		}
 		msg.owed, msg.gone, msg.clash = n.Token, msg.gone || msg.clash, false
 		switch {
@@ -152,5 +249,5 @@ func (m *State) saveOwed(e workspace.HeldMessage, n *workspace.StartNote, who an
 			msg.text = ""
 		}
 		return msg
-	}
+	})
 }

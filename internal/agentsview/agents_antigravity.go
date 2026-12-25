@@ -3,9 +3,12 @@ package agentsview
 import (
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/programs"
+	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
+	"github.com/michaelnkr808/arbor/internal/tokens"
 )
 
 const (
@@ -16,6 +19,7 @@ const (
 	antigravityNavigate    = "↑/↓ Navigate"
 	antigravitySelected    = "> "
 	antigravityCommandHead = "Requesting permission for:"
+	antigravityFolderHead  = "Accessing workspace:"
 	antigravityTrustHead   = "Do you trust"
 	antigravityTrustAsk    = "Do you trust this folder?"
 	antigravityBoxRows     = 14
@@ -25,6 +29,76 @@ const (
 var screenReaders = map[string]func(string) (CodexState, string){programs.IDAntigravity: AntigravityScreen, programs.IDOpenCode: OpenCodeScreen, programs.IDGrok: GrokScreen, programs.IDMuse: MuseScreen}
 
 var screenAsks = map[string]func(string) string{programs.IDAntigravity: AntigravityAsks, programs.IDGrok: GrokAsks, programs.IDMuse: MuseAsks}
+
+var screenAnswers = map[string]func(string) string{programs.IDAntigravity: tmuxdesk.AntigravityLastAnswer, programs.IDGrok: tmuxdesk.GrokLastAnswer, programs.IDMuse: tmuxdesk.MuseLastAnswer}
+
+var fileAnswers = map[string]func(string) (tokens.Figure, bool){programs.IDAntigravity: tokens.ReadAntigravity, programs.IDGrok: tokens.ReadGrokSession}
+
+var changesSession = map[string]bool{programs.IDGrok: true}
+
+const endLetters = 40
+
+func answerOnScreen(id, screen string) string {
+	if answer := screenAnswers[id]; answer != nil {
+		return answer(screen)
+	}
+	return ""
+}
+
+func LastAnswer(id, screen, path string) (asks, read bool) {
+	said, words := answerOnScreen(id, screen), ""
+	if in := fileAnswers[id]; in != nil && path != "" {
+		if fig, ok := in(path); ok {
+			words = fig.Last
+		}
+	}
+	return askedIn(id, said, words), said != "" || words != ""
+}
+
+func askedIn(id, said, words string) bool {
+	if changesSession[id] && said != "" && !strings.Contains(string(lettersOf(said)), endOf(words)) {
+		return tokens.EndsAsking(said)
+	}
+	return tokens.EndsAsking(said) || tokens.EndsAsking(words)
+}
+
+func lettersOf(text string) []rune {
+	var out []rune
+	for _, r := range text {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+func endOf(words string) string {
+	letters := lettersOf(words)
+	return string(letters[max(0, len(letters)-endLetters):])
+}
+
+func answerFiles(targets []programTarget) map[string]string {
+	out := map[string]string{}
+	for _, t := range targets {
+		if !t.OpenCode {
+			out[t.Key] = t.DB
+		}
+	}
+	return out
+}
+
+func markAskedInFiles(panes []CodexPane, figs map[string]tokens.Figure) {
+	for i, p := range panes {
+		k := programs.ByRuntime(p.Runtime)
+		if words := figs[k.RowKey(p.Name)].Last; p.State == CodexIdle && words != "" {
+			panes[i].Asked = askedIn(k.ID, p.said, words)
+		}
+	}
+}
+
+func (m *State) AnswerFile(key string) string { return m.agents.AnswerIn[key] }
+
+func ReadsAnswerOnScreen(id string) bool { return screenAnswers[id] != nil }
 
 func screenAsksOf(program string) func(string) string {
 	return screenAsks[programs.ByProgram(program).ID]
@@ -96,6 +170,14 @@ func antigravityReason(upto []string) string {
 		}
 	}
 	return common.CleanLine(question, antigravityReasonRunes)
+}
+
+func screenLevel(program, model, screen string) string {
+	if model == "" || !programs.ByProgram(program).Launch().ListedEfforts {
+		return ""
+	}
+	parts := strings.Split(strings.TrimSpace(screen[strings.LastIndex(strings.TrimRight(screen, "\n \t"), "\n")+1:]), " · ")
+	return strings.TrimSpace(parts[len(parts)-1])
 }
 
 func antigravityModel(last string) string {

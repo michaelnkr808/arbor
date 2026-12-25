@@ -8,7 +8,7 @@ Plain `arbor` opens the desk. Flags come before a subcommand (`arbor --config-di
 | --- | --- |
 | `--session PATH` | Load and save this one file instead of the project's own session file, for this run. Switching projects is off for that run. |
 | `--config-dir DIR` | Arbor's home folder, for settings and all saved data (default: your user config folder, under `arbor`). |
-| `--no-tmux` | Do not start inside tmux. Without this flag, `arbor` run outside tmux re-runs itself in a tmux session called `arbor` (started as `env -u <key variables> <this arbor> <the same flags>`; an existing Arbor session is reattached, or refused if you gave flags), so the live view of your agents works. Inside tmux Arbor never nests. If tmux is not installed, Arbor starts anyway and says so in the status bar. See [tmux and the desk](tmux-and-desk.md#arbor-starts-tmux-for-itself). |
+| `--no-tmux` | Do not start inside tmux. Without this flag, `arbor` run outside tmux re-runs itself in a tmux session called `arbor` (started as `env -u <key variables> <this arbor> <the same flags>`; an existing Arbor session is reattached, or refused if you gave flags), so the live view of your agents works. Inside tmux Arbor never nests. If tmux is not installed, plain `arbor` in a terminal first offers to install it ([When tmux is missing](tmux-and-desk.md#when-tmux-is-missing)); without it, and with no question anywhere else, Arbor starts anyway and says so in the status bar. See [tmux and the desk](tmux-and-desk.md#arbor-starts-tmux-for-itself). |
 | `--version` | Print the version and exit. |
 
 ## Subcommands

@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"strconv"
 	"strings"
 	"sync"
 
@@ -101,7 +102,24 @@ func shownColour(profile termenv.Profile, c rgb) rgb {
 	return c
 }
 
+type litKey struct {
+	base, light lipgloss.Color
+	by          float64
+}
+
+var litColours sync.Map
+
 func lit(base, light lipgloss.Color, by float64) lipgloss.Color {
+	key := litKey{base, light, by}
+	if c, ok := litColours.Load(key); ok {
+		return c.(lipgloss.Color)
+	}
+	c := mix(base, light, by)
+	litColours.Store(key, c)
+	return c
+}
+
+func mix(base, light lipgloss.Color, by float64) lipgloss.Color {
 	a, ok1 := parseHex(string(base))
 	b, ok2 := parseHex(string(light))
 	if !ok1 || !ok2 {
@@ -193,7 +211,7 @@ func wireRune(r rune) bool {
 
 func arrowRune(r rune) bool { return strings.ContainsRune("◀▶▲▼", r) }
 
-func glowOf(kind pipeline.LightKind, behind, tail int) float64 {
+func stepGlow(kind pipeline.LightKind, behind, tail int) float64 {
 	switch kind {
 	case pipeline.LightWork:
 		if behind < 0 {
@@ -211,40 +229,96 @@ func glowOf(kind pipeline.LightKind, behind, tail int) float64 {
 	return 1 - float64(behind)/float64(tail+1)
 }
 
-func paintLights(t pipeline.Team, w wires, lights []pipeline.Light, at func(spot) (rune, fcls, bool), set func(spot, paint, bool), seen func()) {
+func LightsGlide() bool {
+	switch lipgloss.ColorProfile() {
+	case termenv.TrueColor, termenv.ANSI256:
+	default:
+		return false
+	}
+	for _, c := range []lipgloss.Color{ThemeWorking, ThemeText, ThemeNeeds, ThemeBorder, ThemeDim} {
+		if _, ok := parseHex(string(c)); !ok {
+			return false
+		}
+	}
+	return true
+}
+
+type litPath struct {
+	kind  pipeline.LightKind
+	cells []spot
+	at    float64
+}
+
+func (p litPath) place(glide bool) float64 {
+	if glide {
+		return pipeline.Head(p.at, len(p.cells))
+	}
+	return float64(pipeline.HeadCell(p.at, len(p.cells)))
+}
+
+func litPaths(t pipeline.Team, w wires, lights []pipeline.Light, at func(spot) (rune, fcls, bool), kept map[string][]spot) []litPath {
+	var out []litPath
 	for _, l := range lights {
-		var path []spot
-		for _, s := range w.along(t, l) {
-			if r, _, ok := at(s); ok && wireRune(r) {
-				path = append(path, s)
+		key := strconv.Itoa(int(l.Kind)) + "\x00" + strings.Join(l.Route, "\x00")
+		cells, known := kept[key]
+		if !known {
+			for _, s := range w.along(t, l) {
+				if r, _, ok := at(s); ok && wireRune(r) {
+					cells = append(cells, s)
+				}
+			}
+			if kept != nil {
+				kept[key] = cells
 			}
 		}
-		if len(path) == 0 {
-			continue
+		if len(cells) > 0 {
+			out = append(out, litPath{kind: l.Kind, cells: cells, at: l.At})
 		}
-		seen()
-		head := min(len(path)-1, max(0, int(l.At*float64(len(path)))))
-		tail := max(3, len(path)/10)
-		for i, s := range path {
+	}
+	return out
+}
+
+func paintLights(paths []litPath, at func(spot) (rune, fcls, bool), set func(spot, paint, bool)) {
+	glide := LightsGlide()
+	worked := map[spot]float64{}
+	painted := map[spot]lipgloss.Color{}
+	for _, l := range paths {
+		n := len(l.cells)
+		tail := max(3, n/10)
+		head, cell := l.place(glide), pipeline.HeadCell(l.at, n)
+		for i, s := range l.cells {
+			glow := 0.0
+			if glide {
+				glow = pipeline.Glow(l.kind, head, i, n, tail)
+			} else {
+				glow = stepGlow(l.kind, cell-i, tail)
+			}
+			if glow <= 0 && l.kind != pipeline.LightNeed {
+				continue
+			}
 			_, cls, _ := at(s)
-			base := clsColour(cls)
-			glow := glowOf(l.Kind, head-i, tail)
-			switch l.Kind {
-			case pipeline.LightNeed:
-				p := paint{on: true, color: FadeColour(ThemeNeeds, pathDim)}
-				if glow > 0 {
-					p = paint{on: true, bold: i == head, color: lit(p.color, ThemeNeeds, glow)}
-				}
-				set(s, p, i == head)
-			case pipeline.LightWork:
-				if glow > 0 {
-					set(s, paint{on: true, color: lit(base, ThemeWorking, glow)}, i == head)
-				}
-			case pipeline.LightPass:
-				if glow > 0 {
-					set(s, paint{on: true, bold: i == head, color: lit(base, ThemeText, glow)}, i == head)
-				}
+			base, under := painted[s]
+			if !under || !glide {
+				base = clsColour(cls)
 			}
+			p := paint{on: true, bold: !glide && i == cell && l.kind != pipeline.LightWork}
+			switch l.kind {
+			case pipeline.LightNeed:
+				p.color = FadeColour(ThemeNeeds, pathDim)
+				if glow > 0 {
+					p.color = lit(p.color, ThemeNeeds, glow)
+				}
+			case pipeline.LightWork:
+				if glide && worked[s] >= glow {
+					continue
+				}
+				worked[s] = glow
+				p.color = lit(clsColour(cls), ThemeWorking, glow)
+			case pipeline.LightPass:
+				p.color = lit(base, ThemeText, glow)
+			}
+			painted[s] = p.color
+			set(s, p, i == cell)
 		}
 	}
 }
@@ -253,21 +327,25 @@ func fadedCls(cls fcls, level float64) paint {
 	return paint{on: true, bold: fcStyle(cls).GetBold(), color: FadeColour(clsColour(cls), level)}
 }
 
-func (L *teamLayout) light(t pipeline.Team) {
+func (L *teamLayout) at(s spot) (rune, fcls, bool) {
+	c := L.c
+	if s.row < 0 || s.row >= c.h || s.col < 0 || s.col >= c.w {
+		return 0, fcText, false
+	}
+	cell := c.cells[s.row][s.col]
+	return cell.r, cell.cls, !cell.text || arrowRune(cell.r)
+}
+
+func (L *teamLayout) light(t pipeline.Team, paths []litPath, touch func(spot)) {
 	c, plain := L.c, PlainTerminal()
-	paintLights(t, L.wires, L.v.Lights, func(s spot) (rune, fcls, bool) {
-		if s.row < 0 || s.row >= c.h || s.col < 0 || s.col >= c.w {
-			return 0, fcText, false
-		}
-		cell := c.cells[s.row][s.col]
-		return cell.r, cell.cls, !cell.text || arrowRune(cell.r)
-	}, func(s spot, p paint, head bool) {
+	paintLights(paths, L.at, func(s spot, p paint, head bool) {
+		touch(s)
 		cell := &c.cells[s.row][s.col]
 		cell.paint = p
 		if plain && head && !arrowRune(cell.r) {
 			cell.r = plainLight
 		}
-	}, L.v.lit)
+	})
 	b, ok := L.boxes[pipeline.YouID]
 	if !ok || t.Needs == 0 || L.v.Fade <= 0 || plain {
 		return
@@ -275,6 +353,7 @@ func (L *teamLayout) light(t pipeline.Team) {
 	for row := max(0, b.y); row < min(c.h, b.y+b.h); row++ {
 		for col := max(0, b.x); col < min(c.w, b.x+b.w); col++ {
 			if row == b.y || row == b.y+b.h-1 || col == b.x || col == b.right() {
+				touch(spot{row, col})
 				cell := &c.cells[row][col]
 				cell.paint = fadedCls(cell.cls, L.v.Fade)
 			}
@@ -311,37 +390,64 @@ type dab struct {
 	head bool
 }
 
-func outlinePaint(v TeamView, rows []outLine, width int) []map[int]dab {
-	if len(v.Lights) == 0 && v.Fade <= 0 {
-		return nil
-	}
-	out := make([]map[int]dab, len(rows))
-	w := wires{}
+type outPage struct {
+	v     TeamView
+	rows  []outLine
+	width int
+	wires wires
+}
+
+func newOutPage(v TeamView, rows []outLine, width int) *outPage {
+	o := &outPage{v: v, rows: rows, width: width, wires: wires{}}
 	for i, l := range rows {
-		out[i] = map[int]dab{}
 		for _, m := range l.marks {
-			if m.b == "" {
-				if v.Team.Needs > 0 && v.Fade > 0 && !PlainTerminal() {
-					for col := m.from; col < m.to; col++ {
-						if _, cls, ok := l.cell(col); ok {
-							out[i][col] = dab{paint: fadedCls(cls, v.Fade)}
-						}
+			if m.b != "" {
+				o.wires.add(m.a, m.b, spot{i, m.from}, spot{i, m.to})
+			}
+		}
+	}
+	return o
+}
+
+func (o *outPage) at(s spot) (rune, fcls, bool) {
+	if s.col >= o.width-1 {
+		return 0, fcText, false
+	}
+	return o.rows[s.row].cell(s.col)
+}
+
+func (o *outPage) dabs(paths []litPath, fade float64) map[int]map[int]dab {
+	out := map[int]map[int]dab{}
+	put := func(s spot, d dab) {
+		if out[s.row] == nil {
+			out[s.row] = map[int]dab{}
+		}
+		out[s.row][s.col] = d
+	}
+	if o.v.Team.Needs > 0 && fade > 0 && !PlainTerminal() {
+		for i, l := range o.rows {
+			for _, m := range l.marks {
+				if m.b != "" {
+					continue
+				}
+				for col := m.from; col < m.to; col++ {
+					if _, cls, ok := l.cell(col); ok {
+						put(spot{i, col}, dab{paint: fadedCls(cls, fade)})
 					}
 				}
-				continue
 			}
-			w.add(m.a, m.b, spot{i, m.from}, spot{i, m.to})
 		}
 	}
-	paintLights(v.Team, w, v.Lights, func(s spot) (rune, fcls, bool) {
-		if s.col >= width-1 {
-			return 0, fcText, false
-		}
-		return rows[s.row].cell(s.col)
-	}, func(s spot, p paint, head bool) {
-		out[s.row][s.col] = dab{paint: p, head: head}
-	}, v.lit)
+	paintLights(paths, o.at, func(s spot, p paint, head bool) { put(s, dab{paint: p, head: head}) })
 	return out
+}
+
+func (o *outPage) line(i int, on map[int]dab) string {
+	l := o.rows[i]
+	if l.id != "" && l.id == o.v.Selected {
+		return fcStyle(fcSel).Render("▎") + l.g.dropFirst().renderLit(o.width-1, shiftDabs(on))
+	}
+	return l.g.renderLit(o.width, on)
 }
 
 func (g segs) renderLit(width int, dabs map[int]dab) string {
@@ -396,10 +502,4 @@ func chipMarks(steps []pipeline.TeamNode, id string, from, to int) []mark {
 		out = append(out, mark{a: id, b: s.ID, from: from, to: to})
 	}
 	return out
-}
-
-func (v TeamView) lit() {
-	if v.Lit != nil {
-		*v.Lit = true
-	}
 }

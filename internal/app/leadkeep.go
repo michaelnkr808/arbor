@@ -39,6 +39,7 @@ const (
 	leadKeepEvery  = time.Minute
 	leadNudgeEvery = 24 * time.Hour
 	leadNudgeRetry = 2 * time.Minute
+	leadLookWait   = 10 * time.Second
 )
 
 // leadKeepAuto turns the reads on after each agents poll. TestMain turns it
@@ -67,8 +68,9 @@ type leadKeepMsg struct {
 // leadTarget is how a lead can be typed into, from the last poll.
 type leadTarget struct {
 	target autopilot.Target
-	usable bool // a running Claude agent Arbor may type into
+	usable bool // a running agent of a program that may lead, which Arbor may type into
 	idle   bool
+	held   func(context.Context, autopilot.Target) (line string, asks bool)
 }
 
 // leadRows are the running local leads of every project, as :restart lists
@@ -77,7 +79,7 @@ func (m *Model) leadRows() []agentsview.RestartRow {
 	var out []agentsview.RestartRow
 	seen := map[string]bool{}
 	for _, r := range m.driveRows() {
-		if r.ProjectID == "" || r.Worker || r.NodeRow || !programs.ByRuntime(r.Runtime).Allows(programs.Drive) || seen[r.ProjectID] {
+		if r.ProjectID == "" || r.Worker || r.NodeRow || !programs.ByRuntime(r.Runtime).Allows(programs.Lead) || seen[r.ProjectID] {
 			continue
 		}
 		lead := m.agents.LeadOf(r.ProjectID)
@@ -90,6 +92,27 @@ func (m *Model) leadRows() []agentsview.RestartRow {
 	return out
 }
 
+func leadUsable(r agentsview.RestartRow, ownPane string) (autopilot.Target, string) {
+	name := common.Quoted(r.Name)
+	switch k := programs.ByRuntime(r.Runtime); {
+	case !k.Allows(programs.Lead):
+		return autopilot.Target{}, name + " can't lead: " + k.Rule(programs.Lead).Reason
+	case processUnknown(r):
+		return autopilot.Target{}, name + " " + processUnknownWhy
+	}
+	return autopilotTargetOf(r, ownPane)
+}
+
+func leadNeverTyped(r agentsview.RestartRow, ownPane string) string {
+	switch {
+	case ownPane != "" && r.Pane == ownPane, ownPane == "" && r.OwnHost:
+		return inboxview.NudgeCant + "it runs in the tmux session Arbor is in"
+	case r.TmuxName == "" || r.Pane == "":
+		return inboxview.NudgeCant + "it is not in a tmux pane Arbor can type into"
+	}
+	return ""
+}
+
 const leadUndrivenNote = " Arbor did not start it, so Arbor can't nudge or drive it."
 
 func (m *Model) cursorUndriven() string {
@@ -98,7 +121,7 @@ func (m *Model) cursorUndriven() string {
 		return ""
 	}
 	for _, r := range m.driveRows() {
-		if r.Key == row.Key && processUnknown(r) && programs.ByRuntime(r.Runtime).Allows(programs.Drive) {
+		if r.Key == row.Key && processUnknown(r) && programs.ByRuntime(r.Runtime).Allows(programs.Lead) {
 			return leadName(r)
 		}
 	}
@@ -135,7 +158,7 @@ func (m *Model) askedNameOf(r agentsview.RestartRow) string {
 	return ""
 }
 
-func (m *Model) askedYou(key string) bool { return m.agents.Inner().Tokens[key].Asked }
+func (m *Model) askedYou(key string) bool { return m.agents.AskedYou(key) }
 
 // leadActive reports whether a lead row works now: working, needing you, or
 // with workers of its own still going.
@@ -151,6 +174,13 @@ func (m *Model) leadSend() func(ctx context.Context, t autopilot.Target, text st
 	if m.leadSendFn != nil {
 		return m.leadSendFn
 	}
+	if s := m.leadSender(); s != nil {
+		return s.Send
+	}
+	return nil
+}
+
+func (m *Model) leadSender() *autopilotSender {
 	d := m.sweepDesk()
 	if d == nil {
 		return nil
@@ -161,7 +191,7 @@ func (m *Model) leadSend() func(ctx context.Context, t autopilot.Target, text st
 			m.autopilot.sender.home = m.ws.Home()
 		}
 	}
-	return m.autopilot.sender.Send
+	return m.autopilot.sender
 }
 
 // leadKeepTick reads the leads after a poll, at most every leadKeepEvery, and
@@ -183,12 +213,21 @@ func (m *Model) leadKeepTick() tea.Cmd {
 	k.busy, k.at = true, now
 	var seen []inboxview.LeadSeen
 	targets := map[string]leadTarget{}
+	var held func(context.Context, autopilot.Target) (string, bool)
+	sender := m.leadSender()
+	if sender != nil {
+		held = sender.nudgeHeld
+	}
 	for _, r := range rows {
 		s := leadSeenOf(r, agentSeriesName(r, m.askedNameOf(r)), m.autopilotProjectName(r), m.agents.Inner().Tokens[r.Key])
 		s.Undriven, s.Asking = processUnknown(r), r.State == "needs-you" || m.askedYou(r.Key)
+		s.Held = leadNeverTyped(r, m.agents.OwnPane())
 		seen = append(seen, s)
-		t, why := autopilotUsable(r, m.agents.OwnPane())
-		targets[r.Key] = leadTarget{target: t, usable: why == "", idle: r.State == "idle" && !r.Unread && r.LiveWorkers == 0 && !r.Startup && !m.agents.Inner().TokensWait[r.Key] && !m.askedYou(r.Key)}
+		t, why := leadUsable(r, m.agents.OwnPane())
+		if sender != nil && why == "" {
+			sender.answerIn(t.Pane, m.agents.AnswerFile(r.Key))
+		}
+		targets[r.Key] = leadTarget{target: t, usable: why == "", held: held, idle: r.State == "idle" && !r.Unread && r.LiveWorkers == 0 && !r.Startup && !m.agents.Inner().TokensWait[r.Key] && !m.askedYou(r.Key)}
 	}
 	days := m.keys.settings.LeadBriefStaleAfter()
 	for _, key := range m.closeKeys() {
@@ -242,9 +281,22 @@ func leadKeepRun(ws *workspace.Workspace, seen []inboxview.LeadSeen, targets map
 				continue // a :close (in any window) holds it
 			}
 		}
+		if tg.held != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), leadLookWait)
+			line, asks := tg.held(ctx, tg.target)
+			cancel()
+			if line != "" {
+				f.Held, f.Asking = line, asks
+				lock.Release()
+				continue
+			}
+		}
 		// The day's nudge is recorded before anything is typed.
 		key := inboxview.NudgeKey(f.LeadSeen)
 		if claimed, err := ws.ClaimLeadNudge(key, now, leadNudgeEvery, leadNudgeRetry); err != nil || !claimed {
+			if f.Nudge.Draft {
+				f.Held = inboxview.NudgeWaits + tmuxdesk.HeldByDraft
+			}
 			lock.Release()
 			continue
 		}
@@ -259,6 +311,11 @@ func leadKeepRun(ws *workspace.Workspace, seen []inboxview.LeadSeen, targets map
 				if errors.Is(err, errPasteLeft) {
 					out.left = append(out.left, tg.target.Pane)
 				}
+				continue
+			}
+			if closeBoxHeldErr(err) {
+				f.Held = inboxview.NudgeWaits + tmuxdesk.HeldByDraft
+				_ = ws.HoldLeadNudge(key, now)
 				continue
 			}
 			_ = ws.FailLeadNudge(key, now) // nothing typed: one retry later today

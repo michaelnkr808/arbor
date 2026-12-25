@@ -37,11 +37,16 @@ const (
 	GrokUnfocusedWhy = "Grok Build's box is not focused"
 	GrokNotIdleWhy   = "it can't read Grok Build's screen as idle"
 	grokWorkedFor    = "Worked for "
+	grokPlanWaits    = "Waiting for plan approval"
+	HeldByQuestion   = "it is asking a question"
+	HeldByDraft      = "something is already typed in its input box"
 )
 
 var grokEmptyIdleHints = []string{"Shift+Tab:mode", "Ctrl+x:shortcuts"}
 
 var grokIdleHints = []string{"Shift+Tab:mode", "Ctrl+x:shortcuts", "Enter:send"}
+
+var grokClock = regexp.MustCompile(`\s{2,}\d{1,2}:\d{2}( [AP]M)?$`)
 
 var grokHint = regexp.MustCompile(`^[A-Za-z][A-Za-z+]*:[a-z]`)
 
@@ -236,7 +241,7 @@ func grokTextProblem(text string) string {
 func grokQuitReady(screen string) string {
 	switch box, r, why := grokAtBox(cleanLines(screen)); {
 	case r == NotReadyAsking:
-		return "it is asking a question"
+		return HeldByQuestion
 	case r == NotReadyWorking:
 		return "it is working"
 	case r == NotReadyNoInput && why == GrokUnreadWhy:
@@ -244,9 +249,19 @@ func grokQuitReady(screen string) string {
 	case r != Ready:
 		return why
 	case box.typed() != "":
-		return "something is already typed in its input box"
+		return HeldByDraft
 	case !grokSeenIdle(screen, box):
 		return GrokNotIdleWhy
+	}
+	return ""
+}
+
+func GrokHoldsBack(screen string) string {
+	if why := grokQuitReady(screen); why != "" {
+		return why
+	}
+	if strings.Contains(screen, grokPlanWaits) {
+		return HeldByQuestion
 	}
 	return ""
 }
@@ -303,4 +318,22 @@ func GrokAnswer(screen string) string {
 		above = above[:len(above)-1]
 	}
 	return strings.Join(above, "\n")
+}
+
+func GrokLastAnswer(screen string) string {
+	lines := cleanLines(screen)
+	b, ok := readGrokBox(lines)
+	if !ok || b.top == 0 || !strings.HasPrefix(strings.TrimSpace(lines[b.top-1]), grokWorkedFor) {
+		return ""
+	}
+	var out []string
+	for _, l := range strings.Split(GrokAnswer(screen), "\n") {
+		l = strings.TrimSpace(grokClock.ReplaceAllString(l, ""))
+		if strings.HasPrefix(l, grokPrompt+" ") {
+			out = nil
+			continue
+		}
+		out = append(out, l)
+	}
+	return strings.Join(out, "\n")
 }

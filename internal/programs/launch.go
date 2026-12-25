@@ -127,8 +127,27 @@ type Launch struct {
 	FirstTurn []string
 	// Export are the words after the program that print one of its
 	// conversations, with WordID for its id. nil when Arbor knows none.
-	Export []string
+	Export  []string
+	Helpers HelperGive
 }
+
+type HelperWay int
+
+const (
+	HelpersPlugin HelperWay = iota + 1
+	HelpersFiles
+	HelpersSettings
+	HelpersJSON
+)
+
+type HelperGive struct {
+	Way         HelperWay
+	Flag, Key   string
+	Prefix      string
+	LettersOnly bool
+}
+
+func (g HelperGive) Given() bool { return g.Way != 0 }
 
 // WordID and WordDir stand for the conversation's id and the agent's folder
 // in a row's Resume and Fork words.

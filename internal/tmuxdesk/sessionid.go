@@ -26,6 +26,7 @@ var sessionIDCheck struct {
 	done  bool
 	known bool
 	note  string // the log line, until TakeSessionIDNote takes it
+	help  []byte
 }
 
 // sessionIDHelp runs claude's help (a var so tests stand in for it).
@@ -73,7 +74,7 @@ func (d *Desk) KnowsSessionID(ctx context.Context) bool {
 	if err != nil && ctx.Err() != nil {
 		return false // this start was cancelled: ask again next time
 	}
-	s.done, s.known = true, err == nil && helpFlag.Match(out)
+	s.done, s.known, s.help = true, err == nil && helpFlag.Match(out), out
 	switch {
 	case err != nil:
 		s.note = "Arbor could not read Claude Code's help (" + common.CleanLine(err.Error(), 100) + "), so it starts new conversations without --session-id this run: their ids come from the agent list, as before"
@@ -81,6 +82,16 @@ func (d *Desk) KnowsSessionID(ctx context.Context) bool {
 		s.note = "Claude Code's help does not list --session-id, so Arbor starts new conversations without it this run: their ids come from the agent list, as before"
 	}
 	return s.known
+}
+
+var pluginDirFlag = regexp.MustCompile(`(?m)^\s*(-\S+,\s*)?--plugin-dir\b`)
+
+func (d *Desk) knowsPluginDir(ctx context.Context) bool {
+	d.KnowsSessionID(ctx)
+	s := &sessionIDCheck
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return pluginDirFlag.Match(s.help)
 }
 
 // TakeSessionIDNote is the daily log's line about the check, once: "" when
@@ -99,5 +110,5 @@ func ResetSessionIDCheck() {
 	s := &sessionIDCheck
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.done, s.known, s.note = false, false, ""
+	s.done, s.known, s.note, s.help = false, false, "", nil
 }

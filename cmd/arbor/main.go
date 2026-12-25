@@ -17,6 +17,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/michaelnkr808/arbor/internal/agentsview"
 	"github.com/michaelnkr808/arbor/internal/app"
 	"github.com/michaelnkr808/arbor/internal/claudecode"
 	"github.com/michaelnkr808/arbor/internal/hooks"
@@ -24,6 +25,7 @@ import (
 	"github.com/michaelnkr808/arbor/internal/llm/opencodep"
 	"github.com/michaelnkr808/arbor/internal/machines"
 	"github.com/michaelnkr808/arbor/internal/notify"
+	"github.com/michaelnkr808/arbor/internal/selfupdate"
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
 	"github.com/michaelnkr808/arbor/internal/ui"
 	"github.com/michaelnkr808/arbor/internal/workspace"
@@ -38,6 +40,7 @@ func main() {
 	// What a first start outside tmux found about its terminal, for the
 	// first-run offer (firstrun.go); nothing Arbor starts inherits it.
 	offerFrom := takeOfferEnv()
+	updatedFrom := takeUpdatedEnv()
 	session := flag.String("session", "", "save this session to an explicit file instead of the project's own")
 	configDir := flag.String("config-dir", "", "Arbor's home folder: settings and all saved data (default: your user config folder, under arbor)")
 	noTmux := flag.Bool("no-tmux", false, "do not start inside tmux (the live view, which shows agents beside Arbor, needs tmux)")
@@ -138,14 +141,21 @@ func main() {
 		cwd, _ := os.Getwd() // the same folder run uses to pick the project
 		start := mainSelfStart(selfArgs, *noTmux, cwd, exe, isTerminal(os.Stdin), isTerminal(os.Stdout))
 		start.Tmux = realTmux(tmuxBin)
-		plan, notice, refuse := start.plan()
+		asks := wantsOffer(flag.Args(), isTerminal(os.Stdin), isTerminal(os.Stdout))
+		plan, notice, refuse := start.planOffering(asks, realTmuxOffer())
 		tmuxNotice = notice
 		if refuse != "" {
 			fmt.Fprintln(os.Stderr, "arbor:", refuse)
 			os.Exit(1)
 		}
 		if plan != nil {
+			if old := start.oldTmux(); old != "" {
+				fmt.Fprintln(os.Stderr, "arbor:", old)
+			}
 			os.Exit(runTmux(plan))
+		}
+		if os.Getenv("TMUX") != "" {
+			tmuxNotice = start.oldTmux()
 		}
 		start.mouseOn()
 	}
@@ -165,8 +175,18 @@ func main() {
 		tmuxNotice = strings.Join(slices.DeleteFunc([]string{tmuxNotice, note}, func(s string) bool { return s == "" }), "; ")
 	}
 	seedIfNew()
-	err := run(*session, *configDir, tmuxNotice)
+	if note := updatedNote(updatedFrom, versionString()); note != "" {
+		tmuxNotice = note
+	}
+	updates := startUpdates(*configDir, flag.Args(), isTerminal(os.Stdin) && isTerminal(os.Stdout))
+	again, err := run(*session, *configDir, tmuxNotice, updates)
 	loginShells.end()
+	if again && err == nil {
+		if reopen(updates) != nil {
+			fmt.Fprintln(os.Stderr, "arbor: updated, but it could not reopen itself: run arbor again")
+			os.Exit(1)
+		}
+	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "arbor:", err)
 		os.Exit(1)
@@ -192,7 +212,7 @@ func mainSelfStart(args []string, noTmux bool, cwd, exe string, stdinTerminal, s
 
 // run builds the tree, runs the interface until the user quits, and reports
 // any error from saving.
-func run(sessionPath, configDir, startNote string) error {
+func run(sessionPath, configDir, startNote string, updates *selfupdate.Updater) (again bool, err error) {
 	// The folder Arbor was started in decides which project opens. If it
 	// cannot be found, root is "" and Personal opens instead.
 	root, _ := os.Getwd()
@@ -205,13 +225,19 @@ func run(sessionPath, configDir, startNote string) error {
 		startNote:   startNote,
 	})
 	if err != nil {
-		return err
+		return false, err
 	}
+	model.EnableUpdates(updates)
 
 	// Shutdown runs on every way out of this function (normal quit, an error,
 	// SIGTERM, a panic that gets recovered above us): worker commands run in
 	// their own process groups, so nothing else would stop them.
-	defer model.Shutdown()
+	defer func() {
+		model.Shutdown()
+		if note := model.QuitNote(); note != "" {
+			fmt.Fprintln(os.Stderr, note)
+		}
+	}()
 	// Stop asking Claude Code for its sessions. The sessions themselves keep
 	// running after Arbor quits: they belong to Claude Code.
 	defer model.StopClaude()
@@ -256,10 +282,10 @@ func run(sessionPath, configDir, startNote string) error {
 	}()
 
 	if _, err := prog.Run(); err != nil {
-		return err
+		return false, err
 	}
 	model.Shutdown()
-	return model.SaveErr()
+	return model.Reopen(), model.SaveErr()
 }
 
 // startOptions is everything buildModel needs to know about how Arbor was
@@ -349,6 +375,8 @@ func buildModel(opts startOptions) (*app.Model, error) {
 	// Arbor's MCP servers (mcp.json in its home) go to every Claude agent it
 	// starts, by file (internal/tmuxdesk mcp.go, docs/reference/mcp.md).
 	enableMCP(ws)
+	agentsview.EnableHelpers(context.Background(), ws, opts.userHome)
+	go desk.FinishHelperWatches(tmuxdesk.HelpersDir)
 	// The bell and macOS notifications for agents that need you.
 	model.EnableNotify(notify.New())
 	// The person's event hooks: the programs hooks.json in Arbor's home names

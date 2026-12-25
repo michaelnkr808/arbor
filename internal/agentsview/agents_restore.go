@@ -548,6 +548,7 @@ type RestoreSpec struct {
 	// its effort and permission mode ("" for a plain start).
 	Role, Effort, Permission string
 	Flags                    string // the owner's extra flags for claude (tree.Node.AgentFlags)
+	PromptFile               string
 	OwnerName                string // the --name the owner gave it (tree.Node.AgentName), "" for none
 	AskedName                string // the name it was asked to start under (tree.Node.AskedName), "" for none
 	Skip                     bool
@@ -560,6 +561,9 @@ type RestoreSpec struct {
 	NoConversation           bool
 	FoundSince               time.Time
 	Ended                    []string
+	ModelFrom                string
+	ModelSeen, ModelShown    string
+	ModelRan                 string
 }
 
 // Restored is where a restored agent runs now; Reused says the leftover shell
@@ -664,20 +668,23 @@ func (m *State) RestoreAgent(ctx context.Context, spec RestoreSpec) (Restored, e
 	opts := tmuxdesk.StartOptions{Program: k.Program, Name: tmuxdesk.SanitizeName(spec.Name),
 		Dir: spec.Dir, Resume: id, SkipPermissions: spec.Skip, Model: spec.Model, ProjectID: spec.ProjectID}
 	opts.SessionID = newID
+	lost := ""
 	if k.IsClaudeCode() {
-		m.giveRoleBack(&opts, roleRecord{Role: spec.Role, Effort: spec.Effort, Permission: spec.Permission, Model: spec.Model, Flags: spec.Flags})
+		lost = m.giveRoleBack(&opts, roleRecord{Role: spec.Role, Effort: spec.Effort, Permission: spec.Permission, Model: spec.Model, ModelFrom: spec.ModelFrom, Flags: spec.Flags, PromptFile: spec.PromptFile})
 	} else {
 		launchBack(&opts, spec.Model, spec.Effort)
-		m.openCodeIdentityBack(&opts, spec.Role)
+		m.openCodeIdentityBack(&opts, spec.Role, spec.ModelFrom)
 	}
+	ctx = m.modelNow(ctx, &opts, spec.Role, spec.ModelFrom, shownModel{spec.ModelSeen, spec.ModelShown, spec.ModelRan})
 	m.keepRecordedMode(&opts, id, spec.Dir)
+	m.barSkip(ctx, &opts, lost)
 	typed, promptCut, linesCut := "", false, ""
 	if newAgain {
 		first, cut, err := m.identityAgain(k, spec.Role)
 		if err != nil {
 			return Restored{}, tmuxdesk.NothingStarted(err)
 		}
-		promptCut = cut
+		first, promptCut = m.placedIdentity(opts, spec.ProjectID, spec.Role, first, cut, startPos{})
 		if k.FirstPrompt == programs.PromptTyped {
 			typed = first
 		} else if first != "" && k.FirstPrompt == programs.PromptArg {
@@ -710,26 +717,39 @@ func (m *State) RestoreAgent(ctx context.Context, spec RestoreSpec) (Restored, e
 	if newAgain {
 		briefedOpts, left, linesCut = m.briefedCut(opts, "", startPos{})
 	}
-	if typed != "" {
-		rules, lines, typedLeft, _ := m.projectParts(opts, "", m.TeamOn(), startPos{})
-		left = firstText(left, typedLeft)
-		_, linesCut = joinPromptParts(typed, rules, lines)
-		typed = joinWhole(" ", typed, rules, lines)
+	plain := typed == "" && len(opts.Args) == 0
+	if newAgain {
+		var typedLeft, typedCut string
+		typed, typedLeft, typedCut = m.typedBriefed(opts, typed, "", false, true)
+		left, linesCut = firstText(left, typedLeft), firstText(linesCut, typedCut)
 	}
 	message := NewFirstMessage(typed)
-	message.keeps = true
+	message.keeps, message.lines, message.former = true, plain, []string{had, tmuxdesk.SanitizeName(spec.Name)}
 	ctx = WithFirstMessage(ctx, message)
-	st, reused, err := start(withStartNode(ctx, spec.Node), briefedOpts, spec.OldPID)
+	st, reused, err := start(linesOnly(withStartNode(ctx, spec.Node), opts, briefedOpts), briefedOpts, spec.OldPID)
 	if err != nil {
 		return Restored{}, startFailed(err)
 	}
 	m.carryPositions(opts.Dir, had, st.Name)
+	if newAgain {
+		m.noteTold(message, typed != "", opts, "", st, startPos{}, linesCut)
+	} else {
+		m.tellAgain(opts, st, had, tmuxdesk.SanitizeName(spec.Name))
+	}
 	m.holdRulesLeft(st.Pane, st.PID, left)
 	went := FirstMessageCut(promptCut, linesCut)
 	if typed != "" {
 		if err := m.typeFirst(ctx, message, st.Name); err != nil {
 			went = ""
-			m.setRoleNote(common.CleanLine(st.Name, 20) + " started without its " + common.CleanLine(spec.Role, 20) + " identity: its prompt was not typed (" + common.CleanLine(err.Error(), 80) + ")")
+			if FirstHeld(err) {
+				m.setRoleNote(common.CleanLine(st.Name, 20) + " gets its first message later: " + common.CleanLine(err.Error(), 200))
+				return Restored{Name: st.Name, Pane: st.Pane, PID: st.PID, Reused: reused, Running: st.Running, Fresh: fresh, NewID: newID}, nil
+			}
+			lost := "its " + common.CleanLine(spec.Role, 20) + " identity: its prompt was"
+			if plain {
+				lost = "its project lines: they were"
+			}
+			m.setRoleNote(common.CleanLine(st.Name, 20) + " started without " + lost + " not typed (" + common.CleanLine(err.Error(), 80) + ")")
 		}
 	}
 	if went != "" {
@@ -821,6 +841,12 @@ func (m *State) NoteRestarted(spec RestoreSpec, res Restored) {
 		// would stand for that shell as an agent "not listed yet").
 		delete(m.agents.Started, old)
 	}
+	if g, ok := m.roles.takeGiven(res.Pane, res.PID); ok {
+		spec.Model, spec.ModelFrom = g.model, g.from
+		for _, t := range m.host.ProjectTrees() {
+			giveModel(t.Tree, res.Pane, res.PID, g)
+		}
+	}
 	m.agents.Started[res.Name] = StartedAgent{At: time.Now(), Skip: skip, ProjectID: spec.ProjectID,
-		Pane: res.Pane, PID: res.PID, Program: programOf(spec.Runtime), Model: spec.Model, Dir: spec.Dir, Role: spec.Role, Effort: spec.Effort, Permission: spec.Permission, Flags: spec.Flags}
+		Pane: res.Pane, PID: res.PID, Program: programOf(spec.Runtime), Model: spec.Model, ModelFrom: spec.ModelFrom, Dir: spec.Dir, Role: spec.Role, Effort: spec.Effort, Permission: spec.Permission, Flags: spec.Flags}
 }

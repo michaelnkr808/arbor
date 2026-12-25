@@ -65,6 +65,7 @@ type restartItem struct {
 	// Skip is whether Arbor started this very agent with the permission
 	// prompts skipped, from its own node (own agents only).
 	Skip bool
+	Left tracking.Left
 }
 
 // restartSkip is an agent :restart leaves alone, with the reason.
@@ -91,12 +92,14 @@ type restartFail struct{ Name, Why string }
 
 // restartRun is the plan, and later the progress.
 type restartRun struct {
-	Items   []restartItem
-	Skipped []restartSkip
-	Workers int // crew workers left alone (one line in the pane, not one each)
-	Next    int // the item being restarted
-	Done    []string
-	Failed  []restartFail
+	Passing  bool
+	Items    []restartItem
+	Skipped  []restartSkip
+	Workers  int // crew workers left alone (one line in the pane, not one each)
+	Next     int // the item being restarted
+	CameBack []tracking.Left
+	Done     []string
+	Failed   []restartFail
 	// Elsewhere are the agents that came back under another name, with why
 	// ("z4 as z4-2 (the shell left in its pane is busy)").
 	Elsewhere []string
@@ -212,9 +215,11 @@ var (
 
 // ---- the plan ----
 
+const RestartWorking = "working right now"
+
 // planRestart sorts the listed agents into those it will restart and those it
 // skips (with a reason).
-func (m *State) planRestart(rows []RestartRow) *restartRun {
+func (m *State) planRestart(rows []RestartRow, withoutCommands ...bool) *restartRun {
 	run := &restartRun{}
 	skip := func(r RestartRow, why string) {
 		run.Skipped = append(run.Skipped, restartSkip{Name: r.Name, Project: r.Project, Why: why, Unknown: !programs.ByRuntime(r.Runtime).Known()})
@@ -238,7 +243,7 @@ func (m *State) planRestart(rows []RestartRow) *restartRun {
 			skip(r, "paused already (w resumes it)")
 		case r.NodeRow:
 			skip(r, r.State)
-		case convWhy != "" && k.Learns(programs.ConversationNamed):
+		case convWhy != "" && r.SessionID == "" && k.Learns(programs.ConversationNamed):
 			skip(r, convWhy)
 		case r.OwnHost:
 			skip(r, "it runs in the tmux session Arbor is in, and a restart would start it under that session's name (start it in a session of its own, or with c)")
@@ -251,7 +256,7 @@ func (m *State) planRestart(rows []RestartRow) *restartRun {
 		case r.State == "not finished starting": // ... for longer than a start takes (agentsview StartLateState): it may wait on a prompt
 			skip(r, "has not finished starting; Enter opens it to see why")
 		case r.State == "working":
-			skip(r, "working right now")
+			skip(r, RestartWorking)
 		case r.NotIdle != "":
 			skip(r, r.NotIdle)
 		case r.State == "needs-you":
@@ -266,6 +271,7 @@ func (m *State) planRestart(rows []RestartRow) *restartRun {
 			skip(r, convWhy)
 		case r.SessionID == "" || r.TmuxName == "":
 			skip(r, "Arbor can't find its session id yet")
+			run.Passing = r.TmuxName != ""
 		case m.leavesByHand && r.Outside:
 			run.ByHand = append(run.ByHand, r.Name)
 		default:
@@ -296,7 +302,7 @@ func (m *State) planRestart(rows []RestartRow) *restartRun {
 			if why == "" && programs.ByRuntime(r.Runtime).Learns(programs.ConversationListed) && !conversationSaved(r.SessionID, it.Dir) {
 				why = "no saved transcript yet, so it can't be resumed" // short: :close and p say it on one bottom line
 			}
-			if why == "" {
+			if why == "" && !slices.Contains(withoutCommands, true) {
 				why = m.restartBackgroundWhy(r)
 			}
 			if why != "" {
@@ -348,8 +354,13 @@ func (m *State) restartConversation(r RestartRow) (RestartRow, string) {
 	case n.Process.TmuxSession == "" || n.Process.TmuxPane == "":
 		return r, "Arbor didn't start this agent in tmux, so it can't stop it"
 	}
-	id, why := m.conversationNow(n)
+	read := m.conversationNow
+	if r.Ends {
+		read = m.conversationToEnd
+	}
+	id, why := read(n)
 	if why != "" {
+		r.SessionID, _ = m.conversationKept(n)
 		return r, why
 	}
 	r.SessionID = id
@@ -434,6 +445,40 @@ func (m *State) backgroundWhy(pid int) string {
 	return common.Plural(len(names), "background command") + " are still running (" + list + ")"
 }
 
+type ModeReader interface {
+	ModeAgain(id, dir string, skip bool, permission string) (bool, string)
+}
+
+type IdentityReader interface {
+	IdentityGone(role string, k programs.Kind) bool
+}
+
+func (m *State) LeftOut(n *tree.Node, name string) tracking.Left {
+	return m.leftOutIn(n, name, n.ResumeID, agentFolder(n))
+}
+
+func (m *State) leftOutIn(n *tree.Node, name, id, dir string) tracking.Left {
+	mode := func(skip bool, permission string) (bool, string) {
+		if k, ok := m.host.(ModeReader); ok {
+			return k.ModeAgain(id, dir, skip, permission)
+		}
+		return skip, permission
+	}
+	kept := func() bool {
+		ws := m.host.Workspace()
+		if ws == nil {
+			return false
+		}
+		_, ok := ws.KeptIdentityOf(id)
+		return ok
+	}
+	gone := func(role string, k programs.Kind) bool {
+		r, ok := m.host.(IdentityReader)
+		return ok && r.IdentityGone(role, k)
+	}
+	return tracking.LeftOut(n, name, tracking.Again{PromptKept: kept, IdentityGone: gone, Mode: mode})
+}
+
 type ModeKeeper interface {
 	WithoutStraySkip(l RestartLaunch) RestartLaunch
 }
@@ -513,7 +558,7 @@ func (m *State) restartItemFor(r RestartRow) (restartItem, string) {
 		return it, "Arbor can't confirm which running agent this is (its tmux pane or folder doesn't match what Arbor recorded)"
 	}
 	it.Own, it.NodeID, it.Session, it.Pane, it.PanePID, it.Dir = true, n.ID, plan.Session, plan.Pane, plan.PID, plan.Worktree
-	it.Skip = n.SkipPermissions
+	m.leaves(&it, n)
 	it.Name = firstNonEmpty(plan.Session, strings.TrimPrefix(plan.Branch, "arbor/"))
 	return it, ""
 }
@@ -580,8 +625,14 @@ func (m *State) restartInFolder(it restartItem, r RestartRow, n *tree.Node) (res
 		return it, "Arbor can't confirm which running agent this is (its tmux pane or folder doesn't match what Arbor recorded)"
 	}
 	it.Own, it.NodeID, it.Session, it.Pane, it.PanePID, it.Dir = true, n.ID, n.Process.TmuxSession, n.Process.TmuxPane, n.Process.TmuxPID, dir
-	it.Name, it.Skip = n.Process.TmuxSession, n.SkipPermissions
+	it.Name = n.Process.TmuxSession
+	m.leaves(&it, n)
 	return it, ""
+}
+
+func (m *State) leaves(it *restartItem, n *tree.Node) {
+	it.Left = m.leftOutIn(n, common.CleanLine(it.Row.Name, 30), it.Row.SessionID, it.Dir)
+	it.Skip = n.SkipPermissions && !it.Left.Barred
 }
 
 // BeginRestartAll is :restart: it works out who can be restarted and asks.
@@ -637,6 +688,9 @@ func (m *State) restartHint() string {
 	if len(run.ByHand) > 0 {
 		left += "; " + run.byHandWords()
 	}
+	if lost := run.leftWords(); lost != "" {
+		left += "; " + lost
+	}
 	return "Restart " + common.Plural(len(run.Items), "idle agent") + run.of() + "? y/n (each keeps its conversation" + left + "; " +
 		agentNames(run.itemNames()) + ")"
 }
@@ -647,6 +701,14 @@ func (r *restartRun) itemNames() []string {
 		names[i] = it.Row.Name
 	}
 	return names
+}
+
+func (r *restartRun) leftWords() string {
+	var all []tracking.Left
+	for _, it := range r.Items {
+		all = append(all, it.Left)
+	}
+	return tracking.LeftList(all)
 }
 
 func (r *restartRun) byHandWords() string {
@@ -734,7 +796,7 @@ func (m *State) restartView() string {
 		if working {
 			status = "  " + run.status(i)
 		}
-		b.WriteString("  " + common.CleanLine(it.Row.Name, 40) + " (" + common.CleanLine(it.Row.Project, 30) + ")" + mark + status + "\n")
+		b.WriteString("  " + common.CleanLine(it.Row.Name, 40) + " (" + common.CleanLine(it.Row.Project, 30) + ")" + mark + it.Left.Words() + status + "\n")
 	}
 	if len(run.ByHand) > 0 {
 		b.WriteString("\nLeft out (started by hand; :restart NAME takes one): " + agentNames(run.ByHand) + "\n")
@@ -809,7 +871,8 @@ func (m *State) restartStep(i int) tea.Cmd {
 	m.host.SetNotice(fmt.Sprintf("Restarting %s (%d of %d)...", it.Row.Name, i+1, len(run.Items)))
 	wasState, wasStatus, noted := "", tree.StatusIdle, ""
 	if n := m.host.Tree().Get(it.NodeID); n != nil {
-		wasState, wasStatus, n.ResumeID = n.ClaudeState, n.Status, it.Row.SessionID
+		wasState, wasStatus = n.ClaudeState, n.Status
+		moveTo(n, it.Row.SessionID)
 		if !it.Own && n.ClaudeCwd == "" {
 			n.ClaudeCwd = it.Row.Cwd
 		}
@@ -833,7 +896,7 @@ func (m *State) restartStep(i int) tea.Cmd {
 		ctx, cancel := context.WithTimeout(context.Background(), 4*foldTimeout)
 		defer cancel()
 		out := restartStepMsg{Index: i, Project: project, ClaimKey: it.Row.SessionID, WasState: wasState, WasStatus: wasStatus, Noted: noted}
-		ctx = tmuxdesk.WithReportSink(ctx, &out.Report)
+		ctx = tmuxdesk.WithReportSink(tracking.StartAgainContext(ctx, it.Left.Barred), &out.Report)
 		if reported {
 			ctx = tmuxdesk.WithOldReport(tmuxdesk.WithReported(ctx, it.Row.SessionID), oldReport)
 		}
@@ -956,6 +1019,7 @@ func (m *State) stopLikeRestart(key string, again bool) tea.Cmd {
 		m.host.SetNotice("That agent is not on the list any more")
 		return nil
 	}
+	row.Ends = again
 	run := m.planRestart([]RestartRow{*row})
 	switch {
 	case run.Workers > 0:
@@ -989,7 +1053,7 @@ func (m *State) stopLikeRestart(key string, again bool) tea.Cmd {
 		why = stopToClose
 	}
 	wasState, wasStatus, note := n.ClaudeState, n.Status, stopNoteOf(why, it)
-	n.ResumeID = it.Row.SessionID
+	moveTo(n, it.Row.SessionID)
 	if n.ClaudeCwd == "" {
 		n.ClaudeCwd = it.Dir
 	}
@@ -1067,7 +1131,7 @@ func (m *State) handleStopOne(msg stopOneMsg) {
 		// An agent Arbor did not start: the change a restart makes when it
 		// stopped one and could not start it again. It stays paused, and w
 		// resumes it.
-		m.pauseOutside(n, firstNonEmpty(msg.Note.Session, n.Process.TmuxSession), msg.Note.Flags, msg.Note.OwnerName)
+		m.pauseOutside(n, firstNonEmpty(msg.Note.Session, n.Process.TmuxSession), tracking.NotedLaunch(msg.Note))
 		m.host.Persist()
 	case n != nil:
 		m.stoppedAsRestart(n)
@@ -1121,10 +1185,10 @@ func (m *State) handleRestartStep(msg restartStepMsg) tea.Cmd {
 			if n.Outside { // now an agent Arbor started
 				tracking.Unadopt(n)
 				n.Kept = true
-				n.AgentFlags = spec.Flags    // the words it was started with by hand, kept for :close, w and R
-				n.AgentName = spec.OwnerName // its own --name, given again at every later start
+				tracking.KeepLaunched(n, launchedBy(it.Launch, ""))
 				adoptedAsked(n, it.Row.TmuxName)
 			}
+			n.SkipPermissions = n.SkipPermissions && !it.Left.Barred
 			tracking.WriteProcess(n, tracking.Written{Pane: msg.Pane, At: time.Now()}) // a new process
 			m.noteOwnStart(n)
 			tracking.Replacing(n, tracking.Proc{PID: it.Row.PID, Start: it.Row.ProcStart}) // the row's process, listed until the next poll
@@ -1138,8 +1202,10 @@ func (m *State) handleRestartStep(msg restartStepMsg) tea.Cmd {
 			// identity under the name it runs as now, and never "outside".
 			m.host.NoteRestarted(spec, RestoreResult{Pane: msg.Pane})
 			m.host.Persist()
+			it.Left = saidModel(it.Left, n)
 		}
-		m.host.LogEvent("Agent " + common.Quoted(it.Row.Name) + " restarted in " + it.Dir)
+		m.host.LogEvent("Agent " + common.Quoted(it.Row.Name) + " restarted in " + it.Dir + it.Left.Words())
+		run.CameBack = append(run.CameBack, it.Left)
 		if msg.Unsure != "" {
 			m.host.LogEvent("Agent " + common.Quoted(it.Row.Name) + ": " + msg.Unsure)
 		}
@@ -1164,14 +1230,7 @@ func (m *State) handleRestartStep(msg restartStepMsg) tea.Cmd {
 		}
 		if n != nil {
 			if n.Outside { // the same change w makes when it stops an adopted agent
-				tracking.Unadopt(n)
-				tracking.ClearProcess(n)
-				tracking.Holding(n, it.Row.TmuxName)
-				n.Kept = true
-				n.ClaudeID, n.LiveKey = "", ""
-				n.AgentFlags = tmuxdesk.JoinFlags(it.Launch.Flags) // w gives them again
-				n.AgentName = tracking.OwnerName(it.Launch.Args)   // and its own --name
-				adoptedAsked(n, it.Row.TmuxName)
+				m.pauseOutside(n, it.Row.TmuxName, launchedBy(it.Launch, ""))
 			}
 			n.Paused = true
 			m.startAnswered(n, msg.Err)
@@ -1217,20 +1276,17 @@ func (m *State) restartedSpec(it restartItem, n *tree.Node) RestoreSpec {
 		ProjectID: firstNonEmpty(it.Row.ProjectID, m.host.Project().ID), OldPane: it.Pane}
 	if it.Own {
 		// Skip is the node's (noteResumed says why).
-		spec.Model, spec.Skip = n.AgentModel, n.SkipPermissions
+		spec.Model, spec.Skip = n.AgentModel, n.SkipPermissions && !it.Left.Barred
 		spec.Role, spec.Effort, spec.Permission, spec.Flags = n.AgentRole, n.AgentEffort, n.AgentPermission, n.AgentFlags
-		spec.OwnerName, spec.AskedName = n.AgentName, n.AskedName
+		spec.OwnerName, spec.AskedName, spec.PromptFile = n.AgentName, n.AskedName, n.AgentPromptFile
+		spec.ModelFrom = n.ModelFrom
 		return spec
 	}
-	spec.OwnerName = tracking.OwnerName(it.Launch.Args) // the --name the owner gave it by hand
+	l := launchedBy(it.Launch, "")
+	spec.OwnerName = l.Name // the --name the owner gave it by hand
 	spec.AskedName = firstNonEmpty(n.AskedName, it.Row.TmuxName)
-	spec.Model, spec.Skip, spec.Permission = it.Launch.Model, it.Launch.Skip, it.Launch.Permission
-	spec.Flags = tmuxdesk.JoinFlags(it.Launch.Flags) // carried over as its extra flags, kept for the next start
-	for i := 0; i+1 < len(it.Launch.Args); i++ {
-		if it.Launch.Args[i] == "--effort" {
-			spec.Effort = it.Launch.Args[i+1]
-		}
-	}
+	spec.Model, spec.Skip, spec.Permission, spec.Effort, spec.PromptFile = l.Model, it.Launch.Skip, l.Permission, l.Effort, l.PromptFile
+	spec.Flags = l.Flags // carried over as its extra flags, kept for the next start
 	return spec
 }
 
@@ -1260,6 +1316,9 @@ func (r *restartRun) finalNotice() string {
 		s += ", continuing its own conversation"
 	case len(r.Failed) == 0 && len(r.Done) > 1:
 		s += ", each continuing its own conversation"
+	}
+	if lost := tracking.LeftList(r.CameBack); lost != "" {
+		s += "; " + lost
 	}
 	if len(r.LeftRunning) > 0 {
 		s += "; " + r.leftRunningWords("left", "left")

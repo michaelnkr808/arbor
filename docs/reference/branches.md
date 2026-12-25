@@ -36,7 +36,9 @@ question:
    own: the one it reported after a turn, or the one its record learned in a
    worktree of its own. An agent that does not report is also branched when it
    is the only Codex agent listed in its folder and exactly one conversation
-   began there since its tmux session did. Otherwise `b` says Arbor doesn't
+   began there since its own `codex` process did, or when you started it with
+   `codex resume ID` and it can still only be in that one (see
+   [Agents](agents.md#the-agents-list-and-claude-code-sessions)). Otherwise `b` says Arbor doesn't
    know which conversation is its, and nothing is made. A fold or `P` takes a
    Codex conversation by the same rule, and takes none otherwise; the newest
    conversation in a folder is never guessed.
@@ -613,7 +615,7 @@ When the code under a note is no longer what it was, the note is marked `!`
 and counted as changed; it is still sent, with the lines as they were when you
 wrote it, and says so. A diff longer than Arbor shows is cut, and a note on a
 line past the cut is never marked changed for that: nothing is known there. Notes on lines another view of the diff
-shows are counted as "not in this view". Quitting Arbor with `q` or `:quit` while notes are not sent asks first ("2 diff notes (1 agent) are not sent and will be lost if you quit. Quit anyway? y/n"): `y` quits and the notes are lost, any other key keeps Arbor running and the notes. `Ctrl+C` quits at once, as it does with closes under way.
+shows are counted as "not in this view". Quitting Arbor with `q` or `:quit` while notes are not sent asks first ("2 diff notes (1 agent) are not sent; their text is in PATH. Quit anyway? y/n"): the notes, also one half written, go to a file in `undelivered/` in Arbor's home first (one file per agent). `y` quits and leaves the file; any other key keeps Arbor running and the notes, and the file goes. When the file can't be written, the question says that the text is lost if you quit. `Ctrl+C` quits at once, as it does with closes under way; the notes go to a file then too, and so they do when the terminal closes, Arbor gets a stop signal or it reopens after an update (Home says where first, and a second `y` reopens). The next start says once, on Home, where the text is.
 
 `Ctrl+S` sends one message through the same path as a reply (`r`), with the
 same checks and refusals: an agent asking a question or in a menu gets nothing

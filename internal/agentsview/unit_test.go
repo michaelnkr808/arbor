@@ -101,7 +101,7 @@ func (h *fakeHost) OpenClaudePrompt(st PromptStage, _ string) tea.Cmd {
 }
 func (h *fakeHost) CloseClaudePrompt()                           {}
 func (h *fakeHost) EditFile(string, func(error) tea.Msg) tea.Cmd { return nil }
-func (h *fakeHost) StartTimeout() time.Duration                  { return time.Second }
+func (h *fakeHost) StartTimeout() time.Duration                  { return 20 * time.Second }
 func (h *fakeHost) StartFailure(what string, err error) string {
 	return "Could not start the " + what + ": " + err.Error()
 }

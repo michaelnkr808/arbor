@@ -325,10 +325,15 @@ func (m *State) SyncClaudeNodes(polledAt time.Time) {
 			structural = recordStartedWith(node, e) || structural // restore.go
 			structural = m.followReport(node, e) || structural
 		}
+		if node.Type == tree.NodeAgent && !e.Outside && node.Process.TmuxSession == e.TmuxName {
+			structural = tracking.WholeAgain(node, e.SessionFlags) || structural
+		}
 		structural = m.learnReported(node) || structural
+		structural = m.followShown(node, e) || structural
 		if l, ok := m.conversationLearner(node, e, folders[filepath.Clean(e.Worktree)] > 1); ok {
 			learners = append(learners, l)
 		}
+		node.ByHand = e.ByHand && !node.Kept
 		m.host.ForgetMiss(node.ID)
 		structural = m.notGone(node) || structural
 		delete(m.book().legacyWaits, node.ID)

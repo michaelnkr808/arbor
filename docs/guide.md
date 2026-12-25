@@ -20,7 +20,7 @@ The agent starts in its own git worktree: a copy of your repository on a branch 
 
 The first time an agent starts in a folder, every program except OpenCode asks whether you trust that folder, and the agent waits until you answer.
 
-- Claude Code: wait until its row says "trust folder" (it says "starting" first), then press `A` then `1` to trust the folder. (`2` says no, and the agent stops.)
+- Claude Code: wait until its row says "asks" (it shows "work" for a few seconds first), then press `A` then `1` to trust the folder. (`2` says no, and the agent stops.)
 - Codex, Grok Build, Antigravity and Muse Code: Arbor never answers this for you. Press `Enter` to show the agent and answer in its own screen.
 - OpenCode does not ask. It also does not ask before it edits files or runs commands, unless its settings say so, and the picker says so.
 
@@ -50,11 +50,11 @@ The backtick key, `` ` ``, flips back to the agent you had open before.
 
 When an agent has finished a piece of work, or its conversation has grown long, `:close` on its row ends that stretch cleanly. Arbor asks the agent to save its notes and commit its work, waits until it has, and starts it again as a new conversation with the same name and folder. The old conversation stays on disk.
 
-It works for every program. Claude Code runs your own /close command if you have one, and Arbor's own wrap-up otherwise; the others always get Arbor's wrap-up. It works on an agent Arbor started. Antigravity and Muse Code can be closed only when Arbor started them in a worktree of their own, and Codex only once Arbor knows its conversation, which is after its first answer.
+It works for every program. Claude Code runs your own /close command if you have one, and Arbor's own wrap-up otherwise; the others always get Arbor's wrap-up. It works on an agent Arbor started. Antigravity can be closed only when Arbor started it in a worktree of its own, and Codex only once Arbor knows its conversation, which is after its first answer.
 
 ## Surviving a restart
 
-When your computer or tmux restarts, the agents stop with it. Open Arbor again: their rows say they were stopped by a restart, and `R` brings them all back after one question, each carrying on with its own conversation (an Antigravity or Muse Code agent only when it ran in a worktree of its own). `w` on a single row brings back just that agent.
+When your computer or tmux restarts, the agents stop with it. Open Arbor again: their rows say they were stopped by a restart, and `R` brings them all back after one question, each carrying on with its own conversation (an Antigravity agent only when it ran in a worktree of its own). `w` on a single row brings back just that agent.
 
 ## Settings
 
@@ -97,8 +97,10 @@ Three keys move an agent's work along:
 
 - Project folder: the repository you ran `arbor` in. Your own files live there.
 - Worktree: a second copy of the same repository, in its own folder and on its own branch, where an agent works. When you name a new agent, `Enter` starts it in a new worktree and `Ctrl+F` starts it in the project folder itself, on your files.
-- Lead: the one agent of a project you mainly talk to. `:lead` on a Claude Code, Codex or OpenCode agent's row makes it the lead.
-- Brief: a short file per project, kept by the lead. Claude Code agents Arbor starts there read it, and on another program the ones started with an identity. `:brief` shows it.
+- Lead: the one agent of a project you mainly talk to. `:lead` on an agent's row makes it the lead, whichever of the six programs it runs.
+- Brief: a short file per project, kept by the lead. Agents Arbor starts there are told to read it, on any of the six programs. `:brief` shows it.
+- Identity: a job you write down once, in a small file: its prompt, its model and which program runs it. `:identities` lists them, and `n` there makes one.
+- Worker: an agent that does one task and reports back to the agent that asked for it. Save one on the Identities page (`n`, then `4`) with a line on when to use it, for one program or for any. Your lead then sees it in the team file and can ask for it by name, and you say yes to each start unless you changed that in Settings. Claude Code, Codex, OpenCode and Muse Code agents also get it as a subagent of their own from their next start. Arbor hasn't built that part for Grok Build and Antigravity yet; asking for the worker works there too.
 - Team: a file per project listing who works there and what each agent is for. `:team` shows it.
 
 ## Finding your way

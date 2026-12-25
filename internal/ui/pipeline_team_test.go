@@ -69,7 +69,7 @@ func teamStatus(now time.Time) pipeline.Status {
 func teamRender(t *testing.T, f pipeline.TeamFacts, sel string, w, h int) []string {
 	t.Helper()
 	team := pipeline.BuildTeam(f)
-	lines := RenderTeam(TeamView{Team: team, Selected: sel, Now: f.Now, Status: teamStatus(f.Now), Keys: "↵ open  r reply"}, w, h)
+	lines := RenderTeam(TeamView{Team: team, Selected: sel, Now: f.Now, Status: teamStatus(f.Now)}, w, h)
 	if len(lines) != h {
 		t.Fatalf("%dx%d: %d lines", w, h, len(lines))
 	}
@@ -107,8 +107,8 @@ func TestTeamBusyProjectAtFullSize(t *testing.T) {
 		"review", "check", "your word", "merged", "✓ #389",
 		"◆ 1 needs you", "● 3 working", "○ 2 idle", "GitHub read 1m ago",
 		"asks · 6m: Keep the amber accent", "Test #390 a", "no PR yet",
-		"DONE SINCE YOU LOOKED (22:50, 1h ago)", "d lists all", "shell-test-echo DONE",
-		"▸ tester  specialist · working · #390 ≈", "in   arbor-head-2 ──▶ tester   Test #390 at 9f3c2ab · 14m")
+		"✓ 2 done since you looked 22:50", "d lists all",
+		"▸ tester · working 14m", "asked to: Test #390 at 9f3c2ab (14m ago)")
 	if l := teamLineWith(lines, "─ ◆ you"); !strings.HasPrefix(strings.TrimLeft(l, " "), "╭─ ◆ you") {
 		t.Errorf("you is not the first box on its row: %q", l)
 	}
@@ -209,7 +209,7 @@ func TestTeamQuietProject(t *testing.T) {
 	}
 	for _, sz := range [][2]int{{170, 50}, {120, 34}, {80, 24}} {
 		lines := RenderTeam(TeamView{Team: pipeline.BuildTeam(f), Selected: "k-lead", Now: teamNow, Status: pipeline.Status{Now: teamNow}}, sz[0], sz[1])
-		teamHas(t, fmt.Sprint(sz), lines, "nothing waits on you", "arbor-head-2", "nothing yet")
+		teamHas(t, fmt.Sprint(sz), lines, "nothing waits on you", "arbor-head-2", "nothing done")
 		if s := strings.Join(stripAll(lines), "\n"); strings.Contains(s, "asks") || strings.Contains(s, "#") {
 			t.Errorf("%v: a quiet project draws a question or work:\n%s", sz, s)
 		}
@@ -221,7 +221,7 @@ func TestTeamNarrowWindowListsTheDiagram(t *testing.T) {
 	teamHas(t, "80x24", lines,
 		"◆ you ◀── asks · 6m ── ◆ arbor-web-designer", "● arbor-head-2", "picker-grok-models ══ #390 review",
 		"tester  ◀══ #390 in test ≈", "site-dark-mode ┄┄ no PR yet", "review ══ check ══ your word ══▶ merged #389",
-		"✓ DONE SINCE YOU LOOKED", "▸ tester")
+		"✓ 2 done since you looked · d", "▸ tester")
 	if l := teamLineWith(lines, "● tester"); !strings.HasPrefix(l, "▎") {
 		t.Errorf("the selected box is not marked: %q", l)
 	}
@@ -230,19 +230,19 @@ func TestTeamNarrowWindowListsTheDiagram(t *testing.T) {
 func TestTeamDonePanel(t *testing.T) {
 	f := teamBusyFacts(teamNow)
 	wide := teamRender(t, f, "", 170, 50)
-	head := teamLineWith(wide, "DONE SINCE YOU LOOKED")
-	if !strings.HasPrefix(strings.TrimLeft(head, " "), "╭─ DONE SINCE YOU LOOKED") || !strings.HasSuffix(strings.TrimRight(head, " "), "d lists all ─╮") {
+	head := wide[0]
+	if s := ansi.Strip(head); !strings.Contains(s, "✓ 2 done since you looked 22:50 · d lists all") || teamLineWith(wide, "DONE SINCE YOU LOOKED") != "" {
 		t.Errorf("the done panel's top: %q", head)
 	}
-	if row := teamLineWith(wide, "#389 Pipeline legend colours merged"); !strings.Contains(row, "shell-test-echo DONE") {
-		t.Errorf("the done items do not share a row: %q", row)
+	if row := teamLineWith(wide, "#389 Pipeline legend colours merged") + teamLineWith(wide, "shell-test-echo DONE"); row != "" {
+		t.Errorf("the page still lists the done items: %q", row)
 	}
 	narrow := teamRender(t, f, "", 80, 24)
-	if l := teamLineWith(narrow, "✓ DONE SINCE"); !strings.HasSuffix(strings.TrimRight(l, " "), " d") {
+	if l := teamLineWith(narrow, "✓ 2 done"); !strings.HasSuffix(strings.TrimRight(l, " "), " d") {
 		t.Errorf("the narrow done line does not offer d: %q", l)
 	}
 	lines := RenderTeam(TeamView{Team: pipeline.BuildTeam(f), Now: teamNow, Status: pipeline.Status{Now: teamNow}}, 170, 50)
-	teamHas(t, "nothing done", lines, "DONE TODAY", "nothing yet")
+	teamHas(t, "nothing done", lines, "✓ nothing done today")
 }
 
 func teamCrowd(specialists, workers int) pipeline.TeamFacts {

@@ -320,6 +320,7 @@ var KeyTable = []KeyDef{
 	{View: KeyPipeline, Keys: []string{"tab", "shift+tab"}, Label: "Tab ⇧Tab", Does: "follow the next or the previous arrow from the selected box to the box at its other end; the bottom line names the hand-off"},
 	{View: KeyPipeline, Keys: []string{"enter"}, Label: "↵", Does: "the list's Enter on the selected agent (it is shown beside Arbor, a worker jumps to its lead) and the page stays open; on you, the newest question; on a lead's request, its details"},
 	{View: KeyPipeline, Keys: []string{"r", "A", "w", "D", "b", "u", "P", "m", "c", "a", "R"}, Label: "r A w D b u P m c a R", Does: "what the key does on the list, on the selected agent: the list's cursor goes to the agent and the list's own handler takes the key with all its checks, and the page stays open (a box the key opens takes the screen until it is done) (r reply, A answer, w pause or resume, D diff, b branch, u fold, P ship, m move, c start an agent in its project, a add its folder; R restores every agent a restart stopped, as on the list); on a step they say so"},
+	{View: KeyPipeline, Keys: []string{" "}, Label: "space", Does: "read the whole last message of the selected agent in place of the diagram, as much as Arbor keeps (j k g G scroll; Space or Esc goes back; ↵ opens the agent); on you and on a step it says why not"},
 	{View: KeyPipeline, Keys: []string{"o"}, Label: "o", Does: "open the pull request of the selected box in the browser"},
 	{View: KeyPipeline, Keys: []string{"d"}, Label: "d", Does: "list everything done since you looked in place of the diagram (j k scroll; d or Esc goes back)"},
 	{View: KeyPipeline, Keys: []string{"."}, Label: ".", Does: "mark every project as looked at now, so done since you looked starts again from this moment"},
@@ -346,6 +347,7 @@ var KeyTable = []KeyDef{
 	{View: KeyHome, Keys: []string{"esc"}, Label: "Esc", Does: ""}, // HelpKeysForOverlay lists Esc first
 	{View: KeyHome, Keys: []string{","}, Label: ",", Does: "open Settings"},
 	{View: KeyHome, Keys: []string{"R"}, Label: "R", Does: "restore the agents a restart stopped (asks y/n on the list)"},
+	{View: KeyHome, Keys: []string{"y", "n"}, Label: "y n", Does: "update Arbor, or skip that version (only while Home offers a new one; :update brings it back)"},
 	{View: KeyHome, Label: "F J ... OF", Does: "show the agent with that letter beside Arbor and close Home (as on the list)"},
 
 	// ---- the Guide: it takes every key itself ----

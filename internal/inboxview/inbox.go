@@ -137,6 +137,7 @@ type State struct {
 	Flags     []Item
 	FlagsNote string
 	flagsBusy bool
+	flagsRead bool
 	flagsAt   time.Time
 
 	// Requests is the last requests read (it runs with the flags read).
@@ -209,8 +210,12 @@ func (s *State) StartFlags(now time.Time) { s.flagsBusy, s.flagsAt = true, now }
 
 // TakeFlags takes the answer of a flags read.
 func (s *State) TakeFlags(items []Item, note string) {
-	s.flagsBusy = false
+	s.flagsBusy, s.flagsRead = false, true
 	s.Flags, s.FlagsNote = items, note
+}
+
+func (s *State) FirstReadRunning() bool {
+	return s.polling && s.PRs.At.IsZero() || s.flagsBusy && !s.flagsRead
 }
 
 // TakeRequests takes the requests read with the flags.

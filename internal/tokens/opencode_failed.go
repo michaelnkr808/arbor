@@ -20,7 +20,7 @@ func ReadOpenCodeFailed(path string, agents []OpenCodeAgent) (failed map[int]Fig
 			found = map[int]openCodeSession{}
 		}
 		for i, a := range agents {
-			if a.Session != "" {
+			if _, known := found[i]; !known && a.Session != "" {
 				found[i] = openCodeSession{id: a.Session}
 			}
 		}

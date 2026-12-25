@@ -3,6 +3,7 @@ package app
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
+	"github.com/michaelnkr808/arbor/internal/tracking"
 	"github.com/michaelnkr808/arbor/internal/ui"
 	"github.com/michaelnkr808/arbor/internal/workspace"
 )
@@ -52,6 +54,7 @@ type closeBatch struct {
 	stopped            bool   // :close off or Esc: no new close starts
 	leadWaits          bool   // the lead's turn came, but another window still closes an agent of the project (or the claim file can't be read)
 	leadWhy            string // what the line says it waits for
+	turns              []closeTurn
 	items              []*closeItem
 	skipped            []closeSkip
 	workers            int    // crew workers left out (one line in the pane)
@@ -75,13 +78,17 @@ type closeItem struct {
 	// renewed meanwhile). The token goes on to its close when it starts;
 	// token is "" once nothing of this item holds the claim.
 	claimKey, token string
+	left            tracking.Left
 	ownToken        string // the token of its claim, kept after the close took it (closeOthersInProject)
 	claimUntil      time.Time
 	run             *closeState // its close, nil until it starts
 	result          string      // the last thing its close said (a notice of a single :close)
 	closed          bool        // started again as a new conversation
 	boxText         bool
+	atWork          bool
 	unreadSince     time.Time
+	turnAt, againAt time.Time
+	worksAt         closeWorker
 	done            bool // its close ended (closed or not)
 	// watching says its new conversation's watch has not answered yet
 	// (closeWatched): the run's summary waits for it. ended says that
@@ -222,7 +229,9 @@ func (m *Model) closeAllWatching() bool {
 func (m *Model) closeMarkClosed(r *closeState) {
 	if it := m.closeItemOf(r); it != nil {
 		it.closed = true
+		return
 	}
+	m.home.closeSaid = closeSaid{}
 }
 
 // closeCmds batches the commands that are not nil: nil for none, the one
@@ -317,7 +326,7 @@ func (m *Model) closeProjectCommand(row agentsview.Row) tea.Cmd {
 				b.skipped = append(b.skipped, closeSkip{label, closeSkipWhy(why, label)})
 				continue
 			}
-			it := &closeItem{key: rr.Key, name: label, lead: isLead, target: st.target, claimKey: st.claimKey}
+			it := &closeItem{key: rr.Key, name: label, lead: isLead, target: st.target, claimKey: st.claimKey, atWork: st.atWork, left: st.left}
 			if isLead {
 				leadItem = it
 				continue
@@ -347,7 +356,7 @@ func (m *Model) closeProjectCommand(row agentsview.Row) tea.Cmd {
 }
 
 func (m *Model) closeCheckInProject(key, project, name string, lead bool, token string) (closeState, string) {
-	st, why := m.closeCheck(key, project, name, lead, token)
+	st, why := m.closeCheck(key, project, name, lead, token, true)
 	if why == "" && st.forget {
 		return closeState{}, "Not closed: " + name + ": " + closeMaybeError{st.ritual}.Error() + "; run :close on that agent itself to say whether it was sent"
 	}
@@ -421,6 +430,9 @@ func (m *Model) closeAllText(width, _ int) string {
 		if it.lead {
 			notes = append(notes, "the lead, last")
 		}
+		if it.atWork {
+			notes = append(notes, "working now, waited for up to "+closeTurnMinutes())
+		}
 		if m.askedYou(it.key) {
 			notes = append(notes, askedYouWords)
 		}
@@ -428,7 +440,11 @@ func (m *Model) closeAllText(width, _ int) string {
 		if len(notes) > 0 {
 			line += " (" + strings.Join(notes, "; ") + ")"
 		}
-		out = append(out, text(line))
+		if it.left.None() {
+			out = append(out, text(line))
+			continue
+		}
+		wrap(text, "  "+line[3:]+it.left.Words())
 	}
 	if len(b.skipped) > 0 || b.workers > 0 {
 		out = append(out, "", head(" Skipped:"))
@@ -454,6 +470,7 @@ func (m *Model) closeAllKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 	switch msg.String() {
 	case "y":
 		b.confirm = false
+		m.home.closeSaid = closeSaid{}
 		m.closeOverlay()
 		_ = m.logEventIn(m.nameOfProject(b.projectID), "Close of "+common.Plural(len(b.items), "agent")+" of "+common.Quoted(b.project)+" started")
 		return m.closeAllClaim(), true
@@ -494,27 +511,37 @@ func (m *Model) closeAllStep() tea.Cmd {
 		}
 	}
 	var cmds []tea.Cmd
-	b.leadWaits, b.leadWhy = false, ""
+	b.leadWaits, b.leadWhy, b.turns = false, "", nil
 	if !b.stopped {
 		held := false
 		for _, it := range b.items {
 			if running >= closeAllAtOnce || it.lead && (running > 0 || held) {
 				break // the lead starts only once every other close is done
 			}
-			if it.run == nil && (m.closeItemWaitsForList(it) || m.closeItemWaitsForScreen(it)) {
-				held = true
-				continue
-			}
-			if it.lead && it.run == nil {
-				if why := m.closeOthersInProject(); why != "" {
-					b.leadWaits, b.leadWhy = true, why // and once no other window closes one of its team
-					break
-				}
-			}
 			if it.run != nil {
 				continue
 			}
+			over := m.closeTurnOver(it)
+			if why := m.closeTurnWhy(it); why != "" && !over {
+				held = true
+				cmds = append(cmds, m.closeTurnHold(it, why))
+				continue
+			}
+			if it.lead {
+				if why := m.closeOthersInProject(); why != "" && over {
+					cmds = append(cmds, m.closeAllLeaveOut(it, "Not closed: "+it.name+": "+strings.TrimPrefix(why, "the lead ")+"; that did not end in "+closeTurnMinutes()))
+					continue
+				} else if why != "" {
+					b.leadWaits, b.leadWhy = true, why // and once no other window closes one of its team
+					cmds = append(cmds, m.closeTurnHold(it, closeWaitsWindow))
+					break
+				}
+			}
 			cmds = append(cmds, m.closeAllStart(it))
+			if it.run == nil {
+				held = true
+				continue
+			}
 			if !it.done {
 				running++
 			}
@@ -579,11 +606,17 @@ func (m *Model) closeAllStart(it *closeItem) tea.Cmd {
 		m.keeper().drop(it.claimKey, it.token)
 		it.token = ""
 	}
-	it.run = &closeState{}
-	if reason != "" {
-		it.done, it.result = true, reason
-		return m.closeAllRelease(it)
+	if reason == "" && st.atWork {
+		if !m.closeTurnOver(it) {
+			it.worksAt = m.closeWorkerOf(it.key)
+			return m.closeTurnHold(it, closeWaitsWorking)
+		}
+		reason = "Not closed: " + it.name + ": still working " + closeTurnMinutes() + " after its turn came"
 	}
+	if reason != "" {
+		return m.closeAllLeaveOut(it, reason)
+	}
+	it.run = &closeState{}
 	*it.run = st
 	r := it.run
 	r.token, it.token = it.token, "" // the claim is its close's now (closeClear gives it back)
@@ -593,6 +626,11 @@ func (m *Model) closeAllStart(it *closeItem) tea.Cmd {
 		it.done = true // refused before anything was typed
 	}
 	return cmd
+}
+
+func (m *Model) closeAllLeaveOut(it *closeItem, reason string) tea.Cmd {
+	it.run, it.done, it.result = &closeState{}, true, reason
+	return m.closeAllRelease(it)
 }
 
 // closeAllStop is :close off and Esc while a project's close runs: no new
@@ -653,13 +691,18 @@ func (m *Model) closeAllLine() string {
 			started++
 		}
 	}
-	switch {
+	esc := "stops starting more"
+	switch turns := b.turnsWords(); {
 	case names == "" && b.leadWaits:
 		names = b.leadWhy
+	case names == "" && turns != "":
+		names, esc = turns, "ends the wait"
 	case names == "":
 		names = "starting the next one"
+	case turns != "":
+		waits += "; " + turns
 	}
-	return fmt.Sprintf("Closing %d of %d agents of %s: %s%s · Esc or :close off stops starting more", started, len(b.items), b.project, names, waits)
+	return fmt.Sprintf("Closing %d of %d agents of %s: %s%s · Esc or :close off %s", started, len(b.items), b.project, names, waits, esc)
 }
 
 // closeAllWaitsForYou is "; NAME waits for you" for the agents of a
@@ -697,8 +740,8 @@ func (m *Model) closeAllWaitsForYou() string {
 
 // closeAllFinish ends a project's close with how it went, and gives back
 // the claims of the agents it never started. The project's log gets the
-// whole story (every reason); the bottom line gets it when it fits one line
-// of 80 columns, else the counts and the first names (closeAllShort).
+// whole story (every reason); the bottom line gets it when it fits
+// closeAllNoteWidth, else the counts and the first names (closeAllShort).
 func (m *Model) closeAllFinish() tea.Cmd {
 	b := m.closeAll
 	var release []tea.Cmd
@@ -706,12 +749,15 @@ func (m *Model) closeAllFinish() tea.Cmd {
 		release = append(release, m.closeAllRelease(it))
 	}
 	closed, endedStopped := 0, 0
-	var notClosed, notClosedNames, notStarted, ended, notes []string
+	var notClosed, notClosedNames, notStarted, ended, notes, startedNew, leftWhy []string
 	var unsent []bool
+	var without []tracking.Left
 	for _, it := range b.items {
 		switch {
 		case it.closed:
 			closed++
+			startedNew = append(startedNew, it.name)
+			without = append(without, it.left.NewlyAsking())
 			if it.ended {
 				ended = append(ended, it.name)
 				if it.endedStopped {
@@ -724,18 +770,27 @@ func (m *Model) closeAllFinish() tea.Cmd {
 		case it.run == nil:
 			notStarted = append(notStarted, it.name)
 		default:
-			notClosed = append(notClosed, it.name+" ("+closeSkipWhy(it.result, it.name)+")")
+			why := closeSkipWhy(it.result, it.name)
+			notClosed = append(notClosed, it.name+" ("+why+")")
+			leftWhy = append(leftWhy, it.name+" ("+closeWhyShort(why)+")")
 			notClosedNames = append(notClosedNames, it.name)
 			unsent = append(unsent, it.boxText || closeBoxTextWhy(it.result))
 		}
 	}
-	head := fmt.Sprintf("Closed %d of %d agents of %s", closed, len(b.items), b.project)
-	s := head
-	if len(notClosed) > 0 {
-		s += "; not closed: " + strings.Join(notClosed, "; ")
+	for _, k := range b.skipped {
+		notClosed = append(notClosed, k.name+" ("+common.CleanLine(k.why, 200)+")")
+		leftWhy = append(leftWhy, k.name+" ("+closeWhyShort(common.CleanLine(k.why, 200))+")")
+		notClosedNames = append(notClosedNames, k.name)
+		unsent = append(unsent, closeBoxTextWhy(k.why))
 	}
+	all := len(b.items) + len(b.skipped)
+	head := fmt.Sprintf("Closed %d of %d agents of %s", closed, all, b.project)
+	s := ""
 	if len(notStarted) > 0 {
-		s += "; not started (stopped): " + strings.Join(notStarted, ", ")
+		s += "; not started: " + strings.Join(notStarted, ", ") + " (stopped)"
+	}
+	if closed > 0 && closed < all {
+		s += "; started new: " + strings.Join(startedNew, ", ")
 	}
 	if len(ended) > 0 {
 		s += "; ended right after it started: " + strings.Join(ended, ", ")
@@ -746,14 +801,33 @@ func (m *Model) closeAllFinish() tea.Cmd {
 			s += " (their rows stay: w on each starts it again)"
 		}
 	}
+	lost := tracking.LeftList(without)
+	if lost != "" {
+		lost = "; " + lost
+	}
+	s += lost
 	if len(notes) > 0 {
 		s += ". " + strings.Join(notes, ". ")
 	}
 	m.closeAll = nil
-	m.notice = s
-	if ansi.StringWidth(s) > closeAllLineWidth {
-		m.notice = closeAllShortWhy(head, notClosedNames, unsent, notStarted, ended)
+	leftOut, rest := "", s
+	s = head + rest
+	first := s
+	if len(notClosed) > 0 {
+		why := strings.Join(notClosed, "; ")
+		leftOut = "Not closed in " + b.project + ": " + strings.Join(leftWhy, "; ")
+		s, first = head+"; not closed: "+why+rest, "Not closed: "+why+". "+head+rest
 	}
+	said := s
+	switch w := ansi.StringWidth(s); {
+	case w > closeAllLineWidth && slices.Contains(unsent, true):
+		said = closeAllShortWhy(head, notClosedNames, unsent, notStarted, ended) + lost
+	case m.width < closeAllLineWidth && len(ui.WrapText(s, max(1, m.width-2))) > closeAllNoteRows:
+		said = first
+	case w > closeAllNoteWidth:
+		said = closeAllShortWhy(head, notClosedNames, unsent, notStarted, ended) + lost
+	}
+	m.closeSay(said, leftOut)
 	project := m.nameOfProject(b.projectID)
 	_ = m.logEventIn(project, s)
 	if len([]rune(s)) > maxLogLine { // too long for one log line: each reason on its own
@@ -766,6 +840,11 @@ func (m *Model) closeAllFinish() tea.Cmd {
 
 // closeAllLineWidth is the widest a project's close's last notice is.
 const closeAllLineWidth = 80
+
+const (
+	closeAllNoteWidth = 200
+	closeAllNoteRows  = 3
+)
 
 // closeAllShort is the last notice of a project's close in one line of
 // closeAllLineWidth: the count, then the first names of the agents not

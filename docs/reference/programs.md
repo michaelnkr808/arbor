@@ -8,9 +8,9 @@ Arbor treats Claude Code, Codex, OpenCode, Grok Build, Antigravity and Muse Code
 | setting the effort | Claude Code, Codex, Grok Build, Antigravity and Muse Code | Arbor hasn't built setting an effort for OpenCode yet. |
 | finer permission modes | Claude Code | Arbor hasn't built choosing the finer permission modes of Codex, OpenCode, Grok Build, Antigravity or Muse Code yet. |
 | extra flags of your own | Claude Code | Arbor hasn't built passing extra flags to Codex, OpenCode, Grok Build, Antigravity or Muse Code yet. |
-| project lines on a start with no identity | Claude Code | Arbor hasn't built telling Codex, OpenCode, Grok Build, Antigravity or Muse Code agents about their project (its team, brief and rules) when they start without an identity. |
-| project lines again on :restart and resume | Claude Code and OpenCode | Arbor hasn't built telling Codex, Grok Build, Antigravity or Muse Code agents about their project again on :restart or resume. |
-| the lead prompt | Claude Code and OpenCode | Arbor hasn't built adding the lead prompt for Codex leads yet. Grok Build, Antigravity or Muse Code agents can't lead: Arbor hasn't built nudging or driving them. |
+| project lines on a start with no identity | Claude Code, Codex, OpenCode, Grok Build, Antigravity and Muse Code |  |
+| project lines again on :restart and resume | Claude Code, Codex, OpenCode, Grok Build, Antigravity and Muse Code |  |
+| the lead prompt | Claude Code, Codex, OpenCode, Grok Build, Antigravity and Muse Code |  |
 | MCP servers from Arbor's list | Claude Code, Codex, OpenCode and Muse Code | Arbor hasn't built handing its MCP servers to Grok Build or Antigravity yet. |
 | Arbor's own tools | Claude Code, Codex, OpenCode and Muse Code | Arbor hasn't built handing its own tools (team, messages, workers) to Grok Build or Antigravity yet. |
 | a specialist a lead asks for | Claude Code, Codex, Grok Build, Antigravity and Muse Code | Arbor hasn't built a safe way for a lead to ask for a specialist on OpenCode yet, so only you start one. |
@@ -18,9 +18,9 @@ Arbor treats Claude Code, Codex, OpenCode, Grok Build, Antigravity and Muse Code
 | numbered answers with A | Claude Code and Codex | Arbor never answers OpenCode, Grok Build, Antigravity or Muse Code's questions; answer them in its pane. |
 | one answer for every agent with the same question | Claude Code | Arbor hasn't built answering the same question on every Codex, OpenCode, Grok Build, Antigravity or Muse Code agent at once yet. |
 | the trust question of a first start | Claude Code and OpenCode | Arbor hasn't built answering the trust question of Codex, Grok Build, Antigravity or Muse Code yet: answer it in its pane. |
-| the last-said line | Claude Code, Codex and OpenCode | Arbor hasn't built reading the last message of Grok Build, Antigravity or Muse Code agents yet. |
+| the last-said line | Claude Code, Codex, OpenCode, Grok Build and Antigravity | Arbor hasn't built reading the last message of Muse Code agents yet. |
 | recap and handoff lines | Claude Code | Arbor hasn't built recap and handoff lines for Codex, OpenCode, Grok Build, Antigravity or Muse Code yet. |
-| the asked? mark | Claude Code, Codex and OpenCode | Arbor hasn't built the asked? mark for Grok Build, Antigravity or Muse Code yet. |
+| the asked? mark | Claude Code, Codex, OpenCode, Grok Build, Antigravity and Muse Code |  |
 | the quiet mark | Claude Code, Codex, OpenCode, Grok Build, Antigravity and Muse Code |  |
 | telling a failed turn from a finished one | Claude Code and OpenCode | Arbor hasn't built telling a failed turn from a finished one for Codex, Grok Build, Antigravity or Muse Code yet. |
 | an agent's own subagents | Claude Code | Arbor hasn't built showing the subagents of Codex, OpenCode, Grok Build, Antigravity or Muse Code yet. |
@@ -35,9 +35,19 @@ Arbor treats Claude Code, Codex, OpenCode, Grok Build, Antigravity and Muse Code
 | origin of a running agent in arbor list | Claude Code | Arbor hasn't built the origin of running Codex, OpenCode, Grok Build, Antigravity or Muse Code agents in arbor list yet. |
 | your own /close command | Claude Code | Arbor hasn't built typing a /close command of yours into Codex, OpenCode, Grok Build, Antigravity or Muse Code yet: it types its own wrap-up message. |
 | leftover worktrees | Claude Code | Arbor hasn't built listing the leftover worktrees of Codex, OpenCode, Grok Build, Antigravity or Muse Code yet. |
+| your workers as its own subagents | Claude Code, Codex, OpenCode and Muse Code | Arbor hasn't built handing your workers to Grok Build or Antigravity as its own subagents yet; asking Arbor for the worker (arbor worker request) works there. |
 Where a program is under "Works on" with a condition:
 
-- project lines again on :restart and resume, on OpenCode: only with an identity.
-- the lead prompt, on OpenCode: only with an identity.
+- project lines again on :restart and resume, on Codex: once, in a message Arbor types while it is idle, and again only when its position changed.
+- project lines again on :restart and resume, on Grok Build: once, in a message Arbor types while it is idle, and again only when its position changed.
+- project lines again on :restart and resume, on Antigravity: once, in a message Arbor types while it is idle, and again only when its position changed.
+- project lines again on :restart and resume, on Muse Code: once, in a message Arbor types while it is idle, and again only when its position changed.
+- the lead prompt, on Codex: Arbor puts a copy in its own home and the start tells the lead to read it first.
+- the lead prompt, on Grok Build: Arbor puts a copy in its own home and the start tells the lead to read it first.
+- the lead prompt, on Antigravity: Arbor puts a copy in its own home and the start tells the lead to read it first.
+- the lead prompt, on Muse Code: Arbor puts a copy in its own home and the start tells the lead to read it first.
 - the trust question of a first start, on OpenCode: it asks no such question.
+- the asked? mark, on Grok Build: only while Arbor can read its last answer in its file or on its screen.
+- the asked? mark, on Antigravity: only while Arbor can read its last answer in its file or on its screen.
+- the asked? mark, on Muse Code: only while Arbor can read its last answer on its screen.
 - a written pull request description (P), on OpenCode: only one Arbor started with a session id of its own.

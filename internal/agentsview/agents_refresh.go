@@ -80,12 +80,14 @@ func (m *State) StartFreshAs(ctx context.Context, dir, name string, skip bool, i
 	if opts.ProjectID == "" {
 		opts.ProjectID = m.roles.projectOfSession(opts.Name, "")
 	}
-	own := ""
+	own, lost := "", ""
 	if r, ok := m.roles.get(opts.Name); ok {
-		m.giveRoleBack(&opts, r)
+		lost = m.giveRoleBack(&opts, r)
+		ctx = m.modelNow(ctx, &opts, r.Role, r.ModelFrom, r.Shown)
 		own = r.Name
 	}
 	keepModeOf(ctx, &opts)
+	m.barSkip(ctx, &opts, lost)
 	asked, self := m.ownRecord(opts.ProjectID, opts.Name)                                // its project's record, under the name it had, before it may change
 	opts.Name = m.nameFreerAsked()(opts.Name, asked, startOwnerOf(opts.ProjectID, self)) // its own name, unless another record holds it too (agent-tracking.md, "Names a record keeps")
 	m.backToPlainName(&opts, asked, self)                                                // agents_restore.go

@@ -290,6 +290,7 @@ type mcpGiven struct {
 	openCode    json.RawMessage
 	claudeTools string
 	tools       bool
+	helpers     *helpersGiven
 }
 
 const arborToolsName = "arbor"
@@ -858,7 +859,7 @@ func codexMCPWords(k programs.Kind, o StartOptions) []string {
 	if !k.IsCodex() {
 		return nil
 	}
-	return o.mcpArgs()
+	return slices.Concat(o.mcpArgs(), o.helperArgs())
 }
 
 func (o StartOptions) mcpArgs() []string {

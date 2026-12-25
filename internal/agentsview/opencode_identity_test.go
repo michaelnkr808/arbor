@@ -268,7 +268,7 @@ func TestAnOpenCodeIdentitysPromptFileCarriesTheProjectLines(t *testing.T) {
 	}
 	plain := tmuxdesk.StartOptions{Program: "opencode", Name: "oy", Dir: r.alpha.Path}
 	r.run(t, r.s.startAgentAs(plain, r.alpha.ID, "", false, "", false))
-	if got := r.opts[len(r.opts)-1]; got.PromptFile != "" {
+	if got := r.opts[len(r.opts)-1]; got.PromptFile == "" || !strings.Contains(readText(t, got.PromptFile), ws.BriefPath(r.alpha.ID)) {
 		t.Errorf("an OpenCode start with no identity got the prompt file %q", got.PromptFile)
 	}
 }

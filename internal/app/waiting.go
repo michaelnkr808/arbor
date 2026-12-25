@@ -50,6 +50,9 @@ func (m *Model) waitClock() time.Time {
 // waitStart starts the looks for a jump request.
 func (m *Model) waitStart() tea.Cmd {
 	home, pane, due := m.ws.Home(), m.agents.ShownPaneID(), m.wait.wroteAt.Add(waitRewriteEvery)
+	if at, ok := m.updateDue(); ok && at.Before(due) {
+		due = at
+	}
 	return tea.Tick(waitTickEvery, func(now time.Time) tea.Msg {
 		return waitTickMsg{idle: now.Before(due) && !waitRequestFor(home, pane) && !remoteCloseWaiting(home) && !remoteStartWaiting(home)}
 	})
@@ -60,8 +63,9 @@ func (m *Model) waitStart() tea.Cmd {
 // status note from going stale, and ask for the next look.
 func (m *Model) waitTick() tea.Cmd {
 	now := m.waitClock()
+	var jump tea.Cmd
 	if workspace.TakeNextRequest(m.ws.Home(), now) {
-		m.waitJump()
+		jump = m.waitJump()
 	}
 	putBack := m.putBackLook(now) // another computer opened the agent shown here (putback_request.go)
 	closeReq := m.remoteCloseLook(now)
@@ -71,11 +75,11 @@ func (m *Model) waitTick() tea.Cmd {
 		sweepPutBackRequests(m.ws.Home(), now)
 		sweepRemoteStarts(m.ws.Home(), now)
 	}
-	return tea.Batch(m.waitStart(), putBack, closeReq, startReq)
+	return tea.Batch(m.waitStart(), jump, putBack, closeReq, startReq, m.updateTick(now))
 }
 
-// waitingCounts is how many local agents need you (the rows the "needs you"
-// section pins), how many only look like they asked a question (the guess W
+// waitingCounts is how many need you (the local rows the "needs you" section
+// pins, and the requests that wait for an answer), how many agents only look like they asked a question (the guess W
 // also visits, never counted twice) and how many are working.
 func (m *Model) waitingCounts() (need, asked, working int) {
 	for _, r := range m.agents.NextUpRows() {
@@ -92,7 +96,7 @@ func (m *Model) waitingCounts() (need, asked, working int) {
 			working++
 		}
 	}
-	return need, asked, working
+	return need + len(m.inbox.Requests), asked, working
 }
 
 // waitWrite saves the status note. A failed write is ignored: the note only
@@ -130,15 +134,15 @@ func (m *Model) waitBusy() bool {
 
 // waitJump does what W does, or only says that someone is waiting when a box
 // is open.
-func (m *Model) waitJump() {
+func (m *Model) waitJump() tea.Cmd {
 	if m.waitBusy() {
-		if len(m.agents.NextUpRows()) == 0 { // W would say the same
+		if len(m.agents.NextUpRows())+len(m.inbox.Requests) == 0 { // W would say the same
 			m.notice = "Nothing is waiting for you"
 		} else {
 			m.notice = "Someone is waiting for you (finish what is open, then press " + nextUpKey + ")"
 		}
-		return
+		return nil
 	}
 	m.closeOverlay()
-	m.agents.NextUp()
+	return m.nextUp()
 }

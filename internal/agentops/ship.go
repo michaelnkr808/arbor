@@ -106,6 +106,7 @@ type (
 		// Report is the report the start gave the agent
 		// (tmuxdesk.WithReportSink), zero when it gave none.
 		Report tmuxdesk.Report
+		Left   tracking.Left
 	}
 )
 
@@ -436,7 +437,7 @@ func pauseKindRefusal(n *tree.Node) string {
 	k := programs.ByRuntime(n.AgentRuntime)
 	switch {
 	case k.Allows(programs.Pause) && n.Outside && k.Learns(programs.ConversationNamed):
-		return "Arbor didn't start this " + k.Name + " agent, so it doesn't know which " + k.Name + " session it is in"
+		return tracking.NamedUnknown(n)
 	case k.Allows(programs.Pause) && namedUnknown(n) != "":
 		return namedUnknown(n)
 	case k.Allows(programs.Pause):
@@ -613,6 +614,26 @@ func (m *State) pauseBackgroundWhy(name string, pid int) string {
 	return "Not paused: " + common.CleanLine(name, common.MaxTitleRunes) + ": " + why
 }
 
+func (m *State) pauseConversation(n *tree.Node, p foldPlan) (id, why string) {
+	switch {
+	case !programs.ByRuntime(p.Runtime).Learns(programs.ConversationListed):
+		return m.conversationNow(n)
+	case justStarted(n):
+		return n.ResumeID, ""
+	}
+	src := m.host.SideSource(agentKey(n), maxSideTail)
+	if m.startedUnlisted(n, src.ListedPane) {
+		src.ListedPane, src.Folder = p.Pane, p.Worktree
+	}
+	switch {
+	case src.ListedPane != p.Pane || !sameFolder(realOrClean(src.Folder), realOrClean(p.Worktree)):
+		return "", "Arbor can't confirm which running agent this is any more (its tmux pane or folder doesn't match what Arbor recorded)"
+	case src.Fork == "":
+		return "", "Arbor can't find this agent's session id any more"
+	}
+	return src.Fork, ""
+}
+
 // pauseRun is y on the pause question: commit, then stop only the agent Arbor
 // recorded. The worktree and the branch are never touched beyond the commit.
 func (m *State) pauseRun() tea.Cmd {
@@ -632,15 +653,24 @@ func (m *State) pauseRun() tea.Cmd {
 	if !f.Plan.InFolder { // an agent in the project folder: nothing is committed
 		var err error
 		if g, err = m.foldGit(); err != nil {
-			m.host.SetNotice(err.Error())
-			return nil
+			return m.notPaused(err.Error())
+		}
+	}
+	if n := m.host.Tree().Get(f.Plan.ChildID); n != nil {
+		id, why := m.pauseConversation(n, f.Plan)
+		if why != "" {
+			return m.notPaused("Not paused, as it could not be resumed later: " + why)
+		}
+		f.Plan.ResumeID = id
+		if sharesFolder(n) {
+			n.ResumeID, n.ResumeSince = id, ""
+			m.host.Persist()
 		}
 	}
 	p, host := f.Plan, m.host
 	noted, err := m.noteStop(m.host.Tree().Get(p.ChildID), stopNote{For: stopToPause})
 	if err != nil {
-		m.host.SetNotice("Not paused: " + common.CleanLine(p.ChildName, common.MaxTitleRunes) + ": " + err.Error())
-		return nil
+		return m.notPaused("Not paused: " + common.CleanLine(p.ChildName, common.MaxTitleRunes) + ": " + err.Error())
 	}
 	f.Phase = foldWorking
 	m.host.SetNotice("Pausing " + p.ChildName + "...")
@@ -654,6 +684,12 @@ func (m *State) pauseRun() tea.Cmd {
 	}}
 	f.pause = job
 	return func() tea.Msg { return job.run() }
+}
+
+func (m *State) notPaused(why string) tea.Cmd {
+	m.closeFold()
+	m.host.SetNotice(why)
+	return nil
 }
 
 // pauseJob is the one run of a pause's commit and stop (pauseRun).
@@ -802,7 +838,7 @@ func (m *State) handlePauseDone(msg pauseDoneMsg) {
 	m.notePaused(n)
 	tracking.Stopped(n) // its listing is the paused row's until the next poll drops it (tracking Index.Stopped)
 	if p.ResumeID != "" {
-		n.ResumeID = p.ResumeID
+		moveTo(n, p.ResumeID)
 	}
 	_ = t.SetClaudeState(n.ID, "paused", tree.StatusIdle)
 	m.host.Persist()
@@ -836,6 +872,9 @@ func resumingWords(name string, k programs.Kind) string {
 	}
 	if k.Learns(programs.ConversationNamed) {
 		return "Resuming " + name + "... (continuing the " + k.Name + " session Arbor named for it)"
+	}
+	if k.Learns(programs.ConversationHeld) {
+		return "Resuming " + name + "... (checking that no other " + k.Name + " has its session open)"
 	}
 	return "Resuming " + name + "... (checking its " + k.Name + " conversation is still the only one in its folder)"
 }
@@ -891,16 +930,17 @@ func (m *State) startResume(n *tree.Node) tea.Cmd {
 	if reported {
 		words = reportedResumingWords(plan.ChildName, programs.ByRuntime(runtime))
 	}
-	m.host.SetNotice(words)
-	host, skip := m.host, n.SkipPermissions // skip: this very agent's own record, never another's by name
+	left := m.leftOutIn(n, plan.ChildName, id, plan.Worktree)
+	m.host.SetNotice(words + left.Words())
+	host, skip := m.host, n.SkipPermissions && !left.Barred // skip: this very agent's own record, never another's by name
 	identify, runs, panes := host.Identifier(), host.ConversationCheck(), host.PaneReader()
 	want := rejoinWant{Folder: plan.Worktree, Names: ownNames(n)}
 	attempt := m.resumeAttempt(n, plan.Project, runtime, name, plan.Worktree)
 	job := m.trackStart(key, plan.ChildName, func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*foldTimeout)
 		defer cancel()
-		ctx = tmuxdesk.WithAttempt(ctx, attempt)
-		out := resumeDoneMsg{NodeID: plan.ChildID, Project: plan.Project, ClaimKey: key, Attempt: attempt, ID: id}
+		ctx = tracking.StartAgainContext(tmuxdesk.WithAttempt(ctx, attempt), left.Barred)
+		out := resumeDoneMsg{Left: left, NodeID: plan.ChildID, Project: plan.Project, ClaimKey: key, Attempt: attempt, ID: id}
 		ctx = tmuxdesk.WithReportSink(ctx, &out.Report)
 		if reported {
 			ctx = tmuxdesk.WithOldReport(tmuxdesk.WithReported(ctx, id), oldReport)
@@ -1009,7 +1049,8 @@ func (m *State) handleResumeDone(msg resumeDoneMsg) {
 	}
 	m.takeReport(n, msg.Report)
 	had := firstNonEmpty(p.Session, strings.TrimPrefix(p.Branch, "arbor/"), p.ChildName) // the name it was resumed under
-	tracking.WriteProcess(n, tracking.Written{Pane: msg.Pane, At: time.Now()})           // a new process
+	n.SkipPermissions = n.SkipPermissions && !msg.Left.Barred
+	tracking.WriteProcess(n, tracking.Written{Pane: msg.Pane, At: time.Now()}) // a new process
 	m.noteOwnStart(n)
 	if msg.Pane.Session != "" {
 		// Like a freshly started agent: known by its tmux name until the poll
@@ -1026,6 +1067,7 @@ func (m *State) handleResumeDone(msg resumeDoneMsg) {
 		m.host.SetNotice("Resumed " + p.ChildName + ": its conversation was already running in " + common.CleanLine(msg.Pane.Session, 30) + ", so its row follows it there; nothing new was started")
 		return
 	}
+	left := saidModel(msg.Left, n).Words()
 	where := "in its worktree"
 	if p.InFolder {
 		where = "in " + homeShort(p.Worktree)
@@ -1039,12 +1081,12 @@ func (m *State) handleResumeDone(msg resumeDoneMsg) {
 		where += " as " + common.CleanLine(s, 30) + " (the name " + common.CleanLine(had, 30) + " is taken)"
 	}
 	if msg.Fresh {
-		m.host.LogEvent("Agent " + common.Quoted(p.ChildName) + " resumed in " + p.Worktree + ", started fresh: it had no conversation to continue")
-		m.host.SetNotice("Resumed " + p.ChildName + " " + where + ", started fresh: it had no conversation to continue." + back)
+		m.host.LogEvent("Agent " + common.Quoted(p.ChildName) + " resumed in " + p.Worktree + ", started fresh: it had no conversation to continue" + left)
+		m.host.SetNotice("Resumed " + p.ChildName + " " + where + ", started fresh: it had no conversation to continue" + left + "." + back)
 		return
 	}
-	m.host.LogEvent("Agent " + common.Quoted(p.ChildName) + " resumed in " + p.Worktree)
-	m.host.SetNotice("Resumed " + p.ChildName + " " + where + ", continuing its own conversation." + back)
+	m.host.LogEvent("Agent " + common.Quoted(p.ChildName) + " resumed in " + p.Worktree + left)
+	m.host.SetNotice("Resumed " + p.ChildName + " " + where + ", continuing its own conversation" + left + "." + back)
 }
 
 // ---- the pane ----

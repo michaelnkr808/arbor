@@ -41,7 +41,7 @@ func TestTabsAndSectionsAreInTheApprovedOrder(t *testing.T) {
 		TabAdvanced: {
 			{"Arbor's own notes", []SettingRow{RowProvider, RowModel, RowEffort, RowSummaryModel}},
 			{"Programs", programRows()},
-			{"Housekeeping", []SettingRow{RowPoll, RowSweep, RowEditor}},
+			{"Housekeeping", []SettingRow{RowPoll, RowSweep, RowUpdates, RowEditor}},
 		},
 	}
 	for tab, secs := range want {

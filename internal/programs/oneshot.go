@@ -21,11 +21,12 @@ var codexInvocation = invocation{
 	jobFlags: []string{"-h", "--help", "-V", "--version"},
 	valueFlags: []string{
 		"-c", "--config", "--enable", "--disable", "--remote", "--remote-auth-token-env", "-m", "--model", "--local-provider", "-p", "--profile", "-s", "--sandbox", "-C", "--cd", "--add-dir",
-		"-a", "--ask-for-approval",
+		"-a", "--ask-for-approval", "--env",
 	},
 	plainFlags: []string{
 		"--strict-config", "--oss", "--approve-for-me", "--dangerously-bypass-approvals-and-sandbox",
 		"--dangerously-bypass-hook-trust", "--worktree", "--search", "--no-alt-screen", "--no-daemon",
+		"--yolo", "--cloud", "--all", "--include-non-interactive",
 	},
 }
 

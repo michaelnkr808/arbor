@@ -152,13 +152,19 @@ type Book struct {
 	// (conversation.go learnConversation).
 	threads map[string]int
 	// reportsJudged keeps, by node id, the time of the newest report the
-	// last poll judged (conversation.go learnReported), so Codex's files are
-	// read again only when another report comes.
-	reportsJudged map[string]time.Time
+	// last poll judged (conversation.go learnReported) and when, so Codex's
+	// files are read again only when another report comes, or, for one whose
+	// conversation had no file, every codexcli.LookAgain.
+	reportsJudged map[string]judgedReport
 	cut           cutBook
 	stops         stopBook
 	goneOnce      map[string]string
 	bound         map[string]boundAgent
+}
+
+type judgedReport struct {
+	at, looked time.Time
+	found      bool
 }
 
 type boundAgent struct {

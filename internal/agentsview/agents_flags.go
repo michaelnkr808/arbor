@@ -36,6 +36,17 @@ func (m *State) extraFlagWords(text string) ([]string, string) {
 	}
 	words, err := tmuxdesk.ParseExtraFlags(text, m.host.UserHome())
 	if err != nil {
+		return nil, "Extra flags: " + tmuxdesk.WithoutQuoting(err)
+	}
+	return words, ""
+}
+
+func (m *State) typedFlagWords(text string) ([]string, string) {
+	if text == "" {
+		return nil, ""
+	}
+	words, err := tmuxdesk.ParseExtraFlags(text, m.host.UserHome())
+	if err != nil {
 		return nil, "Extra flags: " + err.Error()
 	}
 	return words, ""
@@ -88,7 +99,7 @@ func (m *State) flagsTypingKey(p *agentPicker, msg tea.KeyMsg) tea.Cmd {
 		p.Menu = nil
 		return nil
 	case "enter":
-		words, why := m.extraFlagWords(mn.input.Value())
+		words, why := m.typedFlagWords(mn.input.Value())
 		if why != "" {
 			mn.note = why
 			return nil

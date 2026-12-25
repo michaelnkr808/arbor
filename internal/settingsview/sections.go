@@ -90,7 +90,7 @@ func tabSections(tab Tab) []section {
 		return []section{
 			{"Arbor's own notes", []SettingRow{RowProvider, RowModel, RowEffort, RowSummaryModel}},
 			{"Programs", programRows()},
-			{"Housekeeping", []SettingRow{RowPoll, RowSweep, RowEditor}},
+			{"Housekeeping", []SettingRow{RowPoll, RowSweep, RowUpdates, RowEditor}},
 		}
 	case TabAlerts, TabMCP, TabCount, TabRoles, tabSlots:
 	}

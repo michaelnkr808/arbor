@@ -16,8 +16,9 @@ import (
 // order is: the approvals of the project the cursor is in, its questions, then
 // other projects' approvals, then their questions. The project stays the same
 // while the key goes on from the agent it landed on, so one round visits
-// everyone. A question here is only the "asked?"
-// guess from the transcript tail (internal/tokens); pane text is never used.
+// everyone. A question here is only the "asked?" guess: from the transcript tail
+// (internal/tokens), from Grok Build's and Antigravity's own files, or from
+// the last answer on a Grok Build, Antigravity or Muse Code agent's screen.
 
 // nextUpRank orders the candidates: lower comes first.
 func nextUpRank(r Row, first string) int {
@@ -70,6 +71,12 @@ func (m *State) NextUpRows() []Row { return m.nextUpRows() }
 // other agent is shown in the Agents view with the cursor on it, where r and a
 // digit answer it.
 func (m *State) NextUp() { m.nextUp() }
+
+func (m *State) OnLastNextUp() bool {
+	rows := m.nextUpRows()
+	a := &m.agents
+	return len(rows) > 0 && a.NextUpKey != "" && a.CursorKey == a.NextUpKey && rows[len(rows)-1].Key == a.NextUpKey
+}
 
 // NextUpAfterAnswer is NextUp right after the owner answered the agent in the
 // tmux session answered: it goes on from that agent and never lands back on it

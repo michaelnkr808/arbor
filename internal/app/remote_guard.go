@@ -98,7 +98,8 @@ var remotePaletteWords = map[string]bool{
 	// row (the list it reads leaves the machines out).
 	"restart": true,
 	// This computer's tmux sessions; never a row.
-	"sweep": true,
+	"sweep":  true,
+	"update": true,
 	// Picks the agent under the cursor to type into: never from a remote row.
 	"autopilot": false,
 	"close":     true,

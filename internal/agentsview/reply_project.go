@@ -27,12 +27,15 @@ type projectReply struct {
 	text     string
 	ask      *projectAsk
 	run      *projectRun
-	keptFor  string
-	kept     string
+	kept     []projectText
 	mixed    bool
 	others   []string
 	agents   []projectAgent
 	keptBy   map[string]*keptReply
+}
+
+type projectText struct {
+	id, text string
 }
 
 type projectAgent struct {
@@ -145,10 +148,14 @@ func (m *State) BeginProjectReply(id, name string, out func(Row) string) {
 	}
 	a.Reply = replyBox{Open: true, Limit: max(1, limit), Project: id, Who: answerTarget{Program: program, Shown: name}}
 	a.Reply.Input.ready()
-	if pr.keptFor == id && pr.kept != "" {
-		a.Reply.Input.SetValue(pr.kept)
-		pr.keptFor, pr.kept = "", ""
+	for i := len(pr.kept) - 1; i >= 0; i-- {
+		if pr.kept[i].id != id {
+			continue
+		}
+		a.Reply.Input.SetValue(pr.kept[i].text)
+		pr.kept = slices.Delete(pr.kept, i, i+1)
 		m.host.SetNotice("Your message is back in the box")
+		return
 	}
 }
 
@@ -310,7 +317,9 @@ func (m *State) closeProjectBox() {
 
 func (m *State) keepProjectText(id, text string) {
 	pr := &m.agents.Answer.Project
-	pr.keptFor, pr.kept = id, text
+	if text != "" {
+		pr.kept = append(pr.kept, projectText{id: id, text: text})
+	}
 }
 
 func (m *State) ProjectReplyKey(msg tea.KeyMsg) tea.Cmd {
@@ -833,6 +842,7 @@ func (m *State) handleProjectStep(msg ProjectReplyStepMsg) tea.Cmd {
 			}
 		}
 	case heldMsg:
+		m.saveTaken(in)
 		cmd = m.handleHeld(in)
 		if in.err == nil && !in.clash && !in.gone {
 			run.held = append(run.held, msg.pick.name)
@@ -856,6 +866,7 @@ func (m *State) finishProjectRun(run *projectRun) tea.Cmd {
 		if k.who.Name == "" {
 			continue
 		}
+		m.agents.Answer.projectKept(k.who.Name)
 		if pr.keptBy == nil {
 			pr.keptBy = map[string]*keptReply{}
 		}
@@ -894,29 +905,4 @@ func projectDoneLine(run *projectRun) string {
 		s += "; not sent: " + strings.Join(parts, ", ")
 	}
 	return s
-}
-
-func (m *State) ProjectKeptToReply() {
-	pr := &m.agents.Answer.Project
-	row, ok := m.CursorRow()
-	if !ok || len(pr.keptBy) == 0 {
-		return
-	}
-	t, why := m.answerTargetFor(row)
-	k := pr.keptBy[t.Name]
-	if why != "" || k == nil {
-		return
-	}
-	if _, _, held := m.heldFor(row.ProjectID, t.Name); held {
-		return
-	}
-	a := &m.agents.Answer
-	if old := a.Kept; old != nil {
-		if old.Who.Name == t.Name || old.LeadID != "" || old.Prefix != "" || pr.keptBy[old.Who.Name] != nil {
-			return
-		}
-		pr.keptBy[old.Who.Name] = old
-	}
-	a.Kept = k
-	delete(pr.keptBy, t.Name)
 }

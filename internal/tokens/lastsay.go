@@ -17,26 +17,42 @@ import (
 // assistant message it meets. It reads only the tail (like ReadCodex), opens
 // the file read only, and calls no model.
 func LastCodexText(path string) (string, bool) {
-	f, err := os.Open(path) // read only
+	text, _, ok := LastCodexSaid(path)
+	return text, ok
+}
+
+func LastCodexSaid(path string) (string, time.Time, bool) {
+	f, err := os.Open(path)
 	if err != nil {
-		return "", false
+		return "", time.Time{}, false
 	}
 	defer f.Close()
 	st, err := f.Stat()
 	if err != nil || !st.Mode().IsRegular() {
-		return "", false
+		return "", time.Time{}, false
 	}
 	var text string
+	var at time.Time
 	var found bool
 	match := func(line []byte, _ time.Time) (Figure, bool, bool) {
 		if t, ok := codexAssistantText(line); ok {
-			text, found = t, true
+			text, at, found = t, lineTime(line), true
 			return Figure{}, false, true
 		}
 		return Figure{}, false, false
 	}
-	scanTail(f, st.Size(), time.Now(), match, func() { text, found = "", false })
-	return text, found
+	scanTail(f, st.Size(), time.Now(), match, func() { text, at, found = "", time.Time{}, false })
+	return text, at, found
+}
+
+func lineTime(line []byte) time.Time {
+	var rec struct {
+		Timestamp time.Time `json:"timestamp"`
+	}
+	if json.Unmarshal(line, &rec) != nil {
+		return time.Time{}
+	}
+	return rec.Timestamp
 }
 
 var (
@@ -83,15 +99,21 @@ func codexAssistantText(line []byte) (string, bool) {
 // tail, read only. One message can span several lines (text, tool call, text);
 // its text blocks are joined in order.
 func LastClaudeText(path string) (string, bool) {
-	f, err := os.Open(path) // read only
+	text, _, ok := LastClaudeSaid(path)
+	return text, ok
+}
+
+func LastClaudeSaid(path string) (string, time.Time, bool) {
+	f, err := os.Open(path)
 	if err != nil {
-		return "", false
+		return "", time.Time{}, false
 	}
 	defer f.Close()
 	st, err := f.Stat()
 	if err != nil || !st.Mode().IsRegular() {
-		return "", false
+		return "", time.Time{}, false
 	}
+	var newest time.Time
 	var texts []string // newest first
 	var msgID string
 	var have bool
@@ -107,17 +129,20 @@ func LastClaudeText(path string) (string, bool) {
 			return Figure{}, false, true // the line of an earlier message
 		}
 		if t := assistantTexts(rec.Message.Content); t != "" {
+			if !have {
+				newest = lineTime(line)
+			}
 			have, msgID = true, rec.Message.ID
 			texts = append(texts, t)
 		}
 		return Figure{}, false, false
 	}
-	scanTail(f, st.Size(), time.Now(), match, func() { texts, msgID, have = nil, "", false })
+	scanTail(f, st.Size(), time.Now(), match, func() { texts, msgID, have, newest = nil, "", false, time.Time{} })
 	if len(texts) == 0 {
-		return "", false
+		return "", time.Time{}, false
 	}
 	for i, j := 0, len(texts)-1; i < j; i, j = i+1, j-1 {
 		texts[i], texts[j] = texts[j], texts[i]
 	}
-	return strings.Join(texts, "\n\n"), true
+	return strings.Join(texts, "\n\n"), newest, true
 }

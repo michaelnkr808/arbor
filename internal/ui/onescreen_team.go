@@ -26,7 +26,7 @@ func OneTeamTitle(t OneTeam) string { return "team · " + t.Project }
 
 // teamRule is the one dim paragraph that says how the file is used. It does
 // not change.
-var teamRule = programs.With(programs.PlainStart) + " agents Arbor starts in this project are told where this file is, and to ask the agent whose area a piece of work is in instead of doing it itself; on another program, only the ones started with an identity. " +
+var teamRule = programs.With(programs.PlainStart) + " agents Arbor starts in this project are told where this file is, and to ask the agent whose area a piece of work is in instead of doing it itself. " +
 	"Each line comes from the summary model, once per agent. e changes a line (yours then stays); :team refresh asks the model again."
 
 // RenderOneTeam draws the team panel into exactly height lines of width

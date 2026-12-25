@@ -39,3 +39,27 @@ func TestTheMCPWorkerToolFollowsTheSettingButOpenCodeAlwaysWaits(t *testing.T) {
 		t.Errorf("opencode: %q %v", out, err)
 	}
 }
+
+func TestAskingForAWorkerWhosePromptFileIsGoneIsRefusedBothWays(t *testing.T) {
+	const why = "Lost one can't be started now, its prompt file was not found"
+	for _, id := range workspace.RoleBackends() {
+		e := newReqEnv(t)
+		if err := os.MkdirAll(e.ws.RolesDir(), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(e.ws.RolePath("lost.md"), []byte("---\nname: Lost one\nkind: worker\nwhen: x\nprompt_file: /nowhere/lost.md\n---\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		ask := mcpServeConfig(e.ops("%1"), mcpServeDeps{}).Backend.RequestWorker
+		if _, err := ask(arbormcp.WorkerAsk{Name: "w1", Task: "x", Identity: "Lost one", Program: id}); err == nil || !strings.Contains(err.Error(), why) {
+			t.Errorf("%s, the tool: %v", id, err)
+		}
+		var out, errs strings.Builder
+		if code := workerRequest([]string{"--identity", "Lost one", "--program", id, "--name", "w2", "--task", "x"}, &out, &errs, e.ops("%1")); code != 1 || !strings.Contains(errs.String(), why) {
+			t.Errorf("%s, the command: %d %q %q", id, code, out.String(), errs.String())
+		}
+		if reqs, _, _ := e.ws.ListRequests(); len(reqs) != 0 {
+			t.Errorf("%s: filed %+v", id, reqs)
+		}
+	}
+}

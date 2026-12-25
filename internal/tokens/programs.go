@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/michaelnkr808/arbor/internal/sqlread"
 )
@@ -19,6 +20,7 @@ import (
 const (
 	maxOpenCodeMessages = 20000
 	maxOpenCodeFolders  = 256
+	maxOpenCodeSilent   = 400
 )
 
 type Spent struct {
@@ -47,7 +49,17 @@ func (s Spent) Text() string {
 }
 
 func OpenCodeDB(home string) string {
-	return filepath.Join(home, ".local", "share", "opencode", "opencode.db")
+	own := filepath.Join(home, ".local", "share", "opencode", "opencode.db")
+	if _, err := os.Stat(own); err != nil {
+		if d := os.Getenv("XDG_DATA_HOME"); filepath.IsAbs(d) {
+			if moved := filepath.Join(d, "opencode", "opencode.db"); moved != own {
+				if _, err := os.Stat(moved); err == nil {
+					return moved
+				}
+			}
+		}
+	}
+	return own
 }
 
 type openCodeTokens struct {
@@ -103,6 +115,17 @@ func (m openCodeMessage) text() string {
 	return strings.Join(parts, "\n")
 }
 
+func (m openCodeMessage) at() time.Time {
+	at := m.Time.Completed
+	if at <= 0 {
+		at = m.Time.Created
+	}
+	if at <= 0 {
+		return time.Time{}
+	}
+	return time.UnixMilli(at)
+}
+
 type openCodeSession struct {
 	id      string
 	updated int64
@@ -134,23 +157,20 @@ func ReadOpenCode(path string, agents []OpenCodeAgent) (figs map[int]Figure) {
 		if len(sessions) == 0 {
 			return nil
 		}
-		answers := lastOpenCodeAnswers(db, sessions)
+		answers, said := lastOpenCodeAnswers(db, sessions)
 		figs = map[int]Figure{}
 		for i, s := range sessions {
 			msg, ok := answers[s.id]
 			if !ok {
 				continue
 			}
-			fig := Figure{Tokens: msg.Tokens.sum(), Spent: s.spent, Model: msg.Model.name(), Last: msg.text(), Asked: !s.left && !msg.replied && EndsAsking(msg.text())}
+			fig := Figure{Tokens: msg.Tokens.sum(), Spent: s.spent, Model: msg.Model.name(), Asked: !s.left && !msg.replied && EndsAsking(msg.text())}
 			if fig.Model == "" {
 				fig.Model = s.model
 			}
-			at := msg.Time.Completed
-			if at <= 0 {
-				at = msg.Time.Created
-			}
-			if at > 0 {
-				fig.LastActive = time.UnixMilli(at)
+			fig.LastActive = msg.at()
+			if words, ok := said[s.id]; ok {
+				fig.Last, fig.LastAt = words.text(), words.at()
 			}
 			figs[i] = fig
 		}
@@ -319,6 +339,11 @@ func OpenCodeShowsSession(paneTitle string) bool {
 	return shows != ""
 }
 
+func OpenCodeTitled(paneTitle string) bool {
+	shows, home := openCodePaneTitle(paneTitle)
+	return shows != "" || home
+}
+
 func openCodePaneTitle(title string) (shows string, home bool) {
 	if rest, ok := strings.CutPrefix(title, openCodeTitlePrefix); ok {
 		return strings.TrimSpace(rest), false
@@ -336,31 +361,38 @@ func shortOpenCodeTitle(title string) string {
 	return strings.TrimSpace(title)
 }
 
-func lastOpenCodeAnswers(db *sqlread.DB, sessions map[int]openCodeSession) map[string]openCodeMessage {
+func lastOpenCodeAnswers(db *sqlread.DB, sessions map[int]openCodeSession) (answers, said map[string]openCodeMessage) {
 	t, err := db.Table("session_message")
 	if err != nil {
-		return nil
+		return nil, nil
 	}
 	sc, tc, dc := t.Col("session_id"), t.Col("type"), t.Col("data")
 	if sc < 0 || tc < 0 || dc < 0 {
-		return nil
+		return nil, nil
 	}
 	wanted := map[string]bool{}
 	for _, s := range sessions {
 		wanted[s.id] = true
 	}
 	out := map[string]openCodeMessage{}
+	said = map[string]openCodeMessage{}
 	replied := map[string]bool{}
-	seen := 0
+	seen, past := 0, 0
 	err = t.Rows(true, func(r *sqlread.Row) bool {
 		if seen++; seen > maxOpenCodeMessages {
 			return false
+		}
+		if len(out) == len(wanted) {
+			if past++; len(said) == len(wanted) || past > maxOpenCodeSilent {
+				return false
+			}
 		}
 		id, _ := r.Text(sc)
 		if !wanted[id] {
 			return true
 		}
-		if _, done := out[id]; done {
+		_, answered := out[id]
+		if _, spoke := said[id]; answered && spoke {
 			return true
 		}
 		if typ, _ := r.Text(tc); typ != "assistant" {
@@ -372,17 +404,23 @@ func lastOpenCodeAnswers(db *sqlread.DB, sessions map[int]openCodeSession) map[s
 			return true
 		}
 		var m openCodeMessage
-		if json.Unmarshal([]byte(raw), &m) != nil || m.Tokens == nil || m.Tokens.sum() <= 0 {
+		if json.Unmarshal([]byte(raw), &m) != nil {
+			return true
+		}
+		if _, spoke := said[id]; !spoke && m.text() != "" {
+			said[id] = m
+		}
+		if answered || m.Tokens == nil || m.Tokens.sum() <= 0 {
 			return true
 		}
 		m.replied = replied[id]
 		out[id] = m
-		return len(out) < len(wanted)
+		return true
 	})
 	if err != nil {
-		return nil
+		return nil, nil
 	}
-	return out
+	return out, said
 }
 
 func cleanDir(dir string) string {
@@ -407,6 +445,7 @@ func ReadAntigravity(path string) (fig Figure, found bool) {
 		if spent, at, ok := antigravitySpent(db); ok {
 			fig.Spent, fig.LastActive = spent, at
 		}
+		fig.Last, fig.LastAt = antigravitySaid(db)
 		return nil
 	})
 	if err != nil {
@@ -484,15 +523,61 @@ func antigravitySpent(db *sqlread.DB) (Spent, time.Time, bool) {
 			}
 		}
 		if done, ok := protoMessage(meta, 8); ok {
-			sec, _ := protoVarint(done, 1)
-			nano, _ := protoVarint(done, 2)
-			if sec > 0 && sec < math.MaxInt32*4 {
-				last = time.Unix(int64(sec), int64(nano%1e9))
+			if at := protoTime(done); !at.IsZero() {
+				last = at
 			}
 		}
 		return true
 	})
 	return s, last, err == nil
+}
+
+const antigravityReply = 15
+
+func antigravitySaid(db *sqlread.DB) (said string, at time.Time) {
+	t, err := db.Table("steps")
+	if err != nil || t.Col("step_type") < 0 || t.Col("step_payload") < 0 || t.Col("metadata") < 0 {
+		return "", time.Time{}
+	}
+	err = t.Rows(true, func(r *sqlread.Row) bool {
+		if kind, _ := r.Int(t.Col("step_type")); kind != antigravityReply {
+			return true
+		}
+		payload, ok := r.Blob(t.Col("step_payload"))
+		if !ok {
+			return true
+		}
+		reply, ok := protoMessage(payload, 20)
+		if !ok {
+			return true
+		}
+		words, ok := protoMessage(reply, 1)
+		if !ok || !utf8.Valid(words) || strings.TrimSpace(string(words)) == "" {
+			return true
+		}
+		said = string(words)
+		if meta, ok := r.Blob(t.Col("metadata")); ok {
+			for _, field := range []int{8, 1} {
+				if when, ok := protoMessage(meta, field); ok && at.IsZero() {
+					at = protoTime(when)
+				}
+			}
+		}
+		return false
+	})
+	if err != nil {
+		return "", time.Time{}
+	}
+	return said, at
+}
+
+func protoTime(b []byte) time.Time {
+	sec, _ := protoVarint(b, 1)
+	nano, _ := protoVarint(b, 2)
+	if sec == 0 || sec >= math.MaxInt32*4 {
+		return time.Time{}
+	}
+	return time.Unix(int64(sec), int64(nano%1e9))
 }
 
 type protoField struct {

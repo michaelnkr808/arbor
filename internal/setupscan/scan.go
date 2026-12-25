@@ -107,7 +107,7 @@ type Status int
 const (
 	Ready   Status = iota // installed and working
 	Missing               // not found
-	Broken                // found, but it did not run
+	Broken                // found, but it did not run or is too old
 )
 
 // Requirement is one thing Arbor needs (or can use) on this computer.

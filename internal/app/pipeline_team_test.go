@@ -206,7 +206,7 @@ func TestPipelineSelectionStaysOnTheAgentAcrossAReadAndFallsToTheNearestBox(t *t
 func TestPipelineDonePanelSitsUnderTheDiagramAndDListsAll(t *testing.T) {
 	m := flowTeamScene(t).m
 	s := oneScreenText(m)
-	if !strings.Contains(s, "DONE TODAY") || !pageDiagram.MatchString(s) {
+	if !strings.Contains(s, "d lists all") || !pageDiagram.MatchString(s) {
 		t.Fatalf("no done panel under the diagram:\n%s", s)
 	}
 	press(m, "d")

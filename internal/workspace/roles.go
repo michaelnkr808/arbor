@@ -41,7 +41,7 @@ const (
 )
 
 // RoleKinds lists the kinds in the order a menu shows them.
-var RoleKinds = []RoleKind{RoleAgent, RoleHeadless, RoleReview}
+var RoleKinds = []RoleKind{RoleAgent, RoleHeadless, RoleReview, RoleWorker}
 
 const (
 	BackendAny         = "any"
@@ -73,7 +73,7 @@ func Capabilities(backend string) (agent, headless, review bool) {
 func CanDo(backend string, kind RoleKind) bool {
 	agent, headless, review := Capabilities(backend)
 	switch kind {
-	case RoleAgent:
+	case RoleAgent, RoleWorker:
 		return agent
 	case RoleHeadless:
 		return headless
@@ -100,8 +100,8 @@ const VariantOfKey = "variant_of"
 const ExtraFlagsKey = "extra_flags"
 
 // roleHeaderKeys are the keys a role file's header may use: the form's keys,
-// variant_of and extra_flags.
-var roleHeaderKeys = append(slices.Clone(roleKeys), VariantOfKey, ExtraFlagsKey)
+// variant_of, extra_flags and when.
+var roleHeaderKeys = append(slices.Clone(roleKeys), VariantOfKey, ExtraFlagsKey, WhenKey)
 
 // Role is a job loaded from roles/*.md.
 type Role struct {
@@ -125,6 +125,7 @@ type Role struct {
 	// header line), as written: the c picker's Command line starts from them.
 	// Only for a Claude Code agent.
 	ExtraFlags string
+	When       string
 	Models     map[string]string
 	Efforts    map[string]string
 	// Prompt is the body of the file: the system prompt when there is no
@@ -419,6 +420,8 @@ func (r *Role) setField(key, value string) error {
 		r.VariantOf = value
 	case ExtraFlagsKey:
 		r.ExtraFlags = value
+	case WhenKey:
+		r.When = value
 	case "skip_permissions":
 		return parseBool(key, value, &r.SkipPermissions)
 	}
@@ -431,15 +434,18 @@ var ErrAnyProgramModel = errors.New("an identity with backend any names its mode
 // were present.
 func (r Role) validate(seen map[string]bool) error {
 	switch r.Kind {
-	case RoleAgent, RoleHeadless, RoleReview:
+	case RoleAgent, RoleHeadless, RoleReview, RoleWorker:
 	case "":
-		return errors.New("kind is required (agent, headless or review)")
+		return errors.New("kind is required (agent, headless, review or worker)")
 	default:
-		return fmt.Errorf("kind %q is not agent, headless or review", r.Kind)
+		return fmt.Errorf("kind %q is not agent, headless or review, nor worker", r.Kind)
+	}
+	if err := r.checkWorker(seen); err != nil {
+		return err
 	}
 	switch {
-	case r.Backend == "" && r.Kind != RoleAgent:
-		return fmt.Errorf("backend is required (%s); only an agent identity may name any", strings.Join(RoleBackends(), ", "))
+	case r.Backend == "" && !r.Kind.startsAgents():
+		return fmt.Errorf("backend is required (%s); only an agent identity may name any, or a worker", strings.Join(RoleBackends(), ", "))
 	case r.Backend == "" && (seen["model"] || seen["effort"]):
 		return ErrAnyProgramModel
 	case r.Backend == "":
@@ -608,7 +614,7 @@ func (r Role) On(program string) Role {
 }
 
 func (r Role) withOwnLines() Role {
-	if r.Kind != RoleAgent || r.Backend == "" {
+	if !r.Kind.startsAgents() || r.Backend == "" {
 		return r
 	}
 	out := r.On(r.Backend)
@@ -620,7 +626,7 @@ func (r Role) withOwnLines() Role {
 
 func (r Role) CanDoKind() bool {
 	if r.Backend == "" {
-		return r.Kind == RoleAgent
+		return r.Kind.startsAgents()
 	}
 	return CanDo(r.Backend, r.Kind)
 }
@@ -814,6 +820,9 @@ func PlaceholderRefusal(shortName string) string {
 func RoleTemplate(name string, kind RoleKind) string {
 	head := "---\nname: " + name + "\nkind: " + string(kind) + "\nbackend: claudecode\n"
 	switch kind {
+	case RoleWorker:
+		return "---\nname: " + name + "\nkind: " + string(kind) + "\n" + WhenKey + ": " + WhenPlaceholder + "\nbackend: " + BackendAny + "\n---\n" +
+			RoleHeadlessPlaceholder + "\n"
 	case RoleAgent:
 		return head + "# prompt_file: ~/.claude/lead-prompt.md\n# skip_permissions: false\n---\n" +
 			RolePlaceholder + ", or delete the text and use a prompt_file line instead.\n"

@@ -42,10 +42,10 @@ func (m *State) mailNext() tea.Cmd {
 	busy := map[string]bool{}
 	for _, e := range mail {
 		key := workspace.HeldKey(e.Project, e.To)
-		if _, held := h.All[key]; held || busy[key] {
+		if _, held := h.All[key]; held || busy[key+e.Pane] {
 			continue
 		}
-		busy[key] = true
+		busy[key+e.Pane] = true
 		if last, ok := h.tried[mailKey(e)]; ok && now.Sub(last) < heldRetryGap {
 			continue
 		}
@@ -84,7 +84,7 @@ func (m *State) mailNext() tea.Cmd {
 		}
 		h.sending, h.tried[mailKey(e)] = key, now
 		if t.Pane.PaneID != e.Pane {
-			return m.moveMail(key, e, workspace.HeldMessage{}, mailRestarted(t.shownName()))
+			return m.dropOldMail(key, e, t)
 		}
 		if why := MailProblem(e.From, e.Text, t.Program); why != "" {
 			return m.fileMail(key, e, "it "+why)
@@ -137,12 +137,24 @@ func (m *State) mailSender(project, from, to string) func(why, path string) {
 	}
 }
 
+func (m *State) dropOldMail(key string, e workspace.MailMessage, t answerTarget) tea.Cmd {
+	desk, ctx := m.desk, m.agents.Ctx
+	drop := m.moveMail(key, e, workspace.HeldMessage{}, mailRestarted(t.shownName()))
+	return func() tea.Msg {
+		runs := func() (bool, error) { return desk.PaneRuns(ctx, e.Pane, e.PanePID) }
+		if startUnlisted(ctx, desk, e.To, e.Pane, t.Pane.PaneID, runs) {
+			return heldMsg{kind: heldMailMoved, key: key, name: t.shownName(), agent: e.To, from: e.From}
+		}
+		return drop()
+	}
+}
+
 func mailRestarted(name string) string {
 	return common.CleanLine(name, common.MaxTitleRunes) + " was restarted since it was sent"
 }
 
 func (m *State) moveMail(key string, e workspace.MailMessage, held workspace.HeldMessage, drop string) tea.Cmd {
-	ws, desk, ctx := m.host.Workspace(), m.desk, m.agents.Ctx
+	ws, desk, ctx, now := m.host.Workspace(), m.desk, m.agents.Ctx, m.now()
 	return func() tea.Msg {
 		res := heldMsg{kind: heldMailMoved, key: key, name: firstText(held.Shown, e.To), agent: e.To, from: e.From}
 		if held.ID != "" {
@@ -176,6 +188,8 @@ func (m *State) moveMail(key string, e workspace.MailMessage, held workspace.Hel
 				*mail = append((*mail)[:i:i], (*mail)[i+1:]...)
 				if held.ID != "" {
 					all[key] = held
+				} else if projectMessage(ws, e.Project, e.From, e.To, e.Text) {
+					missedTelling(ws, e.Project, e.To, now)
 				}
 				moved = true
 				return

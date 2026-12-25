@@ -85,6 +85,7 @@ type Worker struct {
 	SpawnDepth int
 	Report     Report
 	Started    time.Time
+	Transcript string
 	// Handled is true when the report reached the lead and the lead has
 	// finished a turn since (it wrote a reply after it). It is only worked out
 	// for a BLOCKED report; see leadLog for how.
@@ -415,8 +416,8 @@ func (r *Reader) worker(subagents, id string) (w Worker, ok bool, err error) {
 	if err != nil || !ok {
 		return Worker{}, false, err
 	}
-	w.ID = id
-	report, start, written, stopped, err := r.readReport(filepath.Join(subagents, "agent-"+id+".jsonl"), w.Finished)
+	w.ID, w.Transcript = id, filepath.Join(subagents, "agent-"+id+".jsonl")
+	report, start, written, stopped, err := r.readReport(w.Transcript, w.Finished)
 	if err != nil {
 		return Worker{}, false, err
 	}

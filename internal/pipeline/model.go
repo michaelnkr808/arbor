@@ -118,6 +118,15 @@ type Agent struct {
 	Head     string
 	Program  string
 	Model    string
+	Work     *BranchWork
+	Pushed   string
+}
+
+type BranchWork struct {
+	On      string
+	Started string
+	Made    []string
+	Unread  bool
 }
 
 // PR is one open pull request, as the inbox's read found it.
@@ -233,6 +242,7 @@ type Item struct {
 	// not logged in, no good read yet, no GitHub remote), or its
 	// repository's list failed or came back full.
 	PRUnknown bool
+	PRUnsure  bool
 
 	Flow   *Placement
 	Head   string
@@ -382,11 +392,63 @@ func gather(f Facts) gathered {
 	// Pull requests by repository and head branch, for the links.
 	type prKey struct{ repo, head string }
 	byHead := map[prKey][]int{}
+	byCommit := map[prKey]string{}
+	listed, unread := map[prKey]bool{}, map[string]bool{}
 	for i, pr := range f.PRs {
+		repo := strings.ToLower(pr.Repo)
+		if pr.Pull == nil || pr.Pull.HeadRefOid == "" {
+			unread[repo] = true
+		} else {
+			listed[prKey{repo, pr.Pull.HeadRefOid}] = true
+			for _, c := range pr.Pull.Commits {
+				listed[prKey{repo, c.Oid}] = true
+			}
+			if pr.HeadRef != "" {
+				byCommit[prKey{repo, pr.Pull.HeadRefOid}] = pr.HeadRef
+			}
+		}
 		if pr.HeadRef != "" {
 			k := prKey{strings.ToLower(pr.Repo), pr.HeadRef}
 			byHead[k] = append(byHead[k], i)
 		}
+	}
+	merged := map[prKey]bool{}
+	for _, m := range f.Merged {
+		merged[prKey{strings.ToLower(m.Repo), m.HeadRef}] = true
+	}
+	find := func(a Agent, repo string) (branch string, idx []int, unsure bool) {
+		names := []string{a.Branch}
+		if w := a.Work; w != nil {
+			if w.On != "" && w.On != a.Branch {
+				names = []string{w.On, a.Branch}
+			}
+			for i := len(w.Made) - 1; i >= 0; i-- {
+				if name := byCommit[prKey{repo, w.Made[i]}]; name != "" {
+					names = append(names, name)
+					break
+				}
+			}
+		}
+		if a.Pushed != "" {
+			names = append(names, a.Pushed)
+		}
+		for _, name := range names {
+			if idx := byHead[prKey{repo, name}]; len(idx) > 0 {
+				return name, idx, false
+			}
+		}
+		for _, name := range names {
+			if name != "" && merged[prKey{repo, name}] {
+				return name, nil, false
+			}
+		}
+		if w := a.Work; w != nil {
+			unsure = w.Unread || a.Pushed != "" || unread[repo]
+			for _, oid := range append([]string{a.Head, w.Started}, w.Made...) {
+				unsure = unsure || oid != "" && listed[prKey{repo, oid}]
+			}
+		}
+		return a.Branch, nil, unsure
 	}
 	used := map[int]bool{} // pull requests linked to an agent's branch
 	items := map[string]*Item{}
@@ -416,10 +478,12 @@ func gather(f Facts) gathered {
 		// of its own, every one with the branch's agents on it.
 		var ids []string
 		links := map[string]int{}
+		branch, unsure := a.Branch, false
 		if p.Repo != "" {
-			idx := byHead[prKey{strings.ToLower(p.Repo), a.Branch}]
+			var idx []int
+			branch, idx, unsure = find(a, strings.ToLower(p.Repo))
 			for k, i := range idx {
-				id := "r\x00" + strings.ToLower(p.Repo) + "\x00" + a.Branch
+				id := "r\x00" + strings.ToLower(p.Repo) + "\x00" + branch
 				if k > 0 {
 					id = "pr\x00" + strings.ToLower(f.PRs[i].Repo) + "\x00" + strconv.Itoa(f.PRs[i].Number)
 				}
@@ -427,7 +491,7 @@ func gather(f Facts) gathered {
 				links[id] = i
 			}
 			if len(idx) == 0 {
-				ids = append(ids, "r\x00"+strings.ToLower(p.Repo)+"\x00"+a.Branch)
+				ids = append(ids, "r\x00"+strings.ToLower(p.Repo)+"\x00"+branch)
 			}
 		} else {
 			ids = append(ids, "p\x00"+p.ID+"\x00"+a.Branch)
@@ -436,6 +500,9 @@ func gather(f Facts) gathered {
 			it := items[id]
 			if it == nil {
 				it = &Item{ID: id, ProjectID: p.ID, Repo: p.Repo, Branch: a.Branch}
+				if len(links) == 0 {
+					it.Branch = branch
+				}
 				if i, ok := links[id]; ok {
 					pr := f.PRs[i]
 					it.PR, it.Linked = &pr, true
@@ -448,6 +515,7 @@ func gather(f Facts) gathered {
 				order = append(order, id)
 			}
 			it.Agents = append(it.Agents, a)
+			it.PRUnsure = it.PRUnsure || unsure
 			if t := f.Commits[a.Top]; a.Top != "" && t.After(it.LastCommit) {
 				it.LastCommit = t
 			}
@@ -958,6 +1026,26 @@ func withMerged(f Facts, p Project, items []Item) []Item {
 	return out
 }
 
+func tiedHead(it Item) string {
+	on := map[string]bool{it.PR.Pull.HeadRefOid: true}
+	for _, c := range it.PR.Pull.Commits {
+		on[c.Oid] = true
+	}
+	head := ""
+	for _, a := range it.Agents {
+		if a.Head == "" || a.Branch == "" {
+			continue
+		}
+		if !on[a.Head] {
+			return a.Head
+		}
+		if head == "" {
+			head = a.Head
+		}
+	}
+	return head
+}
+
 func workOf(f Facts, it Item, known bool) Work {
 	var w Work
 	for _, a := range it.Agents {
@@ -972,12 +1060,7 @@ func workOf(f Facts, it Item, known bool) Work {
 		pull := *it.PR.Pull
 		w.Pull = &pull
 		if pull.MergedAt.IsZero() {
-			for _, a := range it.Agents {
-				if a.Head != "" && a.Branch != "" && a.Branch == it.PR.HeadRef {
-					w.GitHead = a.Head
-					break
-				}
-			}
+			w.GitHead = tiedHead(it)
 		}
 	} else {
 		w.Pull = &GHPull{Number: it.PR.Number, IsDraft: it.PR.Draft}

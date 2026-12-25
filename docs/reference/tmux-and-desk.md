@@ -78,6 +78,55 @@ you ran now:
   pipe, a script), Arbor starts as it always did; for a missing tmux the status
   bar says "tmux isn't installed, so Arbor started without the live view".
 
+### When tmux is missing
+
+tmux is what keeps your agents running when Arbor is closed, whichever agent
+program they run. When plain `arbor` starts in a terminal and finds no tmux, it
+offers to install it before its screen opens:
+
+```
+Arbor needs tmux, which keeps your agents running when Arbor is closed.
+To install it, Arbor would run: sudo apt install tmux
+Run it now? y/n
+```
+
+Only `y` or `yes` (then Enter) runs the command. Any other answer opens Arbor without the
+live view, and the next start asks again. Arbor never asks with `--no-tmux`, with a
+subcommand, inside tmux, or when its input or output is not a terminal.
+
+The command is the first of these whose program is on your PATH. `arbor setup`
+names the same one.
+
+| System | Command |
+| --- | --- |
+| macOS with Homebrew | `brew install tmux` |
+| Linux with apt | `apt install tmux` |
+| Linux with dnf | `dnf install tmux` |
+| Linux with pacman | `pacman -S tmux` |
+| Linux with zypper | `zypper install tmux` |
+| Linux with apk | `apk add --update-cache tmux` |
+
+On Linux the command starts with `sudo` unless you are root. sudo asks for your
+password itself, in the same terminal; Arbor never sees it. Without sudo, on a Mac
+without Homebrew, and on a system not in the list, Arbor says what to do and runs
+nothing.
+
+The command runs in your terminal without a shell in between, so you see its output
+and answer its questions. Ctrl+C ends it. Afterwards Arbor looks for tmux again and,
+when it is there, goes on inside it in the same start. When it is not, one line says
+what happened, under the command's own output, and Arbor waits: Enter opens it without
+the live view, Ctrl+C leaves. When apt or pacman fails, that line also says what to
+try if the package list is missing or old: `sudo apt update`, or `sudo pacman -Syu tmux`,
+which upgrades the whole system too: Arch does not support refreshing the list alone.
+
+### Which tmux
+
+Arbor needs tmux 3.2 or later: from that version tmux can give a new session its own
+variables (an OpenCode agent with a model or an identity needs that) and copy to your
+clipboard. Before 3.1 an agent can't open beside the list at all, because the split
+takes a share of the window. With an older tmux Arbor still starts, and the status bar
+and `arbor setup` say that it is too old. Updating it is up to you.
+
 ## The desk: agents in tmux
 
 If you run one agent per tmux session, whatever its program,
@@ -122,7 +171,7 @@ Arbor never ends another session.
 
 **Starting an agent (`c`).** A small picker opens with one default row such as "Claude Code · sonnet · new worktree"
 (the model and where Enter starts it) and
-"More…" (`Tab` on the picker switches the Permissions setting between ask and skip; the row then ends in "skip perms" in the warning colour, and the agent starts with `--dangerously-skip-permissions`, or the picked program's own skip flag); `Enter` on "More…" lists that row, then "Identity:", "Program:" (Claude Code, Codex, OpenCode, Grok Build, Antigravity or Muse Code; Enter moves to the next one, see [Agents](agents.md)), "Model:", "Effort:", "Permissions:" and "Command" lines (Identity, Model and Effort each open a small pop-up window on top of the picker; see [Agents](agents.md); the Identity pop-up ends with "New identity…", which makes an identity of your own and brings you back here with it chosen). Identity picks an agent identity to start (a Codex identity starts Codex, and the Program line can move any identity to another program: see [One identity, any program](roles.md#one-identity-any-program)); the default row is the only line that starts an agent. Model and Effort list the picked program's own choices and add its own flags (`--effort <level>` for Claude Code; see [Agents](agents.md) for the others). The **Command** line shows the command this start will run, dim (the program, the model, effort and skip flags the lines above give, and "…" for what Arbor adds itself: the agent's name, its prompt and the status line), then your own **extra flags**, empty by default. `Enter` on it opens a text box (`Esc` closes it, an empty box clears the flags): type for example `--add-dir ~/data --verbose`. The text is split the way a shell splits it (single and double quotes, a backslash; a word that starts with `~` gets your home folder) but no shell runs it: each word reaches claude as one argument, placed after Arbor's own flags and before `--resume`. Words of the form `NAME=value` at the start, before the first flag, are environment settings for that one agent, the way a shell reads `NAME=value claude ...`: `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=0 --chrome` starts that agent with Code Mode off and Chrome on. NAME is letters, digits and `_`, not starting with a digit. They reach claude through `/usr/bin/env` (no shell) and also in the env block of the `--settings` JSON Arbor passes (with its status line, untouched; should Arbor's own settings ever fail to read as JSON, the start is refused with a plain message rather than started without them), because Claude Code applies the env block of your own `settings.json` over its process environment and the `--settings` one over that, so the typed value wins. The Command line shows them before `claude`. Refused, each with one plain reason: a name that would be saved to disk as a secret (one containing KEY, TOKEN, SECRET or PASSWORD anywhere, or PAT, AUTH, CREDENTIAL, PASSWD or PRIVATE as a whole part between underscores, alone or plural, in any case: `GITHUB_PAT` and `AWS_CREDENTIALS` are refused, `PATTERN` and `GIT_AUTHOR_NAME` are not), the key and cloud variables Arbor keeps away from agents (`CLAUDE_CODE_USE_BEDROCK` and the rest of `keys.StrippedEnv`), Arbor's own `ARBOR_` names, the variables Arbor strips from agents as session plumbing (`CLAUDECODE`, `CLAUDE_CODE_SESSION_ID`, `CLAUDE_CODE_ENTRYPOINT`, `CLAUDE_CODE_SSE_PORT`, `CLAUDE_CODE_EXECPATH`, `CLAUDE_CODE_MESSAGING_SOCKET`, `AI_AGENT`, `CLAUDE_EFFORT`, `CLAUDE_PID`, `CLAUDE_PLUGIN_DATA`, `CLAUDE_PLUGIN_ROOT`, `CLAUDE_PROJECT_DIR`, `CLAUDE_ENV_FILE` and any `CODEX_COMPANION_` name; other `CLAUDE_CODE_` names stay allowed), names the start depends on (`PATH`, `HOME`, `SHELL`, `TMUX`, `TMUX_PANE`, and any `LD_` or `DYLD_` name), and a `NAME=value` word after a flag ("environment settings go at the start"). Anything else is allowed, such as Claude Code's experimental `CLAUDE_CODE_*` switches. When the agent is folded or shipped, the headless copy of its session that writes the summary uses the agent's own `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE` when it set one. Flags Arbor decides itself are refused with one plain message naming the flag and why: `--name`/`-n`, `--append-system-prompt`, `--append-system-prompt-file`, `--system-prompt`, `--system-prompt-file`, `--settings`, `--setting-sources`, `--resume`/`-r`, `--continue`/`-c`, `--session-id`, `--fork-session`, `--dangerously-skip-permissions` (the Permissions line does that), `--allow-dangerously-skip-permissions`, `--permission-mode`, `--model` and `--effort` (their lines do that), `--print`/`-p`, `--worktree`/`-w`, and Claude Code's agent-team flags (`--agent-id`, `--agent-name`, `--agent-color`, `--agent-type`, `--team-name`, `--parent-session-id`, `--teammate-mode`: such a process belongs to its team). Every word must be a flag or the value of a flag that takes one: Arbor knows which claude flags take values (from `claude --help`, version 2.1.334: one value, an optional value such as `--debug [filter]`, or several such as `--add-dir A B`), and for a flag it doesn't know only `--flag` or `--flag=value` is accepted. Any other word is refused ("kill-server isn't a flag: a separate word would become the agent's first message"), because claude would take it as the agent's first message. Extra flags reach Claude Code only: an identity started on another program leaves its own out (the Command line says so), and flags you typed refuse such a start (the start says so). With a program that takes no extra flags, `Enter` on the Command line opens no box: it says why, and clears flags you typed before. The flags are saved on the agent's record (`agent_flags`, see [Data files](data-files.md)) and given again at every start of that agent: `:restart`, `R` after a reboot, `:close`, `w` pause and resume, and from a second Arbor window. The right-hand pane shows "Extra flags: ..." for an agent that has some; one that has none looks as before. An agent Arbor can't read the flags of any more (a saved text that Arbor refuses now) starts without them and says so. An agent
+"More…" (`Tab` on the picker switches the Permissions setting between ask and skip; the row then ends in "skip perms" in the warning colour, and the agent starts with `--dangerously-skip-permissions`, or the picked program's own skip flag); `Enter` on "More…" lists that row, then "Identity:", "Program:" (Claude Code, Codex, OpenCode, Grok Build, Antigravity or Muse Code; Enter moves to the next one, see [Agents](agents.md)), "Model:", "Effort:", "Permissions:" and "Command" lines (Identity, Model and Effort each open a small pop-up window on top of the picker; see [Agents](agents.md); the Identity pop-up ends with "New identity…", which makes an identity of your own and brings you back here with it chosen). Identity picks an agent identity to start (a Codex identity starts Codex, and the Program line can move any identity to another program: see [One identity, any program](roles.md#one-identity-any-program)); the default row is the only line that starts an agent. Model and Effort list the picked program's own choices and add its own flags (`--effort <level>` for Claude Code; see [Agents](agents.md) for the others). The **Command** line shows the command this start will run, dim (the program, the model, effort and skip flags the lines above give, and "…" for what Arbor adds itself: the agent's name, its prompt and the status line), then your own **extra flags**, empty by default. `Enter` on it opens a text box (`Esc` closes it, an empty box clears the flags): type for example `--add-dir ~/data --verbose`. The text is split the way a shell splits it (single and double quotes, a backslash; a word that starts with `~` gets your home folder) but no shell runs it: each word reaches claude as one argument, placed after Arbor's own flags and before `--resume`. Words of the form `NAME=value` at the start, before the first flag, are environment settings for that one agent, the way a shell reads `NAME=value claude ...`: `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=0 --chrome` starts that agent with Code Mode off and Chrome on. NAME is letters, digits and `_`, not starting with a digit. They reach claude through `/usr/bin/env` (no shell) and also in the env block of the `--settings` JSON Arbor passes (with its status line, untouched; should Arbor's own settings ever fail to read as JSON, the start is refused with a plain message rather than started without them), because Claude Code applies the env block of your own `settings.json` over its process environment and the `--settings` one over that, so the typed value wins. The Command line shows them before `claude`. Refused, each with one plain reason: a name that would be saved to disk as a secret (one containing KEY, TOKEN, SECRET or PASSWORD anywhere, or PAT, AUTH, CREDENTIAL, PASSWD or PRIVATE as a whole part between underscores, alone or plural, in any case: `GITHUB_PAT` and `AWS_CREDENTIALS` are refused, `PATTERN` and `GIT_AUTHOR_NAME` are not), the key and cloud variables Arbor keeps away from agents (`CLAUDE_CODE_USE_BEDROCK` and the rest of `keys.StrippedEnv`), Arbor's own `ARBOR_` names, the variables Arbor strips from agents as session plumbing (`CLAUDECODE`, `CLAUDE_CODE_SESSION_ID`, `CLAUDE_CODE_ENTRYPOINT`, `CLAUDE_CODE_SSE_PORT`, `CLAUDE_CODE_EXECPATH`, `CLAUDE_CODE_MESSAGING_SOCKET`, `AI_AGENT`, `CLAUDE_EFFORT`, `CLAUDE_PID`, `CLAUDE_PLUGIN_DATA`, `CLAUDE_PLUGIN_ROOT`, `CLAUDE_PROJECT_DIR`, `CLAUDE_ENV_FILE` and any `CODEX_COMPANION_` name; other `CLAUDE_CODE_` names stay allowed), names the start depends on (`PATH`, `HOME`, `SHELL`, `TMUX`, `TMUX_PANE`, and any `LD_` or `DYLD_` name), and a `NAME=value` word after a flag ("environment settings go at the start"). Anything else is allowed, such as Claude Code's experimental `CLAUDE_CODE_*` switches. When the agent is folded or shipped, the headless copy of its session that writes the summary uses the agent's own `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE` when it set one. Flags Arbor decides itself are refused with one plain message naming the flag and why: `--name`/`-n`, `--append-system-prompt`, `--append-system-prompt-file`, `--system-prompt`, `--system-prompt-file`, `--settings`, `--setting-sources`, `--resume`/`-r`, `--continue`/`-c`, `--session-id`, `--fork-session`, `--dangerously-skip-permissions` (the Permissions line does that), `--allow-dangerously-skip-permissions`, `--permission-mode`, `--model` and `--effort` (their lines do that), `--print`/`-p`, `--worktree`/`-w`, and Claude Code's agent-team flags (`--agent-id`, `--agent-name`, `--agent-color`, `--agent-type`, `--team-name`, `--parent-session-id`, `--teammate-mode`: such a process belongs to its team). Every word must be a flag or the value of a flag that takes one: Arbor knows which claude flags take values (from `claude --help`, version 2.1.334: one value, an optional value such as `--debug [filter]`, or several such as `--add-dir A B`), and for a flag it doesn't know only `--flag` or `--flag=value` is accepted. Any other word is refused ("kill-server isn't a flag: a separate word would become the agent's first message"), because claude would take it as the agent's first message. Extra flags reach Claude Code only: an identity started on another program leaves its own out (the Command line says so), and flags you typed refuse such a start (the start says so). With a program that takes no extra flags, `Enter` on the Command line opens no box: it says why, and clears flags you typed before. The flags are kept on the agent's record (`agent_flags`, see [Data files](data-files.md); a value that is no plain path or known word is never written to disk, see [Agent tracking](agent-tracking.md#a-stop-cut-off-when-arbor-quit)) and given again at every start of that agent: `:restart`, `R` after a reboot, `:close`, `w` pause and resume, and from a second Arbor window. The right-hand pane shows "Extra flags: ..." for an agent that has some, with "(not shown)" for such a value; one that has none looks as before. An agent Arbor can't read the flags of any more (a saved text that Arbor refuses now) starts without them and says so. An agent
 starts as a new, named tmux session running the picked program in the project folder.
 After you pick, Arbor asks for the session name (a short generated one such as
 `calm-fern` by default, not the project's name; dots and colons become dashes, and
@@ -132,11 +181,11 @@ and without `tmux` or any agent program on the PATH. tmux returns as soon as the
 exists, so the agent may still be sitting on a prompt: the trust question for
 a folder it has not seen, or Claude Code's warning for skipped permissions (its default
 answer is "No, exit"). Arbor says so after a start. The new agent has a row at
-once, "starting". Arbor records the pane tmux made for it. If Claude Code has
+once, "work" in the list. Arbor records the pane tmux made for it. If Claude Code has
 not listed the agent after about 5 seconds, Arbor reads that one pane once
 (a read-only `capture-pane`, never repeated for that agent). If the screen is
 Claude Code's "do you trust this folder?" question, the row says
-"trust folder" and the detail pane says "waiting for you to trust the folder:
+"asks" and the detail pane says "waiting for you to trust the folder:
 A then 1 trusts it". For Claude Code's question (also once the agent is listed
 and its row says it asks), the right pane shows the question with Arbor's
 numbers, 1 "Yes, I trust this folder" and 2 "No, exit", whatever order the
@@ -293,7 +342,7 @@ configuration, not something Arbor does while it runs.
 
 ## See who needs you from any window
 
-Arbor can show, in your tmux status line, how many agents need you, and one key can take you to the next. Both read from the Arbor that is already running; neither starts anything or asks a model.
+Arbor can show, in your tmux status line, how many agents and requests need you, and one key can take you to the next. Both read from the Arbor that is already running; neither starts anything or asks a model.
 
 Two commands do it:
 
@@ -348,8 +397,8 @@ you press your own pane key to get back to the list first.
 To get back to Arbor's list, use your own tmux pane key. Arbor names it in the
 status line and in the right pane, read from your tmux (the binding for
 `select-pane -L`; tmux's default is the prefix then `←`, shown for example as
-"Ctrl-b ←"). Arbor never sends keys to the agent for you and never adds or
-changes a tmux key binding or setting. Arbor only ever changes
+"Ctrl-b ←"). Arbor never adds or changes a tmux
+key binding or setting. Arbor only ever changes
 one thing of tmux's: a pane option it sets on the pane it moved
 (`@arbor-origin`), plus a second one (`@arbor-holder`) on its stand-in pane.
 The one other thing is the border label of the agent letters, which is

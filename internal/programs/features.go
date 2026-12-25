@@ -39,6 +39,7 @@ const (
 	ListOrigin
 	OwnCloseCommand
 	LeftoverWorktrees
+	WorkerHelpers
 )
 
 var featureNames = map[Feature]string{
@@ -73,6 +74,7 @@ var featureNames = map[Feature]string{
 	ListOrigin:           "origin of a running agent in arbor list",
 	OwnCloseCommand:      "your own /close command",
 	LeftoverWorktrees:    "leftover worktrees",
+	WorkerHelpers:        "your workers as its own subagents",
 }
 
 const programWord = "{program}"
@@ -82,10 +84,10 @@ const (
 	noEffort               = "Arbor hasn't built setting an effort for {program} yet"
 	noPermissionModes      = "Arbor hasn't built choosing the finer permission modes of {program} yet"
 	noExtraFlags           = "Arbor hasn't built passing extra flags to {program} yet"
-	noPlainStart           = "Arbor hasn't built telling {program} agents about their project (its team, brief and rules) when they start without an identity"
-	noAgainOnResume        = "Arbor hasn't built telling {program} agents about their project again on :restart or resume"
-	noLeadPrompt           = "Arbor hasn't built adding the lead prompt for {program} leads yet"
-	noLeadCantLead         = "{program} agents can't lead: Arbor hasn't built nudging or driving them"
+	toldOnce               = "once, in a message Arbor types while it is idle, and again only when its position changed"
+	readFirst              = "Arbor puts a copy in its own home and the start tells the lead to read it first"
+	askedOnScreen          = "only while Arbor can read its last answer on its screen"
+	askedInFile            = "only while Arbor can read its last answer in its file or on its screen"
 	noMCPServers           = "Arbor hasn't built handing its MCP servers to {program} yet"
 	noArborTools           = "Arbor hasn't built handing its own tools (team, messages, workers) to {program} yet"
 	noLeadAsksSpecialist   = "Arbor hasn't built a safe way for a lead to ask for a specialist on {program} yet, so only you start one"
@@ -95,7 +97,6 @@ const (
 	noTrustQuestion        = "Arbor hasn't built answering the trust question of {program} yet: answer it in its pane"
 	noLastMessage          = "Arbor hasn't built reading the last message of {program} agents yet"
 	noRecap                = "Arbor hasn't built recap and handoff lines for {program} yet"
-	noAsked                = "Arbor hasn't built the asked? mark for {program} yet"
 	noFailed               = "Arbor hasn't built telling a failed turn from a finished one for {program} yet"
 	noSubagents            = "Arbor hasn't built showing the subagents of {program} yet"
 	noPullRequestSummary   = "Arbor hasn't built pull request summaries for {program} yet"
@@ -109,6 +110,7 @@ const (
 	noListOrigin           = "Arbor hasn't built the origin of running {program} agents in arbor list yet"
 	noOwnCloseCommand      = "Arbor hasn't built typing a /close command of yours into {program} yet: it types its own wrap-up message"
 	noLeftoverWorktrees    = "Arbor hasn't built listing the leftover worktrees of {program} yet"
+	noWorkerHelpers        = "Arbor hasn't built handing your workers to {program} as its own subagents yet; asking Arbor for the worker (arbor worker request) works there"
 )
 
 var claudeCodeFeatures = map[Feature]Rule{
@@ -143,6 +145,7 @@ var claudeCodeFeatures = map[Feature]Rule{
 	ListOrigin:           {Allowed: true},
 	OwnCloseCommand:      {Allowed: true},
 	LeftoverWorktrees:    {Allowed: true},
+	WorkerHelpers:        {Allowed: true},
 }
 
 var codexFeatures = map[Feature]Rule{
@@ -150,9 +153,9 @@ var codexFeatures = map[Feature]Rule{
 	Effort:               {Allowed: true},
 	PermissionModes:      {Reason: noPermissionModes},
 	ExtraFlags:           {Reason: noExtraFlags},
-	PlainStart:           {Reason: noPlainStart},
-	AgainOnResume:        {Reason: noAgainOnResume},
-	LeadPrompt:           {Reason: noLeadPrompt},
+	PlainStart:           {Allowed: true},
+	AgainOnResume:        {Allowed: true, Note: toldOnce},
+	LeadPrompt:           {Allowed: true, Note: readFirst},
 	MCPServers:           {Allowed: true},
 	ArborTools:           {Allowed: true},
 	LeadAsksSpecialist:   {Allowed: true},
@@ -177,6 +180,7 @@ var codexFeatures = map[Feature]Rule{
 	ListOrigin:           {Reason: noListOrigin},
 	OwnCloseCommand:      {Reason: noOwnCloseCommand},
 	LeftoverWorktrees:    {Reason: noLeftoverWorktrees},
+	WorkerHelpers:        {Allowed: true},
 }
 
 var openCodeFeatures = map[Feature]Rule{
@@ -184,9 +188,9 @@ var openCodeFeatures = map[Feature]Rule{
 	Effort:               {Reason: noEffort},
 	PermissionModes:      {Reason: noPermissionModes},
 	ExtraFlags:           {Reason: noExtraFlags},
-	PlainStart:           {Reason: noPlainStart},
-	AgainOnResume:        {Allowed: true, Note: "only with an identity"},
-	LeadPrompt:           {Allowed: true, Note: "only with an identity"},
+	PlainStart:           {Allowed: true},
+	AgainOnResume:        {Allowed: true},
+	LeadPrompt:           {Allowed: true},
 	MCPServers:           {Allowed: true},
 	ArborTools:           {Allowed: true},
 	LeadAsksSpecialist:   {Reason: noLeadAsksSpecialist},
@@ -211,6 +215,7 @@ var openCodeFeatures = map[Feature]Rule{
 	ListOrigin:           {Reason: noListOrigin},
 	OwnCloseCommand:      {Reason: noOwnCloseCommand},
 	LeftoverWorktrees:    {Reason: noLeftoverWorktrees},
+	WorkerHelpers:        {Allowed: true},
 }
 
 var grokFeatures = map[Feature]Rule{
@@ -218,9 +223,9 @@ var grokFeatures = map[Feature]Rule{
 	Effort:               {Allowed: true},
 	PermissionModes:      {Reason: noPermissionModes},
 	ExtraFlags:           {Reason: noExtraFlags},
-	PlainStart:           {Reason: noPlainStart},
-	AgainOnResume:        {Reason: noAgainOnResume},
-	LeadPrompt:           {Reason: noLeadCantLead},
+	PlainStart:           {Allowed: true},
+	AgainOnResume:        {Allowed: true, Note: toldOnce},
+	LeadPrompt:           {Allowed: true, Note: readFirst},
 	MCPServers:           {Reason: noMCPServers},
 	ArborTools:           {Reason: noArborTools},
 	LeadAsksSpecialist:   {Allowed: true},
@@ -228,9 +233,9 @@ var grokFeatures = map[Feature]Rule{
 	NumberedAnswers:      {Reason: noNumberedAnswers},
 	AnswerAll:            {Reason: noAnswerAll},
 	TrustQuestion:        {Reason: noTrustQuestion},
-	LastMessage:          {Reason: noLastMessage},
+	LastMessage:          {Allowed: true},
 	Recap:                {Reason: noRecap},
-	Asked:                {Reason: noAsked},
+	Asked:                {Allowed: true, Note: askedInFile},
 	Quiet:                {Allowed: true},
 	Failed:               {Reason: noFailed},
 	Subagents:            {Reason: noSubagents},
@@ -245,6 +250,7 @@ var grokFeatures = map[Feature]Rule{
 	ListOrigin:           {Reason: noListOrigin},
 	OwnCloseCommand:      {Reason: noOwnCloseCommand},
 	LeftoverWorktrees:    {Reason: noLeftoverWorktrees},
+	WorkerHelpers:        {Reason: noWorkerHelpers},
 }
 
 var antigravityFeatures = map[Feature]Rule{
@@ -252,9 +258,9 @@ var antigravityFeatures = map[Feature]Rule{
 	Effort:               {Allowed: true},
 	PermissionModes:      {Reason: noPermissionModes},
 	ExtraFlags:           {Reason: noExtraFlags},
-	PlainStart:           {Reason: noPlainStart},
-	AgainOnResume:        {Reason: noAgainOnResume},
-	LeadPrompt:           {Reason: noLeadCantLead},
+	PlainStart:           {Allowed: true},
+	AgainOnResume:        {Allowed: true, Note: toldOnce},
+	LeadPrompt:           {Allowed: true, Note: readFirst},
 	MCPServers:           {Reason: noMCPServers},
 	ArborTools:           {Reason: noArborTools},
 	LeadAsksSpecialist:   {Allowed: true},
@@ -262,9 +268,9 @@ var antigravityFeatures = map[Feature]Rule{
 	NumberedAnswers:      {Reason: noNumberedAnswers},
 	AnswerAll:            {Reason: noAnswerAll},
 	TrustQuestion:        {Reason: noTrustQuestion},
-	LastMessage:          {Reason: noLastMessage},
+	LastMessage:          {Allowed: true},
 	Recap:                {Reason: noRecap},
-	Asked:                {Reason: noAsked},
+	Asked:                {Allowed: true, Note: askedInFile},
 	Quiet:                {Allowed: true},
 	Failed:               {Reason: noFailed},
 	Subagents:            {Reason: noSubagents},
@@ -279,6 +285,7 @@ var antigravityFeatures = map[Feature]Rule{
 	ListOrigin:           {Reason: noListOrigin},
 	OwnCloseCommand:      {Reason: noOwnCloseCommand},
 	LeftoverWorktrees:    {Reason: noLeftoverWorktrees},
+	WorkerHelpers:        {Reason: noWorkerHelpers},
 }
 
 var museFeatures = map[Feature]Rule{
@@ -286,9 +293,9 @@ var museFeatures = map[Feature]Rule{
 	Effort:               {Allowed: true},
 	PermissionModes:      {Reason: noPermissionModes},
 	ExtraFlags:           {Reason: noExtraFlags},
-	PlainStart:           {Reason: noPlainStart},
-	AgainOnResume:        {Reason: noAgainOnResume},
-	LeadPrompt:           {Reason: noLeadCantLead},
+	PlainStart:           {Allowed: true},
+	AgainOnResume:        {Allowed: true, Note: toldOnce},
+	LeadPrompt:           {Allowed: true, Note: readFirst},
 	MCPServers:           {Allowed: true},
 	ArborTools:           {Allowed: true},
 	LeadAsksSpecialist:   {Allowed: true},
@@ -298,7 +305,7 @@ var museFeatures = map[Feature]Rule{
 	TrustQuestion:        {Reason: noTrustQuestion},
 	LastMessage:          {Reason: noLastMessage},
 	Recap:                {Reason: noRecap},
-	Asked:                {Reason: noAsked},
+	Asked:                {Allowed: true, Note: askedOnScreen},
 	Quiet:                {Allowed: true},
 	Failed:               {Reason: noFailed},
 	Subagents:            {Reason: noSubagents},
@@ -313,6 +320,7 @@ var museFeatures = map[Feature]Rule{
 	ListOrigin:           {Reason: noListOrigin},
 	OwnCloseCommand:      {Reason: noOwnCloseCommand},
 	LeftoverWorktrees:    {Reason: noLeftoverWorktrees},
+	WorkerHelpers:        {Allowed: true},
 }
 
 func Features() []Feature {

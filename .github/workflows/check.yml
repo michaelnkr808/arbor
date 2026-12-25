@@ -13,9 +13,11 @@ concurrency:
   group: check-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
-# Two jobs side by side; scripts/check.sh --only <part> runs one part, and with
-# no option it runs both (what the local done check does). Both are required
-# checks: "unit" and "scenarios".
+# Three jobs side by side. For "unit" and "scenarios", scripts/check.sh --only
+# <part> runs one part, and with no option it runs both (what the local done
+# check does); both are required checks. "downloads" builds the release archives
+# and installs them with scripts/install.sh in containers that have no Go; it
+# runs only in the arbor-ci repository.
 jobs:
   unit:
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
@@ -54,3 +56,17 @@ jobs:
           git config --global user.email ci@example.invalid
           git config --global init.defaultBranch main
       - run: scripts/check.sh --only scenarios
+
+  downloads:
+    if: github.event.repository.name == 'arbor-ci'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - run: scripts/release-check.sh 9.9.9 --out "$RUNNER_TEMP/release"
+      - name: Install in containers without Go
+        run: ARBOR_RELEASE_DIR="$RUNNER_TEMP/release" ARBOR_RELEASE_VERSION=9.9.9 go test -count=1 -v -run TestDownloadsInstallWhereThereIsNoGo ./scripts

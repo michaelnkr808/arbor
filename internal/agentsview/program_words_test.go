@@ -36,7 +36,7 @@ func TestMarkingASpecialistSaysWhenItsProgramIsTold(t *testing.T) {
 		}
 		s.reloadProjectInMemory(id)
 		got := s.SetProjectSpecialist()
-		if strings.Contains(got, "or :restart.") || !strings.Contains(got, k.Lacks(programs.PlainStart)) || !strings.HasSuffix(got, "on its next :close or start.") {
+		if !strings.HasSuffix(got, "It gets its position's lines on its next start or :restart.") {
 			t.Errorf("%s: %q", k.Name, got)
 		}
 	}

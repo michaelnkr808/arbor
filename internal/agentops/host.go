@@ -303,7 +303,8 @@ type AgentEntry struct {
 	// ("" for a plain start).
 	StartedRole, StartedEffort, StartedPermission string
 	// StartedFlags are the owner's extra flags it was started with ("" for none).
-	StartedFlags string
+	StartedFlags              string
+	StartedLost, SessionFlags string
 	// StartedAsked is the name the start was asked to take (tree.Node.AskedName),
 	// "" when this window's start record does not know it.
 	StartedAsked string
@@ -320,6 +321,16 @@ type AgentEntry struct {
 	ListedPaneArgv  []string
 	LiveModel       string
 	LiveModelAt     time.Time
+	ByHand          bool
+	StartedFrom     string
+	ShownModel      string
+	ShownPID        int
+	TellsSwitch     bool
+	SwitchedTo      string
+	SwitchedAt      time.Time
+	ShownConv       string
+	ShownConvFrom   string
+	ShownConvPID    int
 }
 
 // RestartRow is one listed agent with the facts :restart needs. It is the
@@ -348,6 +359,7 @@ type RestartRow struct {
 	Outside        bool
 	NotIdle        string
 	Unread         bool
+	Ends           bool
 }
 
 // LiveProcess is a running agent process as a record holds it: its tmux
@@ -369,4 +381,5 @@ type RestartLaunch struct {
 	Skip       bool
 	Args       []string
 	Flags      []string // the owner's own words, carried over as extra flags
+	Lost       []string
 }

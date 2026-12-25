@@ -1,6 +1,7 @@
 package agentops
 
 import (
+	"slices"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -182,13 +183,22 @@ func (m *State) restartFrom(i int) tea.Cmd {
 		if p := it.ProjectID; p != m.host.Project().ID {
 			return func() tea.Msg { return restartNextMsg{Index: i, Project: p} }
 		}
+		// The plan was made a while ago: it is restarted in the conversation
+		// it is in now, read here, right before the stop.
+		rows := m.host.RestartRows()
+		conv, why := m.restartMeanwhile(it, rows)
+		if why == "" && conv != "" && conv != it.Row.SessionID {
+			var moved restartItem
+			if moved, why = m.restartItemAs(it, conv); why == "" {
+				it, run.Items[i] = moved, moved
+			}
+		}
 		if other := m.restartOtherWindow(it); other != "" {
 			run.Others = append(run.Others, restartOther{Name: it.Row.Name, Why: other, Planned: true})
 			continue
 		}
-		// The plan was made a while ago: a lead that got workers since is left alone.
-		why := m.restartMeanwhile(it)
-		for _, cur := range m.host.RestartRows() {
+		// A lead that got workers since the plan is left alone.
+		for _, cur := range rows {
 			if why != "" {
 				break
 			}
@@ -292,24 +302,48 @@ func (m *State) restartOtherWindow(it restartItem) string {
 // restartMeanwhile is why the agent of item it can't be restarted because
 // its record changed since the question (another window paused it, or a
 // restart stopped it): said as what happened, not as a check that failed on
-// a process that is gone. A conversation learned from its program's own
-// files is checked again before the stop (conversationNow). "" when its
-// record still says it runs.
-func (m *State) restartMeanwhile(it restartItem) string {
-	if it.NodeID == "" {
-		return ""
-	}
+// a process that is gone. "" when its record still says it runs, with the
+// conversation it is in now: the one its program's own files or report name
+// (conversationNow), or the one its listing shows.
+func (m *State) restartMeanwhile(it restartItem, rows []RestartRow) (conv, why string) {
 	n := m.host.Tree().Get(it.NodeID)
 	switch {
-	case n == nil:
-		return ""
+	case it.NodeID == "" || n == nil:
 	case n.Paused && !n.StoppedByRestart:
-		return "it was paused meanwhile (maybe in another window); w on its row brings it back"
+		return "", "it was paused meanwhile (maybe in another window); w on its row brings it back"
 	case n.StoppedByRestart:
-		return "a restart stopped it meanwhile (maybe in another window); w or R brings it back"
+		return "", "a restart stopped it meanwhile (maybe in another window); w or R brings it back"
 	case !programs.ByRuntime(n.AgentRuntime).Learns(programs.ConversationListed):
-		_, why := m.conversationNow(n)
-		return why
+		return m.conversationNow(n)
 	}
-	return ""
+	if !programs.ByRuntime(it.Row.Runtime).Learns(programs.ConversationListed) {
+		return "", ""
+	}
+	for _, cur := range rows {
+		if cur.Key != it.Row.Key {
+			continue
+		}
+		if cur = m.CurrentProcess(cur); cur.PID == it.Row.PID {
+			return cur.SessionID, ""
+		}
+		break
+	}
+	return "", ""
+}
+
+func (m *State) restartItemAs(it restartItem, conv string) (restartItem, string) {
+	r := it.Row
+	r.SessionID = conv
+	now, why := m.restartItemFor(r)
+	now.ProjectID = it.ProjectID
+	if n := m.host.Tree().Get(now.NodeID); why == "" && n != nil && slices.Contains(m.conversationsOfOthers(n), conv) {
+		why = "Arbor can't tell whose conversation " + conv + " is: another agent's record has it too"
+	}
+	if why == "" {
+		why = m.otherCopyWhy(r)
+	}
+	if why == "" && programs.ByRuntime(r.Runtime).Learns(programs.ConversationListed) && !conversationSaved(conv, now.Dir) {
+		why = "no saved transcript yet, so it can't be resumed"
+	}
+	return now, why
 }

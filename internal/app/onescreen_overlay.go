@@ -470,6 +470,9 @@ func (m *Model) oneOverlayParts() []ui.Hint {
 		if m.pipe.pick != "" {
 			parts = ui.Hints("Esc put it back")
 		}
+		if m.pipe.whole.id != "" {
+			parts = ui.Hints("Esc back")
+		}
 		parts = append(parts, m.pipelineHints()...)
 	case ovSearch:
 		if m.search.typing {

@@ -129,7 +129,7 @@ func (s *State) listsNote(r workspace.Role, key string) string {
 }
 
 func roleHint(r workspace.Role, key string) string {
-	if r.Backend == "" && r.Kind == workspace.RoleAgent && (key == "model" || key == "effort") {
+	if r.Backend == "" && (r.Kind == workspace.RoleAgent || r.Kind == workspace.RoleWorker) && (key == "model" || key == "effort") {
 		return "one line for each program, in the file (e): " + key + ".codex, " + key + ".grok and so on"
 	}
 	if key == "effort" {

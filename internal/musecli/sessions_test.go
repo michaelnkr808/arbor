@@ -96,8 +96,8 @@ func TestAMuseCodeSessionIsResumedOnlyInItsOwnFolderAndNotWhileAnotherHasItOpen(
 	if why := Refusal(data, idB, work, 0, "mac"); !strings.Contains(why, "open in another Muse Code right now") {
 		t.Errorf("open elsewhere: %q", why)
 	}
-	if why := Refusal(data, idB, work, 0, "far"); why != "" {
-		t.Errorf("a lock of another computer: %q", why)
+	if why := Refusal(data, idB, work, 0, "far"); !strings.Contains(why, "open in another Muse Code right now") {
+		t.Errorf("open here, under another name of this computer: %q", why)
 	}
 	for name, c := range map[string]struct{ id, dir string }{
 		"another folder": {idA, t.TempDir()},

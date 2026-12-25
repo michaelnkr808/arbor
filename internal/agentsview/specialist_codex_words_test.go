@@ -24,7 +24,7 @@ func TestSpecialistOnACodexAgentSaysItsLinesComeAtCloseOrStart(t *testing.T) {
 		t.Fatal("no Codex row")
 	}
 	got := r.s.SetProjectSpecialist()
-	if !strings.HasSuffix(got, "It gets its position's lines on its next :close or start.") || strings.Contains(got, ":restart") {
+	if !strings.HasSuffix(got, "It gets its position's lines on its next start or :restart.") {
 		t.Errorf("notice %q", got)
 	}
 }
@@ -38,7 +38,7 @@ func TestALeadSwapWithACodexAgentSaysWhenEachGetsItsLines(t *testing.T) {
 	r.s.reloadProjectInMemory(r.alpha.ID)
 	r.s.agents.Prompt.swap = &leadSwap{ProjectID: r.alpha.ID, Name: "cx1", Old: "boss"}
 	r.s.answerLeadSwap("y")
-	if !strings.HasSuffix(r.h.notice, "cx1 gets its new position's lines on its next :close or start, boss on its next start or :restart.") {
+	if !strings.HasSuffix(r.h.notice, "Each gets its new position's lines on its next start or :restart.") {
 		t.Errorf("notice %q", r.h.notice)
 	}
 }

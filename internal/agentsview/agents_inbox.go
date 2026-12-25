@@ -37,6 +37,7 @@ func (m *State) PointAtAgent(key string) bool {
 			continue
 		}
 		m.setFolded(r.ProjectID, false)
+		m.openWorkersLineOf(r)
 		m.PointAgentsAt(key)
 		return m.agents.CursorKey == key
 	}

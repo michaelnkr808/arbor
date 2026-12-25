@@ -1,8 +1,12 @@
 # Arbor
 
+![A list of five coding agents working in Arbor. One gets stuck on a question and comes to the top of the list, it is answered with a few keys without being opened, and it goes back to work.](docs/reference/arbor-demo.gif)
+
+The demo is an animation: Arbor's screens are captured from the real program, the agents' screens are redrawn, and it's sped up with the waiting cut out.
+
 Arbor is a desk for the coding agents you run in tmux (Claude Code, Codex, OpenCode, Grok Build, Antigravity and Muse Code). It keeps one list of every agent, puts the ones waiting on you at the top, and opens any of them beside the list with one key, so you can run several agents at once without losing track of who is stuck, who is done and who is still working.
 
-Every agent stays its own normal program (`claude`, `codex`, `opencode` and so on) in its own tmux session. Arbor only watches, starts, stops and types into them when you press a key, so the agents keep working when Arbor is closed, and you can always attach to one yourself.
+Every agent stays its own normal program (`claude`, `codex`, `opencode` and so on) in its own tmux session. The agents keep working when Arbor is closed, and you can always attach to one yourself. Arbor watches them, and starts, stops or types into one when you press a key. It also types without a key press in a few cases, such as passing on a message one agent sent another; [Safety](docs/reference/safety.md#other-sessions-and-other-programs) lists them all. An agent of any of the six programs can be a project's lead and gets a reminder when its brief goes stale (outside Claude Code, only when Arbor started it). Autopilot works with Claude Code, Codex and OpenCode so far.
 
 Home, the first screen (`~` brings it back):
 
@@ -50,9 +54,8 @@ The list, with three agents in one project. `fix-login` is asking a question, so
 
 ## Requirements
 
-- macOS.
-- `tmux`. Arbor runs inside tmux and shows an agent by moving its tmux pane beside the list. It is tested with tmux 3.6b; other recent versions should work, and older ones are untested.
-- Go, the version in `go.mod`, to install it.
+- macOS or Linux.
+- `tmux`. Arbor needs tmux 3.2 or later; it is tested with 3.6b. Arbor runs inside tmux and shows an agent by moving its tmux pane beside the list. Started without tmux, Arbor offers to install it.
 - At least one supported agent program, installed and signed in: Claude Code (`claude`), Codex (`codex`), OpenCode (`opencode`), Grok Build, Antigravity or Muse Code. Arbor does not need Claude Code. With only another program installed, Arbor starts as usual and `c` starts the programs you have.
 - `git` (each agent gets its own worktree), and `gh` if you want Arbor to open pull requests.
 
@@ -61,10 +64,18 @@ A few things depend on a program: Arbor's own short jobs (fold, ship and finish 
 ## Install
 
 ```
+curl -fsSL https://raw.githubusercontent.com/michaelnkr808/arbor/main/scripts/install.sh | sh
+```
+
+This downloads the newest release for your computer (macOS or Linux, Intel/AMD or ARM), checks it against the release's checksums and puts `arbor` in `~/.local/bin`. It never uses `sudo` and never edits your shell's files: if that folder isn't on your PATH, it prints the one line to add. Run it again to update. For another folder, end the line with `| sh -s -- /path/to/folder` instead of `| sh`. Without curl, start it with `wget -qO-` instead of `curl -fsSL`. To remove Arbor, delete the `arbor` file.
+
+With Go (the version in `go.mod` or newer), you can build it instead:
+
+```
 go install github.com/michaelnkr808/arbor/cmd/arbor@latest
 ```
 
-This puts `arbor` in `$(go env GOPATH)/bin`. If your shell can't find `arbor` afterwards, add that folder to your PATH.
+This puts `arbor` in `$(go env GOPATH)/bin`. If your shell can't find `arbor` afterwards, add that folder to your PATH. Keep only one of the two copies.
 
 ## Your first five minutes
 
@@ -72,7 +83,7 @@ This puts `arbor` in `$(go env GOPATH)/bin`. If your shell can't find `arbor` af
 2. Press `c` to start an agent. Press `Enter` to take the suggested settings, then `Enter` again to keep the suggested name. The agent works in its own copy of your repository, on its own branch, so its edits stay apart from your own checkout until you bring them back. That keeps the work apart but is not a sandbox: the agent can still do whatever its program's permissions allow.
 3. Press `Enter` on the agent's row to open it beside the list. Your typing now goes into the agent. To get back to the list, use tmux's key for moving between panes (in plain tmux, `Ctrl-b` and then the left arrow). Arbor shows yours at the bottom of the screen.
 4. To send an agent a message without opening it, press `r` on its row, type, and press `Enter`.
-5. When an agent asks you something, it moves to the top of the list, and `W` jumps to it. For a numbered question, press `A` and then the number. The first question is often whether the program trusts the folder: wait until the agent's row says `asks` (it shows `work` for a few seconds first), then press `A` then `1`. (Codex asks this in its own pane, so press `Enter` to open it and answer there.)
+5. When an agent asks you something, it moves to the top of the list, and `W` jumps to it. Press `Enter` to open it and answer there; a numbered question of Claude Code or Codex you can also answer from the list with `A` and then the number. The first question is often whether the program trusts the folder. For Claude Code, wait until the agent's row says `asks` (it shows `work` for a few seconds first), then press `A` then `1`. Codex, Grok Build, Antigravity and Muse Code you answer in the agent's own screen, and OpenCode doesn't ask.
 6. `q` quits Arbor. Your agents keep running, and they are all back on the list when you open Arbor again. If your computer restarts, the agents stop with it: open Arbor and press `R` to bring them back.
 
 If you get lost, `?` lists the keys that work where you are, and `~` opens Home, which has the guide.
@@ -90,7 +101,7 @@ If you get lost, `?` lists the keys that work where you are, and `~` opens Home,
 
 ## Safe by default
 
-Agents start in ask mode: skipping permission prompts is something you turn on yourself. Arbor takes no API keys and strips them from everything it starts. It never merges, pushes or force-pushes on its own: `P` (push and open a pull request) and a fold (merge) happen only after you press `y`.
+Claude Code, Codex, Grok Build, Antigravity and Muse Code agents start in their program's own permission mode: skipping its permission prompts is something you turn on yourself. That is not always asking first: Grok Build starts in auto-review, where it checks each call itself and much routine work runs without a question (`Shift+Tab` inside it switches). Muse Code starts in its Auto-review mode. Antigravity makes file edits, and may run commands it considers safe, without asking. OpenCode does not ask before it edits files or runs commands unless its own settings say so, and Arbor tells you that when you start one. Arbor takes no API keys and strips them from everything it starts, except OpenCode: it runs on your own login and keys, so it keeps them and can bill those accounts. It never merges, pushes or force-pushes on its own: `P` (push and open a pull request) and a fold (merge) happen only after you press `y`.
 
 The autopilot, an agent that works on its own while you are away, is opt-in: nothing starts it but you. When it opens a pull request, Arbor can have Codex (when it is installed) review it and post that review as a comment on the pull request; it is off for a new install, and you turn it on with "Review autopilot PRs" in Settings. `arbor check N` posts the same kind of comment when you or a lead agent run it. [Safety](docs/reference/safety.md#outward-actions) lists every action that leaves your machine.
 

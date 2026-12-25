@@ -2,6 +2,7 @@ package tmuxdesk
 
 import (
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -23,6 +24,8 @@ const (
 )
 
 var museAskWords = []string{museChoiceHint, "Allow once", "Reject once", "Allow for this session", "Block for this session", "Waiting for approval", "Allow this stage once", "Abort the entire command"}
+
+var museCardHints = []string{museChoiceHint, "Up/Down select", "send a message to skip", "Enter to select", "Enter to confirm", "Enter to edit or submit", "None of the above", "Tell Muse what to do instead"}
 
 var museHeaderRe = regexp.MustCompile(`^Muse Code [0-9]+\.[0-9]+`)
 
@@ -226,7 +229,7 @@ func museQuitReady(screen string) string {
 	switch r, _ := MuseReadiness(screen); r {
 	case Ready:
 	case NotReadyAsking:
-		return "it is asking a question"
+		return HeldByQuestion
 	case NotReadyWorking:
 		return "it is working"
 	case NotReadyMenu:
@@ -235,7 +238,23 @@ func museQuitReady(screen string) string {
 		return "its input box is not on screen"
 	}
 	if typed, _ := MuseInputText(screen); typed != "" {
-		return "something is already typed in its input box"
+		return HeldByDraft
+	}
+	return ""
+}
+
+func MuseHoldsBack(screen string) string {
+	if why := museQuitReady(screen); why != "" {
+		return why
+	}
+	lines := cleanLines(screen)
+	_, top, _ := museBox(lines)
+	for _, l := range lines[museTurnStart(lines, top):top] {
+		for _, hint := range museCardHints {
+			if strings.Contains(l, hint) {
+				return HeldByQuestion
+			}
+		}
 	}
 	return ""
 }
@@ -259,18 +278,25 @@ func MuseAnswer(screen string) string {
 	if !found {
 		return ""
 	}
-	from := -1
-	for i := top - 1; i >= 0; i-- {
-		if t := strings.TrimSpace(lines[i]); t == musePrompt || strings.HasPrefix(t, musePrompt+" ") {
-			from = i
-			break
-		}
-	}
+	from := museLastMessage(lines[:top])
 	if from < 0 {
 		return ""
 	}
+	return museSaid(lines[from+1 : top])
+}
+
+func museLastMessage(above []string) int {
+	for i := len(above) - 1; i >= 0; i-- {
+		if t := strings.TrimSpace(above[i]); t == musePrompt || strings.HasPrefix(t, musePrompt+" ") {
+			return i
+		}
+	}
+	return -1
+}
+
+func museSaid(lines []string) string {
 	var out []string
-	for _, l := range lines[from+1 : top] {
+	for _, l := range lines {
 		if strings.HasPrefix(strings.TrimSpace(l), museRecapMark) {
 			break
 		}
@@ -287,3 +313,24 @@ const (
 	museDoneMark   = "◆ Worked for "
 	museRecapMark  = "◆ Recap:"
 )
+
+var museResumeNote = regexp.MustCompile(`(?m)^(session [0-9a-f]{8}-[0-9a-f-]+ |warning: the previous run of this session )`)
+
+var museBanner = regexp.MustCompile(`^\s*Muse Code \d+\.\d+`)
+
+func MuseLastAnswer(screen string) string {
+	lines := cleanLines(screen)
+	_, top, found := museBox(lines)
+	if !found {
+		return ""
+	}
+	since := lines[museLastMessage(lines[:top])+1 : top]
+	if slices.ContainsFunc(since, museBanner.MatchString) {
+		return ""
+	}
+	answer := museSaid(since)
+	if at := museResumeNote.FindStringIndex(answer); at != nil {
+		answer = answer[:at[0]]
+	}
+	return strings.TrimSpace(answer)
+}

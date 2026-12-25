@@ -17,9 +17,13 @@ const (
 type ScreenNote struct {
 	State     string
 	Model     string
+	Level     string
 	Asks      string
+	Question  Question
 	NotIdle   string
 	Failed    bool
+	Asked     bool
+	Said      string
 	Rests     bool
 	Unread    bool
 	Unsettled bool

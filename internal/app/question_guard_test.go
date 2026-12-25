@@ -151,7 +151,7 @@ var answerHandlers = map[string]string{
 	"searchKey":                "Enter runs a search or goes to a result's agent, answering nothing",
 	"handleHelpKey":            "Enter closes the key list, answering nothing",
 	"guidePanelKey":            "Enter and n move in the Guide, answering nothing",
-	"homePanelKey":             "Enter opens a Home row, answering nothing",
+	"homePanelKey":             "Enter opens a Home row; y and n answer the offer of a new Arbor, which calls answerRefused itself",
 	"settingsOwnsVimKey":       "n is the Identities tab's key for a new identity, answering nothing",
 	"handleSwitcherKey":        "Enter opens a project; the switcher's remove question is reached through the gate",
 	"handleSwitcherInputKey":   "Enter submits the folder or the name being typed, answering nothing",

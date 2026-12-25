@@ -34,7 +34,7 @@ var lightKinds = map[string][]pipeline.Light{
 }
 
 func litView(lights []pipeline.Light, fade float64) TeamView {
-	return TeamView{Team: pipeline.BuildTeam(teamBusyFacts(teamNow)), Selected: "k-tester", Now: teamNow, Status: teamStatus(teamNow), Keys: "↵ open", Lights: lights, Fade: fade}
+	return TeamView{Team: pipeline.BuildTeam(teamBusyFacts(teamNow)), Selected: "k-tester", Now: teamNow, Status: teamStatus(teamNow), Lights: lights, Fade: fade}
 }
 
 func TestLightsChangeOnlyColour(t *testing.T) {

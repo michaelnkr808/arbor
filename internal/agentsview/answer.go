@@ -55,8 +55,10 @@ type answerState struct {
 	// Sending is the reply box's text while it is being sent, to give it
 	// back when nothing was typed into the agent; Kept is such a text that
 	// could not go back into the box at once (the cursor had moved on, or
-	// another box was open): r on that agent brings it back.
+	// another box was open): r on that agent brings it back. KeptBefore are
+	// the texts kept before that one, oldest first (kept.go).
 	Sending, Kept *keptReply
+	KeptBefore    []*keptReply
 	Wait          replyWaitState
 	Inputs        int
 	// Held is the held messages: written to a working agent, sent when it
@@ -124,7 +126,10 @@ type replyBox struct {
 	HoldConv    string
 	HoldID      string
 	HoldNote    string
+	HoldWas     string
 	HoldFirst   bool
+	HoldEdited  bool
+	HoldOpened  string
 	HoldCut     bool
 	HoldOwed    *workspace.StartNote
 	Project     string
@@ -304,15 +309,20 @@ func (m *State) selectedPrompt() (p tmuxdesk.Prompt, t answerTarget, ok bool) {
 // probeTarget is the pane the preview command reads, the selected agent's
 // identified pane; the zero value when the row has none.
 func (m *State) probeTarget() tmuxdesk.Target {
-	row, ok := m.CursorRow()
+	pane, _ := m.probeAgent()
+	return pane
+}
+
+func (m *State) probeAgent() (pane tmuxdesk.Target, program string) {
+	row, ok := m.previewRow()
 	if !ok || row.TmuxName == "" {
-		return tmuxdesk.Target{}
+		return tmuxdesk.Target{}, ""
 	}
 	t, why := m.answerTargetFor(row)
 	if why != "" {
-		return tmuxdesk.Target{}
+		return tmuxdesk.Target{}, ""
 	}
-	return t.Pane
+	return t.Pane, t.Program
 }
 
 // now is the clock of answering (the tests move it through agents.Now).
@@ -488,6 +498,7 @@ func (m *State) answerDigit(n int) (tea.Cmd, bool) {
 	a.Busy = true
 	a.Gen++ // reads that began before this are old
 	a.Last = lastAnswer{Pane: t.Pane.PaneID, Block: p.Block, At: m.now()}
+	m.agents.Preview.Question = tmuxdesk.Question{}
 	m.agents.Preview.Prompt = tmuxdesk.Prompt{} // not listed again until the screen is read anew
 	desk, ctx := m.desk, m.agents.Ctx
 	return func() tea.Msg {
@@ -553,8 +564,12 @@ func (m *State) beginReply() tea.Cmd {
 		m.host.SetNotice(openBesideNote)
 		return nil
 	}
+	m.agents.Answer.projectKept(t.Name)
 	if held, _ := m.HeldOf(row); held { // its held message, to change or drop (held.go)
 		m.openHold(t, row, holdEdit)
+		if n := m.keptFor(t, "", ""); n > 0 {
+			m.host.SetNotice("This is the held message; " + common.Plural(n, "message") + " not sent before " + map[bool]string{true: "is", false: "are"}[n == 1] + " kept too: r again once this one is sent or dropped")
+		}
 		return nil
 	}
 	return m.probeThenReply(t, "", "")
@@ -585,7 +600,7 @@ func (m *State) BeginReplyToLead(leadSessionID, workerDesc string) tea.Cmd {
 		m.host.SetNotice(why)
 		return nil
 	}
-	return m.probeThenReply(t, "Re "+common.CleanLine(workerDesc, 80)+": ", leadSessionID)
+	return m.probeThenReply(t, workerPrefix(workerDesc), leadSessionID)
 }
 
 // ReplyToLead sends text to a lead's agent for a blocked worker, in one go
@@ -636,7 +651,7 @@ func (m *State) replyKey(msg tea.KeyMsg) tea.Cmd {
 		box.Gone = true
 	}
 	if away && !box.Gone {
-		m.closeReply() // the agent is not under the cursor any more
+		m.keepBox() // the agent is not under the cursor any more
 		return nil
 	}
 	if box.Hold != holdNone { // Enter holds the message (held.go)
@@ -646,10 +661,13 @@ func (m *State) replyKey(msg tea.KeyMsg) tea.Cmd {
 	}
 	switch msg.String() {
 	case "esc":
-		typed := strings.TrimSpace(box.Input.Value()) != ""
+		typed, more := strings.TrimSpace(box.Input.Value()) != "", ""
+		if !away {
+			more = m.moreKept(box.Who, box.LeadID, box.Prefix)
+		}
 		m.closeReply()
 		if typed {
-			m.host.SetNotice("Nothing sent")
+			m.host.SetNotice("Nothing sent" + more)
 		}
 		return nil
 	case "enter":
@@ -1017,6 +1035,7 @@ func (m *State) sendResolved(t answerTarget, resolve func() (answerTarget, strin
 	}
 	a.Busy = true
 	a.Gen++
+	m.agents.Preview.Question = tmuxdesk.Question{}
 	m.agents.Preview.Prompt = tmuxdesk.Prompt{}
 	desk, ctx := m.desk, m.agents.Ctx
 	lockCtx, stop, claim := ctx, context.CancelFunc(func() {}), new(atomic.Int32)
@@ -1158,7 +1177,7 @@ func (m *State) handleAnswerMsg(msg tea.Msg) tea.Cmd {
 			} else if k := a.Sending; k != nil && k.Who.Replaced && !errors.Is(msg.Err, tmuxdesk.ErrBoxNotEmpty) && !errors.Is(msg.Err, tmuxdesk.ErrBoxHoldsPaste) &&
 				!errors.Is(msg.Err, errReplyBusy) && !errors.Is(msg.Err, context.Canceled) {
 				m.giveBack(name+" is starting again; nothing was typed", msg.Box, false)
-				if a.Kept == k {
+				if a.Kept == k && !m.workerAsks(k.LeadID, k.Prefix) {
 					m.host.SetNotice(name + " is starting again; nothing was typed. Your message is kept: press r on " + name + " in a moment, then Enter")
 				}
 			} else if errors.Is(msg.Err, tmuxdesk.ErrNotAgent) {
@@ -1168,18 +1187,24 @@ func (m *State) handleAnswerMsg(msg tea.Msg) tea.Cmd {
 			}
 			return tea.Batch(m.pollNow(), m.fetchPreview())
 		}
-		if msg.Box {
-			a.Sending = nil
-		}
 		note := "Replied to " + name
 		if msg.Cut {
 			note += " (cut to " + groupDigits(firstLimit(msg.Limit)) + " characters)"
+		}
+		if msg.Box {
+			if k := a.Sending; k != nil {
+				note += m.moreKept(k.Who, k.LeadID, k.Prefix)
+			}
+			a.Sending = nil
 		}
 		m.host.SetNotice(note)
 		m.logAnswer(msg.Name, "replied to "+name) // never the text
 		return tea.Batch(m.pollNow(), m.fetchPreview())
 	case ReplyProbeMsg:
 		a.Reply.Probing = false
+		if a.Reply.Open {
+			return nil
+		}
 		switch {
 		case msg.Err != nil && PaneGone(msg.Err):
 			m.host.SetNotice(common.CleanLine(msg.Who.shownName(), 30) + " has ended; nothing was typed")
@@ -1212,11 +1237,7 @@ func (m *State) openReply(msg ReplyProbeMsg) {
 	limit := replyLimit(msg.Who.Program, true) - utf8.RuneCountInString(msg.Prefix)
 	m.agents.Answer.Reply = replyBox{Open: true, Limit: max(1, limit), Who: msg.Who, LeadID: msg.LeadID, Prefix: msg.Prefix}
 	m.agents.Answer.Reply.Input.ready() // a new editor, focused
-	if k := m.agents.Answer.Kept; k != nil && k.Who.Name == msg.Who.Name && k.LeadID == msg.LeadID && k.Prefix == msg.Prefix {
-		m.agents.Answer.Kept = nil
-		m.agents.Answer.Reply.Input.SetValue(k.Text) // the message that was not sent, the cursor at its end
-		m.host.SetNotice("Your message is back in the box")
-	}
+	m.bringBack(msg.Who, msg.LeadID, msg.Prefix)
 }
 
 // giveBack is a send of the reply box that typed nothing into the agent:
@@ -1240,9 +1261,8 @@ func (m *State) giveBack(why string, box, reopen bool) {
 		m.host.SetNotice(why + ". Your message is back in the box")
 		return
 	}
-	a.Kept = k
-	name := common.CleanLine(k.Who.shownName(), common.MaxTitleRunes)
-	m.host.SetNotice(why + ". Your message is kept: r on " + name + " brings it back")
+	a.keep(k)
+	m.host.SetNotice(why + ". " + m.keptSays(k))
 }
 
 func (m *State) giveBackGone(why, kept string, box, reopen bool) {
@@ -1256,7 +1276,7 @@ func (m *State) giveBackGone(why, kept string, box, reopen bool) {
 		m.giveBack(why, box, false)
 		if !m.listed(k.Who.Name) && k.LeadID == "" {
 			name := common.CleanLine(k.Who.shownName(), common.MaxTitleRunes)
-			m.host.SetNotice(why + ". Your message is kept: r on " + name + " brings it back if " + name + " is listed again")
+			m.host.SetNotice(why + ". " + m.keptSays(k) + " if " + name + " is listed again")
 		}
 		return
 	}
@@ -1303,8 +1323,8 @@ func (m *State) StopWaitingReply() string {
 	if k == nil || k.Text == "" {
 		return "Stopped before it was sent"
 	}
-	a.Kept = k
-	return "Stopped before it was sent. Your message is kept: r on " + common.CleanLine(k.Who.shownName(), common.MaxTitleRunes) + " brings it back"
+	a.keep(k)
+	return "Stopped before it was sent. " + m.keptSays(k)
 }
 
 // firstLimit is a ReplyDoneMsg's limit, MaxReplyRunes when it has none.

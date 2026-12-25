@@ -71,6 +71,7 @@ func (a TeamAgent) Doing() (TeamLine, LineSource) {
 type StatusNeed struct {
 	ProjectID, Project string
 	Name, Line         string
+	Asked              Ask
 	When               time.Time
 	Request            bool
 	Key, RowKey        string

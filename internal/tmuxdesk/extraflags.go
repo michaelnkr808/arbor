@@ -4,11 +4,12 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 
+	"github.com/michaelnkr808/arbor/internal/flagwords"
 	"github.com/michaelnkr808/arbor/internal/keys"
 )
 
@@ -30,9 +31,6 @@ import (
 // JSON Arbor passes, because Claude Code applies the env block of the owner's
 // settings.json over its process environment, and the --settings one over
 // that. They are saved and given again with the flags, in the same text.
-
-// maxExtraFlagsText is the longest extra flags text accepted.
-const maxExtraFlagsText = 2000
 
 // refusedFlags are the long flags Arbor controls, with the reason shown to the
 // owner. A flag in either spelling (--name X or --name=X) is matched by its name.
@@ -82,141 +80,15 @@ var refusedShort = map[rune]string{
 	'n': "--name", 'r': "--resume", 'c': "--continue", 'p': "--print", 'w': "--worktree", 'h': "--help", 'v': "--version",
 }
 
-// SplitFlags splits text into words the way a shell would (single quotes,
-// double quotes, a backslash before the next character), without running one.
-// A word that starts with an unquoted ~ or ~/ has the home folder put in, since
-// no shell does it. An empty text gives no words.
-func SplitFlags(text, home string) ([]string, error) {
-	if len(text) > maxExtraFlagsText {
-		return nil, fmt.Errorf("the extra flags are too long (at most %d characters)", maxExtraFlagsText)
-	}
-	var words []string
-	var cur strings.Builder
-	inWord, tilde := false, false
-	eqTilde := -1 // where an unquoted ~ follows "--flag=" or "NAME=" in the word, -1 for none
-	flush := func() {
-		if !inWord {
-			return
-		}
-		w := cur.String()
-		if tilde && home != "" && (w == "~" || strings.HasPrefix(w, "~/")) {
-			w = home + w[1:]
-		}
-		if eqTilde >= 0 && home != "" && (w[eqTilde:] == "~" || strings.HasPrefix(w[eqTilde:], "~/")) {
-			w = w[:eqTilde] + home + w[eqTilde+1:]
-		}
-		words = append(words, w)
-		cur.Reset()
-		inWord, tilde, eqTilde = false, false, -1
-	}
-	rs := []rune(text)
-	for i := 0; i < len(rs); i++ {
-		c := rs[i]
-		switch {
-		case c == ' ' || c == '\t':
-			flush()
-		case c == '\n' || c == '\r' || c == 0:
-			return nil, fmt.Errorf("the extra flags must be on one line")
-		case c == '\'':
-			if !inWord {
-				inWord = true
-			}
-			j := i + 1
-			for j < len(rs) && rs[j] != '\'' {
-				cur.WriteRune(rs[j])
-				j++
-			}
-			if j >= len(rs) {
-				return nil, fmt.Errorf("a quote ' is not closed")
-			}
-			i = j
-		case c == '"':
-			if !inWord {
-				inWord = true
-			}
-			j := i + 1
-			for ; j < len(rs) && rs[j] != '"'; j++ {
-				if rs[j] == '\\' && j+1 < len(rs) && (rs[j+1] == '"' || rs[j+1] == '\\') {
-					j++
-				}
-				cur.WriteRune(rs[j])
-			}
-			if j >= len(rs) {
-				return nil, fmt.Errorf("a quote \" is not closed")
-			}
-			i = j
-		case c == '\\':
-			if i+1 >= len(rs) {
-				return nil, fmt.Errorf("the text ends with a backslash")
-			}
-			i++
-			if !inWord {
-				inWord = true
-			}
-			cur.WriteRune(rs[i])
-		default:
-			if !inWord {
-				inWord, tilde = true, c == '~'
-			} else if s := cur.String(); c == '~' && strings.HasSuffix(s, "=") && eqTilde < 0 &&
-				(strings.HasPrefix(s, "--") || envName.MatchString(strings.TrimSuffix(s, "="))) {
-				eqTilde = len(s)
-			}
-			cur.WriteRune(c)
-		}
-	}
-	flush()
-	return words, nil
-}
+// SplitFlags splits text into words the way a shell would (flagwords.Split).
+func SplitFlags(text, home string) ([]string, error) { return flagwords.Split(text, home) }
 
-// JoinFlags is the words written so SplitFlags gives them back: a word with
-// anything but plain characters is put in single quotes. It is the form the
-// flags are saved and shown in.
-func JoinFlags(words []string) string {
-	out := make([]string, len(words))
-	for i, w := range words {
-		out[i] = quoteFlag(w)
-	}
-	return strings.Join(out, " ")
-}
+// JoinFlags is the words written so SplitFlags gives them back, the form the
+// flags are held in (flagwords.Join). What a file or the screen gets of them
+// is flagwords.Keep and flagwords.Shown.
+func JoinFlags(words []string) string { return flagwords.Join(words) }
 
-func quoteFlag(w string) string {
-	if w != "" && strings.Trim(w, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_@%+=:,./-") == "" {
-		return w
-	}
-	return "'" + strings.ReplaceAll(w, "'", `'\''`) + "'"
-}
-
-// flagKind says how many words a claude flag takes after it.
-type flagKind int
-
-const (
-	flagBool     flagKind = iota // none
-	flagOne                      // exactly one value word
-	flagOptional                 // an optional value word (--debug [filter])
-	flagMany                     // one or more value words (variadic: --add-dir A B)
-)
-
-// knownFlags is claude's flags that take a value, from `claude --help` of
-// Claude Code 2.1.334. A flag that is not here is taken as one that
-// takes none: only --flag or --flag=value is accepted for it, never a separate
-// value word, because a word that is not a flag's value is a positional
-// argument, and claude takes that as its first message. Flags Arbor refuses
-// (refusedFlags) are not listed. A new claude flag that takes a value works in the
-// --flag=value form until it is added here.
-var knownFlags = map[string]flagKind{
-	"--add-dir": flagMany, "--allowedTools": flagMany, "--allowed-tools": flagMany,
-	"--disallowedTools": flagMany, "--disallowed-tools": flagMany, "--betas": flagMany,
-	"--file": flagMany, "--mcp-config": flagMany, "--tools": flagMany,
-	"--agents": flagOne, "--autocompact": flagOne, "--debug-file": flagOne, "--environment": flagOne,
-	"--fallback-model": flagOne, "--input-format": flagOne, "--json-schema": flagOne,
-	"--max-budget-usd": flagOne, "--output-format": flagOne, "--permission-prompts": flagOne,
-	"--plugin-dir": flagOne, "--plugin-url": flagOne, "--remote-control-session-name-prefix": flagOne,
-	"--system-prompt-snapshot": flagOne,
-	"--debug":                  flagOptional, "-d": flagOptional, "--prompt-suggestions": flagOptional,
-}
-
-// envName is what the NAME of a NAME=value word must look like.
-var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+func PlainSwitch(flag string) bool { return flagwords.Switch(flag) }
 
 // startBreakers are the variables an agent's start depends on, with LD_ and
 // DYLD_ names (envBreaker): another value would break or redirect the start.
@@ -294,8 +166,8 @@ func envOf(words []string) []string { env, _ := SplitEnvWords(words); return env
 func checkEnvWord(w string) error {
 	name, _, _ := strings.Cut(w, "=")
 	switch {
-	case !envName.MatchString(name):
-		return fmt.Errorf("%s isn't a variable name (letters, digits and _, not starting with a digit)", name)
+	case !flagwords.EnvName.MatchString(name):
+		return strayWord{name + " isn't a variable name (letters, digits and _, not starting with a digit)", "a word before the first flag isn't a NAME=value setting"}
 	case keys.SecretWordName(name):
 		return fmt.Errorf("%s can't be set here: Arbor saves these words to disk, and a secret doesn't belong there", name)
 	case slices.Contains(keyVariables, name):
@@ -308,6 +180,18 @@ func checkEnvWord(w string) error {
 		return fmt.Errorf("%s can't be set here: the agent's start depends on it", name)
 	}
 	return nil
+}
+
+type strayWord struct{ quoting, plain string }
+
+func (e strayWord) Error() string { return e.quoting }
+
+func WithoutQuoting(err error) string {
+	var stray strayWord
+	if errors.As(err, &stray) {
+		return stray.plain
+	}
+	return err.Error()
 }
 
 // CheckExtraFlags refuses an extra flag Arbor controls itself, naming the flag
@@ -342,7 +226,7 @@ func CheckExtraFlags(words []string) error {
 		}
 		switch long, short, bad := refusedFlag(w); {
 		case bad && short:
-			return fmt.Errorf("%s can't be added here (it stands for %s): %s", w, long, refusedFlags[long])
+			return strayWord{fmt.Sprintf("%s can't be added here (it stands for %s): %s", w, long, refusedFlags[long]), long + " can't be added here: " + refusedFlags[long]}
 		case bad:
 			return fmt.Errorf("%s can't be added here: %s", long, refusedFlags[long])
 		}
@@ -350,16 +234,17 @@ func CheckExtraFlags(words []string) error {
 	for i := 0; i < len(words); i++ {
 		w := words[i]
 		if !strings.HasPrefix(w, "-") {
-			if name, _, ok := strings.Cut(w, "="); ok && envName.MatchString(name) {
-				return fmt.Errorf("%s: an environment setting goes at the start, before the first flag", w)
+			if name, _, ok := strings.Cut(w, "="); ok && flagwords.EnvName.MatchString(name) {
+				return strayWord{w + ": an environment setting goes at the start, before the first flag", name + ": an environment setting goes at the start, before the first flag"}
 			}
-			return fmt.Errorf("%s isn't a flag: a separate word would become the agent's first message (a flag's value comes right after the flag; for a flag Arbor doesn't know write --flag=value)", w)
+			const why = " isn't a flag: a separate word would become the agent's first message (a flag's value comes right after the flag; for a flag Arbor doesn't know write --flag=value)"
+			return strayWord{w + why, "a word there" + why}
 		}
 		name, _, hasValue := strings.Cut(w, "=")
 		if hasValue || !strings.HasPrefix(name, "-") {
 			continue
 		}
-		n, ok := valueWords(words, i, knownFlags[name])
+		n, ok := valueWords(words, i, flagwords.KindOf(name))
 		if !ok {
 			return fmt.Errorf("%s needs a value (write %s=value when it starts with a dash)", name, name)
 		}
@@ -392,23 +277,23 @@ func refusedFlag(w string) (long string, short, bad bool) {
 func isValue(words []string, i int) bool { return i < len(words) && !strings.HasPrefix(words[i], "-") }
 
 // valueWords is how many value words follow the flag at words[i] of the given
-// kind (knownFlags), and false when the kind needs a value and none follows. A
-// flagBool takes none; what follows it is not looked at here.
-func valueWords(words []string, i int, kind flagKind) (int, bool) {
+// kind (flagwords), and false when the kind needs a value and none follows. A
+// flagwords.Bool takes none; what follows it is not looked at here.
+func valueWords(words []string, i int, kind flagwords.Kind) (int, bool) {
 	switch kind {
-	case flagOne:
+	case flagwords.One:
 		return 1, isValue(words, i+1)
-	case flagOptional:
+	case flagwords.Optional:
 		if isValue(words, i+1) {
 			return 1, true
 		}
-	case flagMany:
+	case flagwords.Many:
 		n := 0
 		for isValue(words, i+1+n) {
 			n++
 		}
 		return n, n > 0
-	case flagBool:
+	case flagwords.Bool:
 	}
 	return 0, true
 }
@@ -416,7 +301,7 @@ func valueWords(words []string, i int, kind flagKind) (int, bool) {
 // ExtraFlagAt reads the flag at words[i] of a command line by the same table
 // and rules as the c picker's extra flags: how many words it takes (itself and
 // its values), or why it can't be one of the owner's extra flags. A flag Arbor
-// controls gives its reason. A flag that is not in knownFlags takes no value
+// controls gives its reason. A flag that is not in flagwords takes no value
 // word: when a plain word follows it, that word may be its value or the
 // agent's first message, and Arbor can't tell which, so it is refused too.
 func ExtraFlagAt(words []string, i int) (int, string) {
@@ -431,12 +316,12 @@ func ExtraFlagAt(words []string, i int) (int, string) {
 	if hasValue {
 		return 1, ""
 	}
-	kind := knownFlags[name]
+	kind := flagwords.KindOf(name)
 	n, ok := valueWords(words, i, kind)
 	switch {
 	case !ok:
 		return 0, "its value can't be read"
-	case kind == flagBool && isValue(words, i+1): // also every flag not in knownFlags (the map's zero value)
+	case kind == flagwords.Bool && isValue(words, i+1): // also every flag not in flagwords (the map's zero value)
 		return 0, "a word follows it that may be its value or the first message, and Arbor can't tell which"
 	}
 	return 1 + n, ""

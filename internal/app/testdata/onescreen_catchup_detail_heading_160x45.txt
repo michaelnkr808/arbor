@@ -10,8 +10,8 @@
 │     recap: Waiting on your OK for the migratio… · 9m ││ New here? ~ opens Home, with a guide.                                                                │
 │ K ● arbor-live-one ✻                            work ││                                                                                                      │
 │     ← from lab-a-planning: Plan for the encode… · 5m ││ No lead yet. Once agents run here, :lead on one makes it this project's lead. It keeps this brief.   │
-│   ● term ✻                                      work ││ Claude Code agents started in the project read it, and on another program the ones started with an   │
-│                                                      ││ identity. :brief opens the brief, and e writes it yourself.                                          │
+│   ● term ✻                                      work ││ Claude Code, Codex, OpenCode, Grok Build, Antigravity and Muse Code agents started in the project    │
+│                                                      ││ read it. :brief opens the brief, and e writes it yourself.                                           │
 │ proj-NNN                                             ││                                                                                                      │
 │                                                      ││                                                                                                      │
 │ ▸ other · 1 agent                                    ││                                                                                                      │

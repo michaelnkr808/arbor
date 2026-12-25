@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 	"unicode/utf8"
 
 	"github.com/michaelnkr808/arbor/internal/programs"
@@ -213,8 +214,9 @@ func LogoTransmit(inTmux bool) []byte {
 }
 
 type LockedOutput struct {
-	mu sync.Mutex
-	f  *os.File
+	mu   sync.Mutex
+	f    *os.File
+	rows screenRows
 }
 
 func NewLockedOutput(f *os.File) *LockedOutput { return &LockedOutput{f: f} }
@@ -222,7 +224,15 @@ func NewLockedOutput(f *os.File) *LockedOutput { return &LockedOutput{f: f} }
 func (o *LockedOutput) Write(b []byte) (int, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	return o.f.Write(b)
+	began := time.Now()
+	small := o.rows.shrink(b)
+	n, err := o.f.Write(small)
+	noteWrite(time.Since(began))
+	if err != nil || n < len(small) {
+		o.rows.forget()
+		return min(n, len(b)), err
+	}
+	return len(b), nil
 }
 
 func (o *LockedOutput) Read(b []byte) (int, error) { return o.f.Read(b) }

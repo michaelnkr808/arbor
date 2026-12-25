@@ -58,7 +58,7 @@ func (d *Desk) StartRecorded(ctx context.Context, o StartOptions) (Started, erro
 	if err != nil {
 		return Started{}, NothingStarted(err)
 	}
-	program, written, err := d.programWritten(&o)
+	program, written, err := d.programFor(ctx, &o)
 	if err != nil {
 		return Started{}, NothingStarted(err)
 	}
@@ -83,7 +83,7 @@ func (d *Desk) startRecordedAs(outer context.Context, o StartOptions, name, prog
 	if o.childEnv() {
 		o.unset = d.serverEnvStrip(ctx)
 	}
-	if o, err = d.besideOwnersOpenCode(ctx, o); err != nil {
+	if o, err = d.besideOwnersOpenCode(ctx, o, program); err != nil {
 		return Started{}, NothingStarted(err)
 	}
 	copied, err := d.copyForFork(outer, program, o)
@@ -111,6 +111,9 @@ func (d *Desk) startRecordedAs(outer context.Context, o StartOptions, name, prog
 		if copied && StartedNothing(err) {
 			err = NothingStarted(d.dropCopy(outer, program, o, err))
 		}
+		if again, ok := o.linesRefused(ctx, err); ok {
+			return d.startRecordedAs(outer, again, name, program)
+		}
 		return Started{}, startError(o, err)
 	}
 	if o.ProjectID != "" {
@@ -134,6 +137,7 @@ func (d *Desk) startRecordedAs(outer context.Context, o StartOptions, name, prog
 		d.setMCPOption(ctx, st.Pane, o, args) // which list of Arbor's MCP servers it got, on its pane (mcp.go)
 	}
 	d.rememberReport(st.Pane, st.PID, givenOf(ctx).report)
+	d.watchHelpers(o, st.Pane)
 	return st, nil
 }
 

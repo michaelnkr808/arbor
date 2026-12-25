@@ -62,7 +62,10 @@ func (m *Model) agentsAfterPoll(msg tea.Msg) {
 
 // agentsAfterKey is what the Agents group adds after every key press: the key
 // may have moved to another Claude session, so read its output and screen.
-func (m *Model) agentsAfterKey() tea.Cmd { return m.agents.AfterKey() }
+func (m *Model) agentsAfterKey() tea.Cmd {
+	m.pipelineLook()
+	return m.agents.AfterKey()
+}
 
 // agentsQuit ends the polling loop (the Claude sessions keep running).
 // A pane shown beside Arbor goes back first, so quitting never leaves one.
@@ -250,7 +253,14 @@ func (m *Model) agentsUpdate(msg tea.Msg) (tea.Cmd, bool) {
 	case agentsview.ProjectReplyScanMsg, agentsview.ProjectReplyStepMsg:
 		return m.agents.HandleProjectReply(msg), true
 	}
+	if _, isPoll := msg.(agentsview.ClaudePollMsg); isPoll {
+		m.pipe.look = m.one.overlay == ovPipeline
+		m.pipelineLook()
+	}
 	cmd, ok := m.agents.Update(msg)
+	if _, isPoll := msg.(agentsview.ClaudePollMsg); isPoll {
+		m.pollAnswered = true
+	}
 	if _, marked := msg.(agentsview.SpecialistMarkedMsg); marked {
 		cmd = tea.Batch(cmd, m.inboxRequestsCmd()) // the answered request leaves the inbox now (inbox_requests.go)
 	}

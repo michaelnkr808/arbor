@@ -171,7 +171,12 @@ type Model struct {
 	// startQuitWarn says which w resume could not be finished and recorded
 	// on the way out (resume_quit.go); kept like pauseQuitWarn.
 	startQuitWarn  string
-	startsShutDown bool         // startsShutdown ran: a second Shutdown does not wait again
+	startsShutDown bool // startsShutdown ran: a second Shutdown does not wait again
+	quitFiled      map[quitText]string
+	quitWhy        map[quitText]string
+	quitFiledLast  bool
+	unsentLeft     []workspace.UnsentLeft
+	quitTextsWarn  string
 	quitAsk        bool         // q asks first while closes are under way (close_quit.go)
 	quitForPause   bool         // that question was asked about a project's pause (pause_project.go)
 	quitForNotes   bool         // that question was asked about unsent diff notes only (close_quit.go)
@@ -235,6 +240,7 @@ func (m *Model) SaveErr() error { return m.saveErr }
 
 // Init runs once at startup.
 func (m *Model) Init() tea.Cmd {
+	m.unsentStart()
 	m.letterHold = true // keys come from a terminal read from now on (keyburst.go loneHeld)
 	// tea.Batch runs several commands side by side. The first one is the
 	// first poll of Claude Code's session list (nil when claude is off).
@@ -480,6 +486,8 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case oneSettleMsg: // the moment Arbor trusts its own size over tmux's signal is over (onescreen_panel.go)
 		return m, m.oneSettle(msg)
+	case updateLookedMsg, updateDoneMsg:
+		return m, m.updateGot(msg)
 	case remoteActDoneMsg:
 		return m, m.remoteActDone(msg)
 	case remoteCloseMsg:

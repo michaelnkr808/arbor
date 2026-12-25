@@ -387,14 +387,21 @@ func (w *Workspace) RequestCraft(name string) (Role, error) {
 	if err != nil {
 		return Role{}, err
 	}
+	return w.requestCraftAmong(name, roles, func(k RoleKind) bool { return k == RoleAgent })
+}
+
+func (w *Workspace) requestCraftAmong(name string, roles []Role, takes func(RoleKind) bool) (Role, error) {
 	r, ok := FindRole(roles, strings.TrimSpace(name))
+	names := strings.Join(craftNames(roles, takes), ", ")
 	switch {
 	case !ok:
-		return Role{}, fmt.Errorf("no identity is called %q; the identities are: %s", cleanOneLine(name, 40), strings.Join(craftNames(roles), ", "))
+		return Role{}, fmt.Errorf("no identity is called %q; the identities are: %s", cleanOneLine(name, 40), names)
 	case notACraft(r.Name):
-		return Role{}, fmt.Errorf("%s is not an identity (Lead and Fold can't be asked for); the identities are: %s", r.Name, strings.Join(craftNames(roles), ", "))
-	case r.Kind != RoleAgent:
-		return Role{}, fmt.Errorf("%s is a %s identity, not one an agent starts as; the identities are: %s", r.Name, r.Kind, strings.Join(craftNames(roles), ", "))
+		return Role{}, fmt.Errorf("%s is not an identity (Lead and Fold can't be asked for); the identities are: %s", r.Name, names)
+	case r.Kind == RoleWorker && !takes(r.Kind):
+		return Role{}, fmt.Errorf("%s is a worker: ask for it with arbor worker request; the identities are: %s", r.Name, names)
+	case !takes(r.Kind):
+		return Role{}, fmt.Errorf("%s is a %s identity, not one an agent starts as; the identities are: %s", r.Name, r.Kind, names)
 	}
 	return r, nil
 }
@@ -406,10 +413,10 @@ func ownerStartsOnly(r Role) error {
 	return nil
 }
 
-func craftNames(roles []Role) []string {
+func craftNames(roles []Role, takes func(RoleKind) bool) []string {
 	var out []string
 	for _, r := range roles {
-		if r.Kind == RoleAgent && !notACraft(r.Name) {
+		if takes(r.Kind) && !notACraft(r.Name) {
 			out = append(out, r.Name)
 		}
 	}
@@ -1046,7 +1053,7 @@ func (w *Workspace) snapshotOf(r Request) RequestSnapshot {
 		hasRole := r.Craft != ""
 		if hasRole {
 			var err error
-			if role, err = w.RequestCraft(r.Craft); err != nil {
+			if role, err = w.RequestWorkerRole(r.Craft); err != nil {
 				s.Facts = "can't start: " + cleanOneLine(err.Error(), 100)
 				break
 			}

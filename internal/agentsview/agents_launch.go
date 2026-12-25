@@ -11,6 +11,7 @@ import (
 
 	"github.com/michaelnkr808/arbor/internal/claudecode"
 	"github.com/michaelnkr808/arbor/internal/common"
+	"github.com/michaelnkr808/arbor/internal/flagwords"
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
 	"github.com/michaelnkr808/arbor/internal/tree"
 )
@@ -40,6 +41,7 @@ type RestartLaunch struct {
 	// entries of its --settings as NAME=value words first, then every flag
 	// ParseLaunch does not handle itself that the extra flags rules accept.
 	Flags []string
+	Lost  []string
 }
 
 var (
@@ -54,22 +56,49 @@ var (
 // adds its own), and any other key refuses. A flag Arbor can't pass on makes
 // it return a reason, never a partial answer.
 func ParseLaunch(argv []string) (RestartLaunch, string) {
+	return parseLaunch(argv, false)
+}
+
+func parseLaunch(argv []string, through bool) (RestartLaunch, string) {
 	var l RestartLaunch
+	first := ""
+	stops := func(flag, why string) bool {
+		if first == "" {
+			first = why
+		}
+		if !slices.Contains(l.Lost, flag) {
+			l.Lost = append(l.Lost, flag)
+		}
+		return !through
+	}
 	var env, extra []string
 	settings := 0
 	at := tmuxdesk.ClaudeAt(argv)
 	if at < 0 {
-		return l, "can't read how it was started"
+		return l, cantReadLaunch
 	}
 	// Arbor's own --mcp-config is not the owner's: the new start gets the
 	// file that is current then (tmuxdesk mcp.go), never the old one again.
-	args := tmuxdesk.WithoutArborMCP(argv[at+1:])
+	args := tmuxdesk.WithoutArborHelpers(tmuxdesk.WithoutArborMCP(argv[at+1:]))
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		name, val, hasVal := a, "", false
 		if strings.HasPrefix(a, "--") {
 			if k, v, ok := strings.Cut(a, "="); ok {
 				name, val, hasVal = k, v, true
+			}
+		}
+		if through {
+			if a == "--" {
+				break
+			}
+			if short, long := shortLaunch(a); long != "" {
+				if name = long; short {
+					val, hasVal = a[2:], true
+				}
+			}
+			if _, shaped := flagwords.Name(name); !shaped && strings.HasPrefix(a, "-") {
+				return RestartLaunch{}, cantReadLaunch
 			}
 		}
 		value := func() (string, bool) { // the value of a flag, in either spelling
@@ -98,26 +127,40 @@ func ParseLaunch(argv []string) (RestartLaunch, string) {
 			}
 		case "--settings":
 			v, ok := value()
-			if !ok {
-				return l, "can't read how it was started"
-			}
-			if settings++; settings > 1 {
-				return l, ownSettings
-			}
 			words, why := settingsEnv(v)
+			switch settings++; {
+			case !ok:
+				why = cantReadLaunch
+			case settings > 1:
+				why = ownSettings
+			}
 			if why != "" {
-				return l, why
+				if env = nil; stops(name, why) {
+					return l, first
+				}
+				continue
 			}
 			env = append(env, words...)
 		case "--model", "--append-system-prompt-file", "--permission-mode", "--effort", "--name", "--add-dir":
 			v, ok := value()
 			if !ok || v == "" || strings.HasPrefix(v, "-") {
-				return l, "can't read how it was started"
+				if stops(name, cantReadLaunch) {
+					return l, first
+				}
+				continue
 			}
 			switch name {
 			case "--model":
+				if through && !flagwords.PlainName(v) {
+					stops(name, "it was started with a --model Arbor can't pass on")
+					continue
+				}
 				l.Model = v
 			case "--append-system-prompt-file":
+				if through && !flagwords.PlainPath(v) {
+					stops(name, "it was started with an --append-system-prompt-file Arbor can't pass on")
+					continue
+				}
 				l.PromptFile = v
 			case "--permission-mode":
 				switch {
@@ -126,15 +169,24 @@ func ParseLaunch(argv []string) (RestartLaunch, string) {
 				case launchPermission[v]:
 					l.Permission = v
 				default:
-					return l, "it was started with permission mode " + v + ", which Arbor can't pass on"
+					if stops(name, "it was started with a --permission-mode Arbor can't pass on") {
+						return l, first
+					}
 				}
 			case "--effort", "--name":
 				if !launchWord.MatchString(v) {
-					return l, "it was started with " + name + " " + v + ", which Arbor can't pass on"
+					if stops(name, "it was started with "+withArticle(name)+" Arbor can't pass on") {
+						return l, first
+					}
+					continue
 				}
 				l.Args = append(l.Args, name, v)
 			case "--add-dir":
 				l.Args = append(l.Args, name, v)
+				for !hasVal && i+1 < len(args) && args[i+1] != "" && !strings.HasPrefix(args[i+1], "-") {
+					i++
+					l.Args = append(l.Args, name, args[i])
+				}
 			}
 		default:
 			if !strings.HasPrefix(a, "-") {
@@ -142,9 +194,24 @@ func ParseLaunch(argv []string) (RestartLaunch, string) {
 				continue
 			}
 			n, why := tmuxdesk.ExtraFlagAt(args, i)
+			if through && why != "" && tmuxdesk.PlainSwitch(a) {
+				n, why = 1, ""
+			}
 			if why != "" {
-				shown, _, _ := strings.Cut(a, "=")
-				return l, "it was started with " + common.CleanLine(shown, 40) + ", which Arbor can't pass on (" + why + ")"
+				says := cantReadLaunch
+				if shown := flagName(name); shown != "" {
+					says = "it was started with " + shown + ", which Arbor can't pass on (" + why + ")"
+				}
+				if stops(flagName(name), says) {
+					return l, first
+				}
+				i += flagwords.Span(args, i) - 1
+				continue
+			}
+			if through && !flagsSurvive(args[i:i+n], "") {
+				stops(flagName(name), "it was started with words Arbor can't carry over")
+				i += n - 1
+				continue
 			}
 			extra = append(extra, args[i:i+n]...)
 			i += n - 1
@@ -155,15 +222,75 @@ func ParseLaunch(argv []string) (RestartLaunch, string) {
 		// must pass the same check, and come back the same from the saved text.
 		words := append(slices.Clone(env), extra...)
 		back, err := tmuxdesk.ParseExtraFlags(tmuxdesk.JoinFlags(words), "")
+		why := ""
 		if err != nil {
-			return l, "it was started with words Arbor can't carry over (" + common.CleanLine(err.Error(), 120) + ")"
+			why = "it was started with words Arbor can't carry over"
+		} else if !slices.Equal(back, words) {
+			why = cantReadLaunch
 		}
-		if !slices.Equal(back, words) {
-			return l, "can't read how it was started"
+		if why == "" {
+			l.Flags = words
+			return l, first
 		}
-		l.Flags = words
+		if len(env) > 0 {
+			stops("--settings", why)
+		}
+		for _, w := range extra {
+			if strings.HasPrefix(w, "-") {
+				stops(flagName(w), why)
+			}
+		}
 	}
-	return l, ""
+	return l, first
+}
+
+func flagName(word string) string {
+	name, shaped := flagwords.Name(word)
+	switch short, long := shortLaunch(name); {
+	case shaped:
+		return name
+	case short && long != "":
+		return name[:2]
+	}
+	return ""
+}
+
+func withArticle(name string) string {
+	if name == "--effort" {
+		return "an " + name
+	}
+	return "a " + name
+}
+
+var shortNames = map[byte]string{'n': "--name", 'r': "--resume", 'c': "--continue", 'p': "--print", 'w': "--worktree", 'h': "--help", 'v': "--version", 'd': "--debug"}
+
+func shortLaunch(word string) (given bool, long string) {
+	if len(word) < 2 || word[0] != '-' {
+		return false, ""
+	}
+	return len(word) > 2, shortNames[word[1]]
+}
+
+const cantReadLaunch = "can't read how it was started"
+
+func flagsSurvive(words []string, home string) bool {
+	back, err := tmuxdesk.ParseExtraFlags(tmuxdesk.JoinFlags(words), home)
+	return err == nil && slices.Equal(back, words)
+}
+
+func (l RestartLaunch) split() (words, own []string) {
+	env, flags := tmuxdesk.SplitEnvWords(l.Flags)
+	words = slices.Clone(env)
+	for i := 0; i < len(l.Args); i++ {
+		switch a := l.Args[i]; {
+		case (a == "--name" || a == "--effort") && i+1 < len(l.Args):
+			own = append(own, a, l.Args[i+1])
+			i++
+		default:
+			words = append(words, a)
+		}
+	}
+	return append(words, flags...), own
 }
 
 // Effort is the --effort it was launched with, "" for none.
@@ -187,17 +314,7 @@ func (l RestartLaunch) FreshWords(home string) ([]string, string) {
 	if l.PromptFile != "" {
 		return nil, "it was started with its own prompt file (--append-system-prompt-file), which Arbor can't give a new conversation"
 	}
-	env, flags := tmuxdesk.SplitEnvWords(l.Flags)
-	words := slices.Clone(env)
-	for i := 0; i < len(l.Args); i++ {
-		switch a := l.Args[i]; a {
-		case "--name", "--effort":
-			i++
-		default:
-			words = append(words, a)
-		}
-	}
-	words = append(words, flags...)
+	words, _ := l.split()
 	if len(words) == 0 {
 		return nil, ""
 	}
@@ -205,7 +322,7 @@ func (l RestartLaunch) FreshWords(home string) ([]string, string) {
 	if err != nil || !slices.Equal(back, words) {
 		why := "can't read how it was started"
 		if err != nil {
-			why = "it was started with words Arbor can't carry over (" + common.CleanLine(err.Error(), 120) + ")"
+			why = "it was started with words Arbor can't carry over"
 		}
 		return nil, why
 	}
@@ -298,12 +415,12 @@ func ParseLaunchWithout(argv []string, flags string) (RestartLaunch, string) {
 	}
 	env, extra := tmuxdesk.SplitEnvWords(l.Flags)
 	if len(extra) > 0 {
-		shown, _, _ := strings.Cut(extra[0], "=")
-		return l, "it was started with " + common.CleanLine(shown, 40) + ", which Arbor did not pass"
+		return l, "it was started with " + flagName(extra[0]) + ", which Arbor did not pass"
 	}
 	for _, w := range env {
 		if !saved[w] {
-			return l, "its --settings sets " + common.CleanLine(w, 60) + ", which Arbor did not pass"
+			name, _, _ := strings.Cut(w, "=")
+			return l, "its --settings sets " + common.CleanLine(name, 60) + ", which Arbor did not pass"
 		}
 	}
 	return l, ""
@@ -341,15 +458,22 @@ func (m *State) LaunchOf(pid int, start string) (RestartLaunch, string) {
 // start reads them (with the home folder, extraFlagWords), so a launch that
 // passes here is given exactly as it was.
 func (m *State) parseLaunchHere(argv []string) (RestartLaunch, string) {
-	l, why := ParseLaunch(argv)
-	if why != "" || len(l.Flags) == 0 {
-		return l, why
+	l, why := parseLaunch(argv, true)
+	words, own := l.split()
+	switch {
+	case len(words) == 0:
+	case flagsSurvive(words, m.host.UserHome()):
+		l.Flags, l.Args = words, own
+	case !flagsSurvive(l.Flags, m.host.UserHome()):
+		return RestartLaunch{}, cantReadLaunch
+	default:
+		for _, w := range l.Args {
+			if strings.HasPrefix(w, "--") && !slices.Contains(own, w) && !slices.Contains(l.Lost, w) {
+				l.Lost = append(l.Lost, w)
+			}
+		}
 	}
-	back, err := tmuxdesk.ParseExtraFlags(tmuxdesk.JoinFlags(l.Flags), m.host.UserHome())
-	if err != nil || !slices.Equal(back, l.Flags) {
-		return RestartLaunch{}, "can't read how it was started"
-	}
-	return l, ""
+	return l, why
 }
 
 // launchOptions are the start options of a restarted agent.
@@ -398,8 +522,10 @@ func (m *State) ResumeKeeping(ctx context.Context, id, dir, name string, l Resta
 	if why := m.tmuxRefusalFor(tmuxdesk.ProgramClaude); why != "" {
 		return tmuxdesk.Started{}, tmuxdesk.NothingStarted(fmt.Errorf("%s", why))
 	}
+	l.PromptFile = inFolder(dir, l.PromptFile)
 	opts := launchOptions(id, dir, name, l)
 	m.keepRecordedMode(&opts, id, dir)
+	m.barSkip(ctx, &opts, "")
 	project := m.projectOfDir(dir)
 	if project == "" {
 		project = m.roles.projectOfSession(opts.Name, id)

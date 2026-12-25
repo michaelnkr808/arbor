@@ -34,8 +34,8 @@ import (
 const (
 	// notifyTitle is the title of every notification.
 	notifyTitle = "Arbor"
-	// notifyQuiet is how long after startup nothing is sent, so agents that
-	// were already waiting when Arbor opened don't make a noise.
+	// notifyQuiet is how long after startup nothing is sent. An agent still
+	// waiting when it ends is told of then, once (alertWaiting).
 	notifyQuiet = 10 * time.Second
 )
 
@@ -51,6 +51,8 @@ type notifyState struct {
 	// than Codex (settleScreens).
 	Screens map[string]screenRead
 	Moves   movesSeen
+	alerted map[string]int64
+	waited  map[string]int64
 }
 
 // The fan-out. The diff below says what happened; what to do

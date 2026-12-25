@@ -57,6 +57,7 @@ type closeKeeper struct {
 	done    chan struct{} // closed when it has stopped
 	closed  bool          // Arbor ends: nothing starts again
 	cutAt   time.Time
+	leftAt  time.Time
 }
 
 // keeperMu makes the keeper's creation safe: the first use may come from two

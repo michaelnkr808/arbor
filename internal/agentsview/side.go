@@ -145,7 +145,7 @@ func (m *State) SideSource(key string, maxTail int) SideSource {
 				id, path := m.codexOwnThread(p)
 				src := SideSource{Fork: id, Tail: TranscriptTail(path, maxTail), Dir: p.Path, Pane: p.PaneID, Folder: p.Path, ListedPane: p.PaneID}
 				if id == "" {
-					src.Why = codexUnknownWhy(m.codexRecords()[name])
+					src.Why = codexUnknownWhy(m.codexRecords()[name], p)
 				}
 				return src
 			}

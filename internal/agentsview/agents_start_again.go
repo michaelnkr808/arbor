@@ -8,6 +8,9 @@ import (
 )
 
 func (m *State) StartAgainRefusal(n *tree.Node) string {
+	if why := m.identityModelProblem(n); why != "" {
+		return why
+	}
 	if n == nil || !programs.ByRuntime(n.AgentRuntime).IsOpenCode() || n.AgentModel == "" && n.AgentRole == "" || m.desk == nil {
 		return ""
 	}

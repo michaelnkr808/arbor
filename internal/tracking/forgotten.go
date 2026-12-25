@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/michaelnkr808/arbor/internal/flagwords"
 	"github.com/michaelnkr808/arbor/internal/tree"
 )
 
@@ -169,7 +170,7 @@ func keepDeleted(path, project string, found []DeletedRecord, now time.Time) err
 	var buf []byte
 	for _, d := range found {
 		var record bytes.Buffer
-		if err := json.Compact(&record, d.Raw); err != nil {
+		if err := json.Compact(&record, flagwords.KeepIn(d.Raw, "agent_flags", "launch_lost")); err != nil {
 			return err
 		}
 		if kept[project+"\x00"+record.String()] {

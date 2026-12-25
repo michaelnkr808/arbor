@@ -47,6 +47,7 @@ type tokenTarget struct {
 	Later    bool
 	Had      bool
 	Last     string
+	Many     func() bool
 }
 
 func inTurn(cache *tokens.Cache, targets []tokenTarget) []tokenTarget {
@@ -144,10 +145,11 @@ func tokenTargets(home, codex string, sessions []claudecode.Session, names map[s
 		case id != "":
 			t.Conv = id
 			t.Path = func() string { return codexcli.ThreadFile(codex, id, p.Path) }
-		case inFolder[realDir(p.Path)] == 1:
+		case !p.resumes && inFolder[realDir(p.Path)] == 1:
 			t.Conv = p.who()
 			t.Fresh = true
-			t.Path = sync.OnceValue(func() string { return codexOnlyThread(codex, p.Path, p.Created).Path })
+			t.Path = sync.OnceValue(func() string { return codexOnlyThread(codex, p.Path, p.conversationSince()).Path })
+			t.Many = func() bool { return len(codexThreadsIn(codex, p.Path, p.conversationSince())) > 1 }
 		default:
 			continue
 		}
@@ -188,11 +190,11 @@ func readFiles(cache *tokens.Cache, targets []tokenTarget) (map[string]tokens.Fi
 		if fig, ok := cache.Figure(path, read); ok && !t.TextOnly {
 			out[t.Key] = fig
 		}
-		readText := tokens.LastClaudeText
+		readText := tokens.LastClaudeSaid
 		if t.Codex {
-			readText = tokens.LastCodexText
+			readText = tokens.LastCodexSaid
 		}
-		if text, ok := cache.Text(path, readText); ok {
+		if text, _, ok := cache.Said(path, readText); ok {
 			last[t.Key] = clipLast(text)
 		}
 	}
@@ -223,7 +225,20 @@ func (m *State) markTokens(row *Row) {
 	row.Cold = fig.Cold(m.QuietNow(time.Time{}))
 	// An idle agent whose last message asked something probably waits for you.
 	// It is a guess, so it is shown as "asked?" and never as "needs you".
-	if fig.Asked && row.Rank == RankIdle && !row.Dim && !row.Warn {
+	markAsked(row, fig.Asked)
+}
+
+func markAsked(row *Row, asked bool) {
+	if asked && row.Rank == RankIdle && !row.Dim && !row.Warn {
 		row.Asked, row.State = true, "asked?"
 	}
+}
+
+func (m *State) AskedYou(key string) bool {
+	if m.agents.Tokens[key].Asked {
+		return true
+	}
+	return slices.ContainsFunc(m.agents.BasicPanes, func(p CodexPane) bool {
+		return p.Asked && p.State == CodexIdle && programs.ByRuntime(p.Runtime).RowKey(p.Name) == key
+	})
 }

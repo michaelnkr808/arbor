@@ -87,6 +87,7 @@ func (m *State) Update(msg tea.Msg) (tea.Cmd, bool) {
 	case mailDropPosted:
 		return m.handleMailDropPosted(msg), true
 	case heldMsg: // a held message was read, held, dropped or sent (held.go)
+		m.saveTaken(msg)
 		if cmd, notes := m.notesHeldResult(msg); notes { // the notes of a diff being held (diff_notes_send.go)
 			return cmd, true
 		}
@@ -97,6 +98,9 @@ func (m *State) Update(msg tea.Msg) (tea.Cmd, bool) {
 		return m.handleTurnUndo(msg), true
 	case TeamDescribedMsg: // the model described an agent for the team file (agents_team.go)
 		m.handleTeamDescribed(msg)
+		return nil, true
+	case workersLookedMsg:
+		m.handleWorkersLooked(msg)
 		return nil, true
 	case NewAgentEditedMsg: // the editor closed on a new agent's file (agents_newagent.go)
 		return m.handleNewAgentEdited(msg), true
@@ -217,6 +221,7 @@ func (m *State) Desk() *tmuxdesk.Desk { return m.desk }
 // once.
 func (m *State) Claude() *claudecode.Client { return m.claude }
 func (m *State) Polled() bool               { return m.agents.Polled }
+func (m *State) Listing() bool              { return m.agents.Polling }
 
 // Sessions is the last list of Claude Code sessions that worked.
 func (m *State) Sessions() []claudecode.Session { return m.agents.Sessions }

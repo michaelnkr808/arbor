@@ -76,10 +76,11 @@ const (
 	// headless roles: the Settings provider.
 	Headless
 	Drive
+	Lead
 )
 
 // allActions is every action, in a fixed order.
-var allActions = []Action{StartPicker, StartIdentity, Reply, Notify, Usage, Pause, Branch, Fold, Close, Restart, BringBack, Delete, ReviewManual, AutoReview, OutsideCheck, Headless, Drive}
+var allActions = []Action{StartPicker, StartIdentity, Reply, Notify, Usage, Pause, Branch, Fold, Close, Restart, BringBack, Delete, ReviewManual, AutoReview, OutsideCheck, Headless, Drive, Lead}
 
 // Actions is every action, in a fixed order (a new slice each call).
 func Actions() []Action { return slices.Clone(allActions) }
@@ -162,6 +163,10 @@ const (
 	// report has it; the latest one its process sent is its conversation.
 	ConversationReported
 	ConversationNamed
+	ConversationHeld
+	ConversationInTitle
+	ConversationInOpenList
+	ConversationInOpenFile
 )
 
 type Quit struct {
@@ -210,6 +215,7 @@ type Kind struct {
 	Support      Support
 	StartNote    string
 	Mark, Letter string
+	BriefTool    string
 
 	modelsArgs    []string
 	catalog       *ModelCatalog
@@ -303,7 +309,7 @@ func (k Kind) Learns(c Conversation) bool { return k.Known() && slices.Contains(
 // not a worktree of its own), "" when one of its row's ways of learning the
 // conversation works there.
 func (k Kind) SharedFolderReason() string {
-	if k.Learns(ConversationListed) || k.Learns(ConversationNamed) {
+	if k.Learns(ConversationListed) || k.Learns(ConversationNamed) || k.Learns(ConversationHeld) {
 		return ""
 	}
 	if !k.Learns(ConversationOwnFolder) {
@@ -390,6 +396,8 @@ func notYet(name, what string) Rule {
 	return Rule{Reason: "Arbor can't " + what + " " + name + " agents yet"}
 }
 
+const leadNote = "the stale-brief nudge is typed only into one Arbor started, whose record knows the process in its pane, through the reply check, and only while it is idle at an empty input box"
+
 // claudeCode is Claude Code. Its row is what Arbor does today.
 var claudeCode = Kind{
 	ID: IDClaudeCode, Runtime: "claude", Program: "claude", Name: "Claude Code",
@@ -419,10 +427,12 @@ var claudeCode = Kind{
 			"outsidecheck/outsidecheck.go run, Review; llm/headless/args.go buildArgs"),
 		OutsideCheck: no("arbor check never uses Claude Code: its point is a second opinion that is not Claude", "outsidecheck/check.go CheckPR"),
 		Headless:     yes("keys/providers.go Providers; agentops/roleprovider.go ProviderForRole"),
-		Drive:        yes("app/autopilot.go autopilotUsable, autopilotAgents, autopilotTarget; app/leadkeep.go leadRows; app/close.go closeCheck, closeAfterPollOne; agentsview/agents_lead.go SetProjectLead"),
+		Drive:        yes("app/autopilot.go autopilotUsable, autopilotAgents, autopilotTarget; app/close.go closeCheck, closeAfterPollOne"),
+		Lead:         yes("agentsview/agents_lead.go SetProjectLead; app/leadkeep.go leadRows, leadUsable; app/autopilot.go Send"),
 	},
 	launch: Launch{
 		Order:           []Part{PartSkip, PartPermission, PartModel, PartPromptFile},
+		Helpers:         HelperGive{Way: HelpersPlugin, Flag: "--plugin-dir", Prefix: "arbor:"},
 		SkipFlag:        "--dangerously-skip-permissions",
 		PermissionFlag:  "--permission-mode",
 		Permissions:     []string{"default", "manual", "acceptEdits", "auto", "dontAsk", "plan"},
@@ -457,7 +467,7 @@ var codex = Kind{
 		Reply:         yes("agentsview/answer.go answerTargetOf; agentsview/held.go sendHeld"),
 		Notify:        yes("agentsview/notify.go codexSeen, diffCodex"),
 		Usage:         yes("agentsview/agents_tokens.go tokenTargets"),
-		Pause:         yesIf("in the conversation the agent reported to Arbor; an agent started without that report (by an older Arbor, or while Arbor could not be certain which of your Codex notify settings Codex would use) only in a worktree of its own, in the conversation its record learned there", "agentops/ship.go planFolder, startPause; agentops/conversation.go conversationOf, reportedConversation; agentsview/agents_resume.go resumeConversation"),
+		Pause:         yesIf("in the conversation the agent reported to Arbor; an agent started without that report (by an older Arbor, or while Arbor could not be certain which of your Codex notify settings Codex would use) only in a worktree of its own, in the conversation its record learned there. After /new or /resume inside it, the conversation is the one its own process has open (Codex's lock files); while Codex has both open, about a minute, and in a new one with no message yet it is left running with the reason", "agentops/ship.go planFolder, startPause; agentops/conversation.go conversationOf, reportedConversation; agentops/shown_session.go codexOnScreen; codexcli/writerlocks.go OpenThreads, OnScreen; agentsview/agents_resume.go resumeConversation"),
 		Branch:        yes("agentsview/agents_branch.go BranchSource, programOf"),
 		Fold:          yes("agentops/agentfold.go foldKindRefusal, startFoldSummary"),
 		Close: yesIf("only one Arbor started, in the conversation its record knows (the one the agent reported to Arbor, or the one learned in a worktree of its own); one whose conversation Arbor does not know is refused with the reason. Arbor types its own wrap-up (Codex has no /close of yours), and a Codex lead's first message goes with its new start",
@@ -472,11 +482,13 @@ var codex = Kind{
 		OutsideCheck: yesIf("when Settings' outside checker is Codex, its checks per day are above 0, Codex is installed and not near its plan limit, and today's checks are not used up",
 			"outsidecheck/check.go CheckPR; outsidecheck/outsidecheck.go Choose"),
 		Headless: yes("keys/providers.go Providers; agentops/roleprovider.go ProviderForRole"),
-		Drive: yesIf("only one Arbor started, whose record knows the process in its pane: it can lead and run under autopilot; every message Arbor types on its own goes through the reply check, only while it is idle at an empty input box, and one over 1000 characters is saved in Arbor's home and the one line typed points to it; its done marker is read from its own conversation file, and the autopilot's hard stop is Codex's weekly plan limit, where it is paused",
-			"app/autopilot.go autopilotUsable, autopilotAgents, autopilotTarget, Send, codexText; app/leadkeep.go leadRows; app/close.go closeCheck, closeAfterPollOne; agentsview/agents_lead.go SetProjectLead; autopilot/runner.go limit, codexStop"),
+		Drive: yesIf("only one Arbor started, whose record knows the process in its pane: it can run under autopilot; every message Arbor types on its own goes through the reply check, only while it is idle at an empty input box, and one over 1000 characters is saved in Arbor's home and the one line typed points to it; its done marker is read from its own conversation file, and the autopilot's hard stop is Codex's weekly plan limit, where it is paused",
+			"app/autopilot.go autopilotUsable, autopilotAgents, autopilotTarget, Send, codexText; app/close.go closeCheck, closeAfterPollOne; autopilot/runner.go limit, codexStop"),
+		Lead: yesIf(leadNote, "agentsview/agents_lead.go SetProjectLead; app/leadkeep.go leadRows, leadUsable; app/autopilot.go Send, codexText"),
 	},
 	launch: Launch{
 		Order:           []Part{PartModel, PartEffort, PartSandbox, PartSkip},
+		Helpers:         HelperGive{Way: HelpersFiles, Flag: "-c", Key: "agents", Prefix: "arbor-"},
 		SkipFlag:        "--dangerously-bypass-approvals-and-sandbox",
 		SandboxFlag:     "--sandbox",
 		Sandboxes:       []string{"read-only", "workspace-write", "danger-full-access"},
@@ -507,7 +519,7 @@ var openCode = Kind{
 	FirstPrompt:   PromptConfig,
 	State:         StateFromScreen,
 	modelsArgs:    []string{"models", "--standalone"},
-	conversations: []Conversation{ConversationNamed},
+	conversations: []Conversation{ConversationNamed, ConversationInTitle},
 	invocation:    openCodeInvocation,
 	features:      openCodeFeatures,
 	rules: map[Action]Rule{
@@ -517,7 +529,7 @@ var openCode = Kind{
 		Notify:        {Allowed: true, Note: "working, asking and idle are read from its screen, and finished is said after two idle reads in a row; a screen that shows none of them reads running", Ref: "agentsview/agents_opencode.go OpenCodeScreen, countsScreen; agentsview/notify.go codexSeen, settleScreens, diffCodex"},
 		Usage: yesIf("the row shows the size of the session's last answer as OpenCode counts it (input, output, reasoning and cache tokens) and its model, and the right pane what the session used, read from OpenCode's own database for the session the agent was started with, or the one it moved to when its pane's title names it; for one started with no session id and no title to go by, the newest that began in its folder since, or none while another OpenCode works there",
 			"agentsview/agents_program_tokens.go programTargets, readPrograms; agentsview/agents_opencode_procs.go lookOpenCode, openCodeProcesses; tokens/programs.go ReadOpenCode, openCodeSessionsOf, lastOpenCodeAnswers"),
-		Pause: yesIf("only one Arbor started with a session id of Arbor's own (its --session), in its own worktree or the project folder: Arbor types /exit, its own quit, only while it is idle at an empty input box with nothing open over it, and ends its pane if it can't; w starts it again with --session and that id, on the same model. A session opened by hand inside it is not followed",
+		Pause: yesIf("only one Arbor started with a session id of Arbor's own (its --session), in its own worktree or the project folder: Arbor types /exit, its own quit, only while it is idle at an empty input box with nothing open over it, and ends its pane if it can't; w starts it again with --session and that id, on the same model. The session brought back is the one on its screen, also after /new or its session list: Arbor finds it by the title OpenCode gives its pane, and leaves the agent running with the reason when no title, or more than one session, fits",
 			"agentops/ship.go planPause, startPause, pauseWork, stopOwnAgent; agentops/conversation.go conversationOf; agentsview/agents_resume.go resumeConversation; tmuxdesk/start.go NewOpenCodeSessionID, checkOpenCodeFields"),
 		Branch: yesIf("only one Arbor started with a session id of Arbor's own (its --session), and while its pane is listed: OpenCode forks that session (its own session.fork, run with --standalone), Arbor exports the fork with opencode session export, deletes the fork with opencode session delete and imports the export under a new session id of Arbor's into the new worktree with opencode session import --directory; the copy starts with --session and that id, on the parent's model and identity, and --prompt with the instruction. The parent's session is never written. Only while the parent's screen shows it idle at its box (at b, at Enter and right before the copy); the copy is made after every check that can stop the start, a fork OpenCode made but did not name is looked for in its own list, and a start that fails after the copy deletes the copy with opencode session delete",
 			"agentsview/agents_branch.go BranchSource, BeginAgentBranch, startBranch, openCodeBusy; tmuxdesk/opencode_fork.go copyOpenCodeSession, parentBusy, lostFork, dropCopy"),
@@ -537,12 +549,14 @@ var openCode = Kind{
 		OutsideCheck: {Reason: "OpenCode's tools can change files, so it never posts a review with nobody watching"},
 		Headless: yesIf("a headless identity on OpenCode (the Fold identity) runs as a review does: opencode run with --standalone, every permission of OpenCode's tools denied, plugins and MCP servers turned off unless your own OpenCode settings allow them by policy, its session deleted after (or at Arbor's next start); on the identity's model, else OpenCode's own choice",
 			"agentops/roleprovider.go ProviderForRole; agentops/provider.go NewProvider; agentops/provider_pick.go buildProvider; llm/opencodep/opencodep.go args, prepare, environ, jobConfig, cleanJob"),
-		Drive: yesIf("only one Arbor started, whose record knows the process in its pane: it can lead and run under autopilot; every message Arbor types on its own goes through the reply check, only while it is idle at an empty input box, and one OpenCode would not send to its model is refused; its done marker is read from OpenCode's own database, and the autopilot stops and pauses it at the nightly spending cap (Settings), counted from OpenCode's own costs over the last 24 hours, where a model OpenCode gives no cost for counts as nothing only when OpenCode's own model list shows it free or local",
-			"app/autopilot.go autopilotUsable, autopilotAgents, autopilotTarget, Send; app/leadkeep.go leadRows; app/close.go closeCheck, closeAfterPollOne; agentsview/agents_lead.go SetProjectLead; autopilot/runner.go limit, spent; tokens/opencode_spend.go OpenCodeSpend"),
+		Drive: yesIf("only one Arbor started, whose record knows the process in its pane: it can run under autopilot; every message Arbor types on its own goes through the reply check, only while it is idle at an empty input box, and one OpenCode would not send to its model is refused; its done marker is read from OpenCode's own database, and the autopilot stops and pauses it at the nightly spending cap (Settings), counted from OpenCode's own costs over the last 24 hours, where a model OpenCode gives no cost for counts as nothing only when OpenCode's own model list shows it free or local",
+			"app/autopilot.go autopilotUsable, autopilotAgents, autopilotTarget, Send; app/close.go closeCheck, closeAfterPollOne; autopilot/runner.go limit, spent; tokens/opencode_spend.go OpenCodeSpend"),
+		Lead: yesIf(leadNote, "agentsview/agents_lead.go SetProjectLead; app/leadkeep.go leadRows, leadUsable; app/autopilot.go Send"),
 	},
 	modelCheck: openCodeModelProblem,
 	launch: Launch{
 		Fixed:            []string{"--standalone"},
+		Helpers:          HelperGive{Way: HelpersSettings, Key: "agents", Prefix: "arbor-"},
 		ModelConfigEnv:   "OPENCODE_CONFIG",
 		PromptConfigKey:  "instructions",
 		ConfigContentEnv: "OPENCODE_CONFIG_CONTENT",
@@ -567,7 +581,7 @@ var grok = Kind{
 	skipFlag:      "--always-approve",
 	promptFlag:    "--rules",
 	invocation:    grokInvocation,
-	conversations: []Conversation{ConversationNamed},
+	conversations: []Conversation{ConversationNamed, ConversationInOpenList},
 	catalog:       &grokCatalog,
 	features:      grokFeatures,
 	rules: map[Action]Rule{
@@ -578,8 +592,8 @@ var grok = Kind{
 		Notify: {Allowed: true, Note: "working, asking and idle are read from its screen, and finished is said after two idle reads in a row: working is a turn's status row ending in [stop], its waiting row or a footer that queues the message, asking is its folder trust question, idle is its input box at the bottom with only its own idle hints under it; a screen that shows none of them reads running", Ref: "agentsview/agents_grok.go GrokScreen, GrokAsks; tmuxdesk/grokinput.go GrokNotIdle, grokAtBox; agentsview/notify.go codexSeen, settleScreens, diffCodex"},
 		Usage: yesIf("only one Arbor started with a session id of Arbor's own: the row shows the size of the session's last turn as Grok Build counts it, and the right pane what the session used (input, output, reasoning and cache tokens), read from the session's own usage.json, the file grok usage prints",
 			"agentsview/agents_program_tokens.go programTargets, readPrograms; agentsview/agents_lead.go programConversation; tokens/programs.go ReadGrok, GrokUsageFile"),
-		Pause: yesIf("only one Arbor started with a session id of Arbor's own (its --session-id), in its own worktree or the project folder: Arbor types /exit, its own quit, only while its screen is seen idle at an empty input box that has the focus, checked when w asks, again at y and at the stop; otherwise the pause is refused with the reason and the agent is left as it was, never ended; w starts it again with --resume and that id, on the same model and effort",
-			"agentops/ship.go planPause, startPause, pauseIdleWhy, pauseWork, stopOwnAgent; agentops/conversation.go conversationOf; agentsview/agents_resume.go resumeConversation; tmuxdesk/start.go NewNamedSessionID, NamedSessionID, checkBasicFields"),
+		Pause: yesIf("only one Arbor started with a session id of Arbor's own (its --session-id), in its own worktree or the project folder: Arbor types /exit, its own quit, only while its screen is seen idle at an empty input box that has the focus, checked when w asks, again at y and at the stop; otherwise the pause is refused with the reason and the agent is left as it was, never ended; w starts it again with --resume and that id, on the same model and effort. After /new or /resume the id is that of the session Grok Build's own list of open sessions names for its process; when it names more than one, the one its screen's top line or its pane's title names; when neither names exactly one the agent is left running with what to do",
+			"agentops/ship.go planPause, startPause, pauseIdleWhy, pauseWork, stopOwnAgent; agentops/conversation.go conversationOf; agentops/shown_session.go shownSession; tokens/grok_shown.go GrokShown; agentsview/agents_resume.go resumeConversation; tmuxdesk/start.go NewNamedSessionID, NamedSessionID, checkBasicFields"),
 		Branch: notYet("Grok Build", "branch"),
 		Fold:   notYet("Grok Build", "fold"),
 		Close: yesIf("only one Arbor started with a session id of Arbor's own (its --session-id). Arbor types its own one-line wrap-up through the reply check, waits until its screen is idle at an empty box with the wrap-up's labelled last lines above it, quits it with /exit as w does (or leaves it as it was when its screen is not seen idle), and starts it again in a new session of a new id of Arbor's, on the same model, effort and identity; a lead's first message would go with that start, as Grok Build's own first prompt",
@@ -594,7 +608,8 @@ var grok = Kind{
 		AutoReview:   {Reason: "Grok Build's tools can change files, so it never posts a review with nobody watching"},
 		OutsideCheck: {Reason: "Grok Build's tools can change files, so it never posts a review with nobody watching"},
 		Headless:     {Reason: "Arbor's own small jobs run on Claude Code, Codex or OpenCode, not Grok Build yet"},
-		Drive:        {Reason: "Arbor never types into a Grok Build agent on its own"},
+		Drive:        {Reason: "Arbor hasn't built autopilot's done check and usage limit for Grok Build yet"},
+		Lead:         yesIf(leadNote, "agentsview/agents_lead.go SetProjectLead; app/leadkeep.go leadRows, leadUsable; app/close_grok.go SendGrok"),
 	},
 	launch: Launch{
 		Order:          []Part{PartSkip, PartModel, PartEffort, PartPromptArg},
@@ -629,7 +644,7 @@ var antigravity = Kind{
 	promptFlag:    "--prompt-interactive",
 	process:       "antigravity",
 	catalog:       &antigravityCatalog,
-	conversations: []Conversation{ConversationOwnFolder},
+	conversations: []Conversation{ConversationOwnFolder, ConversationInOpenFile},
 	StartNote:     "On its first start in a folder it asks whether you trust that folder; Arbor never answers that for you. ",
 	invocation:    antigravityInvocation,
 	features:      antigravityFeatures,
@@ -640,7 +655,7 @@ var antigravity = Kind{
 		Notify:        {Allowed: true, Note: "working, asking and idle are read from its screen, and finished is said after two idle reads in a row; a screen that shows none of them reads running", Ref: "agentsview/agents_antigravity.go AntigravityScreen, AntigravityAsks, countsScreen; agentsview/notify.go codexSeen, settleScreens, diffCodex"},
 		Usage: yesIf("only one Arbor started in a worktree of its own, in the conversation its record learned there: the row shows the share of the context window Antigravity estimated for its last turn and its model, and the right pane what the conversation used, read from that conversation's own file; none once Antigravity's own list names another conversation for the folder",
 			"agentsview/agents_program_tokens.go programTargets, readPrograms; agentsview/agents_lead.go agyConversation; agycli/conversations.go StandingOf; tokens/programs.go ReadAntigravity, antigravityContext, antigravitySpent"),
-		Pause:  yesIf("only one Arbor started in a worktree of its own, in the conversation its record learned there from Antigravity's own list of each folder's last conversation", "agentops/ship.go planFolder, startPause; agentops/conversation.go conversationOf, learnConversations; agentsview/agents_resume.go resumeConversation; agycli/conversations.go Learned, StandingOf"),
+		Pause:  yesIf("only one Arbor started in a worktree of its own, in the conversation its record learned there from Antigravity's own list of each folder's last conversation; when its own process has another one open instead, it is left running with the reason", "agentops/ship.go planFolder, startPause; agentops/conversation.go conversationOf, learnConversations; agentsview/agents_resume.go resumeConversation; agycli/conversations.go Learned, StandingOf"),
 		Branch: notYet("Antigravity", "branch"),
 		Fold:   notYet("Antigravity", "fold"),
 		Close: yesIf("only one Arbor started in a worktree of its own, in the conversation its record learned there. Arbor types its own one-line wrap-up, waits until it is idle with its last lines on screen, and starts it again in a new conversation with the same model and permission choice",
@@ -653,7 +668,8 @@ var antigravity = Kind{
 		AutoReview:   {Reason: "Antigravity's tools can change files, so it never posts a review with nobody watching"},
 		OutsideCheck: {Reason: "Antigravity's tools can change files, so it never posts a review with nobody watching"},
 		Headless:     {Reason: "Arbor's own small jobs run on Claude Code, Codex or OpenCode, not Antigravity yet"},
-		Drive:        {Reason: "Arbor never types into an Antigravity agent on its own"},
+		Drive:        {Reason: "Arbor hasn't built autopilot's done check and usage limit for Antigravity yet"},
+		Lead:         yesIf(leadNote, "agentsview/agents_lead.go SetProjectLead; app/leadkeep.go leadRows, leadUsable; app/close_agy.go SendAntigravity"),
 	},
 	launch: Launch{
 		Order:          []Part{PartSkip, PartModel, PartEffort, PartPromptArg},
@@ -673,6 +689,7 @@ var antigravity = Kind{
 var muse = Kind{
 	ID: IDMuse, Runtime: "muse", Program: "muse", Name: "Muse Code",
 	Mark: "❖", Letter: "M", shows: true,
+	BriefTool:     "arbor_brief",
 	AsksByDefault: true,
 	Tracking:      TrackByRowKey,
 	FirstPrompt:   PromptArg,
@@ -680,7 +697,7 @@ var muse = Kind{
 	Support:       SupportScreen,
 	skipFlag:      "--disable-approval",
 	invocation:    museInvocation,
-	conversations: []Conversation{ConversationOwnFolder},
+	conversations: []Conversation{ConversationOwnFolder, ConversationHeld},
 	catalog:       &museCatalog,
 	features:      museFeatures,
 	rules: map[Action]Rule{
@@ -690,15 +707,15 @@ var muse = Kind{
 			"tmuxdesk/museinput.go MuseReadiness, MuseInputText, musePasted; tmuxdesk/answer.go pasteReply; agentsview/answer.go answerTargetOf; agentsview/held.go heldAgent, heldByProcess, sendHeld"),
 		Notify: {Allowed: true, Note: "working, asking and idle are read from the current turn on its screen, from the last message or the header of a fresh start down to its box, so a trust question answered earlier stays out; idle is an empty box (its dim hint counts as empty) with its status row under it and no working or asking line in the turn; finished is said after two idle reads in a row; a screen that shows none of them reads unknown, and r, d and w type nothing into it", Ref: "agentsview/agents_muse.go MuseScreen, MuseAsks; tmuxdesk/museinput.go MuseScreen; agentsview/notify.go codexSeen, settleScreens, diffCodex"},
 		Usage:  {Reason: "Arbor shows no usage for Muse Code yet (needs a Meta account)"},
-		Pause: yesIf("only one Arbor started in a worktree of its own, in the session its record learned there: the one whose lock file in Muse Code's own folder names the agent's own process on this computer, with the agent's worktree as its workspace; Arbor types /exit, its own quit, only while it is idle at an empty input box, leaves it running and says why when it is not, ends its pane if it does not quit after /exit, and w starts it again with muse resume and that session's id, on the same model and effort",
-			"agentops/ship.go planFolder, startPause; agentops/conversation.go conversationOf, learnConversations; agentsview/agents_resume.go resumeConversation; musecli/sessions.go Learned, Refusal"),
+		Pause: yesIf("only one Arbor started, in a worktree of its own or in the project folder, in the session whose lock file in Muse Code's own folder names the agent's own process on this computer, with the agent's folder as its workspace; in a folder others share Arbor reads that lock again at every use, and when it is missing, older than the process or another process's, or two sessions fit, it says it can't tell and does nothing; Arbor types /exit, its own quit, only while it is idle at an empty input box, leaves it running and says why when it is not, ends its pane if it does not quit after /exit, and w starts it again with muse resume and that session's id, on the same model and effort",
+			"agentops/ship.go planFolder, startPause; agentops/conversation.go conversationOf, heldConversation, learnConversations; agentsview/agents_resume.go resumeConversation; musecli/sessions.go Learned, ReadLocks, Refusal"),
 		Branch: {Reason: "Arbor can't branch Muse Code agents yet: Muse Code copies a session only through /fork typed into the running agent, and Arbor does not type it"},
 		Fold:   notYet("Muse Code", "fold"),
-		Close: yesIf("only one Arbor started in a worktree of its own, in the session its record learned there. Arbor types its own one-line wrap-up through the reply check, waits until it is idle with the wrap-up's labelled last lines on screen, quits it with /exit (or ends its pane), and starts it again in a new session, on the same model and effort; the new session is learned the same way, never the old one",
+		Close: yesIf("only one Arbor started, in a worktree of its own or in the project folder, in the session its own process has open, as for w. Arbor types its own one-line wrap-up through the reply check, waits until it is idle with the wrap-up's labelled last lines on screen, quits it with /exit (or ends its pane), and starts it again in a new session, on the same model and effort; the new session is learned the same way, never the old one",
 			"app/close.go closeCheck; app/close_agy.go closeStartedFresh; app/close_muse.go SendMuse, closeMuseSummaryCmd, closeStartMuseCmd; agentsview/agents_agy_fresh.go StartScreenFresh; tmuxdesk/museinput.go MuseAnswer"),
-		Restart: yesIf("only one Arbor started in a worktree of its own, in the session its record learned there: stopped with /exit as for w, and started again with muse resume and that session's id, on the same model and effort",
-			"agentops/restartall.go planRestart, restartConversation; musecli/sessions.go Refusal"),
-		BringBack: yesIf("only one Arbor started in a worktree of its own, in the session its record learned there, when no other Muse Code has that session open: started again with muse resume and that session's id, on the same model and effort",
+		Restart: yesIf("only one Arbor started, in a worktree of its own or in the project folder, in the session its own process has open: stopped with /exit as for w, and started again with muse resume and that session's id, on the same model and effort",
+			"agentops/restartall.go planRestart, restartConversation; musecli/sessions.go ReadLocks, Refusal"),
+		BringBack: yesIf("only one Arbor started, in a worktree of its own or in the project folder, in the session its record learned while it ran, when no other Muse Code has that session open and, in the project folder, no other agent's record has it and its last process left no lock on another one: started again with muse resume and that session's id, on the same model and effort; one in the project folder whose session Arbor had not learned when the computer restarted ends",
 			"agentops/restore.go restartCandidate, restoreItemFor; agentsview/agents_restore.go RestoreAgent; tmuxdesk/restore.go RestoreRecorded; musecli/sessions.go Refusal"),
 		Delete: yesIf("one Arbor started only in the pane it recorded: Arbor types /exit, its own quit, only while it is idle at an empty input box and its pane is in no tmux mode, presses Enter only when its list of commands shows /exit alone, waits for it to end, and ends the pane if it does not; a paused or restart-stopped one is only forgotten; one Arbor has no record of starting (its record was lost, or another Arbor started it) only when the Agents view lists it in a pane of a tmux session of its own, not the one Arbor is in, in the folder its record names, and the program itself is proved there when d is pressed and again at y (its command line, pid and start time): as the pane's own process it is quit the same way, with /exit first; below a shell only its own process ends, by /exit or else SIGTERM, and the shell and pane stay; with no such proof it is refused",
 			"agentops/deleteagent.go planDelete, planDeleteStarted, planDeleteFound, findProcess, deleteStartedRun; tmuxdesk/foundagent.go FindAgent, EndFound; tmuxdesk/quit.go QuitStarted, quitCheck, quitShowsPicked; tmuxdesk/museinput.go museQuitReady, museQuitPicked"),
@@ -706,10 +723,12 @@ var muse = Kind{
 		AutoReview:   {Reason: "Muse Code's tools can change files, so it never posts a review with nobody watching"},
 		OutsideCheck: {Reason: "Muse Code's tools can change files, so it never posts a review with nobody watching"},
 		Headless:     {Reason: "Arbor's own small jobs run on Claude Code, Codex or OpenCode, not Muse Code yet"},
-		Drive:        {Reason: "Arbor never types into a Muse Code agent on its own"},
+		Drive:        {Reason: "Arbor hasn't built autopilot's done check and usage limit for Muse Code yet"},
+		Lead:         yesIf(leadNote, "agentsview/agents_lead.go SetProjectLead; app/leadkeep.go leadRows, leadUsable; app/close_muse.go SendMuse"),
 	},
 	launch: Launch{
 		Order:          []Part{PartSkip, PartModel, PartEffort, PartPromptArg},
+		Helpers:        HelperGive{Way: HelpersJSON, Flag: "--agents", Prefix: "arbor-", LettersOnly: true},
 		PermissionFlag: "--approval-mode",
 		Permissions:    []string{"untrusted", "on-request"},
 		ModelFlag:      "--model",

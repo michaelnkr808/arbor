@@ -61,7 +61,7 @@ func TestAGrokSpecialistGetsTheProjectLinesInItsOnePromptArgument(t *testing.T) 
 	}
 	plain := tmuxdesk.StartOptions{Program: "grok", Name: "gy", Dir: r.alpha.Path}
 	r.run(t, r.s.startAgentAs(plain, r.alpha.ID, "", false, "", false))
-	if got := r.opts[len(r.opts)-1]; len(got.Args) != 0 {
+	if got := r.opts[len(r.opts)-1]; len(got.Args) != 1 || !strings.Contains(got.Args[0], ws.BriefPath(r.alpha.ID)) {
 		t.Errorf("a Grok Build start with no identity got %q", got.Args)
 	}
 }

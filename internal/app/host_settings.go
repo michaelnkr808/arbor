@@ -14,6 +14,7 @@ import (
 	"github.com/michaelnkr808/arbor/internal/keys"
 	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/settingsview"
+	"github.com/michaelnkr808/arbor/internal/workspace"
 )
 
 // This file is where the shell and the Settings page meet. The page itself lives in internal/settingsview.
@@ -73,6 +74,10 @@ func (h settingsHost) ReloadNotifyConfig() { h.m.reloadNotifyConfig() }
 func (h settingsHost) HookLastWords() map[string]string { return h.m.HookLastWords() }
 
 var _ settingsview.MCPCopyHost = settingsHost{}
+
+var _ settingsview.HelperHost = settingsHost{}
+
+func (h settingsHost) HelperAnswers() workspace.HelperAnswers { return h.m.agents.HelperAnswers() }
 
 // CopyText copies a line to the tmux buffer, and to the clipboard when tmux's
 // set-clipboard allows (tmuxdesk CopyText), for the MCP tab's add lines.
@@ -242,6 +247,9 @@ func (m *Model) statusMessage() string {
 	}
 	if m.flowNote != "" { // a flow's result, until the next key (keepFlowNote)
 		return m.flowNote
+	}
+	if m.home.closeSaid.line != "" {
+		return m.home.closeSaid.line
 	}
 	if m.saveNotice != "" {
 		return m.saveNotice

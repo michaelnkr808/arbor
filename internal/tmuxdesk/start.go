@@ -385,7 +385,7 @@ func (d *Desk) Start(ctx context.Context, o StartOptions) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	program, written, err := d.programWritten(&o)
+	program, written, err := d.programFor(ctx, &o)
 	if err != nil {
 		return "", err
 	}
@@ -408,7 +408,7 @@ func (d *Desk) startChecked(outer context.Context, o StartOptions, name, program
 	if o.childEnv() {
 		o.unset = d.serverEnvStrip(ctx)
 	}
-	if o, err = d.besideOwnersOpenCode(ctx, o); err != nil {
+	if o, err = d.besideOwnersOpenCode(ctx, o, program); err != nil {
 		return "", true, err
 	}
 	copied, err := d.copyForFork(outer, program, o)
@@ -421,9 +421,9 @@ func (d *Desk) startChecked(outer context.Context, o StartOptions, name, program
 	}
 	o = d.withMail(o, name)
 	args := startArgs(name, program, o)
-	record := startMCPPrint(o, args) != ""
+	record, watch := startMCPPrint(o, args) != "", o.helpersHeld().claude != ""
 	call := args
-	if record {
+	if record || watch {
 		// The record goes on the pane the start made, named by the id tmux
 		// prints: a hook in the owner's tmux.conf may split a new window, so
 		// the session's active pane need not be the agent's.
@@ -435,9 +435,14 @@ func (d *Desk) startChecked(outer context.Context, o StartOptions, name, program
 		if nothing && copied {
 			err = d.dropCopy(outer, program, o, err)
 		}
+		if again, ok := o.linesRefused(ctx, newSessionAnswer(err, out)); ok {
+			return d.startChecked(outer, again, name, program)
+		}
 		return "", nothing, startError(o, err)
 	}
-	if pane := strings.TrimSpace(out); record && paneIDRe.MatchString(pane) {
+	pane := strings.TrimSpace(out)
+	d.watchHelpers(o, pane)
+	if record && paneIDRe.MatchString(pane) {
 		d.setMCPOption(ctx, pane, o, args) // which list of Arbor's MCP servers it got (mcp.go)
 	}
 	return name, false, nil
@@ -544,6 +549,7 @@ func (d *Desk) programWritten(o *StartOptions) (string, string, error) {
 		return "", "", err
 	}
 	d.prepareMCP(o)
+	d.prepareHelpers(o, path)
 	written, err := d.writeOpenCodeConfig(o)
 	return path, written, err
 }
@@ -551,6 +557,9 @@ func (d *Desk) programWritten(o *StartOptions) (string, string, error) {
 func startError(o StartOptions, err error) error {
 	if o.openCodeConfig != "" && o.PromptFile != "" && strings.Contains(err.Error(), "unknown option") {
 		return fmt.Errorf("an OpenCode agent from an identity needs tmux 3.2 or later, which can hand a session its own variables (new-session -e); update tmux or start it without an identity: %w", err)
+	}
+	if o.openCodeConfig != "" && o.Model == "" && len(o.mcpOpenCode()) == 0 && strings.Contains(err.Error(), "unknown option") {
+		return fmt.Errorf("an OpenCode agent with your workers as its own subagents needs tmux 3.2 or later, which can hand a session its own variables (new-session -e); update tmux or delete the workers that fit OpenCode: %w", err)
 	}
 	if o.openCodeConfig != "" && o.Model == "" && strings.Contains(err.Error(), "unknown option") {
 		return fmt.Errorf("an OpenCode agent handed Arbor's MCP servers needs tmux 3.2 or later, which can hand a session its own variables (new-session -e); update tmux or turn Arbor's servers off for this project: %w", err)
@@ -563,12 +572,17 @@ func startError(o StartOptions, err error) error {
 
 func (d *Desk) writeOpenCodeConfig(o *StartOptions) (string, error) {
 	l := startKind(o.Program).Launch()
-	if l.ModelConfigEnv == "" || o.Model == "" && o.PromptFile == "" && len(o.mcpOpenCode()) == 0 {
+	if l.ModelConfigEnv == "" || o.Model == "" && o.PromptFile == "" && len(o.mcpOpenCode()) == 0 && len(o.helperOpenCode()) == 0 {
 		return "", nil
 	}
 	dir := d.OpenCodeConfigDir
 	if (dir == "" || !filepath.IsAbs(dir)) && o.Model == "" && o.PromptFile == "" {
-		noteMCP("OpenCode was handed none of Arbor's MCP servers: Arbor's folder for OpenCode settings is not known")
+		if len(o.mcpOpenCode()) > 0 {
+			noteMCP("OpenCode was handed none of Arbor's MCP servers: Arbor's folder for OpenCode settings is not known")
+		}
+		if len(o.helperOpenCode()) > 0 {
+			noteHelpers("OpenCode starts without your workers as its own subagents: Arbor's folder for OpenCode settings is not known")
+		}
 		o.mcp = nil
 		return "", nil
 	}
@@ -594,6 +608,9 @@ func (d *Desk) writeOpenCodeConfig(o *StartOptions) (string, error) {
 	}
 	if mcp := o.mcpOpenCode(); len(mcp) > 0 {
 		settings["mcp"] = mcp
+	}
+	if agents := o.helperOpenCode(); len(agents) > 0 {
+		settings[l.Helpers.Key] = agents
 	}
 	data, err := json.Marshal(settings)
 	if err != nil {
@@ -654,14 +671,28 @@ func openCodeEnvArgs(l programs.Launch, o StartOptions) []string {
 	return []string{"-e", l.ModelConfigEnv + "=" + o.openCodeConfig}
 }
 
-func (d *Desk) besideOwnersOpenCode(ctx context.Context, o StartOptions) (StartOptions, error) {
+func (d *Desk) besideOwnersOpenCode(ctx context.Context, o StartOptions, programPath string) (StartOptions, error) {
 	l := startKind(o.Program).Launch()
 	if o.openCodeConfig == "" || strings.HasPrefix(o.openCodeConfig, "{") || l.ModelConfigEnv == "" || l.ConfigContentEnv == "" {
 		return o, nil
 	}
 	own, err := d.ownersOpenCodeSettings(ctx, l)
-	if err != nil && o.Model == "" && o.PromptFile == "" && len(o.mcpOpenCode()) > 0 {
-		noteMCP(startKind(o.Program).Name + " was handed none of Arbor's MCP servers: your tmux environment sets both " + l.ModelConfigEnv + " and " + l.ConfigContentEnv + ", and Arbor won't replace either of yours")
+	if err != nil && o.onlyLines(ctx) {
+		noteLines(o.Name, bothSettingsSet(l))
+		o.PromptFile = ""
+		if o.bareOpenCode() {
+			o.openCodeConfig = ""
+			return o, nil
+		}
+	}
+	if err != nil && o.Model == "" && o.PromptFile == "" && len(o.mcpOpenCode())+len(o.helperOpenCode()) > 0 {
+		why := ": " + bothSettingsSet(l)
+		if len(o.mcpOpenCode()) > 0 {
+			noteMCP(startKind(o.Program).Name + " was handed none of Arbor's MCP servers" + why)
+		}
+		if len(o.helperOpenCode()) > 0 {
+			noteHelpers(startKind(o.Program).Name + " starts without your workers as its own subagents" + why)
+		}
 		o.mcp, o.openCodeConfig = nil, ""
 		return o, nil
 	}
@@ -673,6 +704,16 @@ func (d *Desk) besideOwnersOpenCode(ctx context.Context, o StartOptions) (StartO
 		return o, fmt.Errorf("the OpenCode settings file Arbor wrote can't be read: %w", err)
 	}
 	o.openCodeConfig = strings.TrimSpace(string(data))
+	if len(o.helperOpenCode()) > 0 {
+		fitted, left, err := fitOpenCode(o, programPath, data)
+		if err != nil {
+			return o, err
+		}
+		k := startKind(o.Program)
+		saidLeft(k, left)
+		rememberLeft(k, left)
+		return fitted, nil
+	}
 	return o, nil
 }
 
@@ -1117,6 +1158,7 @@ func startArgs(name, programPath string, o StartOptions) []string {
 	args = append(args, l.Fixed...)
 	if k.IsMuse() {
 		args = append(args, o.mcpArgs()...)
+		args = append(args, o.helperArgs()...)
 	}
 	if !k.IsClaudeCode() {
 		gitWords := codexProfileWords(k, o, codexMailDir(k, o, name))
@@ -1275,6 +1317,7 @@ func claudeFlags(o StartOptions) []string {
 	// goes here, where a flag always follows it (o.Args and the owner's
 	// flags are flags with their values, then --resume) or the line ends.
 	args = append(args, mcpFlags(o)...)
+	args = append(args, helperFlags(o)...)
 	args = append(args, o.Args...)
 	// Each word goes to tmux as one argument of its command line, and tmux
 	// reads an argument that ends in ";" as the end of its command (the next

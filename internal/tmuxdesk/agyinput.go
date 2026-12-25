@@ -2,6 +2,7 @@ package tmuxdesk
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -11,6 +12,7 @@ const (
 	antigravityBusyMark = "esc to cancel"
 	antigravityNavigate = "↑/↓ Navigate"
 	antigravityPrompt   = ">"
+	antigravityNotice   = "┃"
 	// AntigravityAskingWhy is why a reply to an Antigravity agent that asks
 	// something is refused: Arbor never answers its questions by typing.
 	AntigravityAskingWhy = "It's asking a question; answer it in its pane"
@@ -191,20 +193,49 @@ func AntigravityAnswer(screen string) string {
 	if !found || !top {
 		return ""
 	}
-	end := len(lines) - 3 - len(rows)
-	from := -1
-	for i := end - 1; i >= 0; i-- {
-		if t := strings.TrimSpace(lines[i]); t == antigravityPrompt || strings.HasPrefix(t, antigravityPrompt+" ") {
-			from = i
-			break
-		}
-	}
+	above := lines[:len(lines)-3-len(rows)]
+	from := antigravityLastMessage(above)
 	if from < 0 {
 		return ""
 	}
+	return antigravitySaid(above[from+1:])
+}
+
+func antigravityLastMessage(above []string) int {
+	for i := len(above) - 1; i >= 0; i-- {
+		if t := strings.TrimSpace(above[i]); t == antigravityPrompt || strings.HasPrefix(t, antigravityPrompt+" ") {
+			return i
+		}
+	}
+	return -1
+}
+
+func antigravitySaid(lines []string) string {
 	var out []string
-	for _, l := range lines[from+1 : end] {
+	for _, l := range lines {
 		out = append(out, strings.TrimLeft(l, " ●"))
 	}
 	return strings.Join(out, "\n")
+}
+
+var antigravityBanner = regexp.MustCompile(`^[\s▀▄]*Antigravity CLI \d+(\.\d+)*$`)
+
+func AntigravityLastAnswer(screen string) string {
+	lines := cleanLines(screen)
+	rows, top, found := antigravityBox(lines)
+	if !found || !top {
+		return ""
+	}
+	above := lines[:len(lines)-3-len(rows)]
+	since := above[antigravityLastMessage(above)+1:]
+	if slices.ContainsFunc(since, antigravityBanner.MatchString) {
+		return ""
+	}
+	for n := len(since); n > 0; n = len(since) {
+		if last := strings.TrimSpace(since[n-1]); last != "" && !strings.HasPrefix(last, antigravityNotice) {
+			break
+		}
+		since = since[:n-1]
+	}
+	return strings.TrimSpace(antigravitySaid(since))
 }

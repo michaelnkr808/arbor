@@ -90,7 +90,7 @@ func (m *State) StartSpecialist(s SpecialistStart) (tea.Cmd, string) {
 	}
 	m.agents.StartingAgent = true
 	id, attempt := s.RequestID, s.Attempt
-	start := m.startAgentAt(opts, p.ID, first, cut, roleOf(c), startPos{specialist: true, request: id, attempt: attempt}, nil)
+	start := m.startAgentAt(opts, p.ID, first, cut, roleOf(c), startPos{specialist: true, request: id, attempt: attempt, shown: s.Picked}, nil)
 	return func() tea.Msg {
 		msg, _ := start().(AgentStartedMsg)
 		msg.SpecialistRequest, msg.SpecialistAttempt = id, attempt

@@ -40,6 +40,18 @@ func (m *State) openCodeSessions() (named map[string]string, held map[string][]s
 	return out, held
 }
 
+func (m *State) openCodeLeft() map[string][]string {
+	left := map[string][]string{}
+	for _, p := range m.host.ProjectTrees() {
+		for _, n := range p.Tree.State().Nodes {
+			if name := n.Process.TmuxSession; name != "" && len(n.LeftResumeIDs) > 0 {
+				left[name] = append(left[name], n.LeftResumeIDs...)
+			}
+		}
+	}
+	return left
+}
+
 func markOpenCodeFailed(cache *tokens.Cache, db string, panes []CodexPane, sessions map[string]string, alone []programTarget) {
 	var at []int
 	var agents []tokens.OpenCodeAgent
@@ -49,12 +61,10 @@ func markOpenCodeFailed(cache *tokens.Cache, db string, panes []CodexPane, sessi
 		}
 		panes[i].Failed = false
 		agent := tokens.OpenCodeAgent{Session: sessions[p.Name]}
-		if agent.Session == "" {
-			key := programs.ByID(programs.IDOpenCode).RowKey(p.Name)
-			for _, t := range alone {
-				if t.OpenCode && t.Key == key {
-					agent = tokens.OpenCodeAgent{Dir: t.Dir, Since: t.Since, Session: t.Session, Shared: t.Shared, Taken: t.Taken, Title: t.Title}
-				}
+		key := programs.ByID(programs.IDOpenCode).RowKey(p.Name)
+		for _, t := range alone {
+			if t.OpenCode && t.Key == key {
+				agent = tokens.OpenCodeAgent{Dir: t.Dir, Since: t.Since, Session: t.Session, Shared: t.Shared, Taken: t.Taken, Title: t.Title}
 			}
 		}
 		if agent.Session == "" && agent.Dir == "" {

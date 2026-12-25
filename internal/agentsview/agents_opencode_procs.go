@@ -32,6 +32,7 @@ type openCodeSeen struct {
 	titles  map[string]string
 	named   map[string]string
 	held    map[string][]string
+	left    map[string][]string
 }
 
 func lookOpenCode(ctx context.Context, desk *tmuxdesk.Desk, named map[string]string, held map[string][]string) *openCodeSeen {
@@ -172,6 +173,17 @@ func (s *openCodeSeen) takenFrom(name string, sessions map[string]string, outsid
 	}
 	slices.Sort(out)
 	return slices.Compact(out)
+}
+
+func (s *openCodeSeen) heldBy(name string) []string {
+	var out []string
+	for id, holders := range s.held {
+		if slices.Contains(holders, name) && !slices.Contains(s.left[name], id) {
+			out = append(out, id)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 func (s *openCodeSeen) outsider(dir string, ours map[int]bool) bool {

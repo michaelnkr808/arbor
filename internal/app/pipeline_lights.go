@@ -1,6 +1,8 @@
 package app
 
 import (
+	"os"
+	"strings"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -10,11 +12,17 @@ import (
 )
 
 const (
-	lightEvery = 125 * time.Millisecond
-	driftEvery = 250 * time.Millisecond
+	lightEvery = time.Second / 30
+	driftEvery = time.Second / 20
+	stepEvery  = 125 * time.Millisecond
+	crawlEvery = 250 * time.Millisecond
 	fadeEvery  = pipeline.FadeEvery / 8
 	lightLook  = 4 * time.Second
+	wholeEvery = 5 * time.Second
+	farShare   = 2
 )
+
+var lightsFar = os.Getenv("SSH_CONNECTION") != "" || os.Getenv("SSH_TTY") != ""
 
 type lightTickMsg struct{ gen int }
 
@@ -24,12 +32,11 @@ type lightLookMsg struct {
 }
 
 type keptPage struct {
-	team, ok, hinted, keyed, statused bool
-	t                                 pipeline.Team
-	index, count                      int
-	hints                             []ui.Hint
-	keys                              string
-	status                            pipeline.Status
+	team, ok, hinted, statused bool
+	t                          pipeline.Team
+	index, count               int
+	hints                      []ui.Hint
+	status                     pipeline.Status
 }
 
 type lightsState struct {
@@ -48,6 +55,18 @@ type lightsState struct {
 	pane    string
 	hidden  bool
 	looking bool
+	page    lightsPage
+	usual   time.Duration
+	due     time.Time
+}
+
+type lightsPage struct {
+	drawn ui.LightPage
+	frame string
+	lines []string
+	cut   map[int][2]string
+	top   int
+	at    time.Time
 }
 
 func (m *Model) lightsOnPage() bool {
@@ -94,17 +113,30 @@ func (m *Model) lightsWant() (time.Duration, bool) {
 	fades := l.needs && !ui.PlainTerminal()
 	switch {
 	case m.lightsOnPage():
-		switch {
-		case l.motion.Running(m.oneNow()):
-			return lightEvery, true
-		case fades:
-			return fadeEvery, true
-		}
-		return driftEvery, l.busy && (l.fresh || l.lit)
+		return lightsRate(l.motion.Running(m.oneNow()), l.busy && (l.fresh || l.lit), fades, ui.LightsGlide(), lightsFar)
 	case m.lightsOnList():
 		return fadeEvery, fades && (l.fresh || l.head)
 	}
 	return 0, false
+}
+
+func lightsRate(pass, work, fades, glide, far bool) (time.Duration, bool) {
+	quick, slow := stepEvery, crawlEvery
+	if glide {
+		quick, slow = lightEvery, driftEvery
+		if far {
+			quick, slow = quick*farShare, slow*farShare
+		}
+	}
+	switch {
+	case pass:
+		return quick, true
+	case work && fades:
+		return min(slow, fadeEvery), true
+	case fades:
+		return fadeEvery, true
+	}
+	return slow, work
 }
 
 func (m *Model) lightsSync() tea.Cmd {
@@ -135,6 +167,8 @@ func (m *Model) lightsNext(every time.Duration) tea.Cmd {
 	l.ticking = true
 	l.gen++
 	gen := l.gen
+	every = pipeline.Pace(every, l.usual)
+	l.due = time.Now().Add(every)
 	return tea.Tick(every, func(time.Time) tea.Msg { return lightTickMsg{gen: gen} })
 }
 
@@ -203,11 +237,77 @@ func (m *Model) lightsUpdate(msg tea.Msg) (cmd tea.Cmd, taken bool) {
 			l.at = time.Time{}
 			return nil, true
 		}
+		began := time.Now()
+		late := max(0, began.Sub(l.due))
 		l.at = m.oneNow()
-		m.frameFresh, m.frameReuse, l.quick = false, false, true
+		m.lightsDraw()
+		l.usual = pipeline.Usual(l.usual, max(late, time.Since(began), ui.LongestWrite()))
 		return m.lightsNext(every), true
 	}
 	return nil, false
+}
+
+func (m *Model) lightsDraw() {
+	l := &m.pipe.lights
+	if m.lightsOnPage() && m.frameFresh && l.at.Sub(l.page.at) < wholeEvery && m.lightsMove() {
+		m.frameReuse = true
+		return
+	}
+	m.frameFresh, m.frameReuse, l.quick = false, false, true
+	m.View()
+	m.frameReuse = true
+}
+
+func (m *Model) lightsMove() bool {
+	p := &m.pipe.lights.page
+	if !p.drawn.Ready() || m.pipe.lights.motion.Project() != p.drawn.Project() {
+		return false
+	}
+	if p.frame != m.frame && !p.hold(m.frame) {
+		return false
+	}
+	rows, lit := p.drawn.Move(m.pipe.lights.motion.Lights(p.drawn.Team(), m.pipe.lights.at), m.lightsFade())
+	m.pipe.lights.lit = lit
+	changed := false
+	for i, row := range rows {
+		ends, ok := p.cut[i]
+		if !ok {
+			return false
+		}
+		if line := ends[0] + ui.OnPage(row) + ends[1]; line != p.lines[p.top+i] {
+			p.lines[p.top+i], changed = line, true
+		}
+	}
+	if changed {
+		m.frame = strings.Join(p.lines, "\n")
+		p.frame = m.frame
+		m.frameDraws++
+	}
+	return true
+}
+
+func (p *lightsPage) hold(frame string) bool {
+	rows := p.drawn.Rows()
+	p.frame, p.lines, p.cut = "", strings.Split(frame, "\n"), make(map[int][2]string, len(rows))
+	for i := range rows {
+		rows[i] = ui.OnPage(rows[i])
+	}
+	for top := 0; top+len(rows) <= len(p.lines); top++ {
+		found := true
+		for i, row := range rows {
+			before, after, ok := strings.Cut(p.lines[top+i], row)
+			if !ok {
+				found = false
+				break
+			}
+			p.cut[i] = [2]string{before, after}
+		}
+		if found && len(rows) > 0 {
+			p.top, p.frame = top, frame
+			return true
+		}
+	}
+	return false
 }
 
 func (m *Model) lightsFade() float64 {
@@ -219,9 +319,12 @@ func (m *Model) lightsFade() float64 {
 
 func (m *Model) lightsOver(v ui.TeamView) ui.TeamView {
 	l := &m.pipe.lights
+	l.page = lightsPage{}
 	if l.at.IsZero() || l.motion.Project() != v.Team.Project.ID {
 		return v
 	}
+	l.page.at = l.at
+	v.Page = &l.page.drawn
 	v.Lights, v.Fade, v.Lit = l.motion.Lights(v.Team, l.at), m.lightsFade(), &l.lit
 	return v
 }

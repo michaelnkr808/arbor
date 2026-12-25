@@ -105,6 +105,7 @@ const (
 	RowUsageAuto
 	RowLeadWorkers
 	RowMovingLights
+	RowUpdates
 	// rowBackendBase is not a row: the status lines of the Programs section,
 	// one per program (see programIDs), are numbered from here.
 	rowBackendBase SettingRow = 100
@@ -283,6 +284,8 @@ func (r SettingRow) label() string {
 		return "Team file"
 	case RowSweep:
 		return "Tmux sweep"
+	case RowUpdates:
+		return "New versions"
 	case RowArborTools:
 		return "Arbor's tools"
 	case RowRetire:
@@ -364,6 +367,8 @@ func (r SettingRow) Title() string {
 		return "Team file: tell agents who else is in the project"
 	case RowSweep:
 		return "Tmux sweep: close empty sessions of known agents by itself"
+	case RowUpdates:
+		return "New versions: look for a new Arbor once a day"
 	case RowArborTools:
 		return "Arbor's tools: hand agents Arbor's own MCP server"
 	case RowRetire:
@@ -451,9 +456,11 @@ func (r SettingRow) explanation() string {
 	case RowUsageAuto:
 		return "While Arbor is open, asks Claude for a fresh usage figure (one tiny Haiku turn) when the saved one is older than 15 minutes, at most once every 15 minutes across all Arbor windows. Needs claude installed and signed in. :usage refresh still works by hand. On by default."
 	case RowTeam:
-		return "Keeps one line per agent in each project's team file and tells the agents it starts where it is, so work goes to the right teammate. :team shows it. On by default. " + programs.Without(programs.PlainStart) + " " + programs.Without(programs.AgainOnResume)
+		return "Keeps one line per agent in each project's team file and tells the agents it starts where it is, so work goes to the right teammate. :team shows it. On by default. " + strings.TrimSpace(programs.Without(programs.PlainStart)+" "+programs.Without(programs.AgainOnResume))
 	case RowSweep:
 		return "Closes, by itself, the empty tmux sessions Arbor started for agents once they have been quiet for 10 minutes. It never touches a shell or a running program; :sweep does it by hand. On by default."
+	case RowUpdates:
+		return "Asks GitHub which Arbor release is newest and offers it on Home. It sends nothing about you, this computer or your projects. Off: Arbor looks only when you type :update. On by default."
 	case RowArborTools:
 		return "Gives " + programs.With(programs.ArborTools) + " agents Arbor starts the arbor MCP server, so each can see its teammates, message them and ask for a specialist or a worker. It can never stop or delete an agent, and starts one only for a worker request while leads may start workers without asking. On by default. " + programs.Without(programs.ArborTools)
 	case RowRetire:
@@ -475,9 +482,9 @@ func (r SettingRow) explanation() string {
 	case RowCodexRead:
 		return "Once a day the checker reads each lead's autopilot decisions log and flags the decisions it questions in the inbox. On by default."
 	case RowRules:
-		return "Your rules.md in Arbor's home, put first in the prompt of the agents Arbor starts in a project. Claude Code agents get it at every start, restart and resume, but not a branch; Codex, OpenCode, Antigravity, Grok Build and Muse Code agents get it only along with a prompt Arbor hands them at the start, such as an identity's, so one started with no prompt gets none. " + programs.Without(programs.PlainStart) + " ↵ opens it in your editor; Arbor never writes it."
+		return "Your rules.md in Arbor's home, put first in the prompt of the agents Arbor starts in a project. Claude Code agents get it at every start, restart and resume, but not a branch; Codex, OpenCode, Antigravity, Grok Build and Muse Code agents get it only along with a prompt Arbor hands them at the start, an identity's or the lines about their project, so one started with no prompt gets none. " + programs.Without(programs.PlainStart) + "↵ opens it in your editor; Arbor never writes it."
 	case RowLeadPrompt:
-		return "A file whose text Arbor adds to a project lead's prompt at every start on " + programs.With(programs.LeadPrompt) + " (on OpenCode only with an identity); a specialist never gets it. " + programs.Without(programs.LeadPrompt) + " Arbor only reads it, and a missing file is skipped."
+		return "Your own rules for a project's lead, on " + programs.With(programs.LeadPrompt) + ". Claude Code and OpenCode leads get its text at every start; the others are told once to read the copy Arbor keeps in its home. A worker or specialist never gets it. " + programs.Without(programs.LeadPrompt) + "Arbor only reads the file."
 	default:
 		// other rows are explained below
 	}
@@ -520,7 +527,7 @@ func (r SettingRow) keysHint() string {
 		return "␣ or ↵ cycles 85, 90, 95, 100%"
 	case RowOpenCodeCap:
 		return "␣ or ↵ cycles $1, $2, $5, $10, $20"
-	case RowTeam, RowSweep, RowUsageAuto, RowArborTools, RowCodexAuto, RowCodexRead, RowLeadWorkers:
+	case RowTeam, RowSweep, RowUpdates, RowUsageAuto, RowArborTools, RowCodexAuto, RowCodexRead, RowLeadWorkers:
 		return "␣ or ↵ turns it on or off"
 	case RowCodexChecks:
 		return "␣ or ↵ cycles off, 2, 4, 6, 10, 20"
@@ -636,6 +643,11 @@ func (s *State) SettingValue(r SettingRow) string {
 		return "off"
 	case RowSweep:
 		if st.AutoSweep() {
+			return "on"
+		}
+		return "off"
+	case RowUpdates:
+		if st.UpdateLook() {
 			return "on"
 		}
 		return "off"
@@ -1090,6 +1102,9 @@ func (s *State) changeSetting(h Host, r SettingRow, viaEnter bool) {
 		s.SaveSetting(h, "Team file", func(st *keys.Settings) { st.TeamOff = !st.TeamOff })
 	case RowSweep:
 		s.SaveSetting(h, "Tmux sweep", func(st *keys.Settings) { st.SweepOff = !st.SweepOff })
+	case RowUpdates:
+		off := s.Settings.UpdateLook()
+		s.SaveSetting(h, "New versions", func(st *keys.Settings) { st.UpdateLookOff = off })
 	case RowArborTools:
 		s.SaveSetting(h, "Arbor's tools", func(st *keys.Settings) { st.ArborToolsOff = !st.ArborToolsOff })
 	case RowRetire:
@@ -1461,6 +1476,7 @@ func (s *State) saveLeadPrompt(h Host, text string) bool {
 // the list's own settings keys.
 func (s *State) SaveSetting(h Host, what string, change func(*keys.Settings)) bool {
 	next := s.Settings.Clone()
+	s.keepUpdateLook(&next)
 	change(&next)
 	if err := keys.SaveSettings(s.SettingsPath, next); err != nil {
 		h.Notice("Could not save " + what + ": " + err.Error())
@@ -1471,6 +1487,12 @@ func (s *State) SaveSetting(h Host, what string, change func(*keys.Settings)) bo
 	h.Notice("Saved")
 	forgetClaudePick(h, prev, next)
 	return true
+}
+
+func (s *State) keepUpdateLook(next *keys.Settings) {
+	if saved, err := keys.LoadSettings(s.SettingsPath); err == nil && saved.FromFile {
+		next.UpdateLookOff = saved.UpdateLookOff
+	}
 }
 
 // pickerMemory is the Arbor home's memory of what the c picker last started

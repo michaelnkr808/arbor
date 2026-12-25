@@ -18,10 +18,10 @@ type TeamView struct {
 	Picked   string
 	Now      time.Time
 	Status   pipeline.Status
-	Keys     string
 	Lights   []pipeline.Light
 	Fade     float64
 	Lit      *bool
+	Page     *LightPage
 }
 
 type fcls int
@@ -89,10 +89,28 @@ type fcell struct {
 type flowCanvas struct {
 	w, h  int
 	cells [][]fcell
+	opens map[inkKey]string
+}
+
+type inkKey struct {
+	cls fcls
+	paint
+}
+
+func (c *flowCanvas) ink(p paint, cls fcls, text string) string {
+	open, known := c.opens[inkKey{cls, p}]
+	if !known {
+		open = sgrOpen(p.style(cls))
+		c.opens[inkKey{cls, p}] = open
+	}
+	if open == "" {
+		return text
+	}
+	return open + text + "\x1b[0m"
 }
 
 func newFlowCanvas(w, h int) *flowCanvas {
-	c := &flowCanvas{w: max(0, w), h: max(0, h), cells: make([][]fcell, max(0, h))}
+	c := &flowCanvas{w: max(0, w), h: max(0, h), cells: make([][]fcell, max(0, h)), opens: map[inkKey]string{}}
 	for i := range c.cells {
 		row := make([]fcell, c.w)
 		for j := range row {
@@ -305,29 +323,33 @@ func (c *flowCanvas) box(row, col, w, h int, title string, titleCls fcls, dashed
 
 func (c *flowCanvas) lines() []string {
 	out := make([]string, c.h)
-	for i, row := range c.cells {
-		var b, run strings.Builder
-		cur, painted := fcText, paint{}
-		flush := func() {
-			if run.Len() > 0 {
-				b.WriteString(painted.style(cur).Render(run.String()))
-				run.Reset()
-			}
-		}
-		for _, cell := range row {
-			if cell.cont {
-				continue
-			}
-			if cell.cls != cur || cell.paint != painted {
-				flush()
-				cur, painted = cell.cls, cell.paint
-			}
-			run.WriteRune(cell.r)
-		}
-		flush()
-		out[i] = b.String()
+	for i := range c.cells {
+		out[i] = c.line(i)
 	}
 	return out
+}
+
+func (c *flowCanvas) line(i int) string {
+	var b, run strings.Builder
+	cur, painted := fcText, paint{}
+	flush := func() {
+		if run.Len() > 0 {
+			b.WriteString(c.ink(painted, cur, run.String()))
+			run.Reset()
+		}
+	}
+	for _, cell := range c.cells[i] {
+		if cell.cont {
+			continue
+		}
+		if cell.cls != cur || cell.paint != painted {
+			flush()
+			cur, painted = cell.cls, cell.paint
+		}
+		run.WriteRune(cell.r)
+	}
+	flush()
+	return b.String()
 }
 
 func (c *flowCanvas) plain() []string {
@@ -547,15 +569,20 @@ func talkBetween(t pipeline.Team, a, b string) (pipeline.TeamEdge, bool) {
 
 const (
 	teamWideLeast = 100
-	teamBottom    = 8
+	teamSaidLines = 5
+	teamBottom    = teamSaidLines + 3
 )
 
 func RenderTeam(v TeamView, width, height int) []string {
 	width, height = max(1, width), max(1, height)
+	if v.Page == nil {
+		v.Page = &LightPage{}
+	}
+	v.Page.begin(v, width, height)
 	var out []string
 	if height > teamBottom+6 {
 		if lines, ok := renderTeamWide(v, width, height-teamBottom); ok {
-			out = append(lines, teamBottomLines(v, width, teamBottom, true)...)
+			out = append(lines, teamBottomLines(v, width)...)
 		}
 	}
 	if out == nil {
@@ -567,11 +594,12 @@ func RenderTeam(v TeamView, width, height int) []string {
 	for len(out) < height {
 		out = append(out, ThemePad(ThemeOn(ThemeText).Render(""), width, ""))
 	}
+	v.Page.rows = out[:height]
 	return out[:height]
 }
 
 func TeamPicture(v TeamView, width int) []string {
-	v.Lights, v.Fade, v.Lit = nil, 0, nil
+	v.Lights, v.Fade, v.Lit, v.Page = nil, 0, nil, nil
 	for h := 30; h <= 400; h += 6 {
 		c, ok := drawTeamWide(v, width, h, true)
 		if ok {
@@ -987,7 +1015,12 @@ func drawTeamWide(v TeamView, width, height int, picture bool) (*flowCanvas, boo
 			L.drawNode(n, b)
 		}
 	}
-	L.light(t)
+	if v.Page != nil {
+		v.Page.wide = L
+		if _, lit := v.Page.draw(v.Lights, v.Fade); lit && v.Lit != nil {
+			*v.Lit = true
+		}
+	}
 	return c, true
 }
 
@@ -997,7 +1030,7 @@ func chipText(ch pipeline.TeamChip, short bool) string {
 		switch {
 		case ch.Item.PR != nil:
 			text = "#" + strconv.Itoa(ch.Item.PR.Number)
-		case ch.Pending:
+		case ch.Pending && !ch.Item.PRUnsure:
 			text = "no PR"
 		}
 	}
@@ -1069,33 +1102,84 @@ func chipCls(ch pipeline.TeamChip) fcls {
 
 func teamHeadSegs(v TeamView, width int) segs {
 	t := v.Team
-	s := v.Status
+	waits := "nothing waits on you"
+	if t.Word > 0 {
+		waits = pipeline.WordWaits(t.Word)
+	}
+	forms := []string{waits}
+	if t.Word > 0 {
+		forms = append(forms, pipeline.WordWaitsShort(t.Word))
+	}
+	room, head := width-2, ansi.StringWidth(OneLine(t.Header))+2
+	if t.Stale {
+		last := forms[len(forms)-1]
+		if teamHeadCounts(v, width, last, false).width() <= room-head-1 {
+			room, head = room-head-1, 0
+		}
+	}
+	count, since, short, cls := teamDoneWords(v.Status)
+	all := " · " + TeamDoneAllWords
+	ends := []string{since + all}
+	if width >= 120 {
+		ends = append(ends, short+all, count+all, since, short, count)
+	}
+	for _, text := range ends {
+		for _, words := range forms {
+			for _, lead := range []bool{true, false} {
+				g := teamHeadCounts(v, width, words, lead)
+				g.add("   ", fcText).add(text, cls)
+				if g.width() <= room {
+					return g
+				}
+			}
+		}
+	}
+	g := teamHeadCounts(v, width, waits, false)
+	if t.Needs == 0 && t.Word > 0 && room-g.width() < teamDoneRoom {
+		g = teamHeadCounts(v, width, pipeline.WordWaitsShort(t.Word), false)
+	}
+	text, _ := teamDoneCount(v.Status, room-g.width()-3, head)
+	for _, end := range []string{text, count} {
+		whole := append(segs{}, g...)
+		whole.add("   ", fcText).add(end, cls)
+		if whole.width() <= room {
+			return whole
+		}
+	}
+	for g.width() > room && len(g) > 3 {
+		g = g[:len(g)-2]
+	}
+	return g
+}
+
+const teamDoneRoom = 32
+
+func youWords(t pipeline.Team, room int) string {
+	you, _ := t.Node(pipeline.YouID)
+	if t.Word > 0 && ansi.StringWidth(you.Words) > room {
+		return pipeline.WordWaitsShort(t.Word)
+	}
+	return you.Words
+}
+
+func teamHeadCounts(v TeamView, width int, waits string, withLead bool) segs {
+	t := v.Team
 	var g segs
 	g.add(OneLine(t.Project.Name), fcHead)
-	if lead, ok := t.Lead(); ok && width >= 120 {
+	if lead, ok := t.Lead(); ok && withLead && width >= 120 {
 		g.add("  lead "+OneLine(lead.Name), fcDim)
 	}
 	g.add("   ", fcText)
 	if t.Needs > 0 {
 		g.add("◆ "+strconv.Itoa(t.Needs)+" needs you", fcNeeds)
 	} else {
-		g.add("◇ nothing waits on you", fcDim)
+		g.add("◇ "+waits, fcDim)
 	}
 	g.add("   ", fcText).add("● "+strconv.Itoa(t.Working)+" working", fcWorking)
 	if t.Live > 0 {
 		g.add("   ", fcText).add("○ "+strconv.Itoa(t.Live)+" live", fcDim)
 	}
 	g.add("   ", fcText).add("○ "+strconv.Itoa(t.Idle)+" idle", fcDim)
-	since := "today"
-	if !s.Since.IsZero() {
-		since = "since you looked " + TeamWhen(s.Now, s.Since)
-	}
-	g.add("   ", fcText)
-	if len(s.Done) > 0 {
-		g.add("✓ "+strconv.Itoa(len(s.Done))+" done "+since, fcDone)
-	} else {
-		g.add("✓ nothing done "+since, fcDim)
-	}
 	return g
 }
 
@@ -1108,7 +1192,7 @@ func (L *teamLayout) summary(width int) {
 	}
 	if h := OneLine(t.Header); h != "" {
 		hw := ansi.StringWidth(h)
-		if hx := width - 2 - hw; hx > 0 && c.free(0, hx-1) && c.free(0, hx) {
+		if hx := width - 2 - hw; hx >= x+2 {
 			c.put(0, hx, h, fcDim)
 		}
 	}
@@ -1178,7 +1262,11 @@ func (L *teamLayout) drawNode(n pipeline.TeamNode, b nodeBox) {
 	switch n.Kind {
 	case pipeline.NodeYou:
 		if len(n.Needs) == 0 {
-			for _, l := range wrapTo("nothing waits on you", inner, max(1, rows)) {
+			words := n.Words
+			if len(wrapTo(words, inner, len(words))) > max(1, rows) {
+				words = pipeline.WordWaitsShort(L.v.Team.Word)
+			}
+			for _, l := range wrapTo(words, inner, max(1, rows)) {
 				add(l, fcDim)
 			}
 			break
@@ -1244,7 +1332,8 @@ func (L *teamLayout) drawNode(n pipeline.TeamNode, b nodeBox) {
 	for i := 0; i < rows && i < len(lines); i++ {
 		s := lines[i].s
 		if i == rows-1 && i < len(lines)-1 {
-			s = ansi.Truncate(s, max(0, inner-3), "") + " +" + strconv.Itoa(len(lines)-i)
+			more := " +" + strconv.Itoa(len(lines)-i-1)
+			s = ansi.Truncate(s, max(0, inner-ansi.StringWidth(more)), "") + more
 		}
 		c.put(b.y+1+i, b.x+2, fitText(s, inner), lines[i].cls)
 	}
@@ -1286,209 +1375,6 @@ func teamLegend() string {
 		b.WriteString(fcStyle(p.cls).Render(p.s))
 	}
 	return b.String()
-}
-
-func teamBottomLines(v TeamView, width, n int, roomy bool) []string {
-	var out []string
-	done := teamDonePanel(v, width, roomy)
-	detail := teamDetail(v, width, roomy)
-	if roomy {
-		out = append(out, done...)
-		out = append(out, detail...)
-		out = append(out, teamLegend())
-	} else {
-		out = append(out, done...)
-		out = append(out, detail...)
-	}
-	for len(out) < n {
-		out = append(out, "")
-	}
-	return out[:n]
-}
-
-func teamDonePanel(v TeamView, width int, roomy bool) []string {
-	s := v.Status
-	done := s.Done
-	since := TeamDoneTitle(s)
-	if s.Capped {
-		since += " · " + TeamCappedWords
-	}
-	if c := doneCounts(s); c != "" {
-		since += " · " + c
-	}
-	var items []string
-	for _, d := range done {
-		text := "✓ " + OneLine(d.Text)
-		if d.ProjectID != v.Team.Project.ID && d.Project != "" {
-			text += " (" + OneLine(d.Project) + ")"
-		}
-		items = append(items, text+"  "+TeamWhen(s.Now, d.At))
-	}
-	if !roomy {
-		text := " ✓ " + since + ": "
-		if len(items) == 0 {
-			text += "nothing yet"
-		} else {
-			var names []string
-			for _, d := range done {
-				names = append(names, OneLine(d.Text))
-			}
-			text += strings.Join(names, " · ")
-		}
-		tail := "  d"
-		return []string{fcStyle(fcDone).Render(ansi.Truncate(text, max(1, width-3), "…")) + fcStyle(fcDim).Render(tail)}
-	}
-	inner := max(4, width-4)
-	head := "╭─ " + since + " "
-	right := " " + TeamDoneAllWords + " ─╮"
-	fill := max(0, width-1-ansi.StringWidth(head)-ansi.StringWidth(right))
-	top := fcStyle(fcBorder).Render(" "+ansi.Truncate(head, width-2, "…")) + fcStyle(fcBorder).Render(strings.Repeat("─", fill)) + fcStyle(fcDim).Render(right)
-	if fill == 0 {
-		top = fcStyle(fcBorder).Render(" " + ansi.Truncate(head+strings.Repeat("─", width), width-2, "╮"))
-	}
-	body := ""
-	if len(items) == 0 {
-		body = fcStyle(fcDim).Render("nothing yet")
-	} else {
-		col := max(20, inner/3)
-		var parts []string
-		used := 0
-		for i, it := range items {
-			cell := ansi.Truncate(it, col-2, "…")
-			cell += strings.Repeat(" ", max(0, col-ansi.StringWidth(cell)))
-			if used+col > inner {
-				if left := len(items) - i; left > 0 && len(parts) > 0 {
-					parts[len(parts)-1] = ansi.Truncate(parts[len(parts)-1], max(0, col-8), "") + fcStyle(fcDim).Render(" +"+strconv.Itoa(left)+" more")
-				}
-				break
-			}
-			parts = append(parts, fcStyle(fcDone).Render(cell))
-			used += col
-		}
-		body = strings.Join(parts, "")
-	}
-	mid := fcStyle(fcBorder).Render(" │ ") + body
-	if pad := width - 1 - ansi.StringWidth(mid); pad >= 0 {
-		mid += strings.Repeat(" ", pad) + fcStyle(fcBorder).Render("│")
-	}
-	bot := fcStyle(fcBorder).Render(" ╰" + strings.Repeat("─", max(0, width-3)) + "╯")
-	return []string{top, mid, bot}
-}
-
-func teamOther(t pipeline.Team, h pipeline.TeamHandoff) string {
-	if h.OtherKey != "" {
-		if n, ok := t.Node(h.OtherKey); ok {
-			return n.Name
-		}
-	}
-	return OneLine(h.Other)
-}
-
-func newestHandoff(hs []pipeline.TeamHandoff, out bool) (pipeline.TeamHandoff, bool) {
-	var best pipeline.TeamHandoff
-	found := false
-	for _, h := range hs {
-		if h.Out == out && (!found || h.At.After(best.At)) {
-			best, found = h, true
-		}
-	}
-	return best, found
-}
-
-func TeamDetail(v TeamView, width int) []string { return stripAll(teamDetail(v, width, true)) }
-
-func teamDetail(v TeamView, width int, roomy bool) []string {
-	t := v.Team
-	n, ok := t.Node(v.Selected)
-	if !ok {
-		return []string{fcStyle(fcDim).Render(" nothing selected")}
-	}
-	rule := fcStyle(fcBorder).Render(" " + strings.Repeat("─", max(0, width-2)))
-	var out []string
-	line := func(s string, cls fcls) {
-		out = append(out, fcStyle(cls).Render(ansi.Truncate(s, max(1, width-1), "…")))
-	}
-	role := ""
-	switch n.Kind {
-	case pipeline.NodeLead:
-		role = "lead"
-	case pipeline.NodeSpecialist:
-		role = "specialist"
-	case pipeline.NodeWorker:
-		role = "worker"
-	case pipeline.NodeAgent:
-		role = "agent"
-	case pipeline.NodeStep:
-		role = "step"
-	case pipeline.NodeYou:
-	}
-	head := " ▸ " + n.Name
-	switch n.Kind {
-	case pipeline.NodeYou:
-		if len(n.Needs) == 0 {
-			head += "  nothing waits on you"
-		} else {
-			head += "  " + plural(len(n.Needs), "question") + " waiting"
-		}
-	case pipeline.NodeStep:
-		head += "  step · " + plural(len(n.Items), "piece") + " of work"
-	default:
-		head += "  " + role + " · " + n.Words
-		if n.Linked > 0 {
-			head += " · #" + strconv.Itoa(n.Linked) + " ≈"
-		}
-		if n.Line != "" {
-			head += " · " + OneLine(n.Line)
-		}
-		if a := shortAge(v.Now, n.Since); a != "" {
-			head += " · " + a + " since its last move"
-		}
-	}
-	if roomy {
-		out = append(out, rule)
-	}
-	line(head, fcHead)
-	switch n.Kind {
-	case pipeline.NodeYou:
-		for i, nd := range n.Needs {
-			if i == 2 {
-				break
-			}
-			what := "   ◆ " + OneLine(nd.Name)
-			if nd.RequestID != "" {
-				what += " · a lead's request"
-			}
-			line(what+": "+labelAge(nd.Line, v.Now, nd.When), fcNeeds)
-		}
-	case pipeline.NodeStep:
-		for i, it := range n.Items {
-			if i == 2 {
-				break
-			}
-			line("   "+it.Name(), fcText)
-		}
-	default:
-		if h, ok := newestHandoff(n.Handoffs, false); ok {
-			line("   in   "+teamOther(t, h)+" ──▶ "+n.Name+"   "+labelAge(h.Text, v.Now, h.At), fcText)
-		} else if e, ok := talkBetween(t, n.Owner, n.ID); ok && e.Talked() && e.To == n.ID {
-			line("   in   "+t.Name(n.Owner)+" ──▶ "+n.Name+"   "+labelAge(e.Label, v.Now, e.At), fcText)
-		} else if h, ok := newestHandoff(n.Passes, false); ok {
-			line("   in   "+teamOther(t, h)+" ──▶ "+n.Name+"   "+labelAge("", v.Now, h.At), fcText)
-		} else if roomy {
-			line("   in   nothing seen", fcDim)
-		}
-		if h, ok := newestHandoff(n.Handoffs, true); ok {
-			line("   out  "+n.Name+" ──▶ "+teamOther(t, h)+"   "+labelAge(h.Text, v.Now, h.At), fcText)
-		} else if h, ok := newestHandoff(n.Passes, true); ok {
-			line("   out  "+n.Name+" ──▶ "+teamOther(t, h)+"   "+labelAge("", v.Now, h.At), fcText)
-		} else if roomy {
-			line("   out  nothing seen", fcDim)
-		}
-	}
-	if v.Keys != "" {
-		line("   "+v.Keys, fcDim)
-	}
-	return out
 }
 
 type segs []struct {
@@ -1647,7 +1533,8 @@ func renderTeamOutline(v TeamView, width, height int) []string {
 	}
 	if len(asks) == 0 {
 		var g segs
-		g.add(" ◇ you  ", fcDim).add("nothing waits on you", fcDim)
+		g.add(" ◇ you  ", fcDim)
+		g.add(youWords(v.Team, width-g.width()), fcDim)
 		asks = append(asks, outLine{g: g, id: pipeline.YouID})
 	}
 	asks = append(asks, outLine{})
@@ -1772,8 +1659,7 @@ func renderTeamOutline(v TeamView, width, height int) []string {
 		tail = append(tail, outLine{g: g, id: stepID, marks: marks})
 	}
 	var bottom []string
-	bottom = append(bottom, teamDonePanel(v, width, false)...)
-	bottom = append(bottom, teamDetail(v, width, false)...)
+	bottom = append(bottom, teamPanel(v, width, min(teamSaidLines, max(1, height/6)))...)
 	fixed := len(head) + len(asks) + len(tail) + 1 + len(bottom)
 	room := height - fixed
 	if room < len(team) {
@@ -1815,17 +1701,17 @@ func renderTeamOutline(v TeamView, width, height int) []string {
 	all = append(all, tail...)
 	all = append(all, outLine{})
 	var out []string
-	dabs := outlinePaint(v, all, width)
-	for i, l := range all {
-		var on map[int]dab
-		if dabs != nil {
-			on = dabs[i]
+	page := newOutPage(v, all, width)
+	var on map[int]map[int]dab
+	if v.Page != nil {
+		v.Page.out = page
+		var lit bool
+		if on, lit = v.Page.dabs(v.Lights, v.Fade); lit && v.Lit != nil {
+			*v.Lit = true
 		}
-		s := l.g.renderLit(width, on)
-		if l.id != "" && l.id == v.Selected {
-			s = fcStyle(fcSel).Render("▎") + l.g.dropFirst().renderLit(width-1, shiftDabs(on))
-		}
-		out = append(out, s)
+	}
+	for i := range all {
+		out = append(out, page.line(i, on[i]))
 	}
 	out = append(out, bottom...)
 	if len(out) > height {

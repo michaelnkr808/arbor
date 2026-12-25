@@ -239,14 +239,19 @@ func (m *State) notedNew(start starter) starter {
 
 func (m *State) notedAgain(start restorer) restorer {
 	return func(ctx context.Context, o tmuxdesk.StartOptions, oldPID int) (tmuxdesk.Started, bool, error) {
+		given := modelGiven(ctx, o)
 		if m.host.Workspace() == nil {
-			return start(ctx, o, oldPID)
+			st, reused, err := start(ctx, o, oldPID)
+			if err == nil {
+				m.roles.give(st, given)
+			}
+			return st, reused, err
 		}
 		if err := m.canNoteStart(); err != nil {
 			return tmuxdesk.Started{}, false, err
 		}
 		n := workspace.StartNote{Project: o.ProjectID, Program: programOf(o.Program), Name: firstText(o.Again, o.Name), Dir: o.Dir,
-			Conv: o.Resume, NewConv: o.SessionID, Skip: o.SkipPermissions, Permission: o.Permission}
+			Conv: o.Resume, NewConv: o.SessionID, Skip: o.SkipPermissions, Permission: o.Permission, Model: given.model, ModelFrom: given.from}
 		if n.Node, _ = ctx.Value(startNodeKey{}).(string); n.Node == "" {
 			for _, name := range []string{o.Again, o.Name} {
 				if _, self := m.ownRecord(o.ProjectID, name); name != "" && self.Node != "" {
@@ -273,7 +278,9 @@ func (m *State) notedAgain(start restorer) restorer {
 			return tmuxdesk.Started{}, false, err
 		}
 		st, reused, err := start(ctx, o, oldPID)
-		err, _ = done(err)
+		if err, _ = done(err); err == nil && !st.Running {
+			m.roles.give(st, given)
+		}
 		return st, reused, err
 	}
 }

@@ -144,6 +144,12 @@ func (c *Cache) LastText(path string) (string, bool) {
 	return e.text, e.ok
 }
 
+func (c *Cache) LastSaidAt(path string) time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.texts[path].at
+}
+
 func (c *Cache) LastCatchUp(path string) (CatchUp, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

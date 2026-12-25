@@ -57,7 +57,7 @@ func RenderOneBrief(b OneBrief, width, height int) []string {
 			lines = lines[:len(lines)-1]
 		}
 		blank()
-		wrap(quiet, "No lead yet. Once agents run here, :lead on one makes it this project's lead. It keeps this brief. "+programs.With(programs.PlainStart)+" agents started in the project read it, and on another program the ones started with an identity. :brief opens the brief, and e writes it yourself.")
+		wrap(quiet, "No lead yet. Once agents run here, :lead on one makes it this project's lead. It keeps this brief. "+programs.With(programs.PlainStart)+" agents started in the project read it. :brief opens the brief, and e writes it yourself.")
 	default:
 		head := "no lead"
 		if b.Lead != "" {

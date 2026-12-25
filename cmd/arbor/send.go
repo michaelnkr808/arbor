@@ -139,17 +139,11 @@ func runSend(args []string, stdin io.Reader, stdout, stderr io.Writer, ops reque
 		fmt.Fprintf(stdout, "It needs an Arbor window open, and a message not typed in within a day is dropped. %s answers with arbor send %s.\n", target.Name, from)
 		return 0
 	}
-	out, err := ops.Tmux("display-message", "-p", "-t", "="+target.Name+":", "#{pane_id}\t#{pane_pid}")
-	var pane string
-	var pid int
-	if err == nil {
-		pane, _, _ = strings.Cut(strings.TrimSpace(out), "\t")
-		pid, err = tmuxdesk.ParsePanePID(out, "")
-	}
+	pane, err := sendPane(ops, target)
 	if err != nil {
 		return refuse(fmt.Errorf("%s is not running now (paused, closed or ended), so nothing was sent", target.Name))
 	}
-	err = ws.PostMail(workspace.MailMessage{ID: workspace.NewHeldID(), Project: project.ID, To: target.Name, From: from, Text: text, At: ops.Now().UTC(), Pane: pane, PanePID: pid})
+	err = ws.PostMail(workspace.MailMessage{ID: workspace.NewHeldID(), Project: project.ID, To: target.Name, From: from, Text: text, At: ops.Now().UTC(), Pane: pane.ID, PanePID: pane.PID})
 	if err != nil {
 		return refuse(err)
 	}
@@ -159,4 +153,18 @@ func runSend(args []string, stdin io.Reader, stdout, stderr io.Writer, ops reque
 	fmt.Fprintf(stdout, "Sent to %s's mailbox. Arbor types it into %s's input box, marked as from %s, once %s is at rest; it waits while %s works.\n", target.Name, target.Name, from, target.Name, target.Name)
 	fmt.Fprintf(stdout, "It needs an Arbor window open, and a message not typed in within a day is dropped. %s answers with arbor send %s.\n", target.Name, from)
 	return 0
+}
+
+func sendPane(ops requestOps, to *workspace.MailMember) (tmuxdesk.KnownPane, error) {
+	out, err := ops.Tmux("display-message", "-p", "-t", "="+to.Name+":", "#{pane_id}\t#{pane_pid}"+tmuxdesk.EveryPaneFormat)
+	if err != nil {
+		return tmuxdesk.KnownPane{}, err
+	}
+	active, list, _ := strings.Cut(out, "\n")
+	if own, ok := tmuxdesk.AgentPane(list, to.Name, to.Program, tmuxdesk.KnownPane{ID: to.Pane, PID: to.PanePID}); ok {
+		return own, nil
+	}
+	id, _, _ := strings.Cut(strings.TrimSpace(active), "\t")
+	pid, err := tmuxdesk.ParsePanePID(active, "")
+	return tmuxdesk.KnownPane{ID: id, PID: pid}, err
 }

@@ -175,7 +175,7 @@ func (m *Model) closeStartedFresh(r *closeState, msg closeStartedMsg, k programs
 	if msg.agy != nil {
 		fresh = *msg.agy
 	}
-	t := m.keyStore().tree
+	t, said := m.keyStore().tree, ""
 	if n := t.Get(r.node); n != nil {
 		n.Paused, n.StoppedByRestart = false, false
 		if r.oldID != "" && !slices.Contains(n.PrevResumeIDs, r.oldID) {
@@ -188,9 +188,10 @@ func (m *Model) closeStartedFresh(r *closeState, msg closeStartedMsg, k programs
 		m.agents.NoteRestarted(agentsview.RestoreSpec{Runtime: n.AgentRuntime, Dir: r.dir, Name: r.name, Model: n.AgentModel, Skip: n.SkipPermissions,
 			Role: n.AgentRole, Effort: n.AgentEffort, Permission: n.AgentPermission, Flags: n.AgentFlags, OwnerName: n.AgentName, AskedName: n.AskedName, ProjectID: r.projectID},
 			agentsview.Restored{Name: st.Name, Pane: st.Pane, PID: st.PID})
+		said = m.closeModelSaid(r, n)
 		m.persistKeys()
 	}
-	line := "Agent " + common.Quoted(name) + " closed: started again as a new " + k.Name + " " + word
+	line := "Agent " + common.Quoted(name) + " closed: started again as a new " + k.Name + " " + word + said
 	if r.oldID != "" {
 		line += "; its old " + word + " " + r.oldID + " stays on disk (" + strings.Join(append([]string{k.Program}, programs.Filled(k.Launch().Resume, r.oldID, r.dir)...), " ") + " in " + r.dir + ")"
 	}
@@ -203,7 +204,7 @@ func (m *Model) closeStartedFresh(r *closeState, msg closeStartedMsg, k programs
 	_ = m.closeLog(r, line)
 	lead := r.lead
 	release := m.closeClear(r)
-	m.notice = "Closed " + name + ": it starts again as a new " + word
+	m.notice = "Closed " + name + ": it starts again as a new " + word + said
 	if st.Note != "" {
 		why := "the shell left in its pane " + leftWhy(st)
 		if st.KeptOpen {
@@ -213,9 +214,12 @@ func (m *Model) closeStartedFresh(r *closeState, msg closeStartedMsg, k programs
 	}
 	switch {
 	case lead:
-		m.notice = "Closed " + name + ": it starts again from its brief"
-	case fresh.Prompted:
+		m.notice = "Closed " + name + ": it starts again from its brief" + said
+	case fresh.Prompted && !fresh.PromptCut:
 		m.notice += ", its identity prompt given with its start"
+	}
+	if cut := agentsview.FirstMessageCut(fresh.PromptCut, fresh.LinesCut); cut != "" {
+		m.notice += "; " + cut
 	}
 	return release
 }

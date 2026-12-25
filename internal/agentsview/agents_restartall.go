@@ -70,6 +70,7 @@ type RestartRow struct {
 	Outside   bool // an agent Arbor did not start (found running in tmux)
 	NotIdle   string
 	Unread    bool
+	Ends      bool
 }
 
 // OwnTmuxSession is the tmux session Arbor itself runs in, "" outside tmux or

@@ -66,7 +66,8 @@ func (m *Model) treeQuit() { m.Shutdown() }
 // commands in their own process groups: the terminal's own signals never
 // reach them, so they must be cancelled explicitly.
 func (m *Model) Shutdown() {
-	m.ownCmdsQuit()                                   // first: the person's own commands still running end, each whole process group, whatever a later step waits on (owncmds.go)
+	m.ownCmdsQuit() // first: the person's own commands still running end, each whole process group, whatever a later step waits on (owncmds.go)
+	m.quitTextsShutdown()
 	pauseWarn := m.pauseShutdown()                    // a pause under way ends as a paused record before Arbor goes (pause_project.go)
 	m.startsShutdown()                                // and a w resume under way as a resumed (or still paused) one (resume_quit.go)
 	m.reviewQuit()                                    // an open review stops with Arbor
@@ -79,6 +80,7 @@ func (m *Model) Shutdown() {
 	if m.startQuitWarn != "" {
 		m.saveErr = errors.Join(m.saveErr, errors.New(m.startQuitWarn))
 	}
+	m.updateShutdown()
 	m.waitClear()          // the status note is for a running Arbor only
 	m.releaseLogRole()     // another window may write the project's poll lines now
 	m.closeShutdown()      // this window's close claims go back, whatever way Arbor ends (close_quit.go)
@@ -531,6 +533,11 @@ func (h treeHost) QuitBlocked(ctx context.Context, session, pane string, pid int
 	return h.m.agents.QuitBlocked(ctx, session, pane, pid, q)
 }
 
+func (h treeHost) ShownSession(ctx context.Context, n *tree.Node, dir string, taken, past []string) (id, why string) {
+	return h.m.agents.ShownSession(ctx, agentsview.ShownAsk{Runtime: n.AgentRuntime, Pane: n.Process.TmuxPane, PID: n.Process.TmuxPID, Dir: dir, Own: n.ResumeID,
+		Since: tracking.ParseStart(n.Process.PaneStart), Taken: taken, Past: past})
+}
+
 func (h treeHost) QuitStartedAgent(ctx context.Context, session, pane string, pid int, q programs.Quit) (string, agentops.QuitTry, error) {
 	out, t, err := h.m.agents.QuitStarted(ctx, session, pane, pid, q)
 	try := agentops.QuitTry{Entered: t.Entered, Quit: t.Quit, Why: t.Why}
@@ -648,7 +655,23 @@ func (h treeHost) LaunchOf(pid int, start string) (agentops.RestartLaunch, strin
 	return agentops.RestartLaunch(l), why
 }
 
-var _ agentops.ModeKeeper = treeHost{}
+var (
+	_ agentops.ModeKeeper = treeHost{}
+	_ agentops.ModeReader = treeHost{}
+
+	_ agentops.IdentityReader = treeHost{}
+)
+
+func (h treeHost) IdentityGone(role string, k programs.Kind) bool { return h.m.identityGone(role, k) }
+
+func (m *Model) identityGone(role string, k programs.Kind) bool {
+	_, problem := m.checkAgentStartOn(role, k.ID)
+	return problem != ""
+}
+
+func (h treeHost) ModeAgain(id, dir string, skip bool, permission string) (bool, string) {
+	return agentsview.ModeFlags(h.m.agents.RecordedMode(id, dir), skip, permission)
+}
 
 func (h treeHost) WithoutStraySkip(l agentops.RestartLaunch) agentops.RestartLaunch {
 	return agentops.RestartLaunch(h.m.agents.WithoutStraySkip(agentsview.RestartLaunch(l)))

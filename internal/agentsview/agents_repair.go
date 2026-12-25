@@ -138,6 +138,9 @@ func findRestarted(in repairInput, cards map[int]claudecode.Card, sessions []cla
 			tried[key] = at // refused a moment ago: not read again yet
 			continue
 		}
+		if whole := tm.Flags[listID]; tracking.KeptOf(n.Flags, whole) {
+			n.Flags = whole
+		}
 		if !c.IsLive(ps) || !launchedForAgent(n, argv, c.PID, tm.Projects[listID]) || !c.IsLive(ps) {
 			tried[key] = now
 			continue

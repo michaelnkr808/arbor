@@ -73,7 +73,6 @@ func (m *Model) oneScreenKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 		if row, ok := m.headingUnderCursor(); ok && endedHeading(row) {
 			return m.replyProjectCommand(row), true
 		}
-		m.agents.ProjectKeptToReply()
 		return nil, false
 	case "m":
 		// File the agent under another project (agentsview/agents_filing.go).

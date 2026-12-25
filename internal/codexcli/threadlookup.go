@@ -22,16 +22,19 @@ type Reported struct {
 // then is a thread Codex keeps none for (a title, ephemeral).
 const ReportSettle = time.Minute
 
+const LookAgain = time.Minute
+
 // maxRemembered bounds what the look-up remembers; past it, it starts over.
 const maxRemembered = 4096
 
-// The thread files the look-up found, by Codex folder and id, and the ids it
-// found none for after ReportSettle: a found file's first line never
-// changes, so it is not read again, only checked to still be there.
+// The thread files the look-up found, by Codex folder and id, and when it
+// last looked for the ids it found none for after ReportSettle: a found
+// file's first line never changes, so it is not read again, only checked to
+// still be there; a missing one is looked for again every LookAgain.
 var lookups struct {
 	mu      sync.Mutex
 	found   map[string]Thread
-	missing map[string]bool
+	missing map[string]time.Time
 }
 
 // readDir and openThreadFile are how the look-up reads Codex's folders and
@@ -66,7 +69,8 @@ func AgentConversation(home, dir string, reports []Reported) string {
 // was made (a Codex thread id carries its making time, a version 7 UUID),
 // else from the day before its report came, else, for a check with no
 // report time, in every day folder; after ReportSettle past its report, the
-// answer that it has none is remembered.
+// answer that it has none is remembered for LookAgain, except by a check
+// with no report time, which always looks.
 func threadOf(home, id string, at, now time.Time) (Thread, bool) {
 	if id == "" || strings.ContainsAny(id, "/\\") {
 		return Thread{}, false
@@ -74,7 +78,7 @@ func threadOf(home, id string, at, now time.Time) (Thread, bool) {
 	key := lookupKey(home, id)
 	lookups.mu.Lock()
 	t, found := lookups.found[key]
-	missing := lookups.missing[key]
+	looked, missing := lookups.missing[key]
 	lookups.mu.Unlock()
 	if found {
 		if info, err := os.Stat(t.Path); err == nil && info.Mode().IsRegular() {
@@ -84,34 +88,35 @@ func threadOf(home, id string, at, now time.Time) (Thread, bool) {
 		delete(lookups.found, key)
 		lookups.mu.Unlock()
 	}
-	if missing {
+	if missing && !at.IsZero() && now.Sub(looked) < LookAgain {
 		return Thread{}, false
 	}
 	if p := findThreadFile(home, id, searchFrom(id, at)); p != "" {
 		if t := ReadThread(p); t.ID == id {
-			remember(key, t, false)
+			remember(key, t, time.Time{})
 			return t, true
 		}
 	}
 	if !at.IsZero() && now.Sub(at) > ReportSettle {
-		remember(key, Thread{}, true)
+		remember(key, Thread{}, now)
 	}
 	return Thread{}, false
 }
 
-func remember(key string, t Thread, missing bool) {
+func remember(key string, t Thread, missing time.Time) {
 	lookups.mu.Lock()
 	defer lookups.mu.Unlock()
 	if len(lookups.found)+len(lookups.missing) >= maxRemembered {
 		lookups.found, lookups.missing = nil, nil
 	}
-	if missing {
+	if !missing.IsZero() {
 		if lookups.missing == nil {
-			lookups.missing = map[string]bool{}
+			lookups.missing = map[string]time.Time{}
 		}
-		lookups.missing[key] = true
+		lookups.missing[key] = missing
 		return
 	}
+	delete(lookups.missing, key)
 	if lookups.found == nil {
 		lookups.found = map[string]Thread{}
 	}

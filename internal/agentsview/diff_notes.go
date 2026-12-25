@@ -195,8 +195,14 @@ func (m *State) UnsentNotes() (notes, agents int) {
 	n := &m.agents.Notes
 	counted := false
 	for owner, a := range n.All {
-		if len(a.Notes) > 0 {
-			notes += len(a.Notes)
+		here := 0
+		for _, note := range a.Notes {
+			if !m.noteIsHeld(owner, note.ID) {
+				here++
+			}
+		}
+		if here > 0 {
+			notes += here
 			agents++
 			counted = counted || n.Draft != nil && n.Draft.Box.Owner == owner
 		}

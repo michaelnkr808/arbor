@@ -112,8 +112,10 @@ func (m *Model) agentRole(name, program string) (workspace.Role, string) {
 	if program == "" {
 		return role, short + " runs on any program and none was picked for this start: pick its program first (the Program line of the picker, c)"
 	}
-	role = role.On(program)
+	role = role.WorkerOn(program)
 	switch {
+	case role.WhenLeft():
+		return role, workspace.WhenRefusal(short)
 	case !workspace.CanDo(role.Backend, workspace.RoleAgent):
 		return role, short + ": backend can't do this (" + common.BackendName(role.Backend) + ")"
 	case role.Backend == workspace.BackendOpenCode && (role.Effort != "" || role.Permission != "" || role.SkipPermissions):

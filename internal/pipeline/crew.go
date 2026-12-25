@@ -10,6 +10,7 @@ type Need struct {
 	ProjectID string
 	Name      string
 	Line      string
+	Asked     Ask
 	When      time.Time
 	AgentKey  string
 	RequestID string

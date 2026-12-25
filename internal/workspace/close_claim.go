@@ -129,6 +129,34 @@ func (w *Workspace) ReleaseClose(key, token string, now time.Time) error {
 	})
 }
 
+func (w *Workspace) TakeCloseClaims(pick func(key string, c CloseClaim) bool) (map[string]CloseClaim, error) {
+	all, err := w.CloseClaims(time.Time{})
+	if err != nil {
+		return nil, err
+	}
+	any := false
+	for key, c := range all {
+		any = any || pick(key, c)
+	}
+	if !any {
+		return nil, nil
+	}
+	taken := map[string]CloseClaim{}
+	err = w.changeCloseClaims(time.Time{}, func(all map[string]CloseClaim) error {
+		for key, c := range all {
+			if pick(key, c) {
+				taken[key] = c
+				delete(all, key)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return taken, nil
+}
+
 // changeCloseClaims changes the claims under the file's lock, dropping the
 // expired ones, and writes them back atomically. A damaged file is moved
 // aside (moveDamagedClaims) and the change starts from an empty list; a file

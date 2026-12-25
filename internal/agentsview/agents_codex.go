@@ -28,8 +28,9 @@ import (
 // not data). But tmux knows which program runs in each pane, so a pane that
 // runs "codex" is a Codex agent. To tell "working" from "waiting for your
 // approval", Arbor looks at the bottom of that pane once per poll for the
-// words Codex prints when it asks. Only the answer (yes or no) is kept; the
-// screen text is thrown away at once.
+// words Codex prints when it asks. Only the answer (yes or no) is kept,
+// and in memory the last answer of a program whose own file is read beside
+// its screen; the rest of the screen text is thrown away at once.
 
 const (
 	// codexTailLines is how many lines of a Codex pane are read each poll.
@@ -203,7 +204,10 @@ type CodexPane struct {
 	Runtime     string
 	Model       string
 	Asks        string
+	Question    tmuxdesk.Question
 	NotIdle     string
+	Asked       bool
+	said        string
 	Unread      bool
 	PanePID     int
 	PaneStart   string
@@ -212,8 +216,16 @@ type CodexPane struct {
 	Size        string
 	Active      int64
 	proc        int
+	began       time.Time
+	line        []string
+	resumes     bool
+	resumed     string
+	level       string
 	unsettled   int
 	kept        bool
+	byHand      bool
+	shown       string
+	shownFrom   string
 }
 
 func (p CodexPane) who() string { return p.PaneID + " " + strconv.Itoa(p.proc) }
@@ -270,7 +282,7 @@ func paneResult(ctx context.Context, desk *tmuxdesk.Desk, ws *workspace.Workspac
 		notes = desk.ReadScreens(ctx, found, codexTailLines, screenLook)
 	}
 	for i, p := range found {
-		pane := CodexPane{Name: p.Session, Created: p.Created, Path: p.Path, PaneID: p.PaneID, Active: p.Active}
+		pane := CodexPane{Name: p.Session, Created: p.Created, Path: p.Path, PaneID: p.PaneID, Active: p.Active, byHand: p.ByHand}
 		pane.Runtime = programs.ByProgram(p.Program).Runtime
 		if screenLook(p.Program) != nil {
 			pane.takeNote(p.Program, notes[i])
@@ -285,6 +297,8 @@ func paneResult(ctx context.Context, desk *tmuxdesk.Desk, ws *workspace.Workspac
 
 func (p *CodexPane) takeNote(program string, note tmuxdesk.ScreenNote) {
 	p.State, p.Model, p.Asks, p.NotIdle, p.Failed, p.Unread = CodexState(note.State), note.Model, note.Asks, note.NotIdle, note.Failed, note.Unread
+	p.Question = note.Question
+	p.Asked, p.said, p.level = note.Asked, note.Said, note.Level
 	switch {
 	case note.State == "":
 		p.State, p.NotIdle = CodexStarting, unreadNotIdle(program)
@@ -300,7 +314,11 @@ func screenLook(program string) func(text string) tmuxdesk.ScreenNote {
 	if programs.ByProgram(program).IsCodex() {
 		return func(text string) tmuxdesk.ScreenNote {
 			state := CodexScreenState(text)
-			return tmuxdesk.ScreenNote{State: string(state), Asks: codexStartAsks(text), Rests: state == CodexIdle}
+			note := tmuxdesk.ScreenNote{State: string(state), Asks: codexStartAsks(text), Rests: state == CodexIdle}
+			if state == CodexNeedsYou {
+				note.Question = ScreenQuestion(program, text)
+			}
+			return note
 		}
 	}
 	read := screenReaderOf(program)
@@ -309,9 +327,20 @@ func screenLook(program string) func(text string) tmuxdesk.ScreenNote {
 	}
 	return func(text string) tmuxdesk.ScreenNote {
 		state, model := read(text)
-		note := tmuxdesk.ScreenNote{State: string(state), Model: model, Rests: state == CodexIdle, NotIdle: screenNotIdle(program, text), Failed: screenFailed(program, state, text)}
+		note := tmuxdesk.ScreenNote{State: string(state), Model: model, Level: screenLevel(program, model, text), Rests: state == CodexIdle, NotIdle: screenNotIdle(program, text), Failed: screenFailed(program, state, text)}
 		if asks := screenAsksOf(program); asks != nil && state == CodexNeedsYou {
 			note.Asks = asks(text)
+		}
+		if state == CodexNeedsYou {
+			note.Question = ScreenQuestion(program, text)
+		}
+		if state == CodexIdle {
+			id := programs.ByProgram(program).ID
+			said := answerOnScreen(id, text)
+			note.Asked = askedIn(id, said, "")
+			if fileAnswers[id] != nil {
+				note.Said = said
+			}
 		}
 		return note
 	}
@@ -441,6 +470,7 @@ func (m *State) basicRow(p CodexPane) Row {
 		row.Tag = "skip"
 	}
 	m.markTokens(&row)
+	markAsked(&row, p.Asked)
 	return row
 }
 
@@ -634,33 +664,44 @@ type PromptSentMsg struct {
 	LinesCut string
 	Err      error
 	Task     bool
+	Lines    bool
 }
 
 // sendFirstMessageCmd types the role prompt into a new Codex agent. It waits
 // for Codex's input line first (SendFirstMessage), so it runs as a command,
 // off the Update loop.
-func (m *State) sendFirstMessageCmd(session, text string, cut bool, linesCut string, task bool, first *FirstMessage) tea.Cmd {
+func (m *State) sendFirstMessageCmd(session, text string, cut bool, linesCut string, task, lines bool, first *FirstMessage) tea.Cmd {
 	desk, ctx := m.desk, m.agents.Ctx
 	return func() tea.Msg {
 		callCtx, cancel := context.WithTimeout(ctx, CodexComposerWait+desk.SettleDelay+callTimeout)
 		defer cancel()
 		err := desk.SendFirstMessage(first.Before(callCtx), session, text, CodexComposerWait)
 		if ctx.Err() == nil {
+			err = m.holdFirst(first, text, err)
 			first.Settle()
 		}
-		return PromptSentMsg{Name: session, Cut: cut, LinesCut: linesCut, Err: err, Task: task}
+		if err == nil {
+			first.wentIn()
+		}
+		return PromptSentMsg{Name: session, Cut: cut, LinesCut: linesCut, Err: err, Task: task, Lines: lines}
 	}
 }
 
 // HandlePromptSent says how typing the role prompt went. The log gets nothing
 // (the prompt is never logged).
 func (m *State) HandlePromptSent(msg PromptSentMsg) tea.Cmd {
+	delete(m.agents.typingFirst, msg.Name)
 	name := common.CleanLine(msg.Name, noticeNameRunes)
 	what := "the identity prompt"
 	if msg.Task {
 		what = "its task"
 	}
+	if msg.Lines {
+		what = "its project lines"
+	}
 	switch {
+	case msg.Err == nil && msg.Lines && msg.LinesCut != "":
+		m.host.SetNotice("Sent " + name + " its first message, but " + cutWords(msg.LinesCut) + " did not fit")
 	case msg.Err == nil:
 		m.host.SetNotice("Sent " + what + " to " + name + " as its first message")
 		switch {
@@ -671,6 +712,8 @@ func (m *State) HandlePromptSent(msg PromptSentMsg) tea.Cmd {
 		case msg.LinesCut != "":
 			m.host.SetNotice(m.host.Notice() + ", but " + cutWords(msg.LinesCut) + " did not fit")
 		}
+	case FirstHeld(msg.Err):
+		m.host.SetNotice(name + " can't take " + what + " yet: " + common.CleanLine(msg.Err.Error(), 200))
 	case errors.Is(msg.Err, tmuxdesk.ErrComposerNotShown):
 		m.host.SetNotice(strings.Replace(codexPromptBlocked, "the identity prompt", what, 1))
 	default:

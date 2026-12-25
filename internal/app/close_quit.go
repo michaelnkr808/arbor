@@ -1,6 +1,7 @@
 package app
 
 import (
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -15,8 +16,9 @@ import (
 // The idea in plain words: a close needs this window to finish. Once
 // /close was typed, only this window stops the agent and starts it again;
 // quitting leaves the agent with its /close done and nobody to start it
-// again. So q asks once before it quits, and also when diff notes are not
-// sent (they are lost on a quit). Whatever way Arbor quits (y to that
+// again. So q asks once before it quits, and also when diff notes or messages
+// are not sent, a command of the person's own runs, or another computer has
+// not answered yet (quit_owed.go). Whatever way Arbor quits (y to that
 // question, Ctrl+C, :quit), this window's close claims are given back on
 // the way out, so :close works again at once, from any window, on the
 // agents it held. The next start tells which close was cut short.
@@ -42,9 +44,11 @@ func (m *Model) closesUnderWay() int {
 	return n
 }
 
-// quitOrAsk is q (and :quit): it quits, or asks first while closes run.
+// quitOrAsk is q (and :quit): it quits, or asks first while closes run
+// or something would be lost.
 func (m *Model) quitOrAsk() (tea.Model, tea.Cmd) {
-	notes := m.quitNotesWords() != ""
+	m.quitFile()
+	notes := m.quitLostWords() != ""
 	if m.closesUnderWay() == 0 && !m.pauseAllRunning() && !notes { // a project's pause asks too (pause_project.go)
 		return m.quit()
 	}
@@ -58,7 +62,7 @@ func (m *Model) quitOrAsk() (tea.Model, tea.Cmd) {
 // quitQuestion is q's question on the bottom line (the count is the one of
 // the moment: the closes may end while it is up).
 func (m *Model) quitQuestion() string {
-	notes := m.quitNotesWords()
+	notes := m.quitLostWords()
 	if notes == "" {
 		return m.quitCloseQuestion()
 	}
@@ -68,16 +72,46 @@ func (m *Model) quitQuestion() string {
 	return notes + " " + m.quitCloseQuestion()
 }
 
-// quitNotesWords says that diff notes would be lost, "" when none would.
+func (m *Model) quitLostWords() string {
+	return strings.TrimSpace(m.quitNotesWords() + " " + m.quitOwedWords())
+}
+
+// quitNotesWords says that diff notes are not sent and where their text is, or
+// that it is lost when it could not be filed; "" with no unsent notes.
 func (m *Model) quitNotesWords() string {
 	n, agents := m.agents.UnsentNotes()
 	if n == 0 {
 		return ""
 	}
-	if agents == 0 {
-		return "The diff note you were writing is not sent and will be lost if you quit."
+	s, its := common.Plural(n, "diff note")+" ("+common.Plural(agents, "agent")+") are not sent", "their"
+	switch {
+	case agents == 0:
+		s, its = "The diff note you were writing is not sent", "its"
+	case n == 1:
+		s, its = "1 diff note (1 agent) is not sent", "its"
 	}
-	return common.Plural(n, "diff note") + " (" + common.Plural(agents, "agent") + ") " + map[bool]string{true: "is", false: "are"}[n == 1] + " not sent and will be lost if you quit."
+	_, notes, _ := m.unsentSplit()
+	path, lost := "", 0
+	for _, t := range notes {
+		if filed := m.quitFiled[t]; filed == "" {
+			lost++
+		} else {
+			path = filed
+		}
+	}
+	switch {
+	case len(notes) == 0:
+		return s + "."
+	case path == "":
+		return s + " and " + its + " text is lost if you quit."
+	case len(notes) == 1:
+		return s + "; " + its + " text is in " + path + "."
+	}
+	s += "; their texts are in " + filepath.Dir(path)
+	if lost > 0 {
+		s += "; the text for " + common.Plural(lost, "agent") + " is lost if you quit"
+	}
+	return s + "."
 }
 
 func (m *Model) quitCloseQuestion() string {
@@ -102,13 +136,21 @@ func (m *Model) quitCloseQuestion() string {
 // quitAnswer takes the answer to q's question: y quits, any other key keeps
 // Arbor running.
 func (m *Model) quitAnswer(msg tea.KeyMsg) tea.Cmd {
-	m.quitAsk = false
 	if msg.String() == "y" {
+		if m.quitFile() {
+			return nil
+		}
+		m.quitAsk = false
 		_, cmd := m.quit()
 		return cmd
 	}
+	m.quitAsk = false
+	owed := m.quitOwedWords() != ""
+	m.quitUnfile()
 	m.notice = "Not quit; the closes go on"
 	switch {
+	case m.closesUnderWay() == 0 && !m.pauseAllRunning() && m.quitForNotes && owed:
+		m.notice = "Not quit; nothing is lost"
 	case m.closesUnderWay() == 0 && !m.pauseAllRunning() && m.quitForNotes:
 		m.notice = "Not quit; your diff notes stay"
 	case m.closesUnderWay() == 0 && m.pauseAllRunning() && m.pauseAll.resume:

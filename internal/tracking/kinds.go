@@ -45,6 +45,14 @@ func SharedFolderRefusal(n *tree.Node) string {
 	return k.SharedFolderReason()
 }
 
+func NamedUnknown(n *tree.Node) string {
+	k := programs.ByRuntime(n.AgentRuntime)
+	if n.ByHand || n.Outside {
+		return "Arbor didn't start this " + k.Name + " agent, so it doesn't know which " + k.Name + " session it is in"
+	}
+	return "Arbor doesn't know which " + k.Name + " session it is in: it was started without a session id of Arbor's (an older Arbor started it), so Arbor will not guess one"
+}
+
 // UnreadConfigReason is SharedFolderRefusal's reason for an agent of k whose
 // start passed no report because a config file of the person's could not be
 // read for certain (one that does not parse, or is past Arbor's bounds):
