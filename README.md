@@ -63,11 +63,19 @@ A few things depend on a program: Arbor's own short jobs (fold, ship and finish 
 
 ## Install
 
+Mac with Apple silicon, with Homebrew (it brings tmux; update with `brew upgrade arbor`):
+
 ```
-curl -fsSL https://raw.githubusercontent.com/michaelnkr808/arbor/main/scripts/install.sh | sh
+brew install michaelnkr808/tap/arbor
 ```
 
-This downloads the newest release for your computer (macOS or Linux, Intel/AMD or ARM), checks it against the release's checksums and puts `arbor` in `~/.local/bin`. It never uses `sudo` and never edits your shell's files: if that folder isn't on your PATH, it prints the one line to add. Run it again to update. For another folder, end the line with `| sh -s -- /path/to/folder` instead of `| sh`. Without curl, start it with `wget -qO-` instead of `curl -fsSL`. To remove Arbor, delete the `arbor` file.
+or, on any Mac and on Linux:
+
+```
+curl -fsSL https://arborcli.dev/install.sh | sh
+```
+
+That address redirects to `scripts/install.sh` in this repository. The script downloads the newest release for your computer (macOS or Linux, Intel/AMD or ARM), checks it against the release's checksums and puts `arbor` in `~/.local/bin`. It never uses `sudo` and never edits your shell's files: if that folder isn't on your PATH, it prints the one line to add. Run it again to update. For another folder, end the line with `| sh -s -- /path/to/folder` instead of `| sh`. Without curl, start it with `wget -qO-` instead of `curl -fsSL`. To remove Arbor, delete the `arbor` file.
 
 With Go (the version in `go.mod` or newer), you can build it instead:
 
@@ -75,7 +83,7 @@ With Go (the version in `go.mod` or newer), you can build it instead:
 go install github.com/michaelnkr808/arbor/cmd/arbor@latest
 ```
 
-This puts `arbor` in `$(go env GOPATH)/bin`. If your shell can't find `arbor` afterwards, add that folder to your PATH. Keep only one of the two copies.
+This puts `arbor` in `$(go env GOPATH)/bin`. If your shell can't find `arbor` afterwards, add that folder to your PATH. Keep only one copy of Arbor.
 
 ## Your first five minutes
 

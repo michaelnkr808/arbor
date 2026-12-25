@@ -62,8 +62,6 @@ build_one() {
 step "1. clean copy of $short (git archive, no uncommitted files)"
 git -C "$repo" archive "$commit" | tar -x -C "$scratch/src"
 [ -f "$scratch/src/packaging/homebrew/arbor.rb" ] || fail "packaging/homebrew/arbor.rb is not in this commit"
-grep -qF -- '-X main.version=#{version}' "$scratch/src/packaging/homebrew/arbor.rb" || fail "the recipe does not set the version with -X main.version=#{version}"
-echo "ok: the recipe sets the version the same way this script does"
 
 export GOCACHE="$scratch/gocache"
 export GOENV=off
@@ -80,7 +78,7 @@ step "3. go vet ./..."
 go -C "$scratch/src" vet ./... || fail "go vet found problems"
 echo "ok: go vet is clean"
 
-step "4. build cmd/arbor with the recipe's flags (-trimpath -s -w -X main.version=$version)"
+step "4. build cmd/arbor with the release's flags (-trimpath -s -w -X main.version=$version)"
 go -C "$scratch/src" build -trimpath -ldflags "-s -w -X main.version=$version" -o "$scratch/arbor" ./cmd/arbor || fail "the build failed"
 echo "ok: built"
 
@@ -141,7 +139,20 @@ build_one "$again/src" "$again/gocache" "$host_os" "$host_arch" "$again/arbor-$n
 cmp "$again/arbor-$name-$host_arch.tar.gz" "$scratch/release/arbor-$name-$host_arch.tar.gz" || fail "a second build in another folder gave other bytes"
 echo "ok: a second build of arbor-$name-$host_arch in another folder, from an empty cache, is identical"
 
-step "8. result"
+step "8. the Homebrew recipe for these archives"
+fill=(-e "s/VERSION/$version/g")
+while read -r sum archive; do
+	key=${archive%.tar.gz}
+	key=$(printf '%s' "${key#arbor-}" | tr 'a-z-' 'A-Z_')
+	fill+=(-e "s/SHA256_$key/$sum/")
+done <"$scratch/release/SHA256SUMS"
+sed "${fill[@]}" "$scratch/src/packaging/homebrew/arbor.rb" >"$scratch/arbor.rb"
+while read -r sum archive; do
+	grep -A1 -F "/v$version/$archive\"" "$scratch/arbor.rb" | grep -qF "sha256 \"$sum\"" || fail "the recipe does not give $archive its checksum"
+done <"$scratch/release/SHA256SUMS"
+cat "$scratch/arbor.rb"
+
+step "9. result"
 if [ -n "$out" ]; then
 	mkdir -p "$out"
 	out=$(cd "$out" && pwd -P)
@@ -168,11 +179,10 @@ Next, for a human (each line marked OUTWARD changes something outside this compu
   1. OUTWARD  git tag -a v$version $short -m "Arbor $version"
   2. OUTWARD  git push origin v$version
   3. OUTWARD  gh release create v$version --repo OWNER/arbor --verify-tag --title "Arbor $version" --notes-file NOTES ${out:-FOLDER}/*
-  4. check    the installer in the README, on a Mac and on Linux; arbor --version must print: arbor $version
-  5. hash     curl -sL https://github.com/OWNER/arbor/archive/refs/tags/v$version.tar.gz | shasum -a 256
-  6. edit     in the tap's Formula/arbor.rb replace vVERSION with v$version in the url and SHA256 with the hash from step 5
-  7. OUTWARD  commit and push the tap
-  8. check    brew install OWNER/tap/arbor && arbor --version   (must print: arbor $version)
+  4. check    the install line in the README, on a Mac and on Linux; arbor --version must print: arbor $version
+  5. edit     replace the tap's Formula/arbor.rb with the recipe printed in step 8 above
+  6. OUTWARD  commit and push the tap
+  7. check    brew update && brew install OWNER/tap/arbor && arbor --version   (must print: arbor $version; with Arbor already installed by brew: brew upgrade arbor)
 
 Write the real account name where OWNER stands. FOLDER is what you give to --out: the four archives and SHA256SUMS go on the release together, or the installer finds no download. A tag cannot be taken back once anyone has fetched it: if this release is bad, the fix is the next number.
 EOF

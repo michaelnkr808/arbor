@@ -1,16 +1,34 @@
 class Arbor < Formula
-  desc "Desk for the Claude Code agents you run in tmux"
-  homepage "https://github.com/OWNER/arbor"
-  url "https://github.com/OWNER/arbor/archive/refs/tags/vVERSION.tar.gz"
-  sha256 "SHA256"
+  desc "Desk for the coding agents you run in tmux"
+  homepage "https://arborcli.dev"
   license "MIT"
 
-  depends_on "go" => :build
-  depends_on :macos
   depends_on "tmux"
 
+  on_macos do
+    on_arm do
+      url "https://github.com/michaelnkr808/arbor/releases/download/vVERSION/arbor-macos-arm64.tar.gz"
+      sha256 "SHA256_MACOS_ARM64"
+    end
+    on_intel do
+      url "https://github.com/michaelnkr808/arbor/releases/download/vVERSION/arbor-macos-amd64.tar.gz"
+      sha256 "SHA256_MACOS_AMD64"
+    end
+  end
+
+  on_linux do
+    on_arm do
+      url "https://github.com/michaelnkr808/arbor/releases/download/vVERSION/arbor-linux-arm64.tar.gz"
+      sha256 "SHA256_LINUX_ARM64"
+    end
+    on_intel do
+      url "https://github.com/michaelnkr808/arbor/releases/download/vVERSION/arbor-linux-amd64.tar.gz"
+      sha256 "SHA256_LINUX_AMD64"
+    end
+  end
+
   def install
-    system "go", "build", *std_go_args(ldflags: "-s -w -X main.version=#{version}"), "./cmd/arbor"
+    bin.install "arbor"
   end
 
   test do
