@@ -239,7 +239,7 @@ func TestCheckLeftoverAcceptsTheHomeFolder(t *testing.T) {
 func TestPlainName(t *testing.T) {
 	for in, want := range map[string]string{
 		"web-art-2": "web-art", "web-art-13": "web-art", "web-art": "web-art",
-		"cse115a-2": "cse115a", "x-1": "x-1", "x-02": "x-02", "x-": "x-", "-2": "-2", "x-100": "x-100",
+		"notes1a-2": "notes1a", "x-1": "x-1", "x-02": "x-02", "x-": "x-", "-2": "-2", "x-100": "x-100",
 		"web-app-planning-2": "web-app-planning", "abc": "abc",
 	} {
 		if got := PlainName(in); got != want {

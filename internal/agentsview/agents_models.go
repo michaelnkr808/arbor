@@ -1,10 +1,16 @@
 package agentsview
 
 import (
+	"encoding/json"
+	"io"
 	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/michaelnkr808/arbor/internal/modellist"
+	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/tokens"
 )
 
@@ -14,11 +20,16 @@ type modelCache struct {
 }
 
 type modelEntry struct {
-	size  int64
-	mod   time.Time
-	model string
-	at    time.Time
+	size int64
+	mod  time.Time
+	modelAnswer
 	set   setModel
+	began time.Time
+}
+
+type modelOf struct {
+	conversation string
+	began, read  time.Time
 }
 
 type setModel struct {
@@ -34,28 +45,82 @@ func (c *modelCache) model(path string) (string, time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if e, ok := c.files[path]; ok && e.size == st.Size() && e.mod.Equal(st.ModTime()) {
-		return e.model, e.at
+		return e.name, e.at
 	}
-	name, at := transcriptModelAt(path)
-	set := transcriptSetModel(path)
+	lines := transcriptTail(path)
+	answer, set := lastModelAnswer(lines), lastSetModel(lines)
 	if e, ok := c.files[path]; ok && set.name == "" {
 		set = e.set
 	}
-	if e, ok := c.files[path]; ok && name == "" {
-		name, at = e.model, e.at
+	if e, ok := c.files[path]; ok && answer.name == "" {
+		answer = e.modelAnswer
+	}
+	began := c.files[path].began
+	if began.IsZero() {
+		began = transcriptBegan(path)
 	}
 	if c.files == nil {
 		c.files = map[string]modelEntry{}
 	}
-	c.files[path] = modelEntry{size: st.Size(), mod: st.ModTime(), model: name, at: at, set: set}
-	return name, at
+	c.files[path] = modelEntry{size: st.Size(), mod: st.ModTime(), modelAnswer: answer, set: set, began: began}
+	return answer.name, answer.at
 }
 
 func (c *modelCache) last(path string) (string, time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	e := c.files[path]
-	return e.model, e.at
+	return e.name, e.at
+}
+
+func (c *modelCache) settle(paths *tokens.Cache, targets []tokenTarget, line func(conversation string) (string, time.Time), names map[string]string, times map[string]time.Time) map[string]string {
+	said := map[string]string{}
+	for _, t := range targets {
+		if t.Codex {
+			continue
+		}
+		path := t.Last
+		if !t.Later {
+			path = t.path(paths)
+		}
+		if path == "" {
+			continue
+		}
+		c.mu.Lock()
+		e := c.files[path]
+		c.mu.Unlock()
+		var told setModel
+		if line != nil {
+			told.name, told.at = line(strings.TrimSuffix(filepath.Base(path), ".jsonl"))
+		}
+		name, at, words := modelNowOf(e.modelAnswer, e.set, told)
+		if name != "" {
+			names[t.Key], times[t.Key] = name, at
+		}
+		if words != "" {
+			said[t.Key] = words
+		}
+	}
+	return said
+}
+
+func modelNowOf(answer modelAnswer, set, told setModel) (name string, at time.Time, said string) {
+	k := programs.ByID(programs.IDClaudeCode)
+	name, at = answer.name, answer.at
+	since := answer.began()
+	if told.name != "" && (name == "" || told.at.After(since)) {
+		if told.at.After(at) || told.name != name {
+			at = told.at
+		}
+		name, since = told.name, told.at
+	}
+	if set.name == "" || !set.at.After(since) || modellist.NamesModel(k, set.name, name) {
+		return name, at, ""
+	}
+	if told.name != "" && modellist.ShortName(k, set.name) == "" {
+		return name, at, ""
+	}
+	return name, since, set.name
 }
 
 func (c *modelCache) setBy(paths *tokens.Cache, targets []tokenTarget) map[string]setModel {
@@ -72,6 +137,46 @@ func (c *modelCache) setBy(paths *tokens.Cache, targets []tokenTarget) map[strin
 		c.mu.Unlock()
 	}
 	return out
+}
+
+func (c *modelCache) of(paths *tokens.Cache, targets []tokenTarget, read time.Time) map[string]modelOf {
+	out := map[string]modelOf{}
+	for _, t := range targets {
+		if t.Codex {
+			continue
+		}
+		now := modelOf{read: read}
+		if !t.Later {
+			path := t.path(paths)
+			c.mu.Lock()
+			if e, ok := c.files[path]; ok {
+				now.conversation, now.began = strings.TrimSuffix(filepath.Base(path), ".jsonl"), e.began
+			}
+			c.mu.Unlock()
+		}
+		out[t.Key] = now
+	}
+	return out
+}
+
+func transcriptBegan(path string) time.Time {
+	f, err := os.Open(path)
+	if err != nil {
+		return time.Time{}
+	}
+	defer f.Close()
+	lines := json.NewDecoder(io.LimitReader(f, 1<<20))
+	for {
+		var l struct {
+			Timestamp time.Time `json:"timestamp"`
+		}
+		if lines.Decode(&l) != nil {
+			return time.Time{}
+		}
+		if !l.Timestamp.IsZero() {
+			return l.Timestamp
+		}
+	}
 }
 
 func (c *modelCache) keep(paths map[string]bool) {

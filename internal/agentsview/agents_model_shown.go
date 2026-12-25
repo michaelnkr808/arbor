@@ -35,12 +35,25 @@ func nameAtLevel(model, level string) string {
 }
 
 func listedAs(k programs.Kind, res modellist.Result, shown string) string {
-	found := map[string]bool{}
-	is := func(name string) bool { return name != "" && nameWords(name) == nameWords(shown) }
-	look := func(id, display string) {
-		if usableModel(k, id) && (is(id) || is(display)) {
-			found[id] = true
+	found, best := map[string]bool{}, 1
+	match := func(name string) int {
+		switch {
+		case name != "" && nameWords(name) == nameWords(shown):
+			return 1
+		case k.ScreenModel == programs.ScreenModelUntilSent:
+			return openCodeMatch(name, shown)
 		}
+		return 0
+	}
+	look := func(id, display string) {
+		got := max(match(id), match(display))
+		if got < best || !usableModel(k, id) {
+			return
+		}
+		if got > best {
+			found, best = map[string]bool{}, got
+		}
+		found[id] = true
 	}
 	model, _, _ := strings.Cut(shown, " (")
 	for _, id := range res.Names {

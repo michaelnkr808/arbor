@@ -101,6 +101,9 @@ func TestAProcessWhoseEnvironmentIsWithheldCantTell(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		return
 	}
+	if !withholdsSystemEnvironments(t) {
+		t.Skip("System Integrity Protection is off, so this Mac withholds nothing; TestASystemProgramReadsAsTheMachineAllows covers it")
+	}
 	cmd := exec.Command("/usr/bin/env", "-i", "ARBOR_START_ATTEMPT=t", "/bin/sleep", "60")
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)

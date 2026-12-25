@@ -321,10 +321,14 @@ type AgentEntry struct {
 	ListedPaneArgv  []string
 	LiveModel       string
 	LiveModelAt     time.Time
+	LiveConv        string
+	LiveConvBegan   time.Time
+	LiveReadAt      time.Time
 	ByHand          bool
 	StartedFrom     string
 	ShownModel      string
 	ShownPID        int
+	ShownUnsent     bool
 	TellsSwitch     bool
 	SwitchedTo      string
 	SwitchedAt      time.Time

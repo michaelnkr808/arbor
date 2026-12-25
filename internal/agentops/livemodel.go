@@ -22,7 +22,19 @@ func onUnnamedModel(model, from string) bool {
 	return model == "" && (from == tree.ModelUnnamed || from == tree.ModelDefault)
 }
 
+func followUnsent(n *tree.Node, e AgentEntry) (changed, sent bool) {
+	if n.Type != tree.NodeAgent || n.Outside || e.Outside || !e.ShownUnsent || e.ShownPID != n.Process.TmuxPID || n.ModelShown == e.ShownModel {
+		return false, false
+	}
+	sent = e.ShownModel == ""
+	n.ModelShown = e.ShownModel
+	return true, sent
+}
+
 func followShown(n *tree.Node, e AgentEntry) bool {
+	if e.ShownUnsent {
+		return false
+	}
 	if n.Type != tree.NodeAgent || n.Outside || e.Outside || e.ShownModel == "" || e.ShownPID != n.Process.TmuxPID || n.ModelShown == e.ShownModel {
 		return false
 	}
@@ -42,19 +54,109 @@ func saidModel(l tracking.Left, n *tree.Node) tracking.Left {
 
 func takeSet(n *tree.Node, e AgentEntry) bool {
 	at := e.SwitchedAt.UnixMilli()
-	if !e.TellsSwitch || n.ModelFrom == "" || at <= max(n.Process.ProcAt, n.ModelSetAt) {
+	return at > max(n.Process.ProcAt, n.ModelSetAt) && takeSwitch(n, e)
+}
+
+func takeSwitch(n *tree.Node, e AgentEntry) bool {
+	at := e.SwitchedAt.UnixMilli()
+	if !e.TellsSwitch || n.ModelFrom == "" {
 		return false
 	}
 	short := modellist.ShortName(programs.ByRuntime(n.AgentRuntime), e.SwitchedTo)
 	n.ModelSet, n.ModelSetAt, n.ModelRan = short, at, ""
+	if modellist.SaysDefault(e.SwitchedTo) {
+		n.AgentModel, n.ModelFrom, n.ModelSeen, n.ModelSwitched = "", tree.ModelDefault, "", true
+		return true
+	}
 	if short == "" || short == "opusplan" && onUnnamedModel(n.AgentModel, n.ModelFrom) {
 		return true
 	}
-	if !modellist.PickKept(short, n.AgentModel) {
+	if !modellist.PickKept(short, n.AgentModel) || short != "opusplan" && !modellist.NamesModel(programs.ByRuntime(n.AgentRuntime), e.SwitchedTo, n.AgentModel) {
 		n.AgentModel = short
 	}
 	n.ModelFrom, n.ModelSwitched = tree.ModelPicked, true
 	return true
+}
+
+func followOpened(n *tree.Node, e AgentEntry) (moved, opened bool) {
+	read := e.LiveReadAt.UnixMilli()
+	if e.LiveReadAt.IsZero() || read <= n.Process.ProcAt {
+		return false, false
+	}
+	if n.ModelConv == "" {
+		first := n.ResumeID
+		if first == "" {
+			first = e.LiveConv
+		}
+		if first == "" {
+			return false, false
+		}
+		n.ModelConv, n.ModelConvAt, moved = first, read, true
+	}
+	if e.LiveConv == "" || e.LiveConv == n.ModelConv || e.LiveConvBegan.IsZero() {
+		return moved, false
+	}
+	if had, ok := n.ModelPickOf(e.LiveConv); ok {
+		n.KeepModelPick(read)
+		n.ModelConv, n.ModelConvAt = e.LiveConv, read
+		backTo(n, e, had)
+		return true, false
+	}
+	older := e.LiveConvBegan.UnixMilli() < max(n.Process.ProcAt, n.ModelSetAt, n.ModelConvAt)
+	if older && e.LiveModel == "" && e.SwitchedTo == "" {
+		return moved, false
+	}
+	n.KeepModelPick(read)
+	n.ModelConv, n.ModelConvAt = e.LiveConv, read
+	if older {
+		takeOpened(n, e)
+	}
+	return true, older
+}
+
+func backTo(n *tree.Node, e AgentEntry, had tree.ModelPick) {
+	n.DropModelPick(had.Conv)
+	if said := max(e.LiveModelAt.UnixMilli(), e.SwitchedAt.UnixMilli()); said > had.LeftAt && said <= n.Process.ProcAt {
+		takeOpened(n, e)
+		return
+	}
+	n.AgentModel, n.ModelFrom, n.ModelSeen, n.ModelRan = had.Model, had.From, had.Seen, had.Ran
+	n.ModelSet, n.ModelSetAt = had.Set, had.SetAt
+	n.ModelSwitched = had.Switched || e.StartedHere && (had.Model != e.StartedModel || had.From != e.StartedFrom)
+	if e.SwitchedAt.UnixMilli() > had.SetAt {
+		takeSwitch(n, e)
+	}
+}
+
+func takeOpened(n *tree.Node, e AgentEntry) {
+	k := programs.ByRuntime(n.AgentRuntime)
+	n.ModelSetAt = max(n.ModelSetAt, e.SwitchedAt.UnixMilli())
+	n.ModelSet, n.ModelRan = "", ""
+	short := modellist.ShortName(k, e.SwitchedTo)
+	if short == "opusplan" && (e.LiveModel == "" || modellist.ShortCovers(short, e.LiveModel)) {
+		n.AgentModel, n.ModelFrom, n.ModelSet, n.ModelSwitched = short, tree.ModelPicked, short, true
+		return
+	}
+	if e.SwitchedAt.After(e.LiveModelAt) && !modellist.NamesModel(k, e.SwitchedTo, e.LiveModel) {
+		switch {
+		case modellist.SaysDefault(e.SwitchedTo):
+			n.AgentModel, n.ModelFrom, n.ModelSeen, n.ModelSwitched = "", tree.ModelDefault, "", true
+			return
+		case short != "":
+			n.AgentModel, n.ModelFrom, n.ModelSet, n.ModelSwitched = short, tree.ModelPicked, short, true
+			return
+		}
+	}
+	if e.LiveModel == "" {
+		return
+	}
+	same := sameModel(k, n.AgentModel, e.LiveModel) && !(e.TellsSwitch && n.ModelSwitched)
+	if onUnnamedModel(n.AgentModel, n.ModelFrom) {
+		same = n.ModelSeen == e.LiveModel
+	}
+	if !same {
+		n.AgentModel, n.ModelFrom, n.ModelSwitched = e.LiveModel, tree.ModelPicked, true
+	}
 }
 
 func ownDefaults(was, now string) bool {
@@ -69,10 +171,15 @@ func followModel(n *tree.Node, e AgentEntry) bool {
 	if followShown(n, e) {
 		return true
 	}
+	picked, sent := followUnsent(n, e)
 	if !followed(n, e) {
-		return false
+		return picked
 	}
-	changed := takeSet(n, e)
+	moved, opened := followOpened(n, e)
+	if opened {
+		return true
+	}
+	changed := takeSet(n, e) || picked || moved
 	if !readsLive(n, e) || e.LiveModelAt.UnixMilli() < n.ModelSetAt {
 		return changed
 	}
@@ -87,7 +194,7 @@ func followModel(n *tree.Node, e AgentEntry) bool {
 	unsure := e.TellsSwitch && !told && n.ModelFrom != ""
 	same := n.AgentModel == "" || sameModel(programs.ByRuntime(n.AgentRuntime), n.AgentModel, live)
 	if unnamed {
-		same = n.ModelSeen == "" || n.ModelSeen == live || e.TellsSwitch && ownDefaults(n.ModelSeen, live)
+		same = n.ModelSeen == "" && !sent || n.ModelSeen == live || e.TellsSwitch && ownDefaults(n.ModelSeen, live)
 	}
 	ran := ""
 	if !same && unsure || same && !told && live == n.ModelRan && live == n.AgentModel {

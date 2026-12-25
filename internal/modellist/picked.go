@@ -1,6 +1,7 @@
 package modellist
 
 import (
+	"regexp"
 	"strings"
 
 	"github.com/michaelnkr808/arbor/internal/programs"
@@ -38,4 +39,30 @@ func ShortCovers(short, model string) bool {
 
 func PickKept(short, recorded string) bool {
 	return recorded == short || short != planMode && recorded != planMode && ShortCovers(short, recorded)
+}
+
+var (
+	saidVersion = regexp.MustCompile(`\d+(?:[.-]\d+)*`)
+	idVersion   = regexp.MustCompile(`(?:^|-)(\d{1,2}(?:[.-]\d{1,2})*)(?:-|\[|$)`)
+)
+
+func NamesModel(k programs.Kind, said, id string) bool {
+	said, id = strings.ToLower(said), strings.ToLower(id)
+	if said == "" || id == "" {
+		return false
+	}
+	if strings.Contains(said, id) {
+		return true
+	}
+	short := ShortName(k, said)
+	if !ShortCovers(short, id) {
+		return false
+	}
+	name, _, _ := strings.Cut(strings.ReplaceAll(said, "[", "("), "(")
+	want, got := saidVersion.FindString(name), idVersion.FindStringSubmatch(id)
+	return short == planMode || want == "" || got == nil || strings.ReplaceAll(want, ".", "-") == strings.ReplaceAll(got[1], ".", "-")
+}
+
+func SaysDefault(said string) bool {
+	return strings.HasPrefix(strings.ToLower(said), "default")
 }

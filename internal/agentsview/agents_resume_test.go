@@ -161,25 +161,25 @@ func TestResumeAgentStartsAgainUnderThePlainName(t *testing.T) {
 // restart with its leftover shell waiting): the agent stays under its name.
 func TestResumeAgentLeavesAPlainNameAnotherAgentKeeps(t *testing.T) {
 	r, calls := resumeRig(t)
-	other, err := r.h.tree.AddAgentNode(tree.RootID, "cse115a", tree.NodeAgent, "")
+	other, err := r.h.tree.AddAgentNode(tree.RootID, "notes1a", tree.NodeAgent, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	other.ClaudeID, other.Process.TmuxSession, other.StoppedByRestart = "term-x", "cse115a", true
-	askedRecord(t, r, "cse115a-2", "cse115a")
-	if _, err := r.s.ResumeAgent(context.Background(), tree.RuntimeClaude, "sess-1", r.alpha.Path, "cse115a-2", false); err != nil {
+	other.ClaudeID, other.Process.TmuxSession, other.StoppedByRestart = "term-x", "notes1a", true
+	askedRecord(t, r, "notes1a-2", "notes1a")
+	if _, err := r.s.ResumeAgent(context.Background(), tree.RuntimeClaude, "sess-1", r.alpha.Path, "notes1a-2", false); err != nil {
 		t.Fatal(err)
 	}
-	if o := (*calls)[0]; o.Name != "cse115a-2" || o.Again != "" {
+	if o := (*calls)[0]; o.Name != "notes1a-2" || o.Again != "" {
 		t.Errorf("options = %+v", o)
 	}
 	// Once that agent has ended, the name is free to go back to.
 	other.Status = tree.StatusKilled
 	r.s.RefreshNameClaims()
-	if _, err := r.s.ResumeAgent(context.Background(), tree.RuntimeClaude, "sess-1", r.alpha.Path, "cse115a-2", false); err != nil {
+	if _, err := r.s.ResumeAgent(context.Background(), tree.RuntimeClaude, "sess-1", r.alpha.Path, "notes1a-2", false); err != nil {
 		t.Fatal(err)
 	}
-	if o := (*calls)[1]; o.Name != "cse115a" || o.Again != "cse115a-2" {
+	if o := (*calls)[1]; o.Name != "notes1a" || o.Again != "notes1a-2" {
 		t.Errorf("options = %+v", o)
 	}
 }

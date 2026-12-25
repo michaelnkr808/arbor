@@ -314,7 +314,7 @@ func screenLook(program string) func(text string) tmuxdesk.ScreenNote {
 	if programs.ByProgram(program).IsCodex() {
 		return func(text string) tmuxdesk.ScreenNote {
 			state := CodexScreenState(text)
-			note := tmuxdesk.ScreenNote{State: string(state), Asks: codexStartAsks(text), Rests: state == CodexIdle}
+			note := tmuxdesk.ScreenNote{State: string(state), Model: codexScreenModel(text), Asks: codexStartAsks(text), Rests: state == CodexIdle}
 			if state == CodexNeedsYou {
 				note.Question = ScreenQuestion(program, text)
 			}
@@ -327,6 +327,9 @@ func screenLook(program string) func(text string) tmuxdesk.ScreenNote {
 	}
 	return func(text string) tmuxdesk.ScreenNote {
 		state, model := read(text)
+		if own := screenModels[programs.ByProgram(program).ID]; own != nil {
+			model = own(text)
+		}
 		note := tmuxdesk.ScreenNote{State: string(state), Model: model, Level: screenLevel(program, model, text), Rests: state == CodexIdle, NotIdle: screenNotIdle(program, text), Failed: screenFailed(program, state, text)}
 		if asks := screenAsksOf(program); asks != nil && state == CodexNeedsYou {
 			note.Asks = asks(text)
@@ -470,6 +473,7 @@ func (m *State) basicRow(p CodexPane) Row {
 		row.Tag = "skip"
 	}
 	m.markTokens(&row)
+	m.markScreenModel(&row, p)
 	markAsked(&row, p.Asked)
 	return row
 }
@@ -484,10 +488,10 @@ func (m *State) openCodeDetail(row Row) ui.ClaudeDetail {
 	return d
 }
 
-// openCodeModel is the model an OpenCode agent was started with: this
+// startedModel is the model an agent was started with: this
 // window's own start record, else the model its saved record keeps, which
 // every other window and a restarted Arbor read. "" when neither knows it.
-func (m *State) openCodeModel(name string) string {
+func (m *State) startedModel(name string) string {
 	if model := m.agents.Started[name].Model; model != "" {
 		return model
 	}
@@ -497,13 +501,15 @@ func (m *State) openCodeModel(name string) string {
 
 func (m *State) openCodeRow(p CodexPane) Row {
 	k := programs.ByID(programs.IDOpenCode)
-	row := Row{Key: k.RowKey(p.Name), TmuxName: p.Name, Rank: RankWorking, PaneDir: p.Path, ShownModel: m.openCodeModel(p.Name), Since: p.Created}
+	row := Row{Key: k.RowKey(p.Name), TmuxName: p.Name, Rank: RankWorking, PaneDir: p.Path, ShownModel: m.startedModel(p.Name), Since: p.Created}
 	row.AgentRow = ui.AgentRow{Name: common.CleanLine(p.Name, common.MaxTitleRunes), State: OpenCodeUnknown, Age: common.ShortAge(p.Created), Runtime: k.Runtime}
 	screenState(&row, k, p.State)
 	if p.State == CodexWorking {
 		m.markQuiet(&row, p.Name)
 	}
 	m.markTokens(&row)
+	p.Runtime = k.Runtime
+	m.markScreenModel(&row, p)
 	return row
 }
 

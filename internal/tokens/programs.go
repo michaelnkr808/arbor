@@ -128,6 +128,7 @@ func (m openCodeMessage) at() time.Time {
 
 type openCodeSession struct {
 	id      string
+	created int64
 	updated int64
 	model   string
 	spent   Spent
@@ -157,7 +158,7 @@ func ReadOpenCode(path string, agents []OpenCodeAgent) (figs map[int]Figure) {
 		if len(sessions) == 0 {
 			return nil
 		}
-		answers, said := lastOpenCodeAnswers(db, sessions)
+		answers, said, switched := lastOpenCodeAnswers(db, sessions)
 		figs = map[int]Figure{}
 		for i, s := range sessions {
 			msg, ok := answers[s.id]
@@ -169,6 +170,13 @@ func ReadOpenCode(path string, agents []OpenCodeAgent) (figs map[int]Figure) {
 				fig.Model = s.model
 			}
 			fig.LastActive = msg.at()
+			fig.Conversation = s.id
+			if s.created > 0 {
+				fig.Began = time.UnixMilli(s.created)
+			}
+			if sw, ok := switched[s.id]; ok {
+				fig.Model, fig.ModelAt = sw.Model.name(), sw.at()
+			}
 			if words, ok := said[s.id]; ok {
 				fig.Last, fig.LastAt = words.text(), words.at()
 			}
@@ -270,6 +278,7 @@ func openCodeSessionsOf(db *sqlread.DB, agents []OpenCodeAgent, unused bool) map
 			return true
 		}
 		created, dated := r.Int(col["time_created"])
+		s.created = created
 		s.updated, _ = r.Int(col["time_updated"])
 		in, _ := r.Int(col["tokens_input"])
 		out, _ := r.Int(col["tokens_output"])
@@ -361,21 +370,21 @@ func shortOpenCodeTitle(title string) string {
 	return strings.TrimSpace(title)
 }
 
-func lastOpenCodeAnswers(db *sqlread.DB, sessions map[int]openCodeSession) (answers, said map[string]openCodeMessage) {
+func lastOpenCodeAnswers(db *sqlread.DB, sessions map[int]openCodeSession) (answers, said, switched map[string]openCodeMessage) {
 	t, err := db.Table("session_message")
 	if err != nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	sc, tc, dc := t.Col("session_id"), t.Col("type"), t.Col("data")
 	if sc < 0 || tc < 0 || dc < 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	wanted := map[string]bool{}
 	for _, s := range sessions {
 		wanted[s.id] = true
 	}
 	out := map[string]openCodeMessage{}
-	said = map[string]openCodeMessage{}
+	said, switched = map[string]openCodeMessage{}, map[string]openCodeMessage{}
 	replied := map[string]bool{}
 	seen, past := 0, 0
 	err = t.Rows(true, func(r *sqlread.Row) bool {
@@ -397,6 +406,12 @@ func lastOpenCodeAnswers(db *sqlread.DB, sessions map[int]openCodeSession) (answ
 		}
 		if typ, _ := r.Text(tc); typ != "assistant" {
 			replied[id] = replied[id] || typ == "user"
+			if _, later := switched[id]; typ == "model-switched" && !answered && !later {
+				var m openCodeMessage
+				if raw, ok := r.Text(dc); ok && json.Unmarshal([]byte(raw), &m) == nil && m.Model.ID != "" && !m.at().IsZero() {
+					switched[id] = m
+				}
+			}
 			return true
 		}
 		raw, ok := r.Text(dc)
@@ -418,9 +433,9 @@ func lastOpenCodeAnswers(db *sqlread.DB, sessions map[int]openCodeSession) (answ
 		return true
 	})
 	if err != nil {
-		return nil, nil
+		return nil, nil, nil
 	}
-	return out, said
+	return out, said, switched
 }
 
 func cleanDir(dir string) string {

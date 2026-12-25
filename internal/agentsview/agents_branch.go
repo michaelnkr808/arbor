@@ -17,6 +17,7 @@ import (
 	"github.com/michaelnkr808/arbor/internal/claudecode"
 	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/gitwork"
+	"github.com/michaelnkr808/arbor/internal/modellist"
 	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
 	"github.com/michaelnkr808/arbor/internal/tokens"
@@ -266,43 +267,126 @@ func transcriptTail(path string) [][]byte {
 	return lines
 }
 
-const setModelWords = "<local-command-stdout>Set model to "
+const (
+	localOutput   = "<local-command-stdout>"
+	localPrefix   = "<local-command-"
+	localCommand  = "<command-name>"
+	setModelWords = localOutput + "Set model to "
+)
 
-func transcriptSetModel(path string) setModel {
-	lines := transcriptTail(path)
+var (
+	screenColour = regexp.MustCompile("\x1b\\[[0-9;]*m")
+	setModelID   = regexp.MustCompile(`^[^(]*\((claude-[^()\s]+)\)$`)
+)
+
+func saidModelName(text string) string {
+	rest, ok := strings.CutPrefix(screenColour.ReplaceAllString(text, ""), setModelWords)
+	if !ok {
+		return ""
+	}
+	if ticked, found := strings.CutPrefix(rest, "`"); found {
+		name, _, closed := strings.Cut(ticked, "`")
+		if !closed {
+			return ""
+		}
+		return common.CleanLine(name, 60)
+	}
+	for _, end := range []string{"</local-command-stdout>", "\n", " and saved", " for this ", " · "} {
+		rest, _, _ = strings.Cut(rest, end)
+	}
+	if id := setModelID.FindStringSubmatch(rest); id != nil {
+		rest = id[1]
+	}
+	return common.CleanLine(rest, 60)
+}
+
+func transcriptSetModel(path string) setModel { return lastSetModel(transcriptTail(path)) }
+
+func lastSetModel(lines [][]byte) setModel {
 	for i := len(lines) - 1; i >= 0; i-- {
 		if !bytes.Contains(lines[i], []byte("Set model to ")) {
 			continue
 		}
-		var l struct {
-			Type        string `json:"type"`
-			Timestamp   string `json:"timestamp"`
-			IsSidechain bool   `json:"isSidechain"`
-			Message     struct {
-				Content json.RawMessage `json:"content"`
-			} `json:"message"`
-		}
-		var text string
-		if json.Unmarshal(lines[i], &l) != nil || l.Type != "user" || l.IsSidechain || json.Unmarshal(l.Message.Content, &text) != nil {
+		var l spokenLine
+		if json.Unmarshal(lines[i], &l) != nil || l.IsSidechain || l.AgentID != "" {
 			continue
 		}
-		name, ok := strings.CutPrefix(text, setModelWords)
+		raw := l.Message.Content
+		if l.Type == "system" && l.Subtype == "local_command" {
+			raw = l.Content
+		} else if l.Type != "user" {
+			continue
+		}
+		var text string
+		if json.Unmarshal(raw, &text) != nil {
+			continue
+		}
 		at, err := time.Parse(time.RFC3339Nano, l.Timestamp)
-		if ok && name != "" && err == nil {
+		if name := saidModelName(text); name != "" && err == nil {
 			return setModel{name: name, at: at}
 		}
 	}
 	return setModel{}
 }
 
-func transcriptModelAt(path string) (string, time.Time) {
-	lines := transcriptTail(path)
-	for i := len(lines) - 1; i >= 0; i-- {
-		if name, at := lineModelAt(lines[i]); name != "" {
-			return name, at
-		}
+type spokenLine struct {
+	Type        string          `json:"type"`
+	Subtype     string          `json:"subtype"`
+	Timestamp   string          `json:"timestamp"`
+	IsSidechain bool            `json:"isSidechain"`
+	AgentID     string          `json:"agentId"`
+	Content     json.RawMessage `json:"content"`
+	Message     struct {
+		Content json.RawMessage `json:"content"`
+	} `json:"message"`
+}
+
+type modelAnswer struct {
+	name      string
+	at, asked time.Time
+}
+
+func (a modelAnswer) began() time.Time {
+	if a.asked.IsZero() {
+		return a.at
 	}
-	return "", time.Time{}
+	return a.asked
+}
+
+func transcriptModelAt(path string) (string, time.Time) {
+	a := lastModelAnswer(transcriptTail(path))
+	return a.name, a.at
+}
+
+func lastModelAnswer(lines [][]byte) modelAnswer {
+	for i := len(lines) - 1; i >= 0; i-- {
+		name, at := lineModelAt(lines[i])
+		if name == "" {
+			continue
+		}
+		a := modelAnswer{name: name, at: at}
+		for j := i - 1; j >= 0 && a.asked.IsZero(); j-- {
+			a.asked = askedAt(lines[j])
+		}
+		return a
+	}
+	return modelAnswer{}
+}
+
+func askedAt(line []byte) time.Time {
+	if !bytes.Contains(line, []byte("user")) {
+		return time.Time{}
+	}
+	var l spokenLine
+	if json.Unmarshal(line, &l) != nil || l.Type != "user" || l.IsSidechain || l.AgentID != "" {
+		return time.Time{}
+	}
+	var text string
+	if json.Unmarshal(l.Message.Content, &text) == nil && (strings.HasPrefix(text, localPrefix) || strings.HasPrefix(text, localCommand)) {
+		return time.Time{}
+	}
+	at, _ := time.Parse(time.RFC3339Nano, l.Timestamp)
+	return at
 }
 
 type modelLine struct {
@@ -314,7 +398,11 @@ type modelLine struct {
 		Model string `json:"model"`
 	} `json:"message"`
 	Payload struct {
-		Model string `json:"model"`
+		Type     string `json:"type"`
+		Model    string `json:"model"`
+		Settings struct {
+			Model string `json:"model"`
+		} `json:"thread_settings"`
 	} `json:"payload"`
 }
 
@@ -332,6 +420,8 @@ func lineModelAt(line []byte) (string, time.Time) {
 		name = l.Message.Model
 	case l.Type == "turn_context":
 		name = l.Payload.Model
+	case l.Type == "event_msg" && l.Payload.Type == "thread_settings_applied":
+		name = l.Payload.Settings.Model
 	}
 	if !modelRe.MatchString(`"model":"`+name+`"`) || name == "synthetic" {
 		return "", time.Time{}
@@ -352,7 +442,9 @@ func (m *State) BranchSource(key string) BranchSource {
 		out := BranchSource{Runtime: tree.RuntimeClaude, Fork: s.SessionID, Dir: s.Cwd}
 		if dir := claudeSessionDir(home, s.Cwd); dir != "" {
 			path := filepath.Join(dir, s.SessionID+".jsonl")
-			out.Model = transcriptModel(path)
+			if !modellist.SaysDefault(m.agents.ModelsSaid[key]) {
+				out.Model = firstText(m.switchedModel(key), transcriptModel(path))
+			}
 			out.Transcript = path
 		}
 		return out

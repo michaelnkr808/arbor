@@ -111,7 +111,8 @@ type AgentPicker struct {
 	Title, Subtitle string
 	// Perms is true when Tab switches the Permissions line (the start picker);
 	// the hint line then says so.
-	Perms bool
+	Perms       bool
+	PermsSwitch string
 	// Menu is the pop-up on top of the picker, nil when none is open.
 	Menu *PickerMenu
 	// Note is a reason drawn whole (wrapped) in the warning colour under the
@@ -206,7 +207,7 @@ func RenderAgentPicker(p AgentPicker, width, height int) string {
 	// Esc comes first so a narrow window never drops it.
 	hint := Hints("Esc close", enter, "j/k move")
 	if p.Perms && !strings.HasPrefix(enter, "↵/Tab") {
-		hint = append(hint, NewHint("Tab ask/skip permissions"))
+		hint = append(hint, NewHint("Tab "+p.PermsSwitch+" permissions"))
 	}
 	for _, block := range [][]string{noteL, warnL} {
 		if len(block) == 0 {

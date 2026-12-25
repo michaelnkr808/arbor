@@ -33,11 +33,15 @@ type Figure struct {
 	// Asked is a likely guess that the agent is waiting on an answer: the last
 	// assistant message ends in a question and nothing came after it in the
 	// transcript tail (Claude Code, Codex and OpenCode). Whether the agent is idle is for the caller.
-	Asked  bool
-	Model  string
-	Spent  Spent
-	Last   string
-	LastAt time.Time
+	Asked   bool
+	Model   string
+	ModelAt time.Time
+	Spent   Spent
+	Last    string
+	LastAt  time.Time
+
+	Conversation string
+	Began        time.Time
 }
 
 // Cold reports whether the prompt cache has probably gone cold by now.

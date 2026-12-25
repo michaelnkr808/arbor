@@ -324,6 +324,9 @@ func TestPasteCarriesTheLongestMessageThroughRealTmux(t *testing.T) {
 		want := strings.ReplaceAll(text, "\n", "\r")
 		reader := fmt.Sprintf("stty raw -echo; head -c %d > %s", len(want), out)
 		pane := strings.TrimSpace(run("new-session", "-d", "-P", "-F", "#{pane_id}", "-s", "paste-"+strings.ReplaceAll(name, "-", ""), "sh", "-c", reader+"; sleep 600"))
+		if tellsBracketedPaste(run, pane) {
+			t.Skip("this tmux tells bracketed paste, so Arbor refuses lines into this reader; TestTheLongestMessageFollowsThePanesBracketedPaste covers it")
+		}
 		time.Sleep(300 * time.Millisecond) // the reader is raw before the paste
 		g := agentGuard{pane: pane, token: replyToken()}
 		if _, err := d.captureForPaste(context.Background(), pane, false, g.token); err != nil {

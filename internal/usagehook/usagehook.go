@@ -35,6 +35,7 @@ type statusInput struct {
 	// saved under it (workspace.SaveContextFigure).
 	SessionID string `json:"session_id"`
 	Model     struct {
+		ID          string `json:"id"`
 		DisplayName string `json:"display_name"`
 	} `json:"model"`
 	ContextWindow struct {
@@ -120,6 +121,9 @@ func save(home string, fresh map[string]workspace.UsageFigure) error {
 // writes it at most every 30 seconds per session. A figure that is missing, or
 // a save that fails, is skipped without a word.
 func saveContext(home string, s statusInput, now time.Time) {
+	if s.SessionID != "" && s.Model.ID != "" {
+		_, _ = workspace.Open(home).SaveContextModel(s.SessionID, s.Model.ID, now)
+	}
 	p := s.ContextWindow.UsedPercentage
 	if s.SessionID == "" || p == nil || *p < 0 || math.IsNaN(*p) {
 		return

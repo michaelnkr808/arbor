@@ -238,7 +238,14 @@ func (c AgentChoice) Label() string {
 		if k := c.startsKind(); k.IsOpenCode() {
 			return "Permissions: " + k.Warning
 		}
-		return "Permissions: " + permsWord(c.PickSkip || c.rolePermsSkip())
+		skip := c.PickSkip || c.rolePermsSkip()
+		if c.unpicked() && !skip {
+			return "Permissions: after the program"
+		}
+		if mode := c.identityMode(); mode != "" && !skip {
+			return "Permissions: " + mode
+		}
+		return "Permissions: " + c.runKind().PermissionWord(skip)
 	case choiceFlags:
 		return "Command"
 	case choiceProgram:
@@ -451,12 +458,22 @@ func (c AgentChoice) commandWord() string {
 // skipPermsWord is what the default row says when permission prompts are skipped.
 const skipPermsWord = "skip perms"
 
-// permsWord is the Permissions line's value in words.
-func permsWord(skip bool) string {
-	if skip {
-		return "skip"
+func (c AgentChoice) identityMode() string {
+	if c.Identity == nil || c.unpicked() {
+		return ""
 	}
-	return "ask"
+	mode := c.identityOn().Permission
+	if mode == "" || mode == "manual" {
+		return ""
+	}
+	return common.CleanLine(mode, 20) + " mode"
+}
+
+func (c AgentChoice) permissionSwitch() string {
+	if mode := c.identityMode(); mode != "" {
+		return mode + "/skip"
+	}
+	return c.runKind().PermissionSwitch()
 }
 
 // skips reports whether the choice starts an agent without permission prompts:
@@ -754,10 +771,11 @@ func (m *State) pickerView() ui.AgentPicker {
 		switch c.Kind {
 		case ChoicePlain:
 			pc.Lead, pc.Enter = "▶ Start ", "↵ start"
+			view.PermsSwitch = c.permissionSwitch()
 		case choiceMore:
 			pc.Lead, pc.Enter = " ", "↵ more"
 		case choicePerms:
-			pc.Enter = "↵/Tab ask/skip"
+			pc.Enter = "↵/Tab " + c.permissionSwitch()
 		case choiceRole:
 			pc.Lead, pc.Enter = "", "↵ start"
 		case choiceFlags:
@@ -814,7 +832,7 @@ func isSettingKind(k ChoiceKind) bool {
 // skipWarnWord is the part of a row's label drawn in the warning colour.
 func skipWarnWord(c AgentChoice) string {
 	if c.Kind == choicePerms {
-		return permsWord(true)
+		return c.runKind().PermissionWord(true)
 	}
 	return skipPermsWord
 }

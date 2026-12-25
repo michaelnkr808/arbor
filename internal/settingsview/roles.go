@@ -594,7 +594,7 @@ func roleSummaryLines(roles []workspace.Role, r workspace.Role, userHome string)
 	case r.SkipPermissions:
 		lines = append(lines, ui.PageLine{Label: "Permissions:", Text: "✗ skips prompts", Style: ui.PageBad})
 	case r.Kind == workspace.RoleAgent || r.Permission != "":
-		lines = append(lines, ui.PageLine{Label: "Permissions:", Text: permissionWords(r.Permission)})
+		lines = append(lines, ui.PageLine{Label: "Permissions:", Text: permissionWords(r)})
 	}
 	lines = append(lines, programLines(r)...)
 	if parent := variantParentName(roles, r); parent != "" {
@@ -610,10 +610,20 @@ func roleSummaryLines(roles []workspace.Role, r workspace.Role, userHome string)
 }
 
 // permissionWords says what a role's permission mode does, in plain words.
-func permissionWords(mode string) string {
+func permissionWords(r workspace.Role) string {
+	switch {
+	case r.Permission == "":
+		return programs.ByID(r.Backend).OwnModeWords()
+	case r.Backend == "":
+		return "on " + programs.ByID(programs.IDClaudeCode).Name + ": " + modeWords(r.Permission) + "; on another program: its own mode"
+	}
+	return modeWords(r.Permission)
+}
+
+func modeWords(mode string) string {
 	switch mode {
-	case "", "manual":
-		return "asks first"
+	case "manual":
+		return programs.AsksFirst
 	case "acceptEdits":
 		return "asks first, but edits files without asking"
 	case "plan":

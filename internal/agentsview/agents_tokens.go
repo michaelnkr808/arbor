@@ -214,6 +214,9 @@ func (m *State) markTokens(row *Row) {
 	if name := m.agents.Models[row.Key]; name != "" {
 		row.ShownModel = name
 	}
+	if said := m.agents.ModelsSaid[row.Key]; said != "" {
+		row.ShownModel = said
+	}
 	fig, ok := m.agents.Tokens[row.Key]
 	if !ok {
 		return

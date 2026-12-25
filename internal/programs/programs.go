@@ -169,6 +169,15 @@ const (
 	ConversationInOpenFile
 )
 
+type ScreenModel int
+
+const (
+	ScreenModelNone ScreenModel = iota
+	ScreenModelAlways
+	ScreenModelBeforeFile
+	ScreenModelUntilSent
+)
+
 type Quit struct {
 	ID             string
 	Typed          string
@@ -203,15 +212,18 @@ type Kind struct {
 	Program string
 	// Name is what a person sees.
 	Name string
-	// AsksByDefault is true when the program asks before it edits files or
-	// runs commands unless the person chose to skip that.
+	// AsksByDefault is true when the program has permission prompts of its own
+	// that the person can choose to skip; OwnMode says what it really asks.
 	AsksByDefault bool
+	OwnMode       string
+	OwnModeMore   string
 	// Warning is the line a start must show, "" when none.
 	Warning string
 	// Tracking, FirstPrompt and State: see their types.
 	Tracking     Tracking
 	FirstPrompt  FirstPrompt
 	State        StateFrom
+	ScreenModel  ScreenModel
 	Support      Support
 	StartNote    string
 	Mark, Letter string
@@ -402,6 +414,7 @@ const leadNote = "the stale-brief nudge is typed only into one Arbor started, wh
 var claudeCode = Kind{
 	ID: IDClaudeCode, Runtime: "claude", Program: "claude", Name: "Claude Code",
 	Mark: "✻", Letter: "C", shows: true,
+	OwnMode:       AsksFirst,
 	AsksByDefault: true,           // tmuxdesk/start.go claudeFlags: --dangerously-skip-permissions only when chosen
 	Tracking:      TrackByProcess, // tracking/kinds.go BindsByProcess: the rule binds Claude records by process
 	FirstPrompt:   PromptFlag,     // tmuxdesk/start.go claudeFlags: --append-system-prompt-file
@@ -454,10 +467,12 @@ var codex = Kind{
 	ID: IDCodex, Runtime: "codex", Program: "codex", Name: "Codex",
 	Mark: "⬡", Letter: "X", shows: true,
 	catalog:       &codexCatalog,
+	OwnMode:       "asks outside its sandbox",
 	AsksByDefault: true,            // tmuxdesk/start.go launchFlags: the bypass flag only when chosen
 	Tracking:      TrackByRowKey,   // tracking/kinds.go ListsByProcess: a Codex row is matched by its key
 	FirstPrompt:   PromptTyped,     // tmuxdesk/start.go checkCodexFields; agentsview/agents_codex.go takeCodexPrompt
 	State:         StateFromScreen, // agentsview/agents_codex.go
+	ScreenModel:   ScreenModelBeforeFile,
 	conversations: []Conversation{ConversationReported, ConversationOwnFolder},
 	invocation:    codexInvocation,
 	features:      codexFeatures,
@@ -514,10 +529,12 @@ var openCode = Kind{
 	ID: IDOpenCode, Runtime: "opencode", Program: "opencode", Name: "OpenCode",
 	Mark: "▢", Letter: "O", shows: true,
 	AsksByDefault: false,
+	OwnMode:       "does not ask",
 	Warning:       "OpenCode does not ask before it edits files or runs commands",
 	Tracking:      TrackByRowKey,
 	FirstPrompt:   PromptConfig,
 	State:         StateFromScreen,
+	ScreenModel:   ScreenModelUntilSent,
 	modelsArgs:    []string{"models", "--standalone"},
 	conversations: []Conversation{ConversationNamed, ConversationInTitle},
 	invocation:    openCodeInvocation,
@@ -574,9 +591,11 @@ var grok = Kind{
 	ID: IDGrok, Runtime: "grok", Program: "grok", Name: "Grok Build",
 	Mark: "✕", Letter: "G", shows: true,
 	AsksByDefault: true,
+	OwnMode:       "its own mode (auto-review)",
 	Tracking:      TrackByRowKey,
 	FirstPrompt:   PromptArg,
 	State:         StateFromScreen,
+	ScreenModel:   ScreenModelAlways,
 	Support:       SupportScreen,
 	skipFlag:      "--always-approve",
 	promptFlag:    "--rules",
@@ -636,9 +655,12 @@ var antigravity = Kind{
 	ID: IDAntigravity, Runtime: "agy", Program: "agy", Name: "Antigravity",
 	Mark: "✦", Letter: "A", shows: true,
 	AsksByDefault: true,
+	OwnMode:       "edits without asking",
+	OwnModeMore:   "and may run commands it considers safe",
 	Tracking:      TrackByRowKey,
 	FirstPrompt:   PromptArg,
 	State:         StateFromScreen,
+	ScreenModel:   ScreenModelAlways,
 	Support:       SupportScreen,
 	skipFlag:      "--dangerously-skip-permissions",
 	promptFlag:    "--prompt-interactive",
@@ -691,9 +713,11 @@ var muse = Kind{
 	Mark: "❖", Letter: "M", shows: true,
 	BriefTool:     "arbor_brief",
 	AsksByDefault: true,
+	OwnMode:       "its own mode (auto-review)",
 	Tracking:      TrackByRowKey,
 	FirstPrompt:   PromptArg,
 	State:         StateFromScreen,
+	ScreenModel:   ScreenModelAlways,
 	Support:       SupportScreen,
 	skipFlag:      "--disable-approval",
 	invocation:    museInvocation,

@@ -113,6 +113,8 @@ type ClaudePollMsg struct {
 	AnswerIn   map[string]string
 	ModelsAt   map[string]time.Time
 	ModelsSet  map[string]setModel
+	ModelsOf   map[string]modelOf
+	ModelsSaid map[string]string
 
 	Quiet QuietResult // the fingerprints of the working tmux agents, every other poll (agents_quiet.go)
 
@@ -281,6 +283,10 @@ type agentsState struct {
 	Models     map[string]string
 	ModelsAt   map[string]time.Time
 	ModelsSet  map[string]setModel
+	ModelsOf   map[string]modelOf
+	ModelsSaid map[string]string
+	OnScreen   map[string]screenModel
+	StartWatch map[string]startWatch
 	ModelCache *modelCache
 	Last       map[string]string // each agent's last message by row key, read from its conversation file (agents_slim.go)
 	LastAt     map[string]time.Time
@@ -505,6 +511,8 @@ func (m *State) pollNow() tea.Cmd {
 		msg.CatchUps = readCatchUps(tokenCache, targets)
 		msg.Models, msg.ModelsAt = readModelsAt(models, tokenCache, targets)
 		msg.ModelsSet = models.setBy(tokenCache, targets)
+		msg.ModelsOf = models.of(tokenCache, targets, began)
+		msg.ModelsSaid = models.settle(tokenCache, targets, ws.ContextModel, msg.Models, msg.ModelsAt)
 		var openCodeNow *openCodeSeen
 		if len(msg.OpenCode.Panes) > 0 {
 			if openCodeNow = lookOpenCode(callCtx, desk, openCodeOf, openCodeHeld); openCodeNow != nil {
@@ -519,6 +527,7 @@ func (m *State) pollNow() tea.Cmd {
 		markAskedInFiles(msg.Basic.Panes, programFigs)
 		msg.AnswerIn = answerFiles(targetsOf)
 		mergeProgramTimes(programFigs, msg.ModelsAt)
+		mergeProgramOf(programFigs, targetsOf, msg.ModelsOf, began)
 		msg.Last = mergeProgramLast(programFigs, msg.Last)
 		msg.LastAt = lastTimes(tokenCache, targets, msg.Last, programFigs)
 		msg.Unread = unreadRows(tokenCache, msg.Sessions, targets, msg.Codex.Panes, slices.Concat(msg.OpenCode.Panes, msg.Basic.Panes), targetsOf, programFigs, later)
@@ -687,11 +696,14 @@ func (m *State) handlePoll(msg ClaudePollMsg) tea.Cmd {
 		m.refile()         // the groups by folder with the choices on top
 		if msg.TokensRead {
 			a.Tokens, a.Last, a.Models, a.ModelsAt, a.ModelsSet = msg.Tokens, msg.Last, msg.Models, msg.ModelsAt, msg.ModelsSet
+			a.ModelsSaid, a.ModelsOf = msg.ModelsSaid, msg.ModelsOf
+			m.holdStartModels()
 			a.LastAt, a.Unread, a.AnswerIn = msg.LastAt, msg.Unread, msg.AnswerIn
 			a.seeWords()
 			a.TokensWait = msg.TokensWait
 			m.takeCatchUps(msg.CatchUps) // agents_catchup.go
 		}
+		m.followScreenModels(msg.At)
 		if msg.WorktreesRead {
 			a.Worktrees = m.keptCounts(msg.Worktrees)
 		}

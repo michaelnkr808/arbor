@@ -98,8 +98,8 @@ var openCodeUsage = regexp.MustCompile(`^(\d+|\d+\.\d[KM])( \(\d+%\))?$`)
 // context usage (openCodeIdle), the folder under a failed turn
 // (openCodeFailedIdle), or the folder under an empty prompt box, also before
 // the session's first answer (openCodeEmptyIdle). Anything else
-// is CodexStarting, which the row shows as "unknown" and which fires nothing. OpenCode's screen
-// names no model, so the model is always "".
+// is CodexStarting, which the row shows as "unknown" and which fires nothing. The model is
+// always ""; openCodeScreenModel reads it.
 func OpenCodeScreen(screen string) (CodexState, string) {
 	lines := nonBlankTail(screen, codexTailLines)
 	footer := lastLines(lines, openCodeFooterRows)

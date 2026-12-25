@@ -287,7 +287,7 @@ func programFixedNote(k programs.Kind, kind ChoiceKind) string {
 		case !k.AsksByDefault:
 			return k.Name + "'s permissions can't be changed here: " + k.Warning
 		case l.SkipFlag == "":
-			return k.Name + " has no flag Arbor knows for skipping its permission prompts, so it always asks"
+			return k.Name + " has no flag Arbor knows for skipping its permission prompts, so it keeps its own permission mode"
 		}
 	default:
 	}

@@ -39,8 +39,10 @@ func WriteProcess(n *tree.Node, w Written) {
 	n.SkipPermissions = SkipAgain(n)
 	n.LaunchGone, n.LaunchLost = flagwords.Lost(n.LaunchGone, n.LaunchLost), ""
 	n.EndUnseen, r.GoneOn, r.GreetedAt = false, "", 0
+	n.KeepModelPick(w.At.UnixMilli())
 	n.ModelSeen, n.ModelShown, n.ModelWas = "", "", ""
 	n.ModelRan, n.ModelSet, n.ModelSetAt, n.ModelSwitched = "", "", 0, false
+	n.ModelConv, n.ModelConvAt = "", 0
 	r.TmuxSession, r.TmuxPane, r.TmuxPID, r.ClaudeStart = p.Session, p.ID, p.First.PID, p.First.Start
 	r.ProcServer, r.PaneStart, r.ProcUnknown = p.Server, p.First.Start, p.First.Start == "" || p.Server == ""
 	r.AgentPID, r.AgentStart = p.First.PID, p.First.Start

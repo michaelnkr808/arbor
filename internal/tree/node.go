@@ -193,17 +193,20 @@ type Node struct {
 	// removed it from Arbor, so it is never offered back. StoppedByRestart says
 	// it was running when the machine or tmux went away: its row is dim and R
 	// (or w on it) restores it. All omitted when empty.
-	AgentModel      string `json:"agent_model,omitempty"`
-	ModelFrom       string `json:"model_from,omitempty"`
-	ModelSeen       string `json:"model_seen,omitempty"`
-	ModelShown      string `json:"model_shown,omitempty"`
-	ModelRan        string `json:"model_ran,omitempty"`
-	ModelSet        string `json:"model_set,omitempty"`
-	ModelSetAt      int64  `json:"model_set_at,omitempty"`
-	ModelSwitched   bool   `json:"model_switched,omitempty"`
-	ModelWas        string `json:"-"`
-	SkipPermissions bool   `json:"skip_permissions,omitempty"`
-	EndedByYou      bool   `json:"ended_by_you,omitempty"`
+	AgentModel      string      `json:"agent_model,omitempty"`
+	ModelFrom       string      `json:"model_from,omitempty"`
+	ModelSeen       string      `json:"model_seen,omitempty"`
+	ModelShown      string      `json:"model_shown,omitempty"`
+	ModelRan        string      `json:"model_ran,omitempty"`
+	ModelSet        string      `json:"model_set,omitempty"`
+	ModelSetAt      int64       `json:"model_set_at,omitempty"`
+	ModelSwitched   bool        `json:"model_switched,omitempty"`
+	ModelConv       string      `json:"model_conv,omitempty"`
+	ModelConvAt     int64       `json:"model_conv_at,omitempty"`
+	ModelPicks      []ModelPick `json:"model_picks,omitempty"`
+	ModelWas        string      `json:"-"`
+	SkipPermissions bool        `json:"skip_permissions,omitempty"`
+	EndedByYou      bool        `json:"ended_by_you,omitempty"`
 	// AgentRole is the identity (role) the agent was started with, and
 	// AgentEffort and AgentPermission its effort and permission mode, so a
 	// resume or a restore can give it the identity's current prompt again.

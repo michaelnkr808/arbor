@@ -184,6 +184,17 @@ func mergeProgramTimes(figs map[string]tokens.Figure, into map[string]time.Time)
 	for key, fig := range figs {
 		if fig.Model != "" && !fig.LastActive.IsZero() {
 			into[key] = fig.LastActive
+			if !fig.ModelAt.IsZero() {
+				into[key] = fig.ModelAt
+			}
+		}
+	}
+}
+
+func mergeProgramOf(figs map[string]tokens.Figure, targets []programTarget, into map[string]modelOf, read time.Time) {
+	for _, t := range targets {
+		if t.OpenCode {
+			into[t.Key] = modelOf{conversation: figs[t.Key].Conversation, began: figs[t.Key].Began, read: read}
 		}
 	}
 }

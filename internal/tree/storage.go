@@ -63,7 +63,7 @@ func savedForm(state *TreeState) *TreeState {
 				MergeAsked: node.MergeAsked, MergeAskSummary: node.MergeAskSummary,
 				Outside: node.Outside, ClaudeCwd: node.ClaudeCwd,
 				AgentModel: node.AgentModel, ModelFrom: node.ModelFrom, ModelSeen: node.ModelSeen, ModelShown: node.ModelShown,
-				ModelRan: node.ModelRan, ModelSet: node.ModelSet, ModelSetAt: node.ModelSetAt, ModelSwitched: node.ModelSwitched, SkipPermissions: node.SkipPermissions,
+				ModelRan: node.ModelRan, ModelSet: node.ModelSet, ModelSetAt: node.ModelSetAt, ModelSwitched: node.ModelSwitched, ModelConv: node.ModelConv, ModelConvAt: node.ModelConvAt, ModelPicks: append([]ModelPick(nil), node.ModelPicks...), SkipPermissions: node.SkipPermissions,
 				AgentRole: node.AgentRole, AgentEffort: node.AgentEffort, AgentPermission: node.AgentPermission, AgentFlags: node.AgentFlags, AgentPromptFile: node.AgentPromptFile, LaunchLost: node.LaunchLost, LaunchGone: node.LaunchGone, AgentName: node.AgentName, AskedName: node.AskedName,
 				EndedByYou: node.EndedByYou, StoppedByRestart: node.StoppedByRestart, EndUnseen: node.EndUnseen,
 				// The process the tracking rule binds by (internal/tracking).

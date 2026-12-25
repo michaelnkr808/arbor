@@ -446,7 +446,7 @@ func (r SettingRow) explanation() string {
 	case RowAgentEffort:
 		return "How hard a new Claude Code agent thinks (--effort); none leaves it to Claude Code. An identity that names an effort keeps it."
 	case RowPermissions:
-		return "Whether new agents from the c picker ask before editing files and running commands, or skip those prompts. Only choose skip in folders you trust; resuming or branching never turns it on."
+		return "Whether new agents from the c picker start in their program's own permission mode, or skip its prompts. " + programs.OwnModes() + " Your own settings for a program can change that. Only choose skip in folders you trust; resuming or branching never turns it on."
 	case RowEditor:
 		return "The command that opens identity files and rules.md, such as code -w. Empty tries $VISUAL, $EDITOR, nvim, then vi."
 	case RowHardStop:
@@ -522,7 +522,7 @@ func (r SettingRow) keysHint() string {
 	case RowAgentEffort:
 		return "␣ or ↵ cycles none, low, medium, high, xhigh, max"
 	case RowPermissions:
-		return "␣ or ↵ switches between ask and skip"
+		return "␣ or ↵ switches between own mode and skip"
 	case RowHardStop:
 		return "␣ or ↵ cycles 85, 90, 95, 100%"
 	case RowOpenCodeCap:
@@ -622,7 +622,7 @@ func (s *State) SettingValue(r SettingRow) string {
 		if st.SkipByDefault() {
 			return "skip"
 		}
-		return "ask"
+		return "each program's own mode"
 	case RowEditor:
 		return orWord(st.Editor, "(VISUAL, EDITOR, nvim, vi)")
 	case RowLeadPrompt:
@@ -717,6 +717,10 @@ func (s *State) settingShortValue(r SettingRow) string {
 		return leadPromptShort(st.LeadPrompt())
 	case RowRules:
 		return s.rulesShortValue()
+	case RowPermissions:
+		if !st.SkipByDefault() {
+			return "own mode"
+		}
 	default:
 		// backend rows are handled below
 	}

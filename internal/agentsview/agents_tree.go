@@ -103,10 +103,14 @@ type TreeEntry struct {
 	ListedPaneArgv  []string
 	LiveModel       string
 	LiveModelAt     time.Time
+	LiveConv        string
+	LiveConvBegan   time.Time
+	LiveReadAt      time.Time
 	ByHand          bool
 	StartedFrom     string
 	ShownModel      string
 	ShownPID        int
+	ShownUnsent     bool
 	TellsSwitch     bool
 	SwitchedTo      string
 	SwitchedAt      time.Time
@@ -182,11 +186,16 @@ func (m *State) TreeEntriesByProject() map[string][]TreeEntry {
 			e.Runtime, e.ID, e.Worktree = programs.ByRuntime(r.Runtime).Runtime, r.TmuxName, r.PaneDir
 			m.startedByKey(&e)
 			e.ShownModel, e.ShownPID = m.shownInPane(r.TmuxName)
+			if programs.ByRuntime(r.Runtime).ScreenModel == programs.ScreenModelUntilSent {
+				e.ShownModel, e.ShownPID, e.ShownUnsent = m.pickedOnScreen(r.Key)
+			}
 		case r.TmuxName != "": // started in tmux, not listed by Claude Code yet
 		default:
 			continue // a worker folder or something else with no agent in it
 		}
 		e.LiveModel, e.LiveModelAt = m.liveModel(r.Key, e.Runtime)
+		of := m.agents.ModelsOf[r.Key]
+		e.LiveConv, e.LiveConvBegan, e.LiveReadAt = of.conversation, of.began, of.read
 		if set, ok := m.agents.ModelsSet[r.Key]; ok {
 			e.TellsSwitch, e.SwitchedTo, e.SwitchedAt = true, set.name, set.at
 		}

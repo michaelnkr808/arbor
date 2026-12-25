@@ -8,6 +8,7 @@ import (
 	"github.com/michaelnkr808/arbor/internal/agentsview"
 	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/machines"
+	"github.com/michaelnkr808/arbor/internal/programs"
 )
 
 type remotePicker struct {
@@ -246,10 +247,11 @@ func (m *Model) remoteStartLines(width int) []string {
 		}
 		lines = append(lines, mark+it)
 	}
-	perms := "Permissions: ask"
-	if p.choices.Skip {
-		perms = "Permissions: skip"
+	kind := programs.ByID(programs.IDClaudeCode)
+	if x.Word != "" {
+		kind = programs.ByProgram(x.Word)
 	}
+	perms := "Permissions: " + kind.PermissionWord(p.choices.Skip)
 	if x.Perms != "" {
 		perms = common.CleanLine(x.Perms, 80)
 	}

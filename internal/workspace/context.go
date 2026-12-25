@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/michaelnkr808/arbor/internal/programs"
 )
 
 // How full each agent's context is, as its status line last said.
@@ -40,6 +42,9 @@ const (
 type ContextFigure struct {
 	Used   float64   `json:"used"`    // 0 to 1
 	SeenAt time.Time `json:"seen_at"` // when the status line said it
+
+	Model   string    `json:"model,omitempty"`
+	ModelAt time.Time `json:"model_at,omitzero"`
 }
 
 func (w *Workspace) contextDir() string { return filepath.Join(w.home, ContextDir) }
@@ -81,7 +86,7 @@ func (w *Workspace) ContextFigures() (map[string]ContextFigure, error) {
 		if !ok || !safeContextID(id) {
 			continue
 		}
-		if f, ok := readContextFile(filepath.Join(w.contextDir(), e.Name())); ok {
+		if f, ok := readContextFile(filepath.Join(w.contextDir(), e.Name())); ok && !f.SeenAt.IsZero() {
 			out[id] = f
 		}
 	}
@@ -101,16 +106,50 @@ func (w *Workspace) SaveContextFigure(sessionID string, used float64, now time.T
 	}
 	used = min(used, 1)
 	path := filepath.Join(w.contextDir(), sessionID+".json")
-	if old, ok := readContextFile(path); ok && now.Sub(old.SeenAt) < ContextEvery && !old.SeenAt.After(now.Add(time.Minute)) {
+	f, ok := readContextFile(path)
+	if ok && now.Sub(f.SeenAt) < ContextEvery && !f.SeenAt.After(now.Add(time.Minute)) {
 		return false, nil
 	}
+	f.Used, f.SeenAt = used, now.UTC()
+	return w.writeContext(path, f)
+}
+
+func (w *Workspace) SaveContextModel(sessionID, model string, now time.Time) (saved bool, err error) {
+	if !safeContextID(sessionID) {
+		return false, fmt.Errorf("not a session id: %q", sessionID)
+	}
+	model = strings.TrimSuffix(model, "[1m]")
+	if model == "" || CheckProgramModel(programs.IDClaudeCode, model) != "" {
+		return false, fmt.Errorf("not a model name: %q", model)
+	}
+	path := filepath.Join(w.contextDir(), sessionID+".json")
+	f, _ := readContextFile(path)
+	if f.Model == model || f.ModelAt.After(now) && !f.ModelAt.After(now.Add(time.Minute)) {
+		return false, nil
+	}
+	f.Model, f.ModelAt = model, now.UTC()
+	return w.writeContext(path, f)
+}
+
+func (w *Workspace) ContextModel(sessionID string) (model string, since time.Time) {
+	if w == nil || !safeContextID(sessionID) {
+		return "", time.Time{}
+	}
+	f, _ := readContextFile(filepath.Join(w.contextDir(), sessionID+".json"))
+	if f.Model == "" || f.ModelAt.IsZero() || CheckProgramModel(programs.IDClaudeCode, f.Model) != "" {
+		return "", time.Time{}
+	}
+	return f.Model, f.ModelAt
+}
+
+func (w *Workspace) writeContext(path string, f ContextFigure) (saved bool, err error) {
 	if err := w.checkDirInsideHome(w.home); err != nil {
 		return false, err
 	}
 	if err := os.MkdirAll(w.contextDir(), dirMode); err != nil {
 		return false, err
 	}
-	data, err := json.Marshal(ContextFigure{Used: used, SeenAt: now.UTC()})
+	data, err := json.Marshal(f)
 	if err != nil {
 		return false, err
 	}
