@@ -429,7 +429,7 @@ func RenderClaudeDetail(d ClaudeDetail, width, height int) string {
 		} else if skip < len(d.Answer)-d.AnswerOptions-1 {
 			skip = len(d.Answer) - d.AnswerOptions - 1
 			d.Answer = slices.Clone(d.Answer)
-			d.Answer[skip] = "… what it asks about is hidden; Enter shows it"
+			d.Answer[skip] = ansi.Truncate("… what it asks about is hidden; Enter shows it", max(1, width), "…")
 		} else {
 			break
 		}

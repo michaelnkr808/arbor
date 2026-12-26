@@ -448,6 +448,16 @@ func answerModeHint(digits string) string {
 	return "Press " + digits + " to answer, Esc to cancel"
 }
 
+// AnswerNotice is the notice to draw for notice: the answer mode's own names
+// no number while the question has no room and a number would be refused.
+func (m *State) AnswerNotice(notice string) string {
+	a := &m.agents.Answer
+	if a.Mode.On && notice == a.Mode.Hint && a.Unshown != "" && a.Unshown == a.Mode.Block {
+		return "Too short to answer; Esc to cancel"
+	}
+	return notice
+}
+
 // optionDigits says which digits answer p, only those: "1-3", or "1-3 or 5"
 // when a number is left out (a choice dialog's "Type something").
 func optionDigits(p tmuxdesk.Prompt) string {
@@ -1437,11 +1447,9 @@ func (m *State) WaitingSummary(key string) string {
 // WaitingPrompt is the question the agent under the cursor waits on, as the
 // one screen's right pane (and the answer panel after A) shows it: what it is
 // about, then its numbered options, wrapped to width and fitted in height.
-// The options always show; when what the prompt is about does not fit, its
-// first lines (the tool, the command's start) and the question stay, and one
-// line says how many lines in between are hidden. nil when the cursor's agent
-// shows no prompt Arbor can answer (or it is shown beside Arbor, where it is
-// answered in its own pane).
+// When they do not fit, fitPrompt says what gives way. nil when the cursor's
+// agent shows no prompt Arbor can answer (or it is shown beside Arbor, where
+// it is answered in its own pane).
 func (m *State) WaitingPrompt(width, height int) []string {
 	row, ok := m.CursorRow()
 	if !ok || row.TmuxName == "" {
@@ -1452,36 +1460,69 @@ func (m *State) WaitingPrompt(width, height int) []string {
 	if d.AnswerOptions == 0 || !ok {
 		return nil
 	}
-	width = max(1, width)
-	wrap := func(lines []string) []string {
-		var out []string
-		for _, l := range lines {
-			if l == "" {
-				out = append(out, "")
-				continue
-			}
-			out = append(out, ui.WrapText(l, width)...)
+	width, height = max(1, width), max(1, height)
+	above := promptAbove(p, len(p.Above())+1)                  // every line
+	tail := d.Answer[max(0, len(d.Answer)-d.AnswerOptions-1):] // the blank, the header, the options
+	lines, shown := fitPrompt(above, tail, p.Subject(), width, height)
+	m.agents.Answer.Unshown = ""
+	if !shown {
+		m.agents.Answer.Unshown = p.Block
+		lines = ui.WrapText(tooShortForSubject, width)
+	}
+	return lines[:min(len(lines), height)]
+}
+
+// fitPrompt wraps a prompt and its tail (a blank line, a heading and the
+// options) to width and fits them in height. When they are too tall each
+// option is cut to one line first, then lines above are left out: the first
+// ones and the question (the last one) stay longest, and a notice says how
+// many are hidden. A prompt with subject lines (its last ones) has them and
+// its options whole, or shown is false: there is no room for it.
+func fitPrompt(above, tail []string, subject, width, height int) (lines []string, shown bool) {
+	start, options := wrapLines(above, width), wrapLines(tail, width)
+	if subject == 0 && len(start)+len(options) > height {
+		options = nil
+		for _, l := range tail {
+			options = append(options, ansi.Truncate(l, width, "…"))
 		}
-		return out
 	}
-	tail := wrap(d.Answer[max(0, len(d.Answer)-d.AnswerOptions-1):]) // the blank, the header, the options
-	if p.Subject() > 0 {
-		return m.subjectPrompt(p, wrap, tail, height)
+	if len(start)+len(options) <= height {
+		return append(start, options...), true
 	}
-	above := promptAbove(p, len(p.Above())+1) // every line
 	if len(above) == 0 {
-		return tail
+		return options[min(2, len(options)-height):], true // the blank and the heading go before an option
 	}
-	body, question := wrap(above[:len(above)-1]), wrap(above[len(above)-1:])
-	room := height - len(tail)
-	if len(body)+len(question) <= room {
-		return append(append(body, question...), tail...)
+	question := wrapLines(above[len(above)-max(1, subject):], width)
+	room := height - len(options)
+	if room <= len(question) {
+		if subject > 0 {
+			return nil, false
+		}
+		question = nil
+		options = options[min(2, max(0, 1-room)):] // the blank and the heading go before the notice
+		room = max(1, height-len(options))
 	}
-	marker := len(wrap([]string{hiddenLine(len(body))})) // the most room the line takes
-	keep := min(max(0, room-len(question)-marker), len(body))
-	hidden := len(body) - keep
-	out := append(body[:keep:keep], wrap([]string{hiddenLine(hidden)})...)
-	return append(append(out, question...), tail...)
+	start, room = start[:len(start)-len(question)], room-len(question)
+	marker := len(hiddenNotice(len(start), width, room)) // the most room the notice takes
+	keep := room - marker
+	return slices.Concat(start[:keep], hiddenNotice(len(start)-keep, width, marker), question, options), true
+}
+
+func wrapLines(lines []string, width int) []string {
+	var out []string
+	for _, l := range lines {
+		out = append(out, ui.WrapText(l, width)...)
+	}
+	return out
+}
+
+// hiddenNotice is hiddenLine wrapped to width, or cut to one line when it
+// would take more than room.
+func hiddenNotice(n, width, room int) []string {
+	if lines := ui.WrapText(hiddenLine(n), width); len(lines) <= room {
+		return lines
+	}
+	return []string{ansi.Truncate(hiddenLine(n), width, "…")}
 }
 
 // maxPromptRunes is the most characters of one prompt line Arbor keeps (the

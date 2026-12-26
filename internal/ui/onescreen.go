@@ -805,7 +805,8 @@ type OneScreen struct {
 	// (what it is about and its numbered options), under the title
 	// WaitingTitle. It takes the welcome's place and wins over Detail: the
 	// owner sees what A and a digit would answer. A Panel still wins over it.
-	// It is given the inner size (less a blank line and a margin column).
+	// It is given the inner size (less a margin column), the size the panel
+	// after A gets; a blank line goes above it when there is room for one.
 	Waiting      func(width, height int) []string
 	WaitingTitle string
 }
@@ -856,8 +857,11 @@ func RenderOneScreen(s OneScreen) string {
 				right = ThemeBox(RenderOneDetail(*s.Detail, rightInner, paneH), rightInner, "catch-up", false)
 			}
 			if s.Waiting != nil {
-				if w := s.Waiting(max(1, rightInner-1), max(1, paneH-1)); len(w) > 0 {
-					text := "\n " + strings.Join(w, "\n ")
+				if w := s.Waiting(max(1, rightInner-1), paneH); len(w) > 0 {
+					if len(w) < paneH {
+						w = append([]string{""}, w...)
+					}
+					text := " " + strings.Join(w, "\n ")
 					right = ThemeBox(panelLines(text, rightInner, paneH), rightInner, s.WaitingTitle, false)
 				}
 			}
