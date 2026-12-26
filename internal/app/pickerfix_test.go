@@ -12,10 +12,10 @@ import (
 func TestNewIdentityNameRefusalStaysVisibleOnTheBottomLine(t *testing.T) {
 	e := newDeskEnv(t)
 	e.m.width, e.m.height = 120, 30
-	makeNewIdentity(t, e, "Vis Lab Planning")
+	makeNewIdentity(t, e, "Demo Shop Planning")
 	e.m.lastAgentEdit = nil
 	pickNewIdentity(t, e.m)
-	e.m.agents.Inner().Prompt.Input.SetValue("Vis Lab Planning")
+	e.m.agents.Inner().Prompt.Input.SetValue("Demo Shop Planning")
 	pressCmd(e.m, "enter")
 	if !e.m.agents.PromptOpen() {
 		t.Fatal("the question closed")

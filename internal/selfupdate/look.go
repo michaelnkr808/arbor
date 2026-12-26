@@ -189,7 +189,7 @@ func (u *Updater) change(f func(*state)) (state, error) {
 	return s, os.Rename(tmp.Name(), filepath.Join(u.Home, StateFile))
 }
 
-var errLocked = errors.New("locked")
+var ErrHeld = errors.New("another Arbor is looking for a new version or updating right now, try again in a moment")
 
 func lock(path string, wait time.Duration) (func(), error) {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
@@ -207,7 +207,7 @@ func lock(path string, wait time.Duration) (func(), error) {
 		}
 		if !time.Now().Before(end) {
 			f.Close()
-			return nil, errLocked
+			return nil, ErrHeld
 		}
 	}
 }

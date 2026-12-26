@@ -1,0 +1,22 @@
+  main /p/t/c/s/6/s/live/proj                         29k / 256k │ [Dashboard]
+
+
+     ❯ Create a file notes.txt with the word hi, using your file     9:48 PM
+       writing tool and not the shell.
+
+
+
+
+   ◆ Running Write `/p/work/pr…                      2.3s   4.0s ⇣29.9k [stop]
+
+  ┃
+  ┃  ›  Allow Edit to /p/work/pr…/notes.txt?
+  ┃  A permission rule asks before this action.
+  ┃
+  ┃  2 (○) Yes, allow edits in proj/ and memory for this session
+  ┃  3 (●) Yes
+  ┃  4 (○) No, reject (type to add feedback)
+  ┃    (○) Yes, and don't ask again for anything (always-approve mode)
+  ┃
+
+  2/4:select  │  Tab:next option  │  Ctrl+c:cancel                   [unified]

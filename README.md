@@ -75,7 +75,7 @@ or, on any Mac and on Linux:
 curl -fsSL https://arborcli.dev/install.sh | sh
 ```
 
-That address redirects to `scripts/install.sh` in this repository. The script downloads the newest release for your computer (macOS or Linux, Intel/AMD or ARM), checks it against the release's checksums and puts `arbor` in `~/.local/bin`. It never uses `sudo` and never edits your shell's files: if that folder isn't on your PATH, it prints the one line to add. Run it again to update. For another folder, end the line with `| sh -s -- /path/to/folder` instead of `| sh`. Without curl, start it with `wget -qO-` instead of `curl -fsSL`. To remove Arbor, delete the `arbor` file.
+That address redirects to `scripts/install.sh` in this repository. The script downloads the newest release for your computer (macOS or Linux, Intel/AMD or ARM), checks it against the release's checksums and puts `arbor` in `~/.local/bin`. It never uses `sudo` and never edits your shell's files: if that folder isn't on your PATH, it prints the one line to add. To update, run `arbor --update` (or the same line again). For another folder, end the line with `| sh -s -- /path/to/folder` instead of `| sh`. Without curl, start it with `wget -qO-` instead of `curl -fsSL`. To remove Arbor, delete the `arbor` file.
 
 With Go (the version in `go.mod` or newer), you can build it instead:
 

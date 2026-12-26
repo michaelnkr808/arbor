@@ -60,7 +60,7 @@ func (u *Updater) update(ctx context.Context, want string) error {
 		return errors.New("this arbor can't replace itself")
 	}
 	unlock, err := lock(filepath.Join(u.Home, "update-run.lock"), 0)
-	if errors.Is(err, errLocked) {
+	if errors.Is(err, ErrHeld) {
 		return ErrBusy
 	}
 	if err != nil {

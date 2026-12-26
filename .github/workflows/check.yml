@@ -17,7 +17,7 @@ concurrency:
 # run scripts/check.sh --only <part>; with no option it runs all of them (what
 # the local done check does), and all are required checks. "downloads" builds
 # the release archives and installs them with scripts/install.sh in containers
-# that have no Go; it runs only in the arbor-ci repository.
+# that have no Go; it runs only in public repositories.
 jobs:
   unit:
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
@@ -62,7 +62,7 @@ jobs:
       - run: scripts/check.sh --only scenarios
 
   downloads:
-    if: github.event.repository.name == 'arbor-ci'
+    if: toJSON(github.event.repository.private) == 'false' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

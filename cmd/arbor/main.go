@@ -45,15 +45,21 @@ func main() {
 	configDir := flag.String("config-dir", "", "Arbor's home folder: settings and all saved data (default: your user config folder, under arbor)")
 	noTmux := flag.Bool("no-tmux", false, "do not start inside tmux (the live view, which shows agents beside Arbor, needs tmux)")
 	showVersion := flag.Bool("version", false, "print the version and exit")
+	update := flag.Bool("update", false, "update Arbor to the newest version and exit (the same as arbor update)")
 	flag.Parse()
 	if *showVersion {
-		fmt.Println("arbor", versionString())
+		printVersion(*configDir, isTerminal(os.Stdout) && isTerminal(os.Stderr), os.Stdout, os.Stderr)
 		return
+	}
+	if *update {
+		os.Exit(runUpdate(flag.Args(), *configDir, os.Stdout, os.Stderr))
 	}
 
 	// The headless subcommands of machines (report.go, attach.go): no TUI, no
 	// tmux self-start.
 	switch flag.Arg(0) {
+	case "update":
+		os.Exit(runUpdate(flag.Args()[1:], *configDir, os.Stdout, os.Stderr))
 	case "report":
 		os.Exit(runReport(flag.Args()[1:], *configDir, os.Stdout, os.Stderr))
 	case "attach":

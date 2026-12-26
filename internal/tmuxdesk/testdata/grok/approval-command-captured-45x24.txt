@@ -1,0 +1,22 @@
+  main /p/t/c/s/6… 29k / 256k │ [Dashboard]
+
+
+     ❯ Run this exact shell       9:47 PM
+       command, nothing else:
+       touch approval-test.txt
+
+
+   ◆ Create approva…   18s ⇣29.8k [↓][stop]
+
+  ┃  ›  Create approval-test.txt empty f…
+  ┃  │ touch approval-test.txt
+  ┃  A permission rule asks before this
+  ┃     action.
+  ┃  1 (○) Always allow: touch approval…
+  ┃  3 (●) Yes, proceed
+  ┃  4 (○) No, reject (type to add feedba
+  ┃  5 (○) Never allow: touch approval-…
+  ┃    (○) Yes, and don't ask again for
+  ┃        anything (always-approve mode)
+
+  1/5:select  │  Tab:next option  [unified]

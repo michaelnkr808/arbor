@@ -883,6 +883,9 @@ func (m *Model) oneDraw() string {
 	agentWords := common.Plural(agents, "agent")
 	if agents == 0 && !m.agents.Polled() {
 		agentWords = "looking for your agents"
+		if m.agents.NoPrograms() {
+			agentWords = "no agent program here"
+		}
 	}
 	// The inbox count is in the title in both views (inbox.go).
 	items := m.inboxItems()
