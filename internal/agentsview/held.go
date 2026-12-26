@@ -230,6 +230,7 @@ type heldMsg struct {
 	id      string
 	from    string
 	filed   string
+	untold  string
 	owed    string
 	pass    workspace.Delivered
 	passIn  string
@@ -445,7 +446,8 @@ func (m *State) keepHeldText(msg heldMsg, why string) {
 
 // heldNext picks the one held message to try now, if any: the oldest whose
 // agent is the same as when it was written and that the poll does not show
-// working. A message whose agent changed is kept back as a draft instead, one
+// working. A message of yours whose agent changed is kept back as a draft
+// instead (another agent's goes to a file, and its sender is told), one
 // found "sending" too long becomes an unsent draft, and a draft kept back
 // because its agent was not listed goes back to held when the same agent is
 // listed again.
@@ -474,9 +476,7 @@ func (m *State) heldNext() tea.Cmd {
 		}
 		stands, own := m.heldStands(e)
 		if why := m.heldLost(key, e, stands); why != "" {
-			h.sending, h.tried[key] = key, now
-			ws, tell := m.host.Workspace(), m.mailSender(e.Project, e.From, e.Agent)
-			return func() tea.Msg { return fileHeldMail(ws, key, e, why, now, tell) }
+			return m.giveUpHeld(key, e, why)
 		}
 		switch {
 		case e.State == workspace.HeldSending:
@@ -541,6 +541,12 @@ func (m *State) heldNext() tea.Cmd {
 					return true
 				})
 			}
+			if m.fromAgent(e) {
+				if m.heldOpen(key) {
+					continue
+				}
+				return m.stopUnlessUnlisted(key, e, t.Pane.PaneID, m.giveUpHeld(key, e, why))
+			}
 			return m.stopUnlessUnlisted(key, e, t.Pane.PaneID, m.fixHeld(key, e, "The held message for "+name+" was not sent: "+why+". r on "+name+" brings it back", func(cur *workspace.HeldMessage) bool {
 				if cur.State != workspace.HeldWaiting || cur.Stopped != e.Stopped || !cur.Gone {
 					return false
@@ -556,7 +562,7 @@ func (m *State) heldNext() tea.Cmd {
 			m.tellHeld(key, "The held message for "+name+" is older than a day and was not sent; r on "+name+", Enter holds it again")
 			continue
 		}
-		if box := a.Answer.Reply; box.Open && box.Hold != holdNone && workspace.HeldKey(box.HoldProject, box.Who.Name) == key {
+		if m.heldOpen(key) {
 			continue // being changed in this window's box
 		}
 		if last, ok := h.tried[key]; ok && now.Sub(last) < heldRetryGap {
@@ -578,7 +584,7 @@ func (m *State) heldNext() tea.Cmd {
 		}
 		delete(h.missing, key)
 		if gone != "" {
-			return m.stopUnlessUnlisted(key, e, "", m.stopHeld(key, e, gone, missing || stands == standsSame || stands == standsUnread))
+			return m.stopUnlessUnlisted(key, e, "", m.stopHeld(key, e, gone, missing || stands == standsSame || stands == standsUnread || m.fromAgent(e)))
 		}
 		e = m.followHeld(e, row)
 		if changed := heldChanged(e, t, row); changed != "" {
@@ -589,8 +595,12 @@ func (m *State) heldNext() tea.Cmd {
 			if stands == standsUnread || stands == standsSame && !m.mailSettled(e.ID) {
 				continue
 			}
+			if m.fromAgent(e) {
+				return m.stopUnlessUnlisted(key, e, t.Pane.PaneID, m.giveUpHeld(key, e, changed))
+			}
 			return m.stopUnlessUnlisted(key, e, t.Pane.PaneID, m.stopHeld(key, e, changed, false))
 		}
+		delete(h.unsure, e.ID)
 		if m.heldWorking(row) {
 			continue
 		}
@@ -604,19 +614,32 @@ func (m *State) heldNext() tea.Cmd {
 	return m.mailNext()
 }
 
+func (m *State) heldOpen(key string) bool {
+	box := m.agents.Answer.Reply
+	return box.Open && box.Hold != holdNone && workspace.HeldKey(box.HoldProject, box.Who.Name) == key
+}
+
+func (m *State) fromAgent(e workspace.HeldMessage) bool {
+	return e.From != "" && e.State == workspace.HeldWaiting && !projectMessage(m.host.Workspace(), e.Project, e.From, e.Agent, e.Text)
+}
+
+func (m *State) giveUpHeld(key string, e workspace.HeldMessage, why string) tea.Cmd {
+	h, ws, now, tell := &m.agents.Answer.Held, m.host.Workspace(), m.now(), m.mailSender(e.Project, e.From, e.Agent, e.At)
+	h.sending, h.tried[key] = key, now
+	return func() tea.Msg { return fileHeldMail(ws, key, e, why, now, tell) }
+}
+
 func (m *State) heldStands(e workspace.HeldMessage) (mailStanding, tree.Process) {
-	if e.From == "" || e.State != workspace.HeldWaiting || projectMessage(m.host.Workspace(), e.Project, e.From, e.Agent, e.Text) {
+	if !m.fromAgent(e) {
 		return standsUnknown, tree.Process{}
 	}
 	return m.mailStands(e.Project, e.Agent, e.At)
 }
 
 func (m *State) heldLost(key string, e workspace.HeldMessage, stands mailStanding) string {
-	h, box, now := &m.agents.Answer.Held, m.agents.Answer.Reply, m.now()
+	h, now := &m.agents.Answer.Held, m.now()
 	last, tried := h.tried[key]
-	if e.From == "" || e.State != workspace.HeldWaiting || e.Stopped != "" && !e.Gone || tried && now.Sub(last) < heldRetryGap ||
-		box.Open && box.Hold != holdNone && workspace.HeldKey(box.HoldProject, box.Who.Name) == key ||
-		projectMessage(m.host.Workspace(), e.Project, e.From, e.Agent, e.Text) {
+	if !m.fromAgent(e) || tried && now.Sub(last) < heldRetryGap || m.heldOpen(key) {
 		return ""
 	}
 	if now.Sub(e.At) > heldMaxAge {
@@ -626,11 +649,15 @@ func (m *State) heldLost(key string, e workspace.HeldMessage, stands mailStandin
 	if live && (missing || gone != "") && !m.agents.PanesUnread && stands == standsNot && m.mailSettled(e.ID) {
 		return mailEnded(e.Agent)
 	}
+	if stands == standsSame && missing {
+		delete(h.unsure, e.ID)
+	}
 	return ""
 }
 
 func (m *State) carryHeld(key string, e workspace.HeldMessage, t answerTarget, row Row, pid int) tea.Cmd {
 	desk, ctx, ws := m.desk, m.agents.Ctx, m.host.Workspace()
+	delete(m.agents.Answer.Held.unsure, e.ID)
 	next := e
 	next.Program, next.Pane, next.PID, next.Conversation, next.Process = t.Program, t.Pane.PaneID, t.Pane.PID, "", ""
 	if row.Session != nil {
@@ -820,7 +847,7 @@ func fixHeldNow(ws *workspace.Workspace, key string, e workspace.HeldMessage, no
 }
 
 // fileHeldMail is fileMail for another agent's message that is held already.
-func fileHeldMail(ws *workspace.Workspace, key string, e workspace.HeldMessage, why string, now time.Time, tell func(why, path string)) heldMsg {
+func fileHeldMail(ws *workspace.Workspace, key string, e workspace.HeldMessage, why string, now time.Time, tell func(why, path string) string) heldMsg {
 	did := false
 	path, err := ws.KeepUndelivered(e.ID, e.From, e.Agent, e.Text, now)
 	if err != nil {
@@ -832,10 +859,11 @@ func fileHeldMail(ws *workspace.Workspace, key string, e workspace.HeldMessage, 
 			did = true
 		}
 	})
+	untold := ""
 	if did && err == nil {
-		tell(why, path)
+		untold = tell(why, path)
 	}
-	return heldMsg{kind: heldMailMoved, key: key, name: e.Shown, agent: e.Agent, from: e.From, refused: why, filed: path, sent: did, err: err, pruned: pruned}
+	return heldMsg{untold: untold, kind: heldMailMoved, key: key, name: e.Shown, agent: e.Agent, from: e.From, refused: why, filed: path, sent: did, err: err, pruned: pruned}
 }
 
 // sendHeld tries to send one held message (off the Update loop).
@@ -853,16 +881,16 @@ func (m *State) sendHeld(key string, e workspace.HeldMessage, t answerTarget, ag
 	cards, _ := m.cardOps()
 	now := m.now()
 	clock := m.now
-	tell := func(string, string) {}
-	if e.From != "" {
-		tell = m.mailSender(e.Project, e.From, e.Agent)
-	}
+	tell, agents := m.mailSender(e.Project, e.From, e.Agent, e.At), m.fromAgent(e)
 	return func() tea.Msg {
 		res := heldMsg{kind: heldTried, key: key, name: t.shownName(), agent: t.Name}
 		name := common.CleanLine(t.shownName(), common.MaxTitleRunes)
 		stop := func(why string) tea.Msg {
 			if again != nil {
 				return again()
+			}
+			if agents {
+				return fileHeldMail(ws, key, e, why, now, tell)
 			}
 			return fixHeldNow(ws, key, e, "The held message for "+name+" was not sent: "+why+". r on "+name+" brings it back", func(cur *workspace.HeldMessage) bool {
 				if cur.State != workspace.HeldWaiting || cur.Stopped != "" {
@@ -1027,7 +1055,9 @@ func (m *State) sendHeld(key string, e workspace.HeldMessage, t answerTarget, ag
 			case errors.Is(err, tmuxdesk.ErrNotAgent) && again != nil:
 				res.wait = "waiting: " + name + "'s pane isn't running the agent now"
 			case errors.Is(err, tmuxdesk.ErrNotAgent):
-				back = func(cur *workspace.HeldMessage) { cur.Stopped = name + "'s pane isn't running the agent any more" }
+				back = func(cur *workspace.HeldMessage) {
+					cur.Stopped, cur.Gone = name+"'s pane isn't running the agent any more", agents
+				}
 			case errors.Is(err, tmuxdesk.ErrPaneInMode):
 				res.wait, res.note = heldCopyMode(name)
 			case errors.Is(err, context.Canceled), errors.As(err, &stampErr):

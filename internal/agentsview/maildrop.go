@@ -35,6 +35,7 @@ type mailDropPosted struct {
 	kept         bool
 	err          error
 	filed, why   string
+	untold       string
 }
 
 type mailDropsPosted []mailDropPosted
@@ -132,9 +133,7 @@ func (m *State) handleMailDrops(msg mailDropsMsg) tea.Cmd {
 		} else if why != "" {
 			m.host.SetNotice("A message from " + from + " was not sent: " + why)
 			m.logAnswer(t.agent, "dropped a message from "+from+": "+why)
-			if to, _, _, _, _ := m.heldAgent(workspace.HeldMessage{Project: t.drop.Project, Agent: t.drop.To}); to.Name != "" && MailProblem(t.agent, t.drop.Text, to.Program) != "" {
-				filed = append(filed, m.fileMailDrop(t, why))
-			}
+			filed = append(filed, m.fileMailDrop(t, why))
 			continue
 		}
 		if _, ok := byTarget[t.drop.To]; !ok {
@@ -180,12 +179,14 @@ func (m *State) keepMailDrop(t mailDropTaken, why string) tea.Cmd {
 	}
 }
 
-// fileMailDrop keeps the text of a dropped message for the person.
+// fileMailDrop keeps the text of a dropped message for the person, and tells
+// its sender.
 func (m *State) fileMailDrop(t mailDropTaken, why string) tea.Cmd {
-	ws, now := m.host.Workspace(), m.now()
+	ws, now, tell := m.host.Workspace(), m.now(), m.mailSender(t.drop.Project, t.agent, t.drop.To, t.drop.At)
 	return func() tea.Msg {
 		p := mailDropPosted{from: t.agent, to: t.drop.To, why: why}
 		p.filed, p.err = ws.KeepUndelivered(workspace.NewHeldID(), t.agent, t.drop.To, t.drop.Text, now)
+		p.untold = tell(why, p.filed)
 		return mailDropsPosted{p}
 	}
 }
@@ -270,7 +271,7 @@ func (m *State) handleMailDropsPosted(msg mailDropsPosted) tea.Cmd {
 
 func (m *State) handleMailDropPosted(msg mailDropPosted) tea.Cmd {
 	if msg.filed != "" && msg.err == nil {
-		m.host.SetNotice("A message from " + common.CleanLine(msg.from, common.MaxTitleRunes) + " was not sent: " + msg.why + ". Its text is in " + msg.filed)
+		m.host.SetNotice("A message from " + common.CleanLine(msg.from, common.MaxTitleRunes) + " was not sent: " + msg.why + msg.untold + ". Its text is in " + msg.filed)
 		return nil
 	}
 	h := &m.agents.Answer.Held
@@ -284,7 +285,7 @@ func (m *State) handleMailDropPosted(msg mailDropPosted) tea.Cmd {
 	why := common.CleanLine(msg.err.Error(), 100)
 	if !msg.kept {
 		delete(h.told, key)
-		m.host.SetNotice("The message from " + from + " to " + to + " was lost: " + why)
+		m.host.SetNotice("The message from " + from + " to " + to + " was lost: " + why + msg.untold)
 		m.logAnswer(msg.from, "lost a message from "+from+" to "+to+": "+why)
 		return nil
 	}

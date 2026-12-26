@@ -21,6 +21,7 @@ type mailRig struct {
 	project workspace.Project
 	node    *tree.Node
 	loaded  string
+	began   time.Time
 }
 
 func eachMailRig(t *testing.T, run func(t *testing.T, r *mailRig)) {
@@ -37,7 +38,7 @@ func eachMailRig(t *testing.T, run func(t *testing.T, r *mailRig)) {
 		t.Run(k.ID, func(t *testing.T) {
 			a, now := heldRig(t)
 			*now = now.Add(-60 * time.Hour)
-			r := &mailRig{answerRig: a, k: k, now: now, project: a.h.project, loaded: filepath.Join(t.TempDir(), "loaded")}
+			r := &mailRig{answerRig: a, k: k, now: now, project: a.h.project, loaded: filepath.Join(t.TempDir(), "loaded"), began: now.Add(-time.Hour)}
 			codexRun(t, a, 777)
 			t.Setenv("FAKE_TMUX_PANEINFO", "ag\t"+k.Program+"\t100\t"+k.Program)
 			t.Setenv("FAKE_TMUX_STDIN", r.loaded)
@@ -69,7 +70,7 @@ func (r *mailRig) lists(names ...string) {
 		pane := CodexPane{Name: name, Runtime: r.k.Runtime, State: states[name], PaneID: panes[name], Path: r.project.Path, ProjectID: r.project.ID, ProjectName: r.project.Name, Found: true}
 		switch {
 		case r.k.IsClaudeCode():
-			a.Sessions = append(a.Sessions, claudecode.Session{ID: "s-" + name, SessionID: "conv-" + name, Name: name, Kind: claudecode.KindInteractive, PID: pids[name], State: claude[name], Started: *r.now})
+			a.Sessions = append(a.Sessions, claudecode.Session{ID: "s-" + name, SessionID: "conv-" + name, Name: name, Kind: claudecode.KindInteractive, PID: pids[name], State: claude[name], Started: r.began})
 			a.TmuxNames["s-"+name], a.TmuxPanes["s-"+name] = name, panes[name]
 			a.Groups["s-"+name] = SessionGroup{ProjectID: r.project.ID, ProjectName: r.project.Name, Found: true}
 		case r.k.IsCodex():
