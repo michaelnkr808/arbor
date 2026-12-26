@@ -2,6 +2,8 @@ package ui
 
 import (
 	"fmt"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -110,4 +112,86 @@ func TestTwoStartedWorkersAreDrawnBesideTheirSpecialist(t *testing.T) {
 		t.Errorf("the workers are not to the right of their specialist:\n%s", strings.Join(lines, "\n"))
 	}
 	t.Log("\n" + strings.Join(lines, "\n"))
+}
+
+func shortFacts(started, subagents int, asking bool) pipeline.TeamFacts {
+	f := pipeline.TeamFacts{Board: pipeline.Board{Project: pipeline.Project{ID: "p1", Name: "demo", Lead: "head"}, Flow: &pipeline.FlowInfo{}},
+		Specialists: []string{"auditor", "critic", "tester"}, Looked: teamNow, Now: teamNow}
+	f.Members = []pipeline.TeamMember{{Agent: teamAgent("k-lead", "head", "lead", pipeline.StateWorking), Since: teamNow}}
+	for _, name := range f.Specialists {
+		f.Members = append(f.Members, pipeline.TeamMember{Agent: teamAgent("k-"+name, name, "agent", pipeline.StateIdle), Specialist: true, Since: teamNow})
+	}
+	state := pipeline.StateWorking
+	if asking {
+		state = pipeline.StateNeedsYou
+	}
+	for i := 0; i < started; i++ {
+		a := teamAgent(fmt.Sprintf("k-a%d", i), fmt.Sprintf("arb-%d", i), "agent", state)
+		f.Members = append(f.Members, pipeline.TeamMember{Agent: a, StartedBy: "k-tester", Since: teamNow})
+	}
+	for i := 0; i < subagents; i++ {
+		a := teamAgent(fmt.Sprintf("k-s%d", i), fmt.Sprintf("sub-%d", i), "worker", state)
+		a.LeadKey = "k-tester"
+		f.Members = append(f.Members, pipeline.TeamMember{Agent: a, Since: teamNow})
+	}
+	return f
+}
+
+var moreAgents = regexp.MustCompile(`\+(\d+) more agents`)
+
+func drawnAndCounted(t *testing.T, f pipeline.TeamFacts, width, height int) (map[string]bool, int) {
+	t.Helper()
+	lines := stripAll(teamRender(t, f, "", width, height))
+	drawn, counted := map[string]bool{}, 0
+	for _, l := range lines {
+		if m := moreAgents.FindStringSubmatch(l); m != nil {
+			counted, _ = strconv.Atoi(m[1])
+		}
+		for _, n := range pipeline.BuildTeam(f).Nodes {
+			if n.Agent() && n.Kind != pipeline.NodeLead && (strings.Contains(l, "● "+n.Name) || strings.Contains(l, "○ "+n.Name) || strings.Contains(l, "◆ "+n.Name) && !strings.Contains(l, "asks ·")) {
+				drawn[n.Name] = true
+			}
+		}
+	}
+	return drawn, counted
+}
+
+func TestAShortPageDrawsOrCountsEveryAgentAndKeepsSpecialistsOverTheirWorkers(t *testing.T) {
+	for _, c := range []struct{ started, subagents int }{{4, 0}, {0, 4}, {2, 2}, {3, 0}} {
+		f := shortFacts(c.started, c.subagents, false)
+		total := 3 + c.started + c.subagents
+		for _, width := range []int{80, 100, 140, 200} {
+			for height := 20; height <= 44; height++ {
+				drawn, counted := drawnAndCounted(t, f, width, height)
+				if width < teamWideLeast && height < 24 {
+					continue
+				}
+				if len(drawn)+counted != total {
+					t.Errorf("%d started, %d subagents, %dx%d: %d drawn %v and %d counted, %d agents", c.started, c.subagents, width, height, len(drawn), drawn, counted, total)
+				}
+				if width < teamWideLeast {
+					continue
+				}
+				without, _ := drawnAndCounted(t, shortFacts(0, 0, false), width, height)
+				for name := range without {
+					if !drawn[name] {
+						t.Errorf("%d started, %d subagents, %dx%d: the workers pushed %s off the page", c.started, c.subagents, width, height, name)
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestTheOutlineSaysWhichWorkerAsksYou(t *testing.T) {
+	lines := stripAll(teamRender(t, shortFacts(1, 1, true), "", 80, 40))
+	for _, name := range []string{"arb-0", "sub-0"} {
+		found := false
+		for _, l := range lines {
+			found = found || strings.Contains(l, name) && strings.Contains(l, "asks you")
+		}
+		if !found {
+			t.Errorf("%s does not say it asks you:\n%s", name, strings.Join(lines, "\n"))
+		}
+	}
 }

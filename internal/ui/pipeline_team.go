@@ -527,6 +527,26 @@ func (l lane) rows() int {
 	return n
 }
 
+func fitLanes(lanes []lane, room int) ([]lane, int) {
+	hidden := 0
+	for len(lanes) > room {
+		hidden += 1 + len(lanes[len(lanes)-1].kids)
+		lanes = lanes[:len(lanes)-1]
+	}
+	rows := 0
+	for _, l := range lanes {
+		rows += l.rows()
+	}
+	for i := len(lanes) - 1; i >= 0; i-- {
+		for rows > room && lanes[i].rows() > 1 {
+			lanes[i].kids = lanes[i].kids[:len(lanes[i].kids)-1]
+			rows--
+			hidden++
+		}
+	}
+	return lanes, hidden
+}
+
 func teamParts(t pipeline.Team) (top pipeline.TeamNode, lanes []lane, steps []pipeline.TeamNode) {
 	topID := pipeline.YouID
 	if lead, ok := t.Lead(); ok {
@@ -724,10 +744,10 @@ func drawTeamWide(v TeamView, width, height int, picture bool) (*flowCanvas, boo
 	if bh == 0 {
 		bh, gap = 3, 0
 		room := diag - busRows - 1
-		for len(lanes) > 1 && subrows*bh > room {
-			subrows -= lanes[len(lanes)-1].rows()
-			lanes = lanes[:len(lanes)-1]
-			hidden++
+		lanes, hidden = fitLanes(lanes, max(1, room/bh))
+		subrows = 0
+		for _, l := range lanes {
+			subrows += l.rows()
 		}
 		if subrows*bh+busRows > diag {
 			return nil, false
@@ -1613,7 +1633,9 @@ func renderTeamOutline(v TeamView, width, height int) []string {
 			kg = append(kg, label(ke, k.ID)...)
 			marks := []mark{{a: l.head.ID, b: k.ID, from: 4, to: kg.width() - 1}}
 			kg = append(kg, outPickedName(v, k)...)
-			if k.Live() {
+			if k.Tone == pipeline.ToneNeeds {
+				kg.add("  asks you", fcNeeds)
+			} else if k.Live() {
 				kg.add("  live", fcDim)
 			}
 			from := kg.width()
