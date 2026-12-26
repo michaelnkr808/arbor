@@ -293,22 +293,11 @@ func (n *notifyState) settleScreens(prev, next common.AgentSet) {
 	n.Screens = reads
 }
 
-const openCodeFormAsked = "an OpenCode form"
-
 func questionSeen(p CodexPane) string {
 	if p.State != CodexNeedsYou {
 		return ""
 	}
-	about := p.Question.About
-	switch {
-	case about == "" || !programs.ByRuntime(p.Runtime).IsOpenCode():
-		return about
-	case strings.HasPrefix(about, openCodeReject):
-		return ""
-	case strings.HasPrefix(about, openCodePermission), strings.HasPrefix(about, openCodeOfferTitle):
-		return about
-	}
-	return openCodeFormAsked
+	return questionAsked(p)
 }
 
 func settleQuestions(prev, next common.AgentSet) {
