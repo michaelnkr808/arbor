@@ -10,36 +10,44 @@
 # step failed, and exits non-zero. Run it from anywhere; it works in the repo
 # root.
 #
-# Option: --only unit | --only scenarios runs just that part (CI runs the two
-# side by side as two jobs). "unit" is everything above the scenario suite
-# (gofmt, vet, exhaustive, race tests of every other package, the no-real-AI
-# guard); "scenarios" is the scenario suite and its guard. With no option it
-# runs everything, in the order above.
+# Option: --only PART runs just that part. "unit" is everything above the
+# scenario suite (gofmt, vet, exhaustive, race tests of every other package,
+# the no-real-AI guard); "scenarios" is the scenario suite and its guard. CI
+# runs "unit" in three parts side by side, since internal/app alone takes most
+# of the time: "rest" is "unit" without internal/app, and "app-1" and "app-2"
+# are the two halves of internal/app's tests. With no option it runs
+# everything, in the order above.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
+usage() {
+	echo "usage: scripts/check.sh [--only unit|rest|app-1|app-2|scenarios]" >&2
+	exit 2
+}
 only=""
 case "${1:-}" in
 "") ;;
 --only)
 	only="${2:-}"
-	if [ "$only" != "unit" ] && [ "$only" != "scenarios" ]; then
-		echo "usage: scripts/check.sh [--only unit|scenarios]" >&2
-		exit 2
-	fi
-	if [ "$#" -gt 2 ]; then
-		echo "usage: scripts/check.sh [--only unit|scenarios]" >&2
-		exit 2
-	fi
+	case "$only" in
+	unit | rest | app-1 | app-2 | scenarios) ;;
+	*) usage ;;
+	esac
+	if [ "$#" -gt 2 ]; then usage; fi
 	;;
-*)
-	echo "usage: scripts/check.sh [--only unit|scenarios]" >&2
-	exit 2
-	;;
+*) usage ;;
 esac
-# want NAME: true when no --only was given or it names this part.
-want() { [ -z "$only" ] || [ "$only" = "$1" ]; }
+# want NAME...: true when no --only was given or it is one of the names.
+want() {
+	[ -z "$only" ] && return 0
+	for part in "$@"; do
+		if [ "$only" = "$part" ]; then return 0; fi
+	done
+	return 1
+}
+
+app_half='^(Test|Fuzz|Example)[A-M]'
 
 start_load="$({ cat /proc/loadavg 2>/dev/null || sysctl -n vm.loadavg 2>/dev/null; } | tr -d '{}' | awk 'NF { print $1; exit }')"
 start_load="${start_load:-0}"
@@ -71,7 +79,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-if want unit; then
+if want unit rest; then
 # The public export's private-string scan (ticket ids of the private tracker,
 # names, home paths), run on the committed tree: scripts/export-public.sh
 # builds the public copy of HEAD into a folder of this run's own (removed by
@@ -148,11 +156,17 @@ no_real_ai() {
 	fi
 }
 
-if want unit; then
+if want unit rest app-1 app-2; then
 step="go test -race"
 echo "== go test -race (AI key variables unset)"
 # Every package but the scenario suite, which has a step of its own below.
 pkgs="$(go list ./... | grep -v '/internal/scenario$')"
+halves=()
+case "$only" in
+rest) pkgs="$(grep -v '/internal/app$' <<<"$pkgs")" ;;
+app-1) pkgs=./internal/app halves=(-run "$app_half") ;;
+app-2) pkgs=./internal/app halves=(-skip "$app_half") ;;
+esac
 cores="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)"
 unit_timeout="$(awk -v c="$cores" -v l="$start_load" 'BEGIN { f = l / (c / 2); if (f < 1) f = 1; t = int(25 * f + 0.999); if (t > 60) t = 60; print t }')"
 if [ "$unit_timeout" -gt 25 ]; then
@@ -161,7 +175,7 @@ else
 	echo "unit tests: -timeout ${unit_timeout}m (load $start_load on $cores cores)"
 fi
 # shellcheck disable=SC2086 # one word per package
-env "${unset_keys[@]}" go test -race -timeout "${unit_timeout}m" $pkgs
+env "${unset_keys[@]}" go test -race -timeout "${unit_timeout}m" ${halves[@]+"${halves[@]}"} $pkgs
 step="no real claude or codex (go test -race)"
 no_real_ai
 fi

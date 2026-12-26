@@ -138,6 +138,11 @@ type closeSaid struct {
 	until   time.Time
 	leftOut string
 	onHome  bool
+
+	projectID, project, head string
+	closed                   []string
+	left, bare               []closeLeft
+	leftPage, barePage       closePage
 }
 
 func (m *Model) closeSay(line, leftOut string) {
@@ -147,23 +152,41 @@ func (m *Model) closeSay(line, leftOut string) {
 
 func (m *Model) closeSaidOnKey() {
 	s := &m.home.closeSaid
-	if s.line == "" && s.leftOut == "" || m.oneNow().Before(s.until) {
+	if s.line == "" && s.leftOut == "" && len(s.bare) == 0 {
+		return
+	}
+	read := s.onHome && m.one.overlay == ovHome
+	if read && s.turnPage() {
+		read, s.onHome = false, false
+	}
+	if m.oneNow().Before(s.until) {
 		return
 	}
 	s.line = ""
-	if s.onHome && m.one.overlay == ovHome {
-		s.leftOut = ""
+	if read {
+		s.leftOut, s.left, s.bare = "", nil, nil
 	}
 }
 
 func (m *Model) closeSaidHome() []string {
 	s := &m.home.closeSaid
-	if s.leftOut == "" {
+	var lines []string
+	width := ui.HomeNoteWidth(m.width) + 1
+	switch saying := m.statusMessage() == s.line && s.line != ""; {
+	case s.leftOut == "" && len(s.bare) == 0:
 		return nil
+	case !saying && s.leftOut != "":
+		lines = s.leftPage.home("Not closed", s.project, s.leftOut, s.left, width)
+		s.onHome = true
+	case saying:
+		s.leftPage.next = len(s.left)
+		s.onHome = s.lineNamesAll()
+	default:
+		s.onHome = true
 	}
-	s.onHome = true
-	if m.statusMessage() == s.line && s.line != "" {
-		return nil
+	if len(s.bare) > 0 {
+		head := "Started without an identity"
+		lines = append(lines, s.barePage.home(head, s.project, closeHomeWords(head, s.project, s.bare), s.bare, width)...)
 	}
-	return ui.WrapNote(s.leftOut, ui.HomeNoteWidth(m.width)+1, closeAllNoteRows)
+	return lines
 }

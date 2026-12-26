@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 )
@@ -27,6 +28,13 @@ type ScreenNote struct {
 	Rests     bool
 	Unread    bool
 	Unsettled bool
+}
+
+func (n ScreenNote) apart() ScreenNote {
+	for _, s := range []*string{&n.State, &n.Model, &n.Level, &n.Asks, &n.NotIdle, &n.Said} {
+		*s = strings.Clone(*s)
+	}
+	return n
 }
 
 type screenKey struct {
@@ -88,7 +96,7 @@ func (d *Desk) ReadScreens(ctx context.Context, panes []CodexPane, lines int, lo
 				m.reads++
 			}
 			if text, err := d.CapturePaneByID(ctx, panes[i].PaneID, lines); err == nil {
-				note := readers[i](text)
+				note := readers[i](text).apart()
 				note.Unread, note.Unsettled = false, t.known && note.State != t.note.State
 				t.note, t.known, t.again = note, true, note.Unsettled && !t.again
 				t.seen, t.stir = at, t.moved && note.Rests

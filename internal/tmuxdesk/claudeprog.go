@@ -21,6 +21,12 @@ func ClaudeAt(argv []string) int {
 	return -1
 }
 
+func IsClaudeDaemon(line string) bool {
+	argv := strings.Fields(line)
+	at := ClaudeAt(argv)
+	return at >= 0 && at+1 < len(argv) && argv[at+1] == "daemon"
+}
+
 func claudeName(base string) bool {
 	return base == "claude" || base == "claude-code" || len(base) > len("claude.") && strings.HasPrefix(base, "claude.")
 }

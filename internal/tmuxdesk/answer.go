@@ -1586,6 +1586,9 @@ func (d *Desk) checkedAgent(ctx context.Context, t Target, k programs.Kind) (pid
 	if isShell && (pid == panePID || !d.runsClaude(ctx, pid) || !d.foregroundIn(ctx, pid, t.PaneID)) {
 		return 0, "", ErrNotAgent
 	}
+	if err := d.showsParked(ctx, t.PaneID, pid); err != nil {
+		return 0, "", err
+	}
 	return pid, current, nil
 }
 

@@ -92,6 +92,9 @@ func (m *State) resumeConversation(runtime, id, dir string, reported bool, found
 	}
 	if pid := m.conversationRunning(id); pid != 0 {
 		// Two processes would write one transcript.
+		if why := m.runsBehind(pid); why != "" {
+			return "", errors.New(why)
+		}
 		return "", errors.New("that conversation is running right now (process " + strconv.Itoa(pid) + "); resuming it would start a second copy writing the same transcript")
 	}
 	sdirs := claudeSessionDirs(home, dir)
@@ -101,6 +104,9 @@ func (m *State) resumeConversation(runtime, id, dir string, reported bool, found
 	sdir := sessionDirHolding(sdirs, id)
 	if next := latestConversation(sdir, id); next != id {
 		if pid := m.conversationRunning(next); pid != 0 {
+			if why := m.runsBehind(pid); why != "" {
+				return "", errors.New(why)
+			}
 			return "", errors.New("its conversation went on as " + next + ", which is running right now (process " + strconv.Itoa(pid) + "); resuming it would start a second copy")
 		}
 		id = next
@@ -217,7 +223,8 @@ type derivedFrom struct {
 // latestConversation follows conversation id forward in Claude Code's session
 // folder sdir: a transcript whose derived-from line says it came from id by a
 // /clear or a compaction is where the conversation went on. When more than one
-// did, the one written to last wins. It returns id itself when nothing went on
+// did, the one written to last wins. A transcript that ends by naming the
+// conversation it went on in (a move to the background) is followed there. It returns id itself when nothing went on
 // from it. Only the first lines of each transcript are read.
 func latestConversation(sdir, id string) string {
 	if !safeSessionID(id) {
@@ -252,6 +259,13 @@ func latestConversation(sdir, id string) string {
 	}
 	seen := map[string]bool{id: true}
 	for step := 0; step < maxFollowSteps; step++ {
+		if went, _ := wentOn.file(filepath.Join(sdir, id+".jsonl")); went != "" && !seen[went] && safeSessionID(went) {
+			if _, err := os.Stat(filepath.Join(sdir, went+".jsonl")); err == nil {
+				id = went
+				seen[id] = true
+				continue
+			}
+		}
 		var best *next
 		for i, n := range after[id] {
 			if !seen[n.id] && (best == nil || n.when.After(best.when)) {
@@ -269,7 +283,7 @@ func latestConversation(sdir, id string) string {
 
 // transcriptOrigins reads the derived-from line near the top of a transcript
 // and returns the conversations it went on from by a /clear or a compaction
-// (never itself). It reads at most maxFollowHead bytes.
+// (never itself, nor one it is a copy of). It reads at most maxFollowHead bytes.
 func transcriptOrigins(path, self string) []string {
 	f, err := os.Open(path)
 	if err != nil {
@@ -288,8 +302,12 @@ func transcriptOrigins(path, self string) []string {
 			return nil
 		}
 		var out []string
+		copied := map[string]bool{}
 		for _, s := range d.Sessions {
-			if (s.Via == "clear" || s.Via == "compact") && s.ID != self && safeSessionID(s.ID) {
+			copied[s.ID] = copied[s.ID] || s.Via == "fork"
+		}
+		for _, s := range d.Sessions {
+			if (s.Via == "clear" || s.Via == "compact") && s.ID != self && !copied[s.ID] && safeSessionID(s.ID) {
 				out = append(out, s.ID)
 			}
 		}
@@ -390,7 +408,8 @@ func (m *State) resumeAgent(ctx context.Context, runtime, id, dir, name string, 
 	ctx, cancel := context.WithTimeout(ctx, m.host.StartTimeout()+30*time.Second)
 	defer cancel()
 	// A leftover shell under its name is reused (tmuxdesk.Desk.RestoreRecorded).
-	briefedOpts, left := m.briefedKeeping(opts, before)
+	pos := m.handedAgain(ctx, programs.ByRuntime(runtime), id, fresh)
+	briefedOpts, left := m.briefedAgain(opts, pos, before)
 	if fresh || program != tmuxdesk.ProgramClaude || !opts.NoLeftover {
 		ctx = tmuxdesk.WithoutAttempt(ctx)
 	}
@@ -398,6 +417,7 @@ func (m *State) resumeAgent(ctx context.Context, runtime, id, dir, name string, 
 	if err != nil {
 		return tmuxdesk.Started{}, false, startFailed(err)
 	}
+	toldAgain(ctx, pos)
 	m.holdRulesLeft(st.Pane, st.PID, left)
 	m.carryPositions(opts.Dir, had, st.Name)
 	m.tellAgain(opts, st, had, named)

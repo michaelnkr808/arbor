@@ -7,6 +7,7 @@ import (
 	"github.com/charmbracelet/bubbles/cursor"
 	"github.com/charmbracelet/bubbles/key"
 	"github.com/charmbracelet/bubbles/textarea"
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 )
@@ -32,6 +33,8 @@ const ReplyBoxLines = 10000
 // indented by as much.
 const replyPrompt = "> "
 
+const replyWrapsSize = 128 << 10
+
 // NewReplyArea is the editor of the reply box: no prompt or line numbers of
 // its own (RenderReplyBox draws those), no limits of its own (the caller caps
 // the text in characters), a cursor that does not blink, and Ctrl+J and
@@ -46,6 +49,34 @@ func NewReplyArea() textarea.Model {
 	in.KeyMap.InsertNewline = key.NewBinding(key.WithKeys("ctrl+j", "alt+enter"))
 	in.Cursor.SetMode(cursor.CursorStatic)
 	return in
+}
+
+func UpdateReplyArea(in *textarea.Model, msg tea.Msg) tea.Cmd {
+	text := in.Value()
+	if k, ok := msg.(tea.KeyMsg); ok && k.Type == tea.KeyRunes {
+		text += string(k.Runes)
+	}
+	in.MaxHeight = replyWraps(text, in.MaxHeight)
+	var cmd tea.Cmd
+	*in, cmd = in.Update(msg)
+	return cmd
+}
+
+func replyWraps(text string, kept int) int {
+	lines, longest, size := 1, 0, 0
+	for _, r := range text {
+		if r == '\n' || r == '\r' {
+			lines, size = lines+1, 0
+			continue
+		}
+		size++
+		longest = max(longest, size)
+	}
+	spare := min(max(replyWrapsSize/(longest+1), 16), 512)
+	if kept >= lines+8 && kept <= lines+2*spare {
+		return kept
+	}
+	return lines + spare
 }
 
 // ReplyAreaWidth is the width of the editor's text for a box drawn width

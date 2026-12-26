@@ -327,6 +327,6 @@ func (m *State) healCut(e workspace.StartIntent, entry AgentEntry) bool {
 	}
 	m.host.LogEvent("Agent " + common.Quoted(e.Name) + " runs again: Arbor quit while it was bringing it back, and its record follows that start now (" +
 		fmt.Sprintf("%s %d", entry.Pane, entry.PID) + ")" + left)
-	m.host.SetNotice(e.Name + " was being brought back when Arbor quit; it runs again" + left)
+	m.host.SetNotice(e.Name + " was being brought back when Arbor quit; it runs again" + left + lost.WayOut(e.Name))
 	return true
 }

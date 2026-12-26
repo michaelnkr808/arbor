@@ -231,7 +231,7 @@ func (m *Model) closeMarkClosed(r *closeState) {
 		it.closed = true
 		return
 	}
-	m.home.closeSaid = closeSaid{}
+	m.home.closeSaid.forget(r.projectID, r.shown())
 }
 
 // closeCmds batches the commands that are not nil: nil for none, the one
@@ -440,11 +440,11 @@ func (m *Model) closeAllText(width, _ int) string {
 		if len(notes) > 0 {
 			line += " (" + strings.Join(notes, "; ") + ")"
 		}
-		if it.left.None() {
+		if it.left.None() && it.left.Gone == "" {
 			out = append(out, text(line))
 			continue
 		}
-		wrap(text, "  "+line[3:]+it.left.Words())
+		wrap(text, "  "+line[3:]+it.left.Words()+it.left.WayOut(it.name))
 	}
 	if len(b.skipped) > 0 || b.workers > 0 {
 		out = append(out, "", head(" Skipped:"))
@@ -751,6 +751,7 @@ func (m *Model) closeAllFinish() tea.Cmd {
 	closed, endedStopped := 0, 0
 	var notClosed, notClosedNames, notStarted, ended, notes, startedNew, leftWhy []string
 	var unsent []bool
+	var left, bare []closeLeft
 	var without []tracking.Left
 	for _, it := range b.items {
 		switch {
@@ -758,6 +759,9 @@ func (m *Model) closeAllFinish() tea.Cmd {
 			closed++
 			startedNew = append(startedNew, it.name)
 			without = append(without, it.left.NewlyAsking())
+			if it.left.Identity != "" {
+				bare = append(bare, closeBareOf(it.name, it.left.Identity))
+			}
 			if it.ended {
 				ended = append(ended, it.name)
 				if it.endedStopped {
@@ -769,12 +773,14 @@ func (m *Model) closeAllFinish() tea.Cmd {
 			}
 		case it.run == nil:
 			notStarted = append(notStarted, it.name)
+			left = append(left, closeLeftOf(it.name, "you stopped the close before its turn", false))
 		default:
 			why := closeSkipWhy(it.result, it.name)
 			notClosed = append(notClosed, it.name+" ("+why+")")
 			leftWhy = append(leftWhy, it.name+" ("+closeWhyShort(why)+")")
 			notClosedNames = append(notClosedNames, it.name)
 			unsent = append(unsent, it.boxText || closeBoxTextWhy(it.result))
+			left = append(left, closeLeftOf(it.name, why, unsent[len(unsent)-1]))
 		}
 	}
 	for _, k := range b.skipped {
@@ -782,6 +788,7 @@ func (m *Model) closeAllFinish() tea.Cmd {
 		leftWhy = append(leftWhy, k.name+" ("+closeWhyShort(common.CleanLine(k.why, 200))+")")
 		notClosedNames = append(notClosedNames, k.name)
 		unsent = append(unsent, closeBoxTextWhy(k.why))
+		left = append(left, closeLeftOf(k.name, common.CleanLine(k.why, 200), unsent[len(unsent)-1]))
 	}
 	all := len(b.items) + len(b.skipped)
 	head := fmt.Sprintf("Closed %d of %d agents of %s", closed, all, b.project)
@@ -827,7 +834,12 @@ func (m *Model) closeAllFinish() tea.Cmd {
 	case w > closeAllNoteWidth:
 		said = closeAllShortWhy(head, notClosedNames, unsent, notStarted, ended) + lost
 	}
+	if leftOut == "" && len(left) > 0 {
+		leftOut = closeLeftHome(b.project, left)
+	}
 	m.closeSay(said, leftOut)
+	was := &m.home.closeSaid
+	was.projectID, was.project, was.head, was.closed, was.left, was.bare = b.projectID, b.project, head, startedNew, left, bare
 	project := m.nameOfProject(b.projectID)
 	_ = m.logEventIn(project, s)
 	if len([]rune(s)) > maxLogLine { // too long for one log line: each reason on its own

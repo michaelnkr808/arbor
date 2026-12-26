@@ -16,6 +16,10 @@ jobs:
     if: toJSON(github.event.repository.private) == 'false'
     runs-on: macos-latest
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [rest, app-1, app-2]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -29,4 +33,4 @@ jobs:
           git config --global user.name ci
           git config --global user.email ci@example.invalid
           git config --global init.defaultBranch main
-      - run: scripts/check.sh --only unit
+      - run: scripts/check.sh --only ${{ matrix.part }}

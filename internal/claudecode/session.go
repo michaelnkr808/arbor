@@ -27,8 +27,8 @@ const (
 // they came.
 type SessionKind string
 
-// kindBackground is what claude calls a session it runs in the background
-// (started outside Arbor); those sessions are dropped when the list is read.
+// kindBackground is what claude calls a session it runs in the background.
+// List leaves those out; ListWithBackground gives them apart.
 const kindBackground = "background"
 
 // The kinds Arbor knows.
@@ -48,6 +48,8 @@ type Session struct {
 	Reason     string // only for StateNeedsYou: why, in words
 	PID        int    // 0 when the session has no live process
 	NameByUser bool   // Name was given by the owner (/rename or --name), not an automatic title; known only from the session card
+	Parked     Parked
+	AlsoRuns   string
 }
 
 // worktreeMarker is the folder Claude Code puts session worktrees under.
@@ -76,23 +78,30 @@ func (s Session) WorktreeDir(worktreeName string) string {
 // and an entry that is not an object is skipped. Only a reply that is not a
 // JSON array at all is an error.
 func parseSessions(data string) ([]Session, error) {
+	sessions, _, err := parseListed(data)
+	return sessions, err
+}
+
+func parseListed(data string) (sessions, background []Session, err error) {
 	// A Decoder reads the first JSON value and ignores any text after it.
 	var entries []json.RawMessage
 	if err := json.NewDecoder(strings.NewReader(data)).Decode(&entries); err != nil {
-		return nil, fmt.Errorf("claude agents did not print a JSON list: %w", err)
+		return nil, nil, fmt.Errorf("claude agents did not print a JSON list: %w", err)
 	}
-	var sessions []Session
 	for _, raw := range entries {
 		var fields map[string]any
 		if json.Unmarshal(raw, &fields) != nil || fields == nil {
 			continue // not an object, or a JSON null
 		}
 		if textField(fields, "kind") == kindBackground {
-			continue // one claude runs by itself is not Arbor's to list or touch
+			b := sessionFromFields(fields)
+			b.State, b.Reason = backgroundState(textField(fields, "state"), textField(fields, "status"), textField(fields, "waitingFor"))
+			background = append(background, b)
+			continue
 		}
 		sessions = append(sessions, sessionFromFields(fields))
 	}
-	return sessions, nil
+	return sessions, background, nil
 }
 
 // sessionFromFields builds a Session from one decoded JSON object.

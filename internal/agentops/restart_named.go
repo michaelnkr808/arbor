@@ -44,7 +44,7 @@ func (m *State) BeginRestartOne(key string) tea.Cmd {
 		case len(run.Refused) > 0:
 			why = run.Refused[0].Why
 		}
-		m.host.SetNotice("Not restarted: " + name + ": " + common.CleanLine(why, 160))
+		m.host.SetNotice("Not restarted: " + name + ": " + common.CleanLine(why, 400))
 		return nil
 	}
 	m.fold = &agentFold{Phase: foldReady, Mode: modeRestartAll, Restart: run}

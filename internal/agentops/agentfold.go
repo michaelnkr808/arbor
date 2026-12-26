@@ -149,6 +149,7 @@ type agentFold struct {
 	Mode    foldMode    // what the pane is for (ship.go); the zero value is a fold
 	Finish  bool        // the pane finishes a fold the parent already merged (foldfinish.go)
 	Restart *restartRun // :restart's plan and progress (restartall.go)
+	Left    tracking.Left
 	// Title is the child's node title, for the fold's commit message.
 	Title string
 	// HandMerged: the branch has nothing left to merge into its target

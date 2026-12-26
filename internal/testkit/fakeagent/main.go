@@ -51,6 +51,16 @@
 // $HOME/.fakeclaude/no-session-id it acts as a Claude Code too old to know
 // the flag: --help leaves it out, and a start given it stops at once.
 //
+// The left arrow at an empty box moves the conversation to a background
+// session, as Claude Code 2.1.357 does: a process of its own in a new
+// conversation, listed as kind "background" with a short id, while the program
+// in the pane leaves the list, says parkedJobId in its card and shows the list
+// of agents ("claude agents" in the title). Enter opens the conversation
+// there, Esc brings it back, "claude stop ID" ends the background session
+// (never when $HOME/.fakeclaude/stop-refuses exists), and --resume of a
+// conversation that runs there is refused. With
+// $HOME/.fakeclaude/parked-listed the program in the pane stays listed too.
+//
 // The folder-trust question is asked when $HOME/.fakeclaude/ask-trust exists
 // and the folder is not yet in $HOME/.fakeclaude/trusted. When that file says
 // 2.1.335 it draws the question as that version does (no numbers, "No, exit"
@@ -106,6 +116,10 @@ func main() {
 		case "agents":
 			listAgents(state)
 			return
+		case daemonCommand:
+			os.Exit(daemon(state))
+		case backgroundCommand:
+			os.Exit(backgroundSession(home, state, os.Args[2]))
 		case "--version", "-v":
 			fmt.Println("2.1.999 (Claude Code)")
 			return
@@ -114,7 +128,9 @@ func main() {
 		case "--help", "-h":
 			printHelp(state)
 			return
-		case "stop", "rm", "logs", "--bg", "mcp", "plugin", "config", "update", "doctor":
+		case "stop":
+			os.Exit(stopJob(state, os.Args[2]))
+		case "rm", "logs", "--bg", "mcp", "plugin", "config", "update", "doctor":
 			fmt.Fprintln(os.Stderr, "fake claude: "+os.Args[1]+" is not supported")
 			os.Exit(2)
 		}
@@ -211,7 +227,7 @@ func hidden(state, name string) bool {
 
 func listAgents(state string) {
 	files, _ := filepath.Glob(filepath.Join(state, "live", "*.json"))
-	out := []entry{}
+	out := append([]entry{}, listedJobs(state)...)
 	for _, f := range files {
 		data, err := os.ReadFile(f)
 		if err != nil {
@@ -219,6 +235,9 @@ func listAgents(state string) {
 		}
 		var e entry
 		if json.Unmarshal(data, &e) != nil {
+			continue
+		}
+		if parkedOff(state, e.PID) {
 			continue
 		}
 		if hidden(state, e.Name) || hidden(state, filepath.Base(e.Cwd)) {
@@ -253,6 +272,7 @@ const (
 	modeBusy
 	modePermission
 	modeChoice
+	modeAgents
 )
 
 type agent struct {
@@ -278,6 +298,10 @@ type agent struct {
 	sent        string    // what Enter writes to the transcript: input, a long paste wrapped
 	heldShown   string    // the box as drawn before the last paste, until holdUntil
 	holdUntil   time.Time // the last paste is drawn from then on (paste-delay)
+	parked      string
+	before      string
+	wasParked   string
+	asked       bool
 }
 
 func newID(n int) string {
@@ -347,6 +371,10 @@ func newAgent(home, state string, args []string) *agent {
 			os.Exit(1)
 		}
 		a.sessionID = given
+	}
+	if j, running := runningJob(state, resume); running && !fork {
+		fmt.Fprintln(os.Stderr, "Error: session "+resume+" is running in the background ("+j.ID+")")
+		os.Exit(1)
 	}
 	if resume != "" {
 		a.loadHistory(resume)
@@ -457,6 +485,10 @@ func (a *agent) write(kind, text string) {
 		_, _ = rand.Read(idBytes)
 		line = map[string]any{"type": "assistant", "sessionId": a.sessionID, "cwd": a.cwd, "message": map[string]any{"id": "msg_" + hex.EncodeToString(idBytes), "role": "assistant", "content": []map[string]string{{"type": "text", "text": text}}}}
 	}
+	if kind == "assistant" && strings.HasSuffix(text, "?") {
+		line["timestamp"] = time.Now().UTC().Format(time.RFC3339Nano)
+		line["message"].(map[string]any)["usage"] = map[string]int{"input_tokens": 1200, "output_tokens": 20}
+	}
 	b, _ := json.Marshal(line)
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 	if err != nil {
@@ -493,12 +525,21 @@ func (a *agent) publish() {
 	default:
 		e.State, e.Status = "idle", "idle"
 	}
+	if a.parked != "" {
+		e.SessionID = a.before
+	}
 	b, _ := json.Marshal(e)
 	writeAtomic(a.livePath(), b)
 	card := map[string]any{"pid": os.Getpid(), "sessionId": a.sessionID, "cwd": a.cwd, "procStart": procStart(), "tmux": tmuxPlace(),
 		"status": e.Status, "kind": "interactive", "startedAt": a.started.UnixMilli()}
 	if a.name != "" {
 		card["name"], card["nameSource"] = a.name, "user"
+	}
+	if a.parked != "" {
+		a.tellJob(e)
+		card["sessionId"], card["status"], card["parkedJobId"] = a.before, "idle", a.parked
+	} else if a.wasParked != "" {
+		card["parkedJobId"] = a.wasParked
 	}
 	cb, _ := json.Marshal(card)
 	_ = os.MkdirAll(filepath.Dir(a.cardPath()), 0o755)
@@ -727,6 +768,11 @@ func (a *agent) handle(b []byte) bool {
 		case strings.HasPrefix(s, "\x1b[B"), strings.HasPrefix(s, "\x1bOB"):
 			a.key("down")
 			s = s[3:]
+		case strings.HasPrefix(s, "\x1b[D"), strings.HasPrefix(s, "\x1bOD"):
+			if a.mode == modeIdle && a.input == "" && a.parked == "" {
+				a.park()
+			}
+			s = s[3:]
 		case strings.HasPrefix(s, "\x1b[") && len(s) >= 3:
 			// some other sequence: skip to its final byte
 			i := 2
@@ -840,6 +886,8 @@ func (a *agent) typed(r rune) {
 			a.write("assistant", words)
 			a.mode = modeIdle
 		}
+	case modeAgents:
+		a.shown += string(r)
 	case modeIdle, modeBusy: // typing while it works goes into the box too, as in Claude Code
 		a.input += string(r)
 		a.shown += string(r)
@@ -892,6 +940,16 @@ func (a *agent) key(k string) bool {
 			a.history = append(a.history, "", "⏺ Cancelled.")
 			a.mode = modeIdle
 		}
+	case modeAgents:
+		switch {
+		case k == "enter" && a.shown != "":
+			appendLine(filepath.Join(a.state, "dispatched.log"), map[string]any{"text": a.shown})
+			a.shown = ""
+		case k == "enter":
+			a.attach()
+		case k == "esc":
+			a.bringBack()
+		}
 	case modeIdle:
 		if k == "enter" {
 			text, record := strings.TrimSpace(a.input), a.sent
@@ -902,7 +960,7 @@ func (a *agent) key(k string) bool {
 			if !strings.Contains(record, "<pasted_content id=") {
 				record = text
 			}
-			if text != "" {
+			if text != "" && !a.goOn(text) {
 				a.submitAs(text, record)
 			}
 		}
@@ -929,10 +987,28 @@ func (a *agent) submitAs(text, record string) {
 	a.mode = modeBusy
 }
 
+func (a *agent) goOn(text string) bool {
+	word, to, _ := strings.Cut(text, " ")
+	via := map[string]string{"/clear": "clear", "/compact": "compact"}[word]
+	switch {
+	case a.parked != "" || via == "" && (word != "/resume" || to == ""):
+		return false
+	case via != "":
+		old := a.sessionID
+		a.sessionID, a.history = uuid(), nil
+		appendLine(a.transcript(a.sessionID), map[string]any{"type": "derived-from", "sessionId": a.sessionID, "sessions": []map[string]string{{"id": old, "via": via}}})
+	default:
+		a.sessionID, a.history = to, nil
+		a.loadHistory(to)
+	}
+	return true
+}
+
 // finish ends the busy turn.
 func (a *agent) finish() {
 	text := a.pending
 	a.pending = ""
+	a.asked = strings.HasSuffix(text, "?")
 	switch {
 	case text == "/close":
 		summary := "Memory: saved.\nGit: nothing to commit.\nTimeline: written."
@@ -985,6 +1061,8 @@ func (a *agent) draw() {
 	rows, cols := size()
 	var bottom []string
 	switch a.mode {
+	case modeAgents:
+		bottom = a.agentsScreen(cols)
 	case modeTrust:
 		if a.addDir != "" {
 			no, yes := " ❯ No, exit", "   Yes, add it"

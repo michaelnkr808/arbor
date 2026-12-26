@@ -155,7 +155,7 @@ func (m *State) barSkip(ctx context.Context, o *tmuxdesk.StartOptions, lost stri
 	m.roles.mu.Lock()
 	defer m.roles.mu.Unlock()
 	if own := common.CleanLine(o.Name, 20) + " started without its "; flagwords.Limits(lost) && o.Permission == tracking.ModeThatAsks && strings.HasPrefix(m.roles.note, own) {
-		m.roles.note += tracking.AsksWords
+		m.roles.note += tracking.AsksWordsOf(programs.ByProgram(o.Program))
 	}
 }
 

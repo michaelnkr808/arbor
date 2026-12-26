@@ -164,7 +164,7 @@ func autopilotDeps(d *tmuxdesk.Desk, ws *workspace.Workspace, pauser agentsview.
 		},
 		Refresh: usageRefresher{ws: ws}.Refresh,
 		Busy: func(pid int) []string {
-			names, err := claudecode.BackgroundCommands(pid)
+			names, err := claudecode.BackgroundCommandsWithout(pid, tmuxdesk.IsClaudeDaemon)
 			if err != nil {
 				return nil
 			}
@@ -602,7 +602,7 @@ func (m *Model) autopilotAgents() map[string]autopilot.Agent {
 		}
 		ag := autopilot.Agent{Listed: r.ListID != "", State: r.State, Last: last[r.Key], SessionID: r.SessionID,
 			PID: r.PID, LiveWorkers: r.LiveWorkers, Unread: r.Unread}
-		if !k.IsClaudeCode() {
+		if !k.IsClaudeCode() || m.agents.IsParked(r.PID) {
 			ag.PID = 0
 			if r.PID > 1 {
 				ag.Busy = programBusy(m.agents.BackgroundReader(r.PID))

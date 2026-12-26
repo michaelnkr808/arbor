@@ -21,25 +21,26 @@ import (
 // ListStates is every state word Listing.State can hold; the doc must name each
 // (cmd/arbor TestListDocNamesEveryStateWord).
 var ListStates = []string{ListNeedsYou, ListQuiet, ListAsked, ListWorking, ListIdle, ListStarting, ListPaused,
-	ListRestart, ListFinished, ListFailed, ListStopped, ListBlocked, ListTerminal, ListUnknown}
+	ListRestart, ListBackground, ListFinished, ListFailed, ListStopped, ListBlocked, ListTerminal, ListUnknown}
 
 // The state words of Listing.State: the machine form of the words a row draws
 // (docs/reference/list-json.md). Row.State keeps the words as drawn.
 const (
-	ListNeedsYou = "needs_you"          // waiting for you (Warn on the needs-you rank)
-	ListQuiet    = "quiet"              // working, but its screen has not changed for a while
-	ListAsked    = "asked"              // idle, and its last message ended in a question (a guess)
-	ListWorking  = "working"            //
-	ListIdle     = "idle"               //
-	ListStarting = "starting"           // started, not listed by Claude Code yet
-	ListPaused   = "paused"             // stopped on purpose; its record stays
-	ListRestart  = "stopped_by_restart" // its process ended with a restart; R or w restores it
-	ListFinished = "finished"           // done
-	ListFailed   = "failed"             //
-	ListStopped  = "stopped"            //
-	ListBlocked  = "blocked"            // a worker that reported BLOCKED
-	ListTerminal = "terminal"           // a session in a terminal Arbor can't act on
-	ListUnknown  = "unknown"            // a state Claude Code reported that Arbor does not know
+	ListNeedsYou   = "needs_you"          // waiting for you (Warn on the needs-you rank)
+	ListQuiet      = "quiet"              // working, but its screen has not changed for a while
+	ListAsked      = "asked"              // idle, and its last message ended in a question (a guess)
+	ListWorking    = "working"            //
+	ListIdle       = "idle"               //
+	ListStarting   = "starting"           // started, not listed by Claude Code yet
+	ListPaused     = "paused"             // stopped on purpose; its record stays
+	ListRestart    = "stopped_by_restart" // its process ended with a restart; R or w restores it
+	ListBackground = "background"
+	ListFinished   = "finished" // done
+	ListFailed     = "failed"   //
+	ListStopped    = "stopped"  //
+	ListBlocked    = "blocked"  // a worker that reported BLOCKED
+	ListTerminal   = "terminal" // a session in a terminal Arbor can't act on
+	ListUnknown    = "unknown"  // a state Claude Code reported that Arbor does not know
 )
 
 // Listing is the extra facts of one row for `arbor list`. Agent is false on
@@ -214,6 +215,8 @@ func listState(r Row) string {
 		return ListQuiet
 	case r.Asked:
 		return ListAsked
+	case r.InBackground():
+		return ListBackground
 	case r.State == "paused":
 		return ListPaused
 	case r.State == StoppedByRestartWords:

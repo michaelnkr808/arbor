@@ -420,6 +420,12 @@ func (m *State) openAnswerMode(mayWait bool, tag string) tea.Cmd {
 		}
 	}
 	if !ok || !p.Answerable() {
+		if row, found := m.CursorRow(); found {
+			if why := questionElsewhere(row); why != "" {
+				m.host.SetNotice(why)
+				return nil
+			}
+		}
 		m.host.SetNotice("No numbered options to answer here")
 		return nil
 	}
@@ -625,6 +631,9 @@ func (m *State) probeThenReply(t answerTarget, prefix, leadID string) tea.Cmd {
 		if err != nil {
 			return ReplyProbeMsg{Who: t, Err: err, keySeq: seq}
 		}
+		if why := parkedRefusal(desk.ShowsConversation(ctx, t.Pane)); why != "" {
+			return ReplyProbeMsg{Who: t, LeadID: leadID, Prefix: prefix, Why: why, Reason: tmuxdesk.NotReadyNoInput, keySeq: seq}
+		}
 		reason, why := tmuxdesk.ReplyReadiness(screen, t.Program)
 		return ReplyProbeMsg{Who: t, LeadID: leadID, Prefix: prefix, Ready: reason == tmuxdesk.Ready, Why: why, Reason: reason, keySeq: seq}
 	}
@@ -770,9 +779,7 @@ func (m *State) updateReplyArea(msg tea.Msg) tea.Cmd {
 			return nil
 		}
 	}
-	var cmd tea.Cmd
-	*in, cmd = in.Update(msg)
-	return cmd
+	return ui.UpdateReplyArea(in, msg)
 }
 
 // oneBreak makes every CRLF, and every lone CR, of typed or pasted text one
@@ -1369,6 +1376,8 @@ func PaneGone(err error) bool {
 
 func answerFailure(what string, err error) string {
 	switch {
+	case parkedRefusal(err) != "":
+		return parkedRefusal(err)
 	case errors.Is(err, tmuxdesk.ErrTypedAtShell):
 		return "The message went onto the shell's prompt in the agent's pane, not to the agent, which ended as it was pasted; clear that line there before pressing Enter in that pane"
 	case errors.Is(err, tmuxdesk.ErrPasteUnknown):

@@ -613,7 +613,11 @@ func roleSummaryLines(roles []workspace.Role, r workspace.Role, userHome string)
 func permissionWords(r workspace.Role) string {
 	switch {
 	case r.Permission == "":
-		return programs.ByID(r.Backend).OwnModeWords()
+		k := programs.ByID(r.Backend)
+		if k.OwnModeExcept != "" {
+			return k.OwnModeWords() + ". " + k.OwnModeExcept
+		}
+		return k.OwnModeWords()
 	case r.Backend == "":
 		return "on " + programs.ByID(programs.IDClaudeCode).Name + ": " + modeWords(r.Permission) + "; on another program: its own mode"
 	}
@@ -1122,7 +1126,7 @@ func (s *State) saveRoleField(h Host, key, value string) bool {
 	case notice != "":
 		h.Notice(notice)
 	case key == "name":
-		h.Notice("Saved name. The c picker finds identities by name, so update any that use the old one")
+		h.Notice("Saved name. Agents that have this identity keep it; the c picker finds identities by name")
 	default:
 		h.Notice("Saved " + key)
 	}
@@ -1211,7 +1215,7 @@ func (s *State) createVariant(h Host, name string) tea.Cmd {
 		tab.message = file + " already exists. Pick another name"
 		return nil
 	case errors.Is(err, workspace.ErrRoleNameTaken):
-		tab.message = "An identity is already called " + common.CleanLine(name, 30) + ". Pick another name"
+		tab.message = nameTaken(err, name)
 		return nil
 	case err != nil:
 		tab.message = "Could not make " + file + ": " + err.Error()
@@ -1246,6 +1250,9 @@ func (s *State) createRole(h Host, name string) {
 	switch err := ws.CreateRole(file, name, tab.kind); {
 	case errors.Is(err, workspace.ErrRoleExists):
 		tab.message = file + " already exists. Pick another name"
+		return
+	case errors.Is(err, workspace.ErrRoleNameTaken):
+		tab.message = nameTaken(err, name)
 		return
 	case err != nil:
 		tab.message = "Could not make " + file + ": " + err.Error()
@@ -1344,7 +1351,7 @@ func (s *State) renameRole(h Host, name string) {
 		tab.message = file + " already exists. Pick another name"
 		return
 	case errors.Is(err, workspace.ErrRoleNameTaken):
-		tab.message = "An identity is already called " + common.CleanLine(name, 30) + ". Pick another name"
+		tab.message = nameTaken(err, name)
 		return
 	case err != nil:
 		tab.message = "Could not rename: " + err.Error()
@@ -1352,7 +1359,27 @@ func (s *State) renameRole(h Host, name string) {
 	}
 	tab.mode, tab.renameOf = RoleList, ""
 	s.reloadRoles(h, file)
-	h.Notice("Renamed to " + common.CleanLine(name, 30))
+	h.Notice("Renamed to " + common.CleanLine(name, 30) + "; agents that have this identity keep it")
+}
+
+func nameTaken(err error, name string) string {
+	var former workspace.FormerNameError
+	if errors.As(err, &former) {
+		if former.Agent != "" {
+			why := former.Why()
+			return strings.ToUpper(why[:1]) + why[1:] + ". Pick another name, or give that agent another identity (:close it, then i)"
+		}
+		return "The identity " + common.CleanLine(former.Now, 30) + " was called " + common.CleanLine(name, 30) + " before, and agents may still have that name. Pick another name"
+	}
+	var has workspace.RoleNameError
+	if errors.As(err, &has) {
+		if !strings.EqualFold(has.Name, has.By) {
+			why := has.Why()
+			return strings.ToUpper(why[:1]) + why[1:] + ". Pick another name"
+		}
+		return "An identity is already called " + common.CleanLine(name, 30) + " (" + has.File + "). Pick another name"
+	}
+	return "An identity is already called " + common.CleanLine(name, 30) + ". Pick another name"
 }
 
 // variantParentName is the name of the role r is a variant of, "(missing)"

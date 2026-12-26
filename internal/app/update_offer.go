@@ -143,6 +143,8 @@ func (m *Model) updateLooked(msg updateLookedMsg) {
 	case !msg.byHand:
 	case errors.Is(msg.err, selfupdate.ErrNoRelease) && msg.found.Version == "":
 		m.notice = "There is no Arbor release to update to yet"
+	case errors.Is(msg.err, selfupdate.ErrNoRelease):
+		m.notice = "GitHub names no release right now; Home still offers Arbor " + msg.found.Version + ", which it named before"
 	case msg.err != nil:
 		m.notice = "GitHub did not say which Arbor is newest: check your connection, then try :update again"
 	case msg.found.Version == "":

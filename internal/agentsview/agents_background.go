@@ -11,12 +11,15 @@ import (
 	"github.com/michaelnkr808/arbor/internal/claudecode"
 	"github.com/michaelnkr808/arbor/internal/codexcli"
 	"github.com/michaelnkr808/arbor/internal/programs"
+	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
 	"github.com/michaelnkr808/arbor/internal/tree"
 )
 
 // backgroundCommandsOf reads the background commands under a Claude process
 // (a var so tests can stand in).
-var backgroundCommandsOf = claudecode.BackgroundCommands
+var backgroundCommandsOf = func(pid int) ([]string, error) {
+	return claudecode.BackgroundCommandsWithout(pid, tmuxdesk.IsClaudeDaemon)
+}
 
 // backgroundCommandsWithout reads them under a process whose program's own
 // helpers are left out too (a Codex process and its MCP servers; tests stand
@@ -87,6 +90,8 @@ func (m *State) BackgroundReader(pid int) func() ([]string, string) {
 		read = func() ([]string, error) { return backgroundCommandsServed(pid, openCodeHelpers(pid)) }
 	} else if m.grokHolds(pid) {
 		read = func() ([]string, error) { return backgroundCommandsHosted(pid, grokHelpers(pid)) }
+	} else if parked, ok := m.parkedReader(pid); ok {
+		read = parked
 	} else {
 		read = func() ([]string, error) { return backgroundCommandsOf(pid) }
 	}

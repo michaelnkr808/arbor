@@ -86,6 +86,7 @@ type (
 		Noted     string
 	}
 	resumeDoneMsg struct {
+		Told    bool
 		NodeID  string
 		Project string
 		Added   bool // the worktree folder was put back
@@ -402,6 +403,9 @@ func (m *State) PauseOrResume() tea.Cmd {
 			return nil
 		}
 	}
+	if m.refusedInBackground(n) {
+		return nil
+	}
 	switch {
 	case n.StoppedByRestart: // its process ended with a restart: start it again (restore.go)
 		return m.restoreOne(n)
@@ -571,7 +575,7 @@ func (m *State) startPause(n *tree.Node) tea.Cmd {
 		m.host.SetNotice(why)
 		return nil
 	}
-	m.fold = &agentFold{Plan: plan, Phase: foldReady, Mode: modePause}
+	m.fold = &agentFold{Plan: plan, Phase: foldReady, Mode: modePause, Left: m.leftOutIn(n, plan.ChildName, plan.ResumeID, plan.Worktree)}
 	m.host.SetNotice(m.shipHint())
 	return nil
 }
@@ -935,12 +939,12 @@ func (m *State) startResume(n *tree.Node) tea.Cmd {
 	host, skip := m.host, n.SkipPermissions && !left.Barred // skip: this very agent's own record, never another's by name
 	identify, runs, panes := host.Identifier(), host.ConversationCheck(), host.PaneReader()
 	want := rejoinWant{Folder: plan.Worktree, Names: ownNames(n)}
-	attempt := m.resumeAttempt(n, plan.Project, runtime, name, plan.Worktree)
+	attempt, handover := m.resumeAttempt(n, plan.Project, runtime, name, plan.Worktree), n.Handover
 	job := m.trackStart(key, plan.ChildName, func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*foldTimeout)
 		defer cancel()
-		ctx = tracking.StartAgainContext(tmuxdesk.WithAttempt(ctx, attempt), left.Barred)
 		out := resumeDoneMsg{Left: left, NodeID: plan.ChildID, Project: plan.Project, ClaimKey: key, Attempt: attempt, ID: id}
+		ctx = tracking.WithHandover(tracking.StartAgainContext(tmuxdesk.WithAttempt(ctx, attempt), left.Barred), handover, &out.Told)
 		ctx = tmuxdesk.WithReportSink(ctx, &out.Report)
 		if reported {
 			ctx = tmuxdesk.WithOldReport(tmuxdesk.WithReported(ctx, id), oldReport)
@@ -1047,6 +1051,9 @@ func (m *State) handleResumeDone(msg resumeDoneMsg) {
 	} else {
 		keepContinued(n, msg.ID)
 	}
+	if !msg.Rejoined {
+		tracking.HandoverMoved(n, msg.Told, n.ResumeID)
+	}
 	m.takeReport(n, msg.Report)
 	had := firstNonEmpty(p.Session, strings.TrimPrefix(p.Branch, "arbor/"), p.ChildName) // the name it was resumed under
 	n.SkipPermissions = n.SkipPermissions && !msg.Left.Barred
@@ -1081,15 +1088,29 @@ func (m *State) handleResumeDone(msg resumeDoneMsg) {
 		where += " as " + common.CleanLine(s, 30) + " (the name " + common.CleanLine(had, 30) + " is taken)"
 	}
 	if msg.Fresh {
-		m.host.LogEvent("Agent " + common.Quoted(p.ChildName) + " resumed in " + p.Worktree + ", started fresh: it had no conversation to continue" + left)
-		m.host.SetNotice("Resumed " + p.ChildName + " " + where + ", started fresh: it had no conversation to continue" + left + "." + back)
+		m.host.LogEvent("Agent " + common.Quoted(p.ChildName) + " resumed in " + p.Worktree + ", started fresh: it had no conversation to continue" + tracking.ToldWords(msg.Told) + left)
+		m.host.SetNotice("Resumed " + p.ChildName + " " + where + ", started fresh: it had no conversation to continue" + tracking.ToldWords(msg.Told) + left + msg.Left.WayOut(p.ChildName) + "." + back)
 		return
 	}
 	m.host.LogEvent("Agent " + common.Quoted(p.ChildName) + " resumed in " + p.Worktree + left)
-	m.host.SetNotice("Resumed " + p.ChildName + " " + where + ", continuing its own conversation" + left + "." + back)
+	m.host.SetNotice("Resumed " + p.ChildName + " " + where + ", continuing its own conversation" + left + msg.Left.WayOut(p.ChildName) + "." + back)
 }
 
 // ---- the pane ----
+
+func (f *agentFold) lostIdentity() string {
+	if f.Left.Identity == "" {
+		return ""
+	}
+	return "; w later brings it back" + tracking.Left{Identity: f.Left.Identity, Asks: f.Left.Asks, MayRun: f.Left.MayRun}.Words() + f.Left.WayOut(f.Left.Name)
+}
+
+func (f *agentFold) lostIdentityLine() string {
+	if lost := f.lostIdentity(); lost != "" {
+		return strings.TrimPrefix(lost, "; ") + ".\n\n"
+	}
+	return ""
+}
 
 // shipHint is the status-bar line for a P, pause or resume pane.
 func (m *State) shipHint() string {
@@ -1102,9 +1123,9 @@ func (m *State) shipHint() string {
 	case f.Mode == modeResume || f.Phase == foldWorking:
 		return "Working on " + p.ChildName + "..."
 	case f.Mode == modePause && p.InFolder:
-		return "Pause " + p.ChildName + "? y/n (stops it and keeps its conversation; nothing is committed)"
+		return "Pause " + p.ChildName + "? y/n (stops it and keeps its conversation; nothing is committed)" + f.lostIdentity()
 	case f.Mode == modePause:
-		return "Pause " + p.ChildName + "? y/n (commits its changes; the folder and branch stay)"
+		return "Pause " + p.ChildName + "? y/n (commits its changes; the folder and branch stay)" + f.lostIdentity()
 	case f.Phase == foldSumming && f.Mode == modeShip:
 		return "Shipping " + p.ChildName + ": writing the pull request description... Esc cancels"
 	case f.Phase != foldReady:
@@ -1131,6 +1152,7 @@ func (m *State) shipView() string {
 			b.WriteString("Arbor stops the agent in tmux session " + common.CleanLine(p.Session, 40) + ", but only if it is still the one Arbor started. " +
 				"Nothing is committed: it works in " + homeShort(p.Worktree) + ", which other agents may share.\n\n")
 			b.WriteString("Its record and conversation are kept. w on it later starts it again in that folder, continuing the same conversation, with its extra flags.\n\n")
+			b.WriteString(f.lostIdentityLine())
 			if f.Phase == foldWorking {
 				b.WriteString("Working...\n")
 			} else {
@@ -1142,6 +1164,7 @@ func (m *State) shipView() string {
 		b.WriteString("Arbor commits what is uncommitted on " + p.Branch + " (message \"arbor: pause\"), then stops the agent in tmux session " +
 			common.CleanLine(p.Session, 40) + ", but only if it is still the one Arbor started.\n\n")
 		b.WriteString("Its worktree " + homeShort(p.Worktree) + " and the branch " + p.Branch + " stay exactly as they are (ignored files too). w on it later starts the agent again in that folder and continues the same conversation.\n\n")
+		b.WriteString(f.lostIdentityLine())
 		if f.Phase == foldWorking {
 			b.WriteString("Working...\n")
 		} else {

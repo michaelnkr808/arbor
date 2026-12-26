@@ -99,7 +99,7 @@ func arborStart(start string) bool {
 	if len(words) == 1 && strings.ContainsAny(words[0], " \t") {
 		words = startWords(words[0])
 	}
-	return len(words) > 1 && filepath.Base(words[0]) == filepath.Base(envProgram)
+	return len(words) > 1 && words[0] == envProgram
 }
 
 func handRunCounts(program string, runs func(current, start string) bool, oneShot map[string]bool) func(id, current, start string) bool {
@@ -211,7 +211,7 @@ func parsePanesWithID(out string, runs func(id, current, start string) bool) []C
 			continue
 		}
 		seen[f[0]] = true
-		pane := CodexPane{Session: f[0], PaneID: f[1], Path: f[3]}
+		pane := CodexPane{Session: strings.Clone(f[0]), PaneID: strings.Clone(f[1]), Path: strings.Clone(f[3])}
 		created, active, _ := strings.Cut(f[4], " ")
 		if secs, err := strconv.ParseInt(created, 10, 64); err == nil {
 			pane.Created = time.Unix(secs, 0)

@@ -6,10 +6,10 @@
 //
 // The idea: Claude Code already keeps a list of its sessions ("claude agents
 // --json"). This package only runs that program with care and turns its output
-// into small Go values. It imports no other Arbor package. Arbor does not
-// start, stop, remove or attach to Claude Code sessions through it: agents run
-// in tmux sessions that the tmuxdesk package starts and Arbor shows beside
-// itself.
+// into small Go values. Arbor does not start, remove or attach to Claude Code
+// sessions through it: agents run in tmux sessions that the tmuxdesk package
+// starts and Arbor shows beside itself. The one session it stops is the
+// background session an agent's own conversation was moved to (StopBackground).
 //
 // # Safety rules built into the package
 //
@@ -35,6 +35,11 @@
 // repeatedly does not disturb running sessions.
 //
 // Kinds: sessions in a terminal (and the agents Arbor starts in tmux) are
-// kind "interactive". A session Claude Code itself runs in the background
-// (kind "background", started outside Arbor) is left out of the list.
+// kind "interactive". A session Claude Code runs in the background is kind
+// "background" and is left out of List. ListWithBackground gives those apart:
+// an agent Arbor started can have had its conversation moved there (the left
+// arrow at an empty box, /background), and the card of the process in its pane
+// then names the background session (parkedJobId, the short id that "claude
+// stop" takes). StopBackground is the one call of this package that changes a
+// session, and it only takes the exact id of one background session.
 package claudecode

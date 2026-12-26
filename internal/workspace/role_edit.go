@@ -117,11 +117,20 @@ func (w *Workspace) SetRoleField(file, key, value string) (notice string, err er
 	if err := w.checkNameFree(role); err != nil {
 		return "", err
 	}
+	was, err := w.loadRole(file)
+	renamed := key == "name" && err == nil
 	// Back up, then write, then tidy. Nothing is deleted unless the write worked.
 	if err := w.backupRole(file, old); err != nil {
 		return "", err
 	}
+	undo := func() {}
+	if renamed {
+		if undo, err = w.noteRename(was.Name, role.Name); err != nil {
+			return "", err
+		}
+	}
 	if err := writeFileAtomicMode(target, []byte(text), info.Mode().Perm()); err != nil {
+		undo()
 		return "", err
 	}
 	if err := pruneBackups(w.BackupsDir(), strings.TrimSuffix(file, ".md")); err != nil {
@@ -212,7 +221,7 @@ func (w *Workspace) checkNameFree(role Role) error {
 			return fmt.Errorf("the name %q is already used by %s", role.Name, o.File)
 		}
 	}
-	return nil
+	return w.formerNameTaken(others, role.File, role.Name, role.File)
 }
 
 // replaceHeaderLine returns the file text with the "key: value" line set. A

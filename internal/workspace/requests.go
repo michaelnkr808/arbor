@@ -796,12 +796,8 @@ func (w *Workspace) checkCraftFile(name string, data []byte) (Role, string, erro
 	case !strings.EqualFold(r.Name, name):
 		return Role{}, "", fmt.Errorf("the file's name line says %q, not %q; make them the same", cleanOneLine(r.Name, 40), name)
 	}
-	roles, _, err := w.LoadRoles()
-	if err != nil {
+	if err := w.newNameTaken(file, name); err != nil {
 		return Role{}, "", err
-	}
-	if _, taken := FindRole(roles, name); taken {
-		return Role{}, "", fmt.Errorf("an identity called %s is already in roles/", name)
 	}
 	if _, err := os.Lstat(w.RolePath(file)); err == nil {
 		return Role{}, "", fmt.Errorf("roles/%s already exists", file)

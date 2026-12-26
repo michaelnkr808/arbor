@@ -95,7 +95,7 @@ func (m *State) StartFreshAs(ctx context.Context, dir, name string, skip bool, i
 	nameAsAgent(&opts, own)
 	ctx, cancel := context.WithTimeout(ctx, m.host.StartTimeout()+30*time.Second)
 	defer cancel()
-	briefedOpts, left := m.briefed(opts, "")
+	briefedOpts, left := m.briefedFresh(ctx, opts)
 	st, _, err := m.startAgain()(ctx, briefedOpts, 0)
 	if err != nil {
 		return tmuxdesk.Started{}, startFailed(err)

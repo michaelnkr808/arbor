@@ -15,8 +15,10 @@ import (
 // role has (ignoring case, ErrRoleNameTaken) and never replaces a file
 // (ErrRoleExists). The role's own text is kept; only its name: line changes.
 //
-// Other files that point at the old name are kept working: every variant's
-// variant_of line (matched ignoring case). The old
+// What points at the old name is kept working: every variant's variant_of
+// line (matched ignoring case), and every agent started as the role, in any
+// project, running or not, since the rename is remembered (noteRename) and
+// FindRole finds the role by the name it had. The old
 // generated prompt copy in roles/.prompts is removed (it is rebuilt under the
 // new file name when the role starts). The list of built-in roles already
 // offered (roles/.examples) names files, not roles, so a renamed built-in is
@@ -42,12 +44,18 @@ func (w *Workspace) RenameRole(file, newFile, newName string) error {
 	}
 	for _, other := range roles {
 		if other.File != file && strings.EqualFold(other.Name, newName) {
-			return ErrRoleNameTaken
+			return RoleNameError{Name: newName, By: other.Name, File: other.File}
 		}
+	}
+	if err := w.formerNameTaken(roles, newFile, newName, file); err != nil {
+		return err
 	}
 	target, err := w.insideHome(file)
 	if err != nil {
 		return err
+	}
+	if _, err := os.Lstat(w.RolePath(newFile)); err == nil && newFile != file {
+		return ErrRoleExists
 	}
 	old, err := os.ReadFile(target)
 	if err != nil {
@@ -60,22 +68,29 @@ func (w *Workspace) RenameRole(file, newFile, newName string) error {
 	if err := w.backupRole(file, old); err != nil {
 		return err
 	}
-	if newFile == file {
-		// Only the case of the name or the name inside the same slug changed.
-		info, err := os.Stat(target)
-		if err != nil {
-			return err
-		}
-		if err := writeFileAtomicMode(target, []byte(text), info.Mode().Perm()); err != nil {
-			return err
-		}
-	} else if err := w.moveRoleFile(target, file, newFile, text); err != nil {
+	undo, err := w.noteRename(role.Name, newName)
+	if err != nil {
+		return err
+	}
+	if err := w.writeRenamed(target, file, newFile, text); err != nil {
+		undo()
 		return err
 	}
 	if err := w.repointVariants(roles, file, role.Name, newName); err != nil {
 		return err
 	}
 	return nil
+}
+
+func (w *Workspace) writeRenamed(target, file, newFile, text string) error {
+	if newFile != file {
+		return w.moveRoleFile(target, file, newFile, text)
+	}
+	info, err := os.Stat(target)
+	if err != nil {
+		return err
+	}
+	return writeFileAtomicMode(target, []byte(text), info.Mode().Perm())
 }
 
 // moveRoleFile writes text to roles/<newFile> (never over a file that is
@@ -104,9 +119,11 @@ func (w *Workspace) moveRoleFile(target, file, newFile, text string) error {
 		werr = cerr
 	}
 	if werr != nil {
+		_ = os.Remove(w.RolePath(newFile))
 		return fmt.Errorf("write %s: %w", newFile, werr)
 	}
 	if err := os.Remove(w.RolePath(file)); err != nil {
+		_ = os.Remove(w.RolePath(newFile))
 		return fmt.Errorf("remove the old file %s: %w", file, err)
 	}
 	_ = os.Remove(w.RolePromptCopy(file)) // usually there is no copy

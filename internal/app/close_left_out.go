@@ -1,0 +1,314 @@
+package app
+
+import (
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/michaelnkr808/arbor/internal/common"
+	"github.com/michaelnkr808/arbor/internal/programs"
+	"github.com/michaelnkr808/arbor/internal/tracking"
+	"github.com/michaelnkr808/arbor/internal/ui"
+)
+
+const closeLeftReadOnHome = "Home (" + homeOpenKey + ") keeps this until you have read it there"
+
+type closeLeft struct {
+	name, why, todo string
+}
+
+func closeLeftOf(name, why string, unsent bool) closeLeft {
+	l := closeLeft{name: name, why: closeWhyShort(why)}
+	switch {
+	case unsent:
+		l.why, l.todo = "its box has unsent text", "send or clear it, then :close NAME"
+	case strings.Contains(why, ":close"):
+		l.why, l.todo, _ = strings.Cut(why, "; ")
+	case closeNeverSettles(why):
+		l.why = why
+	case strings.Contains(l.why, "waiting for you"), strings.Contains(l.why, "waiting on a startup question"):
+		l.todo = "answer it, then :close NAME"
+	case strings.Contains(l.why, "working"):
+		l.todo = ":close NAME once it is idle"
+	default:
+		l.todo = "once that is settled, :close NAME"
+	}
+	return l
+}
+
+func closeNeverSettles(why string) bool {
+	for _, k := range programs.All() {
+		if no := k.Rule(programs.Close).Reason; no != "" && strings.Contains(why, no) {
+			return true
+		}
+	}
+	return slices.ContainsFunc([]string{
+		"Arbor did not start", "not on the list any more", "Arbor has no record", "can't read how it was started",
+		"can't carry over", "can't give a new conversation", "path is so long",
+	}, func(no string) bool { return strings.Contains(why, no) })
+}
+
+func (l closeLeft) words(names []string) string {
+	s := strings.Join(names, ", ") + ": " + l.why
+	if l.todo == "" {
+		return s
+	}
+	todo := l.todo
+	if len(names) == 1 {
+		todo = strings.ReplaceAll(todo, "NAME", names[0])
+	}
+	return s + "; " + todo
+}
+
+func closeLeftEach(left []closeLeft) []string {
+	var out []string
+	for _, l := range left {
+		out = append(out, l.words([]string{l.name}))
+	}
+	return out
+}
+
+func closeLeftGrouped(left []closeLeft) []string {
+	var kinds []closeLeft
+	names := map[closeLeft][]string{}
+	for _, l := range left {
+		k := closeLeft{why: l.why, todo: l.todo}
+		if names[k] == nil {
+			kinds = append(kinds, k)
+		}
+		names[k] = append(names[k], l.name)
+	}
+	var out []string
+	for _, k := range kinds {
+		out = append(out, k.words(names[k]))
+	}
+	return out
+}
+
+func closeLeftNames(left []closeLeft) []string {
+	names := make([]string, len(left))
+	for i, l := range left {
+		names[i] = l.name
+	}
+	return []string{strings.Join(names, ", ")}
+}
+
+type closePart struct {
+	head string
+	left []closeLeft
+}
+
+func (s *closeSaid) parts() []closePart {
+	return slices.DeleteFunc([]closePart{{"Not closed", s.left}, {"Started without an identity", s.bare}}, func(p closePart) bool { return len(p.left) == 0 })
+}
+
+func closeBareOf(name, identity string) closeLeft {
+	return closeLeft{name: name, why: "its " + identity + " identity can't be brought back", todo: tracking.IdentityWayOut}
+}
+
+var closeForms = []func([]closeLeft) []string{closeLeftEach, closeLeftGrouped, closeLeftNames}
+
+func (s *closeSaid) leftLines(width, rows int) []string {
+	parts := s.parts()
+	if len(parts) == 0 {
+		return nil
+	}
+	var lines []string
+	for _, form := range closeForms {
+		said := ""
+		for _, p := range parts {
+			said += p.head + " in " + s.project + ": " + strings.Join(form(p.left), " · ") + ". "
+		}
+		lines = ui.WrapNote(said+closeLeftReadOnHome, width, len(s.leftOut)+1000)
+		if len(lines) <= rows {
+			return lines
+		}
+	}
+	return ui.WrapNote(strings.Join(lines, " "), width, rows)
+}
+
+func (m *Model) closeLeftRows() []string {
+	if m.oneOverlayOpen() || m.height < 12 {
+		return nil
+	}
+	lines := m.home.closeSaid.leftLines(m.width, m.noteRows())
+	for i, l := range lines {
+		lines[i] = ui.RenderOneNote(l, m.width)
+	}
+	return lines
+}
+
+func (m *Model) withCloseLeft(bottom string) string {
+	rows := m.closeLeftRows()
+	if len(rows) == 0 {
+		return bottom
+	}
+	out := strings.Join(append(rows, bottom), "\n")
+	m.floatRows = strings.Count(out, "\n")
+	return out
+}
+
+func (m *Model) closeEndShows() bool {
+	s := &m.home.closeSaid
+	return s.line != "" && len(s.parts()) > 0 && !m.inbox.Open && m.oneListOuter() > 0
+}
+
+func (m *Model) closeEndText(width, height int) string {
+	s := &m.home.closeSaid
+	wrap := func(style func(string) string, text string) []string {
+		var out []string
+		for _, l := range strings.Split(ansi.Wrap(text, max(1, width-2), ""), "\n") {
+			out = append(out, style(" "+l))
+		}
+		return out
+	}
+	head := append(wrap(ui.PanelHead, s.head), "")
+	if len(s.closed) > 0 {
+		head = append(append(head, wrap(ui.PanelText, "Started new: "+strings.Join(s.closed, ", "))...), "")
+	}
+	tail := append([]string{""}, wrap(ui.PanelDim, closeLeftReadOnHome)...)
+	var out []string
+	for _, form := range closeForms {
+		out = slices.Clone(head)
+		for i, p := range s.parts() {
+			if i > 0 {
+				out = append(out, "")
+			}
+			out = append(out, wrap(ui.PanelHead, p.head+":")...)
+			for _, l := range form(p.left) {
+				out = append(out, wrap(ui.PanelText, l)...)
+			}
+		}
+		if out = append(out, tail...); len(out) <= height-m.floatRows {
+			break
+		}
+	}
+	return strings.Join(out, "\n")
+}
+
+func (s *closeSaid) forget(project, name string) {
+	if project == "" || name == "" || len(s.parts()) == 0 {
+		*s = closeSaid{}
+		return
+	}
+	if project != s.projectID {
+		return
+	}
+	is := func(l closeLeft) bool { return l.name == name }
+	if !slices.ContainsFunc(s.left, is) && !slices.ContainsFunc(s.bare, is) {
+		return
+	}
+	s.left, s.bare = slices.DeleteFunc(slices.Clone(s.left), is), slices.DeleteFunc(slices.Clone(s.bare), is)
+	if len(s.parts()) == 0 {
+		*s = closeSaid{}
+		return
+	}
+	s.line, s.leftOut = "", closeLeftHome(s.project, s.left)
+	s.leftPage, s.barePage = closePage{}, closePage{}
+}
+
+func closeLeftHome(project string, left []closeLeft) string {
+	if len(left) == 0 {
+		return ""
+	}
+	return closeHomeWords("Not closed", project, left)
+}
+
+func closeHomeWords(head, project string, left []closeLeft) string {
+	var each []string
+	for _, l := range left {
+		each = append(each, l.name+" ("+l.why+")")
+	}
+	return head + " in " + project + ": " + strings.Join(each, "; ")
+}
+
+type closePage struct{ from, next int }
+
+func (p *closePage) home(head, project, whole string, left []closeLeft, width int) []string {
+	if lines := ui.WrapNote(whole, width, closeAllNoteRows+1); p.from == 0 && (len(lines) <= closeAllNoteRows || len(left) == 0) {
+		p.next = len(left)
+		return append(lines[:min(len(lines), closeAllNoteRows)], closeTodoLines(left, width, closeAllNoteRows)...)
+	}
+	p.from = min(p.from, len(left)-1)
+	for p.next = len(left); ; p.next-- {
+		said := head + " in " + project + ": " + closeHomeGrouped(left[p.from:p.next])
+		if more := len(left) - p.next; more > 0 {
+			said += "; and " + strconv.Itoa(more) + " more: a key shows them"
+		}
+		if lines := ui.WrapNote(said, width, closeAllNoteRows+1); len(lines) <= closeAllNoteRows || p.next == p.from+1 {
+			return append(lines[:min(len(lines), closeAllNoteRows)], closeTodoLines(left[p.from:p.next], width, closeAllNoteRows)...)
+		}
+	}
+}
+
+func closeHomeGrouped(left []closeLeft) string {
+	var whys []string
+	names := map[string][]string{}
+	for _, l := range left {
+		if names[l.why] == nil {
+			whys = append(whys, l.why)
+		}
+		names[l.why] = append(names[l.why], l.name)
+	}
+	for i, why := range whys {
+		whys[i] = strings.Join(names[why], ", ") + " (" + why + ")"
+	}
+	return strings.Join(whys, "; ")
+}
+
+func (s *closeSaid) turnPage() bool {
+	more := false
+	for _, p := range []struct {
+		at  *closePage
+		all int
+	}{{&s.leftPage, len(s.left)}, {&s.barePage, len(s.bare)}} {
+		if p.at.next < p.all {
+			p.at.from, more = p.at.next, true
+		}
+	}
+	if !more {
+		s.leftPage, s.barePage = closePage{}, closePage{}
+	}
+	return more
+}
+
+func (s *closeSaid) lineNamesAll() bool {
+	return !slices.ContainsFunc(s.left, func(l closeLeft) bool { return !strings.Contains(s.line, l.name) })
+}
+
+func (s *closeSaid) todoLines(width, rows int) []string { return closeTodoLines(s.left, width, rows) }
+
+func closeTodoLines(left []closeLeft, width, rows int) []string {
+	var todo []string
+	names := map[string][]string{}
+	for _, l := range left {
+		if l.todo == "" {
+			continue
+		}
+		if names[l.todo] == nil {
+			todo = append(todo, l.todo)
+		}
+		names[l.todo] = append(names[l.todo], common.CleanLine(l.name, common.MaxTitleRunes))
+	}
+	if len(todo) == 0 {
+		return nil
+	}
+	var named, plain []string
+	for _, t := range todo {
+		of := names[t]
+		if len(of) == 1 {
+			t = strings.ReplaceAll(t, "NAME", of[0])
+		}
+		plain = append(plain, t)
+		if len(of) < len(left) {
+			t = strings.Join(of, ", ") + ": " + t
+		}
+		named = append(named, t)
+	}
+	if lines := ui.WrapNote("What to do: "+strings.Join(named, " · "), width, rows+1); len(lines) <= rows {
+		return lines
+	}
+	return ui.WrapNote("What to do: "+strings.Join(plain, " · "), width, rows)
+}

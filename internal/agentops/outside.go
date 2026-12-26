@@ -329,7 +329,7 @@ func (m *State) handleOutsideResume(msg outsideResumeMsg) {
 	if msg.Unsure != "" {
 		note += ". " + msg.Unsure
 	}
-	m.host.SetNotice("Resumed " + name + " in " + homeShort(n.ClaudeCwd) + ", continuing its own conversation" + note)
+	m.host.SetNotice("Resumed " + name + " in " + homeShort(n.ClaudeCwd) + ", continuing its own conversation" + note + msg.Left.WayOut(name))
 }
 
 // outsideStopKey is the y/n answer of the stronger question; it returns the

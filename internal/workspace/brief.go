@@ -333,12 +333,15 @@ func (w *Workspace) ComposeAgentPrompt(projectID, agent, basePath string, team b
 // specialist or anyone else never gets it. A lead prompt that can't be read
 // is left out: an agent must never fail to start because of it.
 func (w *Workspace) ComposeAgentPromptWith(projectID, agent, basePath string, team bool, pos Positions) (string, bool, error) {
-	if projectID == "" || projectID == PersonalID {
+	if projectID == "" || projectID == PersonalID && pos.Handover == "" {
 		return basePath, false, nil
 	}
 	p, ok, err := w.ProjectByID(projectID)
 	if err != nil || !ok {
 		return basePath, false, err
+	}
+	if projectID == PersonalID {
+		p, team = Project{ID: PersonalID}, false
 	}
 	if pos.FormerName != "" {
 		// A restart gave the agent its plain name back: the position it held
@@ -355,6 +358,9 @@ func (w *Workspace) ComposeAgentPromptWith(projectID, agent, basePath string, te
 			lines += "\n\n"
 		}
 		lines += TeamLines(w.TeamPath(p.ID), sessionName(agent))
+	}
+	if pos.Handover != "" {
+		lines = strings.TrimSpace(lines + "\n\n" + pos.Handover)
 	}
 	// The identity file: the one handed over, traced back from a composed
 	// prompt to the file it was made from; with none handed, the one this
@@ -649,6 +655,7 @@ type Positions struct {
 	Rules         string
 	LeadPromptCut *bool
 	BriefTool     string
+	Handover      string
 }
 
 func (pos Positions) readLeadPrompt() (string, error) {

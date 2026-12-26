@@ -35,6 +35,7 @@ const (
 	turnsDir        = "turns"
 	timelineFile    = "timeline.json"
 	timelineVersion = 1
+	timelineShared  = 2
 	timelineTemp    = "timeline-*.tmp"
 )
 
@@ -253,15 +254,19 @@ func (w *Workspace) ReadTimeline(repoID string) (Timeline, error) {
 	if err := checkRepoID(repoID); err != nil {
 		return tl, err
 	}
-	var got Timeline
+	var got sharedTimeline
 	ok, err := readJSON(w.TimelinePath(repoID), &got)
 	if err != nil || !ok {
 		return tl, err
 	}
-	if got.Version != timelineVersion {
+	if got.Version != timelineVersion && got.Version != timelineShared {
 		return tl, fmt.Errorf("%s has version %d, which this Arbor does not know", w.TimelinePath(repoID), got.Version)
 	}
-	return got, nil
+	full, err := got.expand()
+	if err != nil {
+		return tl, fmt.Errorf("%s: %w", w.TimelinePath(repoID), err)
+	}
+	return full, nil
 }
 
 func (t *TurnsWriter) held() error {
@@ -590,7 +595,11 @@ func (t *TurnsWriter) ClearStaleTempIndexes() ([]string, error) {
 // returns the new timeline survives a crash.
 func (w *Workspace) writeTimeline(repoID string, tl Timeline) error {
 	tl.Version = timelineVersion
-	data, err := json.MarshalIndent(tl, "", "  ")
+	var out any = tl
+	if leftOutCount(tl) > turnsShareLeftOut {
+		out = shareLeftOut(tl)
+	}
+	data, err := json.MarshalIndent(out, "", "  ")
 	if err != nil {
 		return fmt.Errorf("encode the turn timeline: %w", err)
 	}

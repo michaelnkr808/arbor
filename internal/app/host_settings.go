@@ -264,7 +264,7 @@ func (m *Model) statusMessage() string {
 		m.startShown = true
 		return m.startNotice
 	}
-	if m.agents.OnlyOtherPrograms() {
+	if m.agents.OnlyOtherPrograms() || m.agents.NoPrograms() {
 		return ""
 	}
 	return m.keys.ReadyNotice()

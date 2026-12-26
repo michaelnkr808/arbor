@@ -112,6 +112,7 @@ func NewHeadless(ws *workspace.Workspace, c HeadlessConfig) *Headless {
 		st.EnableClaude(c.Claude)
 	}
 	st.desk = c.Desk // no live sidebar: nothing is moved or shown
+	st.GuardParked(c.Desk)
 	return &Headless{st: st, host: h, cancel: st.agents.Cancel}
 }
 
@@ -151,6 +152,8 @@ func (h *Headless) readToday() {
 // TmuxOK reports whether the latest poll could ask tmux. When it could not,
 // every listed session looks like one outside tmux, which is false.
 func (h *Headless) TmuxOK() bool { return h.tmuxOK }
+
+func (h *Headless) GuardParked(d *tmuxdesk.Desk) { h.st.GuardParked(d) }
 
 func (h *Headless) PanesOK() bool { return h.panesOK }
 

@@ -71,6 +71,7 @@ type RestartRow struct {
 	NotIdle   string
 	Unread    bool
 	Ends      bool
+	Elsewhere error
 }
 
 // OwnTmuxSession is the tmux session Arbor itself runs in, "" outside tmux or
@@ -116,7 +117,7 @@ func (m *State) RestartRows() []RestartRow {
 				continue // a terminal session Arbor can't open: not a listed agent
 			}
 			e.State, e.ListID, e.SessionID, e.Cwd = treeState(r), s.ID, s.SessionID, s.Cwd
-			e.PID, e.Pane = s.PID, m.agents.TmuxPanes[s.ID]
+			e.PID, e.Pane, e.Elsewhere = s.PID, m.agents.TmuxPanes[s.ID], s.Parked.Elsewhere
 			if o := r.Outside; o != nil {
 				e.Outside, e.PID, e.ProcStart, e.SessionID, e.Cwd, e.Pane = true, o.PID, o.ProcStart, o.SessionID, o.Cwd, o.Pane
 			} else {

@@ -252,6 +252,9 @@ func (d *Desk) StopStarted(ctx context.Context, name, pane string, pid int) (Sto
 			}
 			continue // read it again: everything is checked once more where it is now
 		}
+		if err := d.endParked(ctx, pid); err != nil {
+			return 0, err
+		}
 		if wrapped {
 			return d.stopWrapped(ctx, pane, panePID, pid)
 		}

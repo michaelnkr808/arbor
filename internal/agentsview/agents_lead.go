@@ -1,6 +1,7 @@
 package agentsview
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -393,6 +394,10 @@ func (m *State) briefed(opts tmuxdesk.StartOptions, projectID string) (tmuxdesk.
 	return m.composed(opts, projectID, m.TeamOn(), keepFor{}, startPos{})
 }
 
+func (m *State) briefedFresh(ctx context.Context, opts tmuxdesk.StartOptions) (tmuxdesk.StartOptions, string) {
+	return m.composed(opts, "", m.TeamOn(), keepFor{}, startPos{handover: HandoverIn(ctx)})
+}
+
 // briefedAsSpecialist is briefed for the first start of an approved
 // specialist: the project does not list it as one yet (that is written once
 // the start worked), so it is told here that it is.
@@ -417,10 +422,11 @@ type startPos struct {
 	worker     *WorkerStarted
 	named      bool
 	shown      bool
+	handover   string
 }
 
 func (p startPos) positions() workspace.Positions {
-	return workspace.Positions{Specialist: p.specialist, WorkerOf: p.workerOf}
+	return workspace.Positions{Specialist: p.specialist, WorkerOf: p.workerOf, Handover: p.handover}
 }
 
 func (m *State) argBriefed(opts tmuxdesk.StartOptions, projectID string, team bool, pos startPos) (tmuxdesk.StartOptions, string, string, bool) {
@@ -434,7 +440,7 @@ func (m *State) argBriefed(opts tmuxdesk.StartOptions, projectID string, team bo
 		return opts, left, "", false
 	}
 	if plain {
-		if k.FirstPromptIsTurn() {
+		if k.FirstPromptIsTurn() && pos.handover == "" {
 			lines += " " + thenWait
 		}
 		opts.Args = []string{""}
@@ -444,7 +450,18 @@ func (m *State) argBriefed(opts tmuxdesk.StartOptions, projectID string, team bo
 		text, cut = joinPromptWith(opts.Args[0], rules, lines, "\n\n", tmuxdesk.CleanPromptLinesCut)
 	}
 	opts.Args = []string{text}
-	return opts, left, cut, true
+	return opts, left, handoverCut(cut, lines, pos.handover), true
+}
+
+func handoverCut(cut, lines, handover string) string {
+	switch {
+	case handover == "" || lines != handover:
+	case cut == cutLines:
+		return cutHandover
+	case cut == cutRulesAndLines:
+		return cutRules
+	}
+	return cut
 }
 
 func (m *State) typedBriefed(opts tmuxdesk.StartOptions, first, projectID string, asSpecialist, always bool) (text, left, cut string) {
@@ -459,7 +476,7 @@ func (m *State) typedBriefedAt(opts tmuxdesk.StartOptions, first, projectID stri
 	if !ok || first == "" && lines == "" {
 		return first, left, ""
 	}
-	if first == "" {
+	if first == "" && pos.handover == "" {
 		lines += " " + thenWait
 	}
 	_, cut = joinPromptParts(first, rules, lines)
@@ -477,10 +494,12 @@ func (m *State) projectParts(opts tmuxdesk.StartOptions, projectID string, team 
 	}
 	if projectID == "" {
 		p, found, err := projectForDir(ws, opts.Dir)
-		if err != nil || !found {
+		if (err != nil || !found) && pos.handover == "" {
 			return "", "", "", false
 		}
-		projectID = p.ID
+		if projectID = p.ID; projectID == "" {
+			projectID = workspace.PersonalID
+		}
 	}
 	if projectID != workspace.PersonalID {
 		read := ws.ReadRules()
@@ -544,7 +563,7 @@ func cutKindAt(identity, rules, lines string, kept int) (identityCut bool, kind 
 
 func FirstMessageCut(promptCut bool, linesCut string) string {
 	switch {
-	case promptCut && linesCut != "":
+	case promptCut && linesCut != "" && linesCut != cutHandover:
 		return "only the start of its identity's prompt went in, without its " + linesCut
 	case promptCut:
 		return "only the start of its identity's prompt went in"
@@ -558,6 +577,7 @@ const (
 	cutLines         = "project lines"
 	cutRules         = "rules"
 	cutRulesAndLines = "rules and project lines"
+	cutHandover      = "note of where it left off"
 )
 
 func cutWords(cut string) string {
@@ -607,7 +627,7 @@ func (m *State) composed(opts tmuxdesk.StartOptions, projectID string, team bool
 	handed := opts.PromptFile
 	if projectID == "" {
 		p, ok, err := projectForDir(ws, opts.Dir)
-		if err != nil || !ok {
+		if (err != nil || !ok) && sp.handover == "" {
 			// Nothing to compose: the identity file as it is.
 			if useKept {
 				if _, err := os.Stat(kept.Source); err == nil {
@@ -619,7 +639,9 @@ func (m *State) composed(opts tmuxdesk.StartOptions, projectID string, team bool
 			m.keepRecord(ws, opts.Resume, handed, kept, useKept, identityPrompt{})
 			return opts, left
 		}
-		projectID = p.ID
+		if projectID = p.ID; projectID == "" {
+			projectID = workspace.PersonalID
+		}
 	}
 	identity := m.identityOf(ws, opts.Name, opts.PromptFile)
 	pos := workspace.Positions{
@@ -628,6 +650,7 @@ func (m *State) composed(opts tmuxdesk.StartOptions, projectID string, team bool
 		IdentityBody:   identity.body,
 		Specialist:     sp.specialist,
 		WorkerOf:       sp.workerOf,
+		Handover:       sp.handover,
 	}
 	if opts.Resume != "" && opts.Again != "" && !workspace.SameAgentName(opts.Again, opts.Name) {
 		pos.FormerName = opts.Again // backToPlainName: it ran as Again until now
@@ -642,7 +665,7 @@ func (m *State) composed(opts tmuxdesk.StartOptions, projectID string, team bool
 	}
 	if byConfig {
 		place, err := ws.PlaceOf(projectID, opts.Name, team, pos)
-		if plain && (err != nil || place == "") {
+		if plain && (err != nil || place == "") && sp.handover == "" {
 			return opts, ""
 		}
 		if _, gone := os.Stat(pos.LeadPrompt); place == workspace.PlaceLead && gone != nil {
@@ -1066,9 +1089,18 @@ func (m *State) showRoleNote() {
 	m.roles.note = ""
 	m.roles.mu.Unlock()
 	if note != "" {
-		m.host.SetNotice(note)
+		m.host.SetNotice(note + identityWayOut(note))
 	}
 	m.showRulesLeft()
+}
+
+func identityWayOut(note string) string {
+	name, rest, _ := strings.Cut(note, " started without its ")
+	role, _, lost := strings.Cut(rest, " identity: ")
+	if !lost {
+		return ""
+	}
+	return tracking.Left{Identity: role}.WayOut(name)
 }
 
 func (m *State) openCodeIdentityBack(opts *tmuxdesk.StartOptions, role, from string) {
@@ -1126,7 +1158,7 @@ func inFolder(dir, file string) string {
 
 // giveRoleBack puts a recorded identity's effort, permission mode and current
 // prompt on the start options of a resume or restore. When the identity can't
-// be used any more (deleted, renamed, a prompt file gone) the agent starts
+// be used any more (deleted, a prompt file gone) the agent starts
 // without it and the owner is told.
 func (m *State) giveRoleBack(opts *tmuxdesk.StartOptions, r roleRecord) (lost string) {
 	if r.Model != "" { // the model it was started on wins (the owner may have picked it in the c picker)

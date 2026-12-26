@@ -12,7 +12,7 @@ Before you open a pull request, run:
 scripts/check.sh
 ```
 
-It runs gofmt, `go vet`, the exhaustive analyzer, the race tests with every AI key variable unset, and the scenario suite (the real Arbor in a private tmux with a stand-in for `claude`). Open the pull request as a draft while it is being reviewed and fixed, and run `scripts/check.sh` locally in that time. Mark it ready for review when it is finished, and CI runs the same script once. No test talks to a real model.
+It runs gofmt, `go vet`, the exhaustive analyzer, the race tests with every AI key variable unset, and the scenario suite (the real Arbor in a private tmux with a stand-in for `claude`). Open the pull request as a draft while it is being reviewed and fixed, and run `scripts/check.sh` locally in that time. Mark it ready for review when it is finished, and CI runs the same script, in parts side by side. No test talks to a real model.
 
 What a good pull request has:
 

@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -137,22 +138,23 @@ var closeStartCodex = func(m *Model) func(ctx context.Context, dir, name string,
 // message (CloseFirstText, with its old conversation's file) is its first
 // message there, typed as a Codex identity's prompt is.
 func (m *Model) closeStartCodexCmd(r *closeState, n *tree.Node) tea.Cmd {
-	start, dir, name, token, project, skip, old := closeStartCodex(m), r.dir, r.name, r.token, r.projectID, n.SkipPermissions, n.ReportAs
+	start, dir, name, token, project, skip, old := closeStartCodex(m), r.dir, r.name, r.token, r.projectID, n.SkipPermissions && !r.left.Barred, n.ReportAs
 	lead, brief, transcript := r.lead, r.briefPath, r.transcript
 	identify := m.agents.Identifier()
 	ws, key := m.ws, r.claimKey
+	handover, ctx := m.closeHandover(r, transcript), closeIdentityContext(r)
 	return func() tea.Msg {
 		_ = ws.StageCloseJournal(key, token, workspace.CloseStarting, "")
-		greeting := ""
+		greeting, ctx := "", agentsview.WithHandover(ctx, handover())
 		if lead {
 			greeting = CloseFirstText(brief, newestDecisionsLog(dir), transcript)
 		}
-		fresh, err := start(context.Background(), dir, name, skip, old, greeting)
+		fresh, err := start(ctx, dir, name, skip, old, greeting)
 		var pstart, server string
 		if err == nil {
 			pstart, server = identify(context.Background(), fresh.Started.PID)
 		}
-		return closeStartedMsg{token: token, project: project, st: fresh.Started, codex: &fresh, start: pstart, server: server, err: err}
+		return closeStartedMsg{token: token, project: project, st: fresh.Started, codex: &fresh, start: pstart, server: server, err: err, told: cmp.Or(greeting, agentsview.ToldIn(ctx))}
 	}
 }
 
@@ -203,10 +205,11 @@ func (m *Model) closeStartedCodex(r *closeState, msg closeStartedMsg) tea.Cmd {
 		tracking.WriteProcess(n, tracking.Written{Pane: tracking.Pane{Server: msg.server, Session: st.Name, ID: st.Pane, First: tracking.Proc{PID: st.PID, Start: msg.start}}, At: time.Now()})
 		closeKeyAs(n, st.Name)
 		_ = t.SetClaudeState(n.ID, "", tree.StatusIdle)
+		lost := m.closeIdentitySaid(r, n)
 		m.agents.NoteRestarted(agentsview.RestoreSpec{Runtime: tree.RuntimeCodex, Dir: r.dir, Name: r.name, Model: n.AgentModel, Skip: n.SkipPermissions,
 			Role: n.AgentRole, Effort: n.AgentEffort, Permission: n.AgentPermission, Flags: n.AgentFlags, OwnerName: n.AgentName, AskedName: n.AskedName, ProjectID: r.projectID},
 			agentsview.Restored{Name: st.Name, Pane: st.Pane, PID: st.PID})
-		said = m.closeModelSaid(r, n)
+		said = m.closeModelSaid(r, n) + lost
 		m.persistKeys()
 	}
 	line := "Agent " + common.Quoted(name) + " closed: started again as a new Codex conversation" + said
@@ -221,8 +224,12 @@ func (m *Model) closeStartedCodex(r *closeState, msg closeStartedMsg) tea.Cmd {
 	} else if r.lead {
 		line += "; its first message was typed"
 	}
+	if fresh.PromptErr == nil && fresh.LinesCut == "" {
+		line += closeToldWords(r)
+	}
 	_ = m.closeLog(r, line)
 	lead, path := r.lead, r.briefPath
+	wayOut := r.left.WayOut(name)
 	release := m.closeClear(r)
 	m.notice = "Closed " + name + ": it starts again as a new conversation" + said
 	if st.Note != "" {
@@ -239,6 +246,8 @@ func (m *Model) closeStartedCodex(r *closeState, msg closeStartedMsg) tea.Cmd {
 		m.notice = "Closed " + name + ", but Arbor could not type its first message (" + common.CleanLine(fresh.PromptErr.Error(), 80) + "): " + closeBriefHint(path) + said
 	case lead:
 		m.notice = "Closed " + name + ": it starts again from its brief" + said
+	case fresh.PromptErr != nil && fresh.Handed && !fresh.Prompted:
+		m.notice += "; its first message, which says where it left off, was not typed (" + common.CleanLine(fresh.PromptErr.Error(), 80) + ")"
 	case fresh.PromptErr != nil && !fresh.Prompted:
 		m.notice += "; its project lines were not typed (" + common.CleanLine(fresh.PromptErr.Error(), 80) + ")"
 	case fresh.Prompted && fresh.PromptErr != nil:
@@ -249,6 +258,7 @@ func (m *Model) closeStartedCodex(r *closeState, msg closeStartedMsg) tea.Cmd {
 	if cut := agentsview.FirstMessageCut(fresh.PromptCut, fresh.LinesCut); cut != "" && fresh.PromptErr == nil {
 		m.notice += "; in its first message " + cut
 	}
+	m.notice += wayOut
 	return release
 }
 

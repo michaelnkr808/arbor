@@ -93,7 +93,7 @@ func (m *State) PipelineFacts() ([]PipelineProject, []PipelineAgent) {
 			projects = append(projects, PipelineProject{ID: r.ProjectID, Name: name, Dir: m.projectFolder(r.ProjectID), Lead: m.LeadOf(r.ProjectID)})
 			continue
 		}
-		resting := r.Dim && (r.State == "paused" || r.State == StoppedByRestartWords)
+		resting := r.Dim && (r.State == "paused" || r.State == StoppedByRestartWords || r.InBackground())
 		if !isAgentRow(r) || r.Worker || r.Dim && !resting || strings.HasPrefix(r.Key, "worktree:") {
 			continue
 		}

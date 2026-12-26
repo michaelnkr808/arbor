@@ -55,18 +55,18 @@ func (m *State) conversationOf(n *tree.Node) (id, why string) {
 		return "", "Arbor has no conversation id for it"
 	}
 	if sharesFolder(n) {
-		return "", cantTell(k, "it never saw a session that only this agent's own process had open")
+		return "", cantTell(k, "it never saw a session that only this agent's own process had open") + openItYourself(n)
 	}
 	if m.book().threads[n.ID] > 1 {
-		return "", "more than one " + k.Name + " conversation ran in its worktree, and Arbor can't tell which one is this agent's"
+		return "", "more than one " + k.Name + " conversation ran in its worktree, and Arbor can't tell which one is this agent's" + openItYourself(n)
 	}
 	if k.IsAntigravity() {
-		return "", "Arbor doesn't know which Antigravity conversation it is in: Antigravity has named none for its worktree since it started, or an older Arbor made its record"
+		return "", "Arbor doesn't know which Antigravity conversation it is in: Antigravity has named none for its worktree since it started, or an older Arbor made its record" + openItYourself(n)
 	}
 	if k.IsMuse() {
-		return "", "Arbor doesn't know which Muse Code session it is in: no session of Muse Code's names the agent's own process in its worktree since it started, or an older Arbor made its record"
+		return "", "Arbor doesn't know which Muse Code session it is in: no session of Muse Code's names the agent's own process in its worktree since it started, or an older Arbor made its record" + openItYourself(n)
 	}
-	return "", "Arbor doesn't know which " + k.Name + " conversation it is in: none was seen in its worktree since it started (" + k.Name + " writes one after the first message), or an older Arbor made its record"
+	return "", "Arbor doesn't know which " + k.Name + " conversation it is in: none was seen in its worktree since it started (" + k.Name + " writes one after the first message), or an older Arbor made its record" + openItYourself(n)
 }
 
 func (m *State) conversationsOnDisk(n *tree.Node) (ids []string, since time.Time, mayBe string, read bool, err error) {
@@ -134,9 +134,9 @@ func (m *State) conversationFromDisk(n *tree.Node, why string) (id, since, mayBe
 	case len(ids) == 0:
 		return "", "", mayBe, "", true
 	case len(ids) > 1:
-		return "", "", "", "more than one " + k.Name + " conversation began in its folder since it started, and Arbor can't tell which one is this agent's", false
+		return "", "", "", "more than one " + k.Name + " conversation began in its folder since it started, and Arbor can't tell which one is this agent's" + openItYourself(n), false
 	case !ownWorktree(n):
-		return "", "", "", "a " + k.Name + " conversation began in its folder since it started, but other agents can work there too, so Arbor can't tell whether it is this agent's", false
+		return "", "", "", "a " + k.Name + " conversation began in its folder since it started, but other agents can work there too, so Arbor can't tell whether it is this agent's" + openItYourself(n), false
 	}
 	if k.IsMuse() {
 		if w := museRefusal(ids[0], n.WorktreePath, n.Process.TmuxPID); w != "" {
@@ -444,6 +444,16 @@ func cantTell(k programs.Kind, why string) string {
 	return "Arbor can't tell which " + k.Name + " session is this agent's: " + why + ", so it will not guess one"
 }
 
+func openItYourself(n *tree.Node) string {
+	k := programs.ByRuntime(n.AgentRuntime)
+	words := k.Launch().Resume
+	at := slices.Index(words, programs.WordID)
+	if at < 0 || runsNow(n) {
+		return ""
+	}
+	return ". To go on in it yourself, run " + strings.Join(slices.Concat([]string{k.Program}, words[:at]), " ") + " <id> in its folder"
+}
+
 func (m *State) heldConversation(n *tree.Node) (id, why string) {
 	k := programs.ByRuntime(n.AgentRuntime)
 	others := m.conversationsOfOthers(n)
@@ -461,16 +471,16 @@ func (m *State) heldConversation(n *tree.Node) (id, why string) {
 		return "", why
 	}
 	if slices.Contains(others, id) {
-		return "", cantTell(k, "another agent's record has session "+id+" too")
+		return "", cantTell(k, "another agent's record has session "+id+" too") + openItYourself(n)
 	}
 	began := tracking.ParseStart(n.Process.PaneStart)
 	left, err := musecli.ReadLocksSince(museDataNow(), began).Left(n.Process.TmuxPID, began)
 	if err != nil {
-		return "", cantTell(k, "it couldn't read "+k.Name+"'s session locks ("+common.CleanLine(err.Error(), 160)+")")
+		return "", cantTell(k, "it couldn't read "+k.Name+"'s session locks ("+common.CleanLine(err.Error(), 160)+")") + openItYourself(n)
 	}
 	for _, l := range left {
 		if l != id && !slices.Contains(n.PrevResumeIDs, l) && !slices.Contains(others, l) {
-			return "", cantTell(k, "its last process had session "+l+" open, and its record names "+id)
+			return "", cantTell(k, "its last process had session "+l+" open, and its record names "+id) + openItYourself(n)
 		}
 	}
 	if why := museRefusal(id, agentFolder(n), 0); why != "" {

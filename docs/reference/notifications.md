@@ -50,10 +50,10 @@ installed, only the bell rings. An event is one of:
   answer: on a question the inbox offers Tab and Enter, not r or A, and you
   answer in its pane; on one that finished, r replies as it does to a Codex
   agent;
-- a Grok Build agent in tmux starts asking its folder-trust question ("<agent>
-  needs you"), goes from working to idle and is still idle at the next poll
+- a Grok Build agent in tmux starts asking its folder-trust question or for your
+  permission to run something ("<agent> needs you"), goes from working to idle and is still idle at the next poll
   ("<agent> finished"), or its session disappears after being seen, read from
-  its screen the same way as Antigravity's. Arbor never answers its question;
+  its screen the same way as Antigravity's. Arbor never answers either question;
 - a working agent in tmux goes quiet (see Quiet agents in [Agents](agents.md):
   "<agent> has been quiet for 20 min");
 - a worker from a Claude Code lead starts waiting for your approval

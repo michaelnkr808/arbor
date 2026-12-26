@@ -1,6 +1,11 @@
 package agentsview
 
-import "github.com/michaelnkr808/arbor/internal/tmuxdesk"
+import (
+	"github.com/michaelnkr808/arbor/internal/common"
+	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
+)
+
+const grokReasonRunes = 200
 
 func GrokScreen(screen string) (CodexState, string) {
 	model := tmuxdesk.GrokModel(screen)
@@ -19,5 +24,5 @@ func GrokAsks(screen string) string {
 	if tmuxdesk.GrokNotIdle(screen) != tmuxdesk.GrokAsksWhy {
 		return ""
 	}
-	return tmuxdesk.GrokQuestion
+	return common.CleanLine(tmuxdesk.GrokAsking(screen), grokReasonRunes)
 }

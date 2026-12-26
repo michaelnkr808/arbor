@@ -74,9 +74,9 @@ func OnScreen(home, dir, own string, open []string) (id, why string) {
 	case len(others) == 0:
 		return own, ""
 	case slices.Contains(open, own):
-		return "", "its Codex has " + strings.Join(others, ", ") + " open beside " + own + ", and Arbor can't tell which is on its screen: Codex closes the one you left after about a minute, so try again in a minute"
+		return "", "try again in a minute: Codex keeps the conversation you left open for about a minute, and until then Arbor can't tell which is on its screen (it has " + strings.Join(others, ", ") + " open beside " + own + ")"
 	case len(others) > 1:
-		return "", "its Codex has " + strconv.Itoa(len(others)) + " conversations open (" + strings.Join(others, ", ") + ") and Arbor can't tell which is on its screen: Codex closes the ones you left after about a minute, so try again in a minute"
+		return "", "try again in a minute: Codex keeps the conversations you left open for about a minute, and until then Arbor can't tell which is on its screen (it has " + strconv.Itoa(len(others)) + " open: " + strings.Join(others, ", ") + ")"
 	case len(blank) == 1:
 		return "", "it is in a new Codex conversation with no message yet, and Codex keeps nothing of it to bring back: send it a message, or open the old one again with /resume, then try again"
 	case len(elsewhere) == 1:

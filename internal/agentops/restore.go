@@ -114,6 +114,7 @@ type restoreItem struct {
 	FoundSince string
 	MayBe      string
 	Left       tracking.Left
+	Handover   *tree.Handover
 }
 
 // restoreRound is one R (or w): how many of its restores are still running,
@@ -262,6 +263,7 @@ func MsgProject(msg tea.Msg) string {
 type restoreDoneMsg struct {
 	Item  restoreItem
 	Res   RestoreResult
+	Told  bool
 	Added bool // the worktree folder was put back
 	Err   error
 	// Report is the report the start gave the agent
@@ -528,7 +530,7 @@ func (m *State) RestoringNames() map[string]bool {
 func (m *State) RestoreNodes() []*tree.Node {
 	var nodes []*tree.Node
 	for _, n := range m.host.Tree().State().Nodes {
-		if n.AwaitsRestore() && !m.book().restoring[n.ID] && BringBackRefusal(n) == "" {
+		if n.AwaitsRestore() && !m.book().restoring[n.ID] && BringBackRefusal(n) == "" && m.backgroundOnly(n) == "" {
 			nodes = append(nodes, n)
 		}
 	}
@@ -935,7 +937,7 @@ func (m *State) restoreItemFor(n *tree.Node) (restoreItem, string) {
 		Role: n.AgentRole, Effort: n.AgentEffort, Permission: n.AgentPermission, Flags: n.AgentFlags, PromptFile: n.AgentPromptFile, OwnerName: n.AgentName, AskedName: n.AskedName,
 		OldPID: n.Process.TmuxPID, OldStart: n.Process.ClaudeStart, OldPane: n.Process.TmuxPane, ProjectID: m.host.Project().ID, Node: n.ID,
 		NoConversation: fresh, ModelFrom: n.ModelFrom, ModelSeen: n.ModelSeen, ModelShown: n.ModelShown, ModelRan: n.ModelRan,
-	}, Reported: reports(n) && !fresh && found == "", Claim: id, FoundSince: found, MayBe: mayBe, Left: left}
+	}, Reported: reports(n) && !fresh && found == "", Claim: id, FoundSince: found, MayBe: mayBe, Left: left, Handover: n.Handover}
 	if reports(n) {
 		it.OldReport = n.ReportAs
 	}
@@ -1052,8 +1054,8 @@ func (m *State) restoreCmd(it restoreItem) tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*foldTimeout)
 		defer cancel()
-		ctx = tracking.StartAgainContext(ctx, it.Left.Barred)
 		out := restoreDoneMsg{Item: it}
+		ctx = tracking.WithHandover(tracking.StartAgainContext(ctx, it.Left.Barred), it.Handover, &out.Told)
 		if it.Tree != "" {
 			if gitErr != nil {
 				out.Err = gitErr
@@ -1234,6 +1236,9 @@ func (m *State) handleRestoreDone(msg restoreDoneMsg) tea.Cmd {
 			n.ResumeID, n.ResumeSince = it.Spec.ID, it.FoundSince
 		}
 	}
+	if !msg.Res.Running {
+		tracking.HandoverMoved(n, msg.Told, n.ResumeID)
+	}
 	m.takeReport(n, msg.Report)
 	n.SkipPermissions = n.SkipPermissions && (msg.Res.Running || !it.Left.Barred)
 	tracking.WriteProcess(n, tracking.Written{Pane: msg.Res.Pane, At: time.Now()})
@@ -1260,9 +1265,9 @@ func (m *State) handleRestoreDone(msg restoreDoneMsg) tea.Cmd {
 	case msg.Res.Running:
 		m.host.LogEvent("Agent " + common.Quoted(it.Name) + " was running already, in tmux session " + msg.Res.Pane.Session + " (" + msg.Res.Pane.ID + " " + strconv.Itoa(msg.Res.Pane.First.PID) + "): its record follows it, and nothing new was started")
 	case msg.Res.Fresh && it.Spec.NoConversation:
-		m.host.LogEvent("Agent " + common.Quoted(it.Name) + " started fresh " + how + " (" + msg.Res.Pane.Session + ") in " + it.Spec.Dir + ": it stopped before Arbor learned which conversation it was in" + it.MayBe + left)
+		m.host.LogEvent("Agent " + common.Quoted(it.Name) + " started fresh " + how + " (" + msg.Res.Pane.Session + ") in " + it.Spec.Dir + ": it stopped before Arbor learned which conversation it was in" + it.MayBe + tracking.ToldWords(msg.Told) + left)
 	case msg.Res.Fresh:
-		m.host.LogEvent("Agent " + common.Quoted(it.Name) + " started fresh " + how + " (" + msg.Res.Pane.Session + ") in " + it.Spec.Dir + ": it had no conversation to continue" + left)
+		m.host.LogEvent("Agent " + common.Quoted(it.Name) + " started fresh " + how + " (" + msg.Res.Pane.Session + ") in " + it.Spec.Dir + ": it had no conversation to continue" + tracking.ToldWords(msg.Told) + left)
 	default:
 		m.host.LogEvent("Agent " + common.Quoted(it.Name) + " restored " + how + " (" + msg.Res.Pane.Session + ") in " + it.Spec.Dir + left)
 	}
@@ -1275,7 +1280,9 @@ func (m *State) handleRestoreDone(msg restoreDoneMsg) tea.Cmd {
 	case msg.Res.Fresh:
 		note = "Restored " + it.Name + ", started fresh: it had no conversation to continue"
 	}
-	note += left
+	if note += tracking.ToldWords(msg.Told) + left; !msg.Res.Running {
+		note += it.Left.WayOut(it.Name)
+	}
 	if s := msg.Res.Pane.Session; s != it.Spec.Name && (s == "" || s != tmuxdesk.ClashPlainName(it.Spec.Name, it.Spec.AskedName)) {
 		note += ". It runs as " + msg.Res.Pane.Session + ": the session " + it.Spec.Name + " exists and isn't provably the empty shell a restart leaves, so Arbor left it alone"
 	}

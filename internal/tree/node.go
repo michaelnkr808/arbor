@@ -164,7 +164,8 @@ type Node struct {
 	// the record knows it before any look at the agents lists it. Each such
 	// start makes a new id that replaces it; it is never given again. Empty
 	// for an agent no such start has run for, and for old files.
-	GivenID string `json:"given_id,omitempty"`
+	GivenID  string    `json:"given_id,omitempty"`
+	Handover *Handover `json:"handover,omitempty"`
 	// ClaudeTitle is a title Claude Code gave a Claude agent in tmux, saved by
 	// older builds. Arbor no longer writes it and never passes it back with
 	// --name (a start again names the conversation after the agent); it is read

@@ -22,6 +22,7 @@ type CodexFresh struct {
 	Report    tmuxdesk.Report
 	Prompted  bool
 	Greeted   bool
+	Handed    bool
 	PromptCut bool
 	LinesCut  string
 	PromptErr error
@@ -42,7 +43,8 @@ type CodexFresh struct {
 // lead's first message after its close, goes in the same first message,
 // after the identity's prompt (cut to leave it room), or alone. An identity
 // that can't be used now (gone, or no longer a Codex identity) starts
-// nothing, so the agent stays as the stop left it.
+// nothing, so the agent stays as the stop left it, unless the close said so
+// before it stopped the agent (WithIdentityLost).
 func (m *State) StartCodexFresh(ctx context.Context, dir, name string, skip bool, oldReport, greeting string) (CodexFresh, error) {
 	program := tmuxdesk.ProgramCodex
 	if why := m.tmuxRefusalFor(program); why != "" {
@@ -74,7 +76,7 @@ func (m *State) StartCodexFresh(ctx context.Context, dir, name string, skip bool
 			}
 			first, cut = text, c
 		}
-		if problem != "" {
+		if problem != "" && !identityLostIn(ctx) {
 			return CodexFresh{}, tmuxdesk.NothingStarted(errors.New("its identity " + common.CleanLine(r.Role, 30) + " can't be used now: " + common.CleanLine(problem, 100)))
 		}
 	}
@@ -92,11 +94,13 @@ func (m *State) StartCodexFresh(ctx context.Context, dir, name string, skip bool
 	briefedOpts, left := m.briefed(opts, "")
 	first, out.PromptCut = m.placedIdentity(opts, "", r.Role, first, cut, startPos{})
 	identity, plain := first, first == "" && greeting == ""
-	rules, lines, typedLeft, _ := m.projectParts(opts, "", m.TeamOn(), startPos{})
+	pos := startPos{handover: HandoverIn(ctx)}
+	out.Handed = pos.handover != ""
+	rules, lines, typedLeft, _ := m.projectParts(opts, "", m.TeamOn(), pos)
 	switch {
 	case plain && lines == "":
 		rules = ""
-	case plain:
+	case plain && !out.Handed:
 		lines += " " + thenWait
 	}
 	joinCut := ""
@@ -124,7 +128,7 @@ func (m *State) StartCodexFresh(ctx context.Context, dir, name string, skip bool
 	out.Started = st
 	out.Prompted, out.Greeted = identity != "", greeting != ""
 	identityCut, linesCut := cutKindAt(identity, rules, lines, kept)
-	linesCut = firstText(linesCut, joinCut)
+	linesCut = handoverCut(firstText(linesCut, joinCut), lines, pos.handover)
 	out.PromptCut, out.LinesCut = out.PromptCut || identityCut, linesCut
 	m.noteTold(message, first != "", opts, "", st, startPos{}, linesCut)
 	if first != "" {

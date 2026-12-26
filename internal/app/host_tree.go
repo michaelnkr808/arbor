@@ -557,6 +557,10 @@ func (h treeHost) QuitStartedAgent(ctx context.Context, session, pane string, pi
 
 var _ agentops.StartedQuitter = treeHost{}
 
+func (h treeHost) BackgroundOnly(n *tree.Node) string { return h.m.agents.BackgroundOnly(n) }
+
+var _ agentops.BackgroundKnower = treeHost{}
+
 func (h treeHost) FindAgent(ctx context.Context, session, pane, runtime string) (tmuxdesk.FoundAgent, string, error) {
 	return h.m.agents.FindAgent(ctx, session, pane, programs.ByRuntime(runtime))
 }

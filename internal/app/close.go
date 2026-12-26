@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -142,6 +143,9 @@ type closeState struct {
 	// from then on.
 	outside   *closeOutside
 	left      tracking.Left
+	role      string
+	picking   *identityPick
+	ending    string
 	first     *agentsview.FirstMessage
 	lead      bool   // the project's lead: its new conversation gets a first message
 	briefPath string // a lead's brief
@@ -221,6 +225,7 @@ type (
 		project string
 		size    int64
 		done    bool
+		said    string
 	}
 	closeStoppedMsg struct {
 		token   string
@@ -246,7 +251,7 @@ type (
 		hadPermission string
 		permission    string
 		first         *agentsview.FirstMessage
-		cut           string
+		cut, told     string
 	}
 	// closeWatchedMsg is the watch of a new conversation's start a moment
 	// after closeStarted recorded it (closeWatch): err says it ended right
@@ -554,8 +559,14 @@ func (m *Model) closeCheck(key, project, name string, lead bool, token string, w
 		return closeState{}, "Not closed: " + name + ": waiting on a startup question"
 	}
 	var record *tree.Node
+	if rr.NodeRow {
+		return closeState{}, "Not closed: " + name + ": " + closeAtRestWhy(rr.State)
+	}
 	if closesByWrapUp(k) {
 		n, id, why := m.tv.RowConversation(rr.Key)
+		if rest := closeRecordAtRest(n); rest != "" {
+			why = rest
+		}
 		if why != "" {
 			return closeState{}, "Not closed: " + name + ": " + why
 		}
@@ -584,6 +595,9 @@ func (m *Model) closeCheck(key, project, name string, lead bool, token string, w
 		}
 		busy, atWork = true, true
 	} else if why != "" && !busy {
+		return closeState{}, "Not closed: " + name + ": " + why
+	}
+	if why := agentsview.ElsewhereWhy(rr.Elsewhere); why != "" && pick == pickNone {
 		return closeState{}, "Not closed: " + name + ": " + why
 	}
 	own, dir, ok := m.tv.RestartOwn(rr.Key)
@@ -662,9 +676,7 @@ func (m *Model) closeCheck(key, project, name string, lead bool, token string, w
 	}
 	left := tracking.Left{}
 	if outside == nil {
-		left = tracking.LeftOut(n, name, tracking.Again{IdentityGone: m.identityGone, Mode: func(skip bool, permission string) (bool, string) {
-			return agentsview.ModeFlags(m.agents.RecordedMode(rr.SessionID, dir), skip, permission)
-		}})
+		left = m.closeLeftNow(&closeState{}, n, name, m.closeModeOf(rr.SessionID, dir))
 	}
 	r := closeState{phase: closeConfirm, key: rr.Key, name: leadName(*rr), label: name, projectID: project, node: n.ID, left: left,
 		dir: dir, oldID: rr.SessionID, listID: rr.ListID, target: target, lead: lead, claimKey: claimKey, outside: outside,
@@ -718,21 +730,32 @@ func (m *Model) closePrompt() string {
 	if m.askedYou(m.closing.key) {
 		name += " (" + askedYouWords + ")"
 	}
-	left := m.closing.left.NewlyAsking().Words()
+	if p := m.closing.picking; p != nil {
+		return "Identity for " + m.closing.shown() + ": " + common.CleanLine(p.names[p.at], 40) + fmt.Sprintf(" (%d of %d)", p.at+1, len(p.names)) + ". j/k the next one, Enter takes it, Esc goes back"
+	}
+	asking, first := m.closing.left.NewlyAsking(), ""
+	asking.Identity = m.closing.left.Identity
+	left := asking.Words()
+	if asking.Identity != "" {
+		first, left = m.closing.shown()+" comes back"+left+" (i gives it another). ", ""
+	}
+	if m.closing.role != "" {
+		left = " with the identity " + common.CleanLine(m.closing.role, 40) + left
+	}
 	switch m.closing.pick {
 	case pickStop:
-		return "Close " + name + "? " + c.Its() + " finished before Arbor quit: Arbor stops it and starts it again as a new conversation, without typing " + c.shown() + " again" + left + ". y/n"
+		return first + "Close " + name + "? " + c.Its() + " finished before Arbor quit: Arbor stops it and starts it again as a new conversation, without typing " + c.shown() + " again" + left + ". y/n"
 	case pickWait:
-		return "Close " + name + "? " + c.Its() + " from before Arbor quit has not finished: Arbor waits for it, then starts it again as a new conversation" + left + ". y/n"
+		return first + "Close " + name + "? " + c.Its() + " from before Arbor quit has not finished: Arbor waits for it, then starts it again as a new conversation" + left + ". y/n"
 	case pickStale:
 		was, again := closeRitualOf(m.closing.pickEntry), ""
 		if was.command == c.command {
 			again = " again"
 		}
-		return "Close " + name + "? " + was.Its() + " from before Arbor quit finished, but it has worked since: Arbor runs " + c.shown() + again + ", then starts it again as a new conversation" + left + ". y/n"
+		return first + "Close " + name + "? " + was.Its() + " from before Arbor quit finished, but it has worked since: Arbor runs " + c.shown() + again + ", then starts it again as a new conversation" + left + ". y/n"
 	case pickNone:
 	}
-	return "Close " + name + "? It runs " + c.shown() + ", then starts again as a new conversation" + left + ". y/n"
+	return first + "Close " + name + "? It runs " + c.shown() + ", then starts again as a new conversation" + left + ". y/n"
 }
 
 const askedYouWords = "it asked you something"
@@ -765,7 +788,7 @@ func (m *Model) closeLine() string {
 }
 
 // closeKey takes the keys a close asks for: every key while the question is
-// up (y goes on, any other key is no), and Esc while it waits for /close.
+// up (y goes on, i picks an identity, any other key is no), and Esc while it waits for /close.
 // The bool is true when the key was used.
 func (m *Model) closeKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 	if m.quitAsk { // q while closes are under way (close_quit.go)
@@ -773,6 +796,21 @@ func (m *Model) closeKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 	}
 	switch m.closing.phase {
 	case closeConfirm:
+		if m.closing.picking != nil {
+			switch msg.String() {
+			case "enter", "y":
+				m.closePicked(&m.closing)
+			case "esc", "n", "q":
+				m.closing.picking = nil
+			default:
+				m.closing.picking.move(msg.String())
+			}
+			return nil, true
+		}
+		if msg.String() == "i" && !m.closing.forget {
+			m.closePickIdentity(&m.closing)
+			return nil, true
+		}
 		if msg.String() == "y" {
 			if m.closing.forget {
 				return m.closeForget(&m.closing), true
@@ -1150,6 +1188,10 @@ func (m *Model) closeUpdateOne(r *closeState, msg tea.Msg) (tea.Cmd, bool) {
 				it.boxText = true
 			}
 			release := m.closeClear(r)
+			if why := agentsview.ElsewhereWhy(msg.err); why != "" {
+				m.notice = "Not closed: " + name + ": " + why
+				return release, true
+			}
 			m.notice = "Not closed: Arbor typed nothing into " + name + " (" + common.CleanLine(msg.err.Error(), 120) + "); try again when it is idle with an empty box"
 			return release, true
 		}
@@ -1219,6 +1261,7 @@ func (m *Model) closeUpdateOne(r *closeState, msg tea.Msg) (tea.Cmd, bool) {
 		}
 		r.readSize = msg.size
 		if msg.done {
+			r.ending = msg.said
 			return m.closeStopNow(r), true
 		}
 		if r.seen && !r.prose {
@@ -1445,7 +1488,11 @@ func (m *Model) closeAfterPollOne(r *closeState) tea.Cmd {
 		path, offset, last, token, project := r.transcript, r.offset, r.readSize, r.token, r.projectID
 		return tea.Batch(renew, func() tea.Msg {
 			size, done := closeSummaryIn(path, offset, last)
-			return closeSummaryMsg{token: token, project: project, size: size, done: done}
+			msg := closeSummaryMsg{token: token, project: project, size: size, done: done}
+			if done {
+				msg.said = closeEndingIn(path, offset)
+			}
+			return msg
 		})
 	case closeGreeting:
 		if now.After(r.until) {
@@ -1661,6 +1708,10 @@ func (m *Model) closeStopped(r *closeState) tea.Cmd {
 			n.AskedName = r.name
 		}
 	}
+	m.closeTakeIdentity(r, n)
+	if r.ritual.codex {
+		r.left = m.closeLeftNow(r, n, r.shown(), nil)
+	}
 	// Held as paused under its tmux name while it starts, so a poll that
 	// lists the new process ties it to this node (as a restart's start does).
 	n.StoppedByRestart, n.Paused = false, true
@@ -1701,7 +1752,8 @@ func (m *Model) closeStopped(r *closeState) tea.Cmd {
 	id, _ := tmuxdesk.NewSessionID()
 	ws, key := m.ws, r.claimKey
 	brief, transcript := r.briefPath, closeTranscript(m.userHome, r.dir, r.oldID)
-	recorded, oldID, permission, barred := m.agents.RecordedMode, r.oldID, n.AgentPermission, tracking.LeftOut(n, name, tracking.Again{IdentityGone: m.identityGone}).Barred
+	recorded, oldID, permission, barred := m.agents.RecordedMode, r.oldID, n.AgentPermission, m.closeLeftNow(r, n, name, nil).Barred
+	handover := m.closeHandover(r, transcript)
 	return func() tea.Msg {
 		_ = ws.StageCloseJournal(key, token, workspace.CloseStarting, id)
 		mode := recorded(oldID, dir)
@@ -1720,12 +1772,17 @@ func (m *Model) closeStopped(r *closeState) tea.Cmd {
 			}
 			ctx = agentsview.WithFirstMessage(ctx, first)
 		}
+		ctx = agentsview.WithHandover(ctx, handover())
+		told := agentsview.ToldIn(ctx)
+		if lead {
+			told = CloseFirstText(brief, decisions, transcript)
+		}
 		st, err := start(ctx, dir, name, skip, id)
 		var pstart, server string
 		if err == nil {
 			pstart, server = identify(context.Background(), st.PID)
 		}
-		return closeStartedMsg{token: token, project: project, st: st, id: id, start: pstart, server: server, decisions: decisions, err: err, skip: skip, permission: permission, hadSkip: hadSkip, hadPermission: hadPermission, first: first}
+		return closeStartedMsg{token: token, project: project, st: st, id: id, start: pstart, server: server, decisions: decisions, err: err, skip: skip, permission: permission, hadSkip: hadSkip, hadPermission: hadPermission, first: first, told: told}
 	}
 }
 
@@ -1745,6 +1802,7 @@ func (m *Model) closeStarted(r *closeState, msg closeStartedMsg) tea.Cmd {
 	if session, runs := tmuxdesk.RunsIn(msg.err); runs || tmuxdesk.StartUnsure(msg.err) {
 		if n != nil {
 			n.Paused, n.StoppedByRestart, n.EndUnseen = false, true, false
+			tracking.KeepHandover(n, msg.id, msg.told)
 			_ = t.SetClaudeState(n.ID, "", tree.StatusIdle)
 			m.persistKeys()
 		}
@@ -1773,6 +1831,9 @@ func (m *Model) closeStarted(r *closeState, msg closeStartedMsg) tea.Cmd {
 	}
 	st := msg.st
 	r.started = true
+	if n != nil {
+		tracking.KeepHandover(n, st.SessionID, msg.told)
+	}
 	m.closeMarkClosed(r) // a project's close counts it closed (close_project.go)
 	if r.ritual.agy {
 		return m.closeStartedAgy(r, msg)
@@ -1798,7 +1859,7 @@ func (m *Model) closeStarted(r *closeState, msg closeStartedMsg) tea.Cmd {
 	var watch tea.Cmd
 	if n != nil {
 		n.Paused, n.StoppedByRestart = false, false
-		r.left = tracking.LeftOut(n, name, tracking.Again{IdentityGone: m.identityGone, Mode: func(bool, string) (bool, string) { return msg.hadSkip, msg.hadPermission }})
+		r.left = m.closeLeftNow(r, n, name, func(bool, string) (bool, string) { return msg.hadSkip, msg.hadPermission })
 		left = r.left.Words()
 		if it := m.closeItemOf(r); it != nil {
 			it.left = r.left
@@ -1839,10 +1900,11 @@ func (m *Model) closeStarted(r *closeState, msg closeStartedMsg) tea.Cmd {
 	if st.Note != "" { // a wrapper shell left in its pane was busy (tmuxdesk.RestoreRecorded)
 		line += "; " + st.Note + " (" + st.Name + ")"
 	}
-	_ = m.closeLog(r, line)
+	_ = m.closeLog(r, line+closeToldWords(r))
 	if !r.lead {
+		wayOut := r.left.WayOut(name)
 		release := m.closeClear(r)
-		m.notice = "Closed " + name + ": it starts again as a new conversation" + left
+		m.notice = "Closed " + name + ": it starts again as a new conversation" + left + wayOut
 		if st.Note != "" {
 			why := "the shell left in its pane " + leftWhy(st)
 			if st.KeptOpen {

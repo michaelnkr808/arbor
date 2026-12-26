@@ -137,6 +137,7 @@ func PromptFileGone(n *tree.Node) bool {
 type Left struct {
 	Name, Lost, Gone, Identity string
 	Barred, Asks, Skipped      bool
+	MayRun                     bool
 	Model                      string
 }
 
@@ -153,23 +154,34 @@ type Again struct {
 	PromptKept   func() bool
 	IdentityGone func(role string, k programs.Kind) bool
 	Mode         func(skip bool, permission string) (bool, string)
+	Fresh        bool
+}
+
+const IdentityWayOut = ":close NAME, then i, gives it one"
+
+func (l Left) WayOut(name string) string {
+	if l.Identity == "" {
+		return ""
+	}
+	return "; " + strings.Replace(IdentityWayOut, "NAME", name, 1)
 }
 
 func (a Again) kept() bool { return a.PromptKept != nil && a.PromptKept() }
 
 func (a Again) lostIdentity(n *tree.Node) string {
 	k := programs.ByRuntime(n.AgentRuntime)
-	if n.AgentRole == "" || a.IdentityGone == nil || k.FirstPrompt == programs.PromptTyped || k.FirstPrompt == programs.PromptArg {
+	inConversation := k.FirstPrompt == programs.PromptTyped || k.FirstPrompt == programs.PromptArg
+	if n.AgentRole == "" || a.IdentityGone == nil || inConversation && !a.Fresh {
 		return ""
 	}
-	if !a.IdentityGone(n.AgentRole, k) || k.FirstPrompt != programs.PromptConfig && a.kept() {
+	if !a.IdentityGone(n.AgentRole, k) || !a.Fresh && k.FirstPrompt != programs.PromptConfig && a.kept() {
 		return ""
 	}
 	return common.CleanLine(n.AgentRole, 20)
 }
 
 func LeftOut(n *tree.Node, name string, a Again) Left {
-	l := Left{Name: name, Lost: LostNow(n), Identity: a.lostIdentity(n)}
+	l := Left{Name: name, Lost: LostNow(n), Identity: a.lostIdentity(n), MayRun: programs.ByRuntime(n.AgentRuntime).DefaultMayRun}
 	if PromptFileGone(n) && !a.kept() {
 		l.Lost = flagwords.Lost(l.Lost, promptFileFlag)
 	}
@@ -182,11 +194,13 @@ func LeftOut(n *tree.Node, name string, a Again) Left {
 	}
 	l.Skipped = skip
 	_, permission = AskingMode(skip, permission)
-	canAsk := slices.Contains(programs.ByRuntime(n.AgentRuntime).Launch().Permissions, ModeThatAsks)
+	k := programs.ByRuntime(n.AgentRuntime)
+	canAsk := slices.Contains(k.Launch().Permissions, ModeThatAsks)
+	without := a.Fresh && skip && !canAsk && k.Launch().SkipFlag != ""
 	switch {
 	case l.Identity != "" || flagwords.Limits(l.Lost):
-		l.Asks = canAsk && permission == ModeThatAsks
-	case skip && canAsk:
+		l.Asks = canAsk && permission == ModeThatAsks || without
+	case skip && canAsk || without:
 		l.Gone = n.LaunchGone
 	}
 	return l
@@ -201,7 +215,30 @@ func AskingMode(skip bool, permission string) (bool, string) {
 	return false, permission
 }
 
-const AsksWords = ", so it asks for permissions"
+const (
+	AsksWords     = ", so it asks for permissions"
+	noSkipWords   = ", so Arbor starts it without skip"
+	askingSince   = "asking for permissions since "
+	withoutSkip   = "started without Arbor's skip since "
+	unreadEarlier = "Arbor could not read its settings at an earlier start"
+	leftOutBefore = "an earlier start left out "
+)
+
+func AsksWordsOf(k programs.Kind) string { return asksWords(k.DefaultMayRun) }
+
+func asksWords(mayRun bool) string {
+	if mayRun {
+		return noSkipWords
+	}
+	return AsksWords
+}
+
+func sinceWords(mayRun bool) string {
+	if mayRun {
+		return withoutSkip
+	}
+	return askingSince
+}
 
 func (l Left) Words() string {
 	said := ""
@@ -216,11 +253,11 @@ func (l Left) Words() string {
 	}
 	switch {
 	case l.Asks:
-		return said + AsksWords
+		return said + asksWords(l.MayRun)
 	case l.Gone == LostAll:
-		return said + ", asking for permissions since Arbor could not read its settings at an earlier start"
+		return said + ", " + sinceWords(l.MayRun) + unreadEarlier
 	case l.Gone != "":
-		return said + ", asking for permissions since an earlier start left out its " + strings.ReplaceAll(l.Gone, " ", " and ")
+		return said + ", " + sinceWords(l.MayRun) + leftOutBefore + "its " + strings.ReplaceAll(l.Gone, " ", " and ")
 	}
 	return said
 }
@@ -232,7 +269,7 @@ func LeftList(all []Left) string {
 		}
 		return strings.ReplaceAll(names, " ", ", ")
 	}
-	var lost, identities, gone, said []string
+	var lost, identities, gone, goneMayRun, said []string
 	for _, l := range all {
 		if l.Model != "" {
 			said = append(said, l.Name+" "+l.Model)
@@ -240,29 +277,39 @@ func LeftList(all []Left) string {
 		if l.Identity != "" {
 			what := l.Identity
 			if l.Asks {
-				what += AsksWords
+				what += asksWords(l.MayRun)
 			}
 			identities = append(identities, l.Name+" ("+what+")")
 		}
 		if l.Lost != "" {
 			what := flags(l.Lost)
 			if l.Asks {
-				what += AsksWords
+				what += asksWords(l.MayRun)
 			}
 			lost = append(lost, l.Name+" ("+what+")")
 		}
-		if l.Gone != "" {
-			gone = append(gone, l.Name+" ("+flags(l.Gone)+")")
+		switch what := l.Name + " (" + flags(l.Gone) + ")"; {
+		case l.Gone == "":
+		case l.MayRun:
+			goneMayRun = append(goneMayRun, what)
+		default:
+			gone = append(gone, what)
 		}
 	}
 	if len(lost) > 0 {
 		said = append(said, "without flags Arbor can't bring back: "+strings.Join(lost, ", "))
 	}
-	if len(identities) > 0 {
-		said = append(said, "without an identity Arbor can't bring back: "+strings.Join(identities, ", "))
+	switch {
+	case len(identities) == 1:
+		said = append(said, "without an identity Arbor can't bring back: "+identities[0]+" ("+IdentityWayOut+")")
+	case len(identities) > 1:
+		said = append(said, "without an identity Arbor can't bring back ("+IdentityWayOut+"): "+strings.Join(identities, ", "))
 	}
 	if len(gone) > 0 {
-		said = append(said, "asking for permissions since an earlier start left out flags: "+strings.Join(gone, ", "))
+		said = append(said, askingSince+leftOutBefore+"flags: "+strings.Join(gone, ", "))
+	}
+	if len(goneMayRun) > 0 {
+		said = append(said, withoutSkip+leftOutBefore+"flags: "+strings.Join(goneMayRun, ", "))
 	}
 	return strings.Join(said, "; ")
 }

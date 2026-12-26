@@ -1195,9 +1195,7 @@ func (m *State) updateNoteArea(msg tea.Msg) tea.Cmd {
 		w = replyWidth
 	}
 	in.SetWidth(ui.ReplyAreaWidth(w))
-	var cmd tea.Cmd
-	*in, cmd = in.Update(msg)
-	return cmd
+	return ui.UpdateReplyArea(in, msg)
 }
 
 // keepNote saves the box's note with text.

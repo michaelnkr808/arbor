@@ -34,7 +34,8 @@ type AntigravityFresh struct {
 // lead's first message after its close, goes after it (the prompt cut to
 // leave it room), or alone. An identity that can't be used now (gone, or no
 // longer an Antigravity identity) starts nothing, so the agent stays as the
-// stop left it. The new conversation is learned the way any Antigravity
+// stop left it, unless the close said so before it stopped the agent
+// (WithIdentityLost). The new conversation is learned the way any Antigravity
 // agent's is, never the old one (the caller keeps it among the record's
 // earlier ones).
 func (m *State) StartAntigravityFresh(ctx context.Context, dir, name string, skip bool, greeting string) (AntigravityFresh, error) {
@@ -72,7 +73,7 @@ func (m *State) StartScreenFresh(ctx context.Context, k programs.Kind, dir, name
 			}
 			first, cut = text, c
 		}
-		if problem != "" {
+		if problem != "" && !identityLostIn(ctx) {
 			return AntigravityFresh{}, tmuxdesk.NothingStarted(errors.New("its identity " + common.CleanLine(r.Role, 30) + " can't be used now: " + common.CleanLine(problem, 100)))
 		}
 	}
@@ -92,7 +93,7 @@ func (m *State) StartScreenFresh(ctx context.Context, k programs.Kind, dir, name
 	m.givenNamesAgain(&opts, asked, self)
 	ctx, cancel := context.WithTimeout(ctx, m.host.StartTimeout()+30*time.Second)
 	defer cancel()
-	briefedOpts, left, linesCut := m.briefedCut(opts, "", startPos{})
+	briefedOpts, left, linesCut := m.briefedCut(opts, "", startPos{handover: HandoverIn(ctx)})
 	out.LinesCut = linesCut
 	st, _, err := m.startAgain()(tmuxdesk.WithoutAttempt(ctx), briefedOpts, 0)
 	if err != nil {

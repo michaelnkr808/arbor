@@ -364,6 +364,7 @@ type RestartRow struct {
 	NotIdle        string
 	Unread         bool
 	Ends           bool
+	Elsewhere      error
 }
 
 // LiveProcess is a running agent process as a record holds it: its tmux

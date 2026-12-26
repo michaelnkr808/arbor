@@ -13,7 +13,7 @@ The agents you start with `c` are ordinary Claude Code, Codex, OpenCode, Grok Bu
 
 Neither takes a key: each uses the login its program already has. Pick one on the Settings page, Advanced tab (see [Settings](settings.md)): the Notes run on row (`Enter`, or `s` anywhere on the page) moves to the other one when it is ready, and the Model and Effort rows set its model and effort. The choice is saved in `settings.json`. An identity can still name either backend for its own job (see [Identities](roles.md#identity-files)); the built-in Fold identity uses Claude Code with `haiku`.
 
-Which provider Arbor starts on: the one you saved, or Claude Code when you never chose. A provider you chose stays selected even when it is not ready: when `claude` is not on your PATH (or Codex is not logged in), Arbor starts as usual, nothing opens by itself, and the status line says so in one plain line, for example `Claude Code is not ready (claude not found on PATH)`. A summary or review that needs it then says the same and nothing is sent.
+Which provider Arbor starts on: the one you saved, or Claude Code when you never chose. A provider you chose stays selected even when it is not ready: when `claude` is not on your PATH (or Codex is not logged in), Arbor starts as usual, nothing opens by itself, and the status line says so in one plain line, for example `Claude Code is not ready (claude not found on PATH)`. When Arbor finds no agent program at all, that line and Home say `c is off: an agent program wasn't found on PATH` instead. A summary or review that needs it then says the same and nothing is sent.
 
 ## Upgrading from a pre-release build
 

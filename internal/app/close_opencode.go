@@ -91,7 +91,8 @@ func (m *Model) closeOpenCodeSummaryCmd(r *closeState) tea.Cmd {
 		defer cancel()
 		screen, err := read(ctx, pane)
 		if err == nil {
-			msg.done = tmuxdesk.OpenCodeIdleAtEmptyBox(screen) && closeAgyDone(tmuxdesk.OpenCodeAnswer(screen))
+			msg.said, msg.done = closeAgyEnding(tmuxdesk.OpenCodeAnswer(screen))
+			msg.done = msg.done && tmuxdesk.OpenCodeIdleAtEmptyBox(screen)
 		}
 		return msg
 	}
@@ -110,12 +111,13 @@ func (m *Model) closeStartOpenCodeCmd(r *closeState) tea.Cmd {
 		if err != nil {
 			return closeStartedMsg{token: token, project: project, err: tmuxdesk.NothingStarted(err)}
 		}
-		st, err := start(firstTurn(id), dir, name, id)
+		ctx := firstTurn(id)
+		st, err := start(ctx, dir, name, id)
 		var pstart, server string
 		if err == nil {
 			pstart, server = identify(context.Background(), st.PID)
 		}
-		return closeStartedMsg{token: token, project: project, st: st, id: id, start: pstart, server: server, err: err}
+		return closeStartedMsg{token: token, project: project, st: st, id: id, start: pstart, server: server, err: err, told: agentsview.ToldIn(ctx)}
 	}
 }
 
@@ -132,10 +134,11 @@ func (m *Model) closeStartedOpenCode(r *closeState, msg closeStartedMsg) tea.Cmd
 		tracking.WriteProcess(n, tracking.Written{Pane: tracking.Pane{Server: msg.server, Session: st.Name, ID: st.Pane, First: tracking.Proc{PID: st.PID, Start: msg.start}}, At: time.Now()})
 		closeKeyAs(n, st.Name)
 		_ = t.SetClaudeState(n.ID, "", tree.StatusIdle)
+		lost := m.closeIdentitySaid(r, n)
 		m.agents.NoteRestarted(agentsview.RestoreSpec{Runtime: n.AgentRuntime, Dir: r.dir, Name: r.name, Model: n.AgentModel, Skip: n.SkipPermissions,
 			Role: n.AgentRole, Effort: n.AgentEffort, Permission: n.AgentPermission, Flags: n.AgentFlags, OwnerName: n.AgentName, AskedName: n.AskedName, ProjectID: r.projectID},
 			agentsview.Restored{Name: st.Name, Pane: st.Pane, PID: st.PID})
-		said = m.closeModelSaid(r, n)
+		said = m.closeModelSaid(r, n) + lost
 		m.persistKeys()
 	}
 	line := "Agent " + common.Quoted(name) + " closed: started again as a new OpenCode session " + msg.id + said
@@ -148,8 +151,9 @@ func (m *Model) closeStartedOpenCode(r *closeState, msg closeStartedMsg) tea.Cmd
 	if r.lead {
 		line += "; its first message went with its start"
 	}
-	_ = m.closeLog(r, line)
+	_ = m.closeLog(r, line+closeToldWords(r))
 	lead := r.lead
+	wayOut := r.left.WayOut(name)
 	release := m.closeClear(r)
 	m.notice = "Closed " + name + ": it starts again as a new session" + said
 	if st.Note != "" {
@@ -162,5 +166,6 @@ func (m *Model) closeStartedOpenCode(r *closeState, msg closeStartedMsg) tea.Cmd
 	if lead {
 		m.notice = "Closed " + name + ": it starts again from its brief" + said
 	}
+	m.notice += wayOut
 	return release
 }

@@ -178,6 +178,14 @@ const (
 	ScreenModelUntilSent
 )
 
+type UnusedFrom int
+
+const (
+	UnusedUnknown UnusedFrom = iota
+	UnusedWithoutTranscript
+	UnusedInDatabase
+)
+
 type Quit struct {
 	ID             string
 	Typed          string
@@ -217,6 +225,8 @@ type Kind struct {
 	AsksByDefault bool
 	OwnMode       string
 	OwnModeMore   string
+	DefaultMayRun bool
+	OwnModeExcept string
 	// Warning is the line a start must show, "" when none.
 	Warning string
 	// Tracking, FirstPrompt and State: see their types.
@@ -224,6 +234,7 @@ type Kind struct {
 	FirstPrompt  FirstPrompt
 	State        StateFrom
 	ScreenModel  ScreenModel
+	Unused       UnusedFrom
 	Support      Support
 	StartNote    string
 	Mark, Letter string
@@ -234,6 +245,7 @@ type Kind struct {
 	noModelList   string
 	conversations []Conversation
 	shows         bool
+	background    bool
 	skipFlag      string
 	promptFlag    string
 	process       string
@@ -253,6 +265,8 @@ func (k Kind) Basic() bool { return k.Known() && k.Support == SupportBasic }
 func (k Kind) Limited() bool { return k.Known() && k.Support != SupportFull }
 
 func (k Kind) ShowsBeside() bool { return k.Known() && k.shows }
+
+func (k Kind) MovesToBackground() bool { return k.Known() && k.background }
 
 func (k Kind) SkipFlag() string { return k.skipFlag }
 
@@ -413,12 +427,13 @@ const leadNote = "the stale-brief nudge is typed only into one Arbor started, wh
 // claudeCode is Claude Code. Its row is what Arbor does today.
 var claudeCode = Kind{
 	ID: IDClaudeCode, Runtime: "claude", Program: "claude", Name: "Claude Code",
-	Mark: "✻", Letter: "C", shows: true,
+	Mark: "✻", Letter: "C", shows: true, background: true,
 	OwnMode:       AsksFirst,
 	AsksByDefault: true,           // tmuxdesk/start.go claudeFlags: --dangerously-skip-permissions only when chosen
 	Tracking:      TrackByProcess, // tracking/kinds.go BindsByProcess: the rule binds Claude records by process
 	FirstPrompt:   PromptFlag,     // tmuxdesk/start.go claudeFlags: --append-system-prompt-file
 	State:         StateFromSession,
+	Unused:        UnusedWithoutTranscript,
 	conversations: []Conversation{ConversationListed},
 	features:      claudeCodeFeatures,
 	rules: map[Action]Rule{
@@ -535,6 +550,7 @@ var openCode = Kind{
 	FirstPrompt:   PromptConfig,
 	State:         StateFromScreen,
 	ScreenModel:   ScreenModelUntilSent,
+	Unused:        UnusedInDatabase,
 	modelsArgs:    []string{"models", "--standalone"},
 	conversations: []Conversation{ConversationNamed, ConversationInTitle},
 	invocation:    openCodeInvocation,
@@ -592,6 +608,8 @@ var grok = Kind{
 	Mark: "✕", Letter: "G", shows: true,
 	AsksByDefault: true,
 	OwnMode:       "its own mode (auto-review)",
+	DefaultMayRun: true,
+	OwnModeExcept: "Claude Code's own settings count for Grok Build too: bypassPermissions there means it asks nothing.",
 	Tracking:      TrackByRowKey,
 	FirstPrompt:   PromptArg,
 	State:         StateFromScreen,
@@ -608,7 +626,7 @@ var grok = Kind{
 		StartIdentity: {Allowed: true, Note: "the identity's prompt goes in with Grok Build's own --rules, joined to it in one word (--rules=text) so a prompt that starts with - is never read as a flag, which it appends to its own system prompt in a block of its own and keeps with the session, so a resume keeps it", Ref: "app/agentstart.go applyRole; agentsview/agents_specialists.go StartSpecialist; agentsview/agents_codex.go takeCodexPrompt; tmuxdesk/start.go launchFlags"},
 		Reply: yesIf("typed only while it is idle at an empty input box that has the focus, with no list over it and nothing in its footer but its own idle hints: line breaks stay, and Enter goes only once the pasted text, or Grok Build's own \"[Pasted: N lines]\" for a paste of four lines or more, shows in its box; a reply Grok Build would not send to its model as it is (a first & sends it to a cloud agent, a last word that starts with @ opens its list of files) is refused before anything is typed; while it works the message is held, as for Claude Code, and goes in through the same check once it is idle; a question it asks is answered in its pane",
 			"tmuxdesk/grokinput.go GrokReadiness, grokAtBox, grokPasted, grokStandIn, GrokReplyProblem; tmuxdesk/answer.go pasteReply, ReplyMessage; agentsview/answer.go answerTargetOf; agentsview/held.go heldAgent, heldByProcess, heldWorking"),
-		Notify: {Allowed: true, Note: "working, asking and idle are read from its screen, and finished is said after two idle reads in a row: working is a turn's status row ending in [stop], its waiting row or a footer that queues the message, asking is its folder trust question, idle is its input box at the bottom with only its own idle hints under it; a screen that shows none of them reads running", Ref: "agentsview/agents_grok.go GrokScreen, GrokAsks; tmuxdesk/grokinput.go GrokNotIdle, grokAtBox; agentsview/notify.go codexSeen, settleScreens, diffCodex"},
+		Notify: {Allowed: true, Note: "working, asking and idle are read from its screen, and finished is said after two idle reads in a row: working is a turn's status row ending in [stop], its waiting row or a footer that queues the message, asking is its folder trust question or its approval prompt (the card at the bottom with its rows to allow and to reject), idle is its input box at the bottom with only its own idle hints under it; a screen that shows none of them reads running", Ref: "agentsview/agents_grok.go GrokScreen, GrokAsks; tmuxdesk/grokinput.go GrokNotIdle, grokAtBox; tmuxdesk/grokapproval.go readGrokApproval; agentsview/notify.go codexSeen, settleScreens, diffCodex"},
 		Usage: yesIf("only one Arbor started with a session id of Arbor's own: the row shows the size of the session's last turn as Grok Build counts it, and the right pane what the session used (input, output, reasoning and cache tokens), read from the session's own usage.json, the file grok usage prints",
 			"agentsview/agents_program_tokens.go programTargets, readPrograms; agentsview/agents_lead.go programConversation; tokens/programs.go ReadGrok, GrokUsageFile"),
 		Pause: yesIf("only one Arbor started with a session id of Arbor's own (its --session-id), in its own worktree or the project folder: Arbor types /exit, its own quit, only while its screen is seen idle at an empty input box that has the focus, checked when w asks, again at y and at the stop; otherwise the pause is refused with the reason and the agent is left as it was, never ended; w starts it again with --resume and that id, on the same model and effort. After /new or /resume the id is that of the session Grok Build's own list of open sessions names for its process; when it names more than one, the one its screen's top line or its pane's title names; when neither names exactly one the agent is left running with what to do",

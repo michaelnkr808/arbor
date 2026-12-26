@@ -81,7 +81,7 @@ func openCodeUntitledShown(rows map[string]openCodeRow, s OpenCodeScreen) (id, w
 	mine := rows[s.Own]
 	switch {
 	case !unnamedOpenCode(mine.title):
-		return "", "its screen shows OpenCode's start screen or a session with no title yet, not its session " + strconv.Quote(shortOpenCodeTitle(mine.title)) + " (once the new session has a title, or the old one is open again, Arbor can tell)"
+		return "", "its screen shows the start screen or a session with no title yet (send it a message, or open its own session again, then try again); its own is " + strconv.Quote(shortOpenCodeTitle(mine.title))
 	case mine.used:
 		return "", "its session has no title, and OpenCode's start screen looks the same to Arbor (give the session a title in OpenCode's session list, then try again)"
 	}

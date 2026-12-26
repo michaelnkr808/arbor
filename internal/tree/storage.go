@@ -58,7 +58,7 @@ func savedForm(state *TreeState) *TreeState {
 				ClaudeID:    node.ClaudeID, ClaudeName: node.ClaudeName, ClaudeWorktree: node.ClaudeWorktree,
 				AgentRuntime: node.AgentRuntime, Kept: node.Kept,
 				BranchKind: agentBranchKind(node), WorktreePath: node.WorktreePath, WorktreeBranch: node.WorktreeBranch,
-				BaseBranch: node.BaseBranch, ForkPoint: node.ForkPoint, ParentAgentID: node.ParentAgentID, Paused: node.Paused, ResumeID: node.ResumeID, ResumeSince: node.ResumeSince, ResumeReported: node.ResumeReported, ReportAs: node.ReportAs, ReportOwn: node.ReportOwn, ReportUnread: node.ReportUnread, ClaudeTitle: node.ClaudeTitle, PrevResumeIDs: append([]string(nil), node.PrevResumeIDs...), LeftResumeIDs: append([]string(nil), node.LeftResumeIDs...), GivenID: node.GivenID,
+				BaseBranch: node.BaseBranch, ForkPoint: node.ForkPoint, ParentAgentID: node.ParentAgentID, Paused: node.Paused, ResumeID: node.ResumeID, ResumeSince: node.ResumeSince, ResumeReported: node.ResumeReported, ReportAs: node.ReportAs, ReportOwn: node.ReportOwn, ReportUnread: node.ReportUnread, ClaudeTitle: node.ClaudeTitle, PrevResumeIDs: append([]string(nil), node.PrevResumeIDs...), LeftResumeIDs: append([]string(nil), node.LeftResumeIDs...), GivenID: node.GivenID, Handover: node.Handover,
 				Summary: summary, MergedNote: node.MergedNote,
 				MergeAsked: node.MergeAsked, MergeAskSummary: node.MergeAskSummary,
 				Outside: node.Outside, ClaudeCwd: node.ClaudeCwd,

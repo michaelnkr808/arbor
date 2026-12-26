@@ -36,6 +36,8 @@ To come back to the list, use tmux's key for moving between panes. In plain tmux
 
 You don't have to open an agent to talk to it. `r` on an agent's row opens a small reply box: type your message, press `Enter`, and Arbor types it into the agent for you.
 
+One surprise to know about: in a Claude Code agent, the left arrow at an empty input box moves the conversation to the background and shows Claude Code's own list of agents. The agent keeps working and keeps its row in Arbor. Press `Esc` in that list to bring the conversation back, or `Enter` on it to open it there. See [A conversation moved to the background](reference/agents.md#a-conversation-moved-to-the-background).
+
 ## When an agent asks you something
 
 When an agent asks you something, it moves to the "needs you" part at the top of the list, and `W` jumps to the next one. Then `r` answers in words, and on a Claude Code or Codex agent `A` then a digit picks an option of a numbered question, such as a permission prompt. Some questions Arbor never answers for you: the trust question of every program but Claude Code, and any question an OpenCode, Grok Build, Antigravity or Muse Code agent asks. The right side then says to answer in the agent's own screen, and `Enter` shows it.
@@ -48,7 +50,7 @@ The backtick key, `` ` ``, flips back to the agent you had open before.
 
 ## Ending a stretch of work
 
-When an agent has finished a piece of work, or its conversation has grown long, `:close` on its row ends that stretch cleanly. Arbor asks the agent to save its notes and commit its work, waits until it has, and starts it again as a new conversation with the same name and folder. The old conversation stays on disk.
+When an agent has finished a piece of work, or its conversation has grown long, `:close` on its row ends that stretch cleanly. Arbor asks the agent to save its notes and commit its work, waits until it has, and starts it again as a new conversation with the same name, identity and folder, and tells it where it left off. The old conversation stays on disk.
 
 It works for every program. Claude Code runs your own /close command if you have one, and Arbor's own wrap-up otherwise; the others always get Arbor's wrap-up. It works on an agent Arbor started. Antigravity can be closed only when Arbor started it in a worktree of its own, and Codex only once Arbor knows its conversation, which is after its first answer.
 

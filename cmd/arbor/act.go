@@ -270,7 +270,9 @@ func openActOps(configDir string) (actOps, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &realActOps{h: h, desk: tmuxdesk.New(), ws: workspace.Open(home), home: home}, nil
+	desk := tmuxdesk.New()
+	h.GuardParked(desk)
+	return &realActOps{h: h, desk: desk, ws: workspace.Open(home), home: home}, nil
 }
 
 func (o *realActOps) Agents(ctx context.Context) ([]actAgent, error) {

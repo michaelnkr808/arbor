@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -73,7 +74,7 @@ var closeStartMuse = func(m *Model) func(ctx context.Context, dir, name string, 
 }
 
 func (m *Model) closeStartMuseCmd(r *closeState, n *tree.Node) tea.Cmd {
-	start, dir, name, token, project, skip := closeStartMuse(m), r.dir, r.name, r.token, r.projectID, n.SkipPermissions
+	start, dir, name, token, project, skip := closeStartMuse(m), r.dir, r.name, r.token, r.projectID, n.SkipPermissions && !r.left.Barred
 	lead, brief := r.lead, r.briefPath
 	old := ""
 	if r.oldID != "" {
@@ -81,18 +82,19 @@ func (m *Model) closeStartMuseCmd(r *closeState, n *tree.Node) tea.Cmd {
 	}
 	identify := m.agents.Identifier()
 	ws, key := m.ws, r.claimKey
+	handover, ctx := m.closeHandover(r, old), closeIdentityContext(r)
 	return func() tea.Msg {
 		_ = ws.StageCloseJournal(key, token, workspace.CloseStarting, "")
-		greeting := ""
+		greeting, ctx := "", agentsview.WithHandover(ctx, handover())
 		if lead {
 			greeting = CloseFirstText(brief, newestDecisionsLog(dir), old)
 		}
-		fresh, err := start(context.Background(), dir, name, skip, greeting)
+		fresh, err := start(ctx, dir, name, skip, greeting)
 		var pstart, server string
 		if err == nil {
 			pstart, server = identify(context.Background(), fresh.Started.PID)
 		}
-		return closeStartedMsg{token: token, project: project, st: fresh.Started, agy: &fresh, start: pstart, server: server, err: err}
+		return closeStartedMsg{token: token, project: project, st: fresh.Started, agy: &fresh, start: pstart, server: server, err: err, told: cmp.Or(greeting, agentsview.ToldIn(ctx))}
 	}
 }
 

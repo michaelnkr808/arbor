@@ -9,6 +9,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/michaelnkr808/arbor/docs"
+	"github.com/michaelnkr808/arbor/internal/agentsview"
 	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/inboxview"
 	"github.com/michaelnkr808/arbor/internal/pipeline"
@@ -128,7 +129,7 @@ func (m *Model) homeView() ui.HomeView {
 	v := ui.HomeView{Cursor: m.home.cursor, Needs: "nothing needs you"}
 	// What Arbor says about itself: that Claude Code is not ready (c is off) is
 	// the more important, then agents a restart stopped (R restores them).
-	if r := m.keys.ReadyNotice(); strings.HasPrefix(r, "Claude Code is not ready") && !m.agents.OnlyOtherPrograms() {
+	if r := m.keys.ReadyNotice(); strings.HasPrefix(r, "Claude Code is not ready") && !m.agents.OnlyOtherPrograms() && !m.agents.NoPrograms() {
 		v.Notes = append(v.Notes, r)
 	}
 	status := m.agents.StatusNote()
@@ -136,6 +137,9 @@ func (m *Model) homeView() ui.HomeView {
 	names := m.needsNames()
 	if status != "" && (status != restore || len(names)+len(m.inbox.Requests) > 0) {
 		v.Notes = append(v.Notes, status)
+	}
+	if m.agents.NoPrograms() {
+		v.Notes = append(v.Notes, agentsview.ProgramsLookedFor())
 	}
 	v.Notes = append(v.Notes, m.closeSaidHome()...)
 	switch {

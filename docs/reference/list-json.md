@@ -81,6 +81,7 @@ The Recent group (agents finished today), a lead's "finished" line and leftover 
 | `idle` | Alive and waiting for the next message you choose to send. | No. |
 | `starting` | Started but not yet listed by Claude Code. | No. |
 | `paused` | Stopped on purpose by a person (the `w` key). Its record stays. It comes back only when a person resumes it. | No. |
+| `background` | Its terminal is gone, but Claude Code still runs its conversation in the background. Arbor starts no second copy while it does. | No. |
 | `stopped_by_restart` | Its process ended because the machine or tmux restarted. Arbor offers to restore it, but does not on its own. | No. |
 | `finished` | Its work is done (also a worker that reported DONE or ended). | No. |
 | `failed` | It ended with an error (Claude Code). A failed OpenCode turn is announced as failed but the row reads `idle`. | No. |

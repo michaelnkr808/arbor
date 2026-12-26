@@ -26,7 +26,7 @@ func (m *State) StatusNote() string {
 	case m.claudeEnabled() && !m.agents.Found && m.agents.OthersFound:
 		return "Claude Code wasn't found on PATH; c starts the other programs you have"
 	case !m.claudeEnabled() || !m.agents.Found:
-		return "Claude Code wasn't found on PATH, so Claude sessions aren't shown and c is off"
+		return "c is off: an agent program wasn't found on PATH"
 	case m.agents.PollErr != "":
 		return "Couldn't refresh the Claude list (" + m.agents.PollErr + "); showing the last one"
 	}

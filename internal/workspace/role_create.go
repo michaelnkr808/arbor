@@ -12,13 +12,20 @@ import (
 var ErrRoleExists = errors.New("identity file already exists")
 
 // CreateRole makes roles/<file> from the template for the kind, with the given
-// display name. It never replaces an existing file (ErrRoleExists). Identities'
+// display name. It never replaces an existing file (ErrRoleExists) and refuses a
+// name that finds another role (ErrRoleNameTaken). Identities'
 // n and the c picker's "New agent..." both make roles through this one
 // function, so a new role is the same whichever way it is made. The caller
 // cleans the name and makes the file name from it. A roles folder that is a
 // link outside Arbor's home is refused.
 func (w *Workspace) CreateRole(file, name string, kind RoleKind) error {
 	if err := w.ensureDirInsideHome(w.RolesDir()); err != nil {
+		return err
+	}
+	if _, err := os.Lstat(w.RolePath(file)); err == nil {
+		return ErrRoleExists
+	}
+	if err := w.newNameTaken(file, name); err != nil {
 		return err
 	}
 	// O_EXCL makes the create fail if the file exists, so nothing is replaced.
@@ -39,8 +46,9 @@ func (w *Workspace) CreateRole(file, name string, kind RoleKind) error {
 	return nil
 }
 
-// ErrRoleNameTaken is returned by CreateRoleVariant when another role already
-// has the name (two roles may not share a name, ignoring case).
+// ErrRoleNameTaken is what CreateRole, CreateRoleVariant and RenameRole refuse
+// with when another role already has the name (two roles may not share a name,
+// ignoring case); a RoleNameError or FormerNameError says which.
 var ErrRoleNameTaken = errors.New("an identity already has that name")
 
 // CreateRoleVariant makes roles/<file> as a variant of the role in srcFile: the
@@ -57,12 +65,8 @@ func (w *Workspace) CreateRoleVariant(srcFile, file, name string) error {
 	if err != nil {
 		return fmt.Errorf("%s can't be used as a base: %w", srcFile, err)
 	}
-	roles, _, err := w.LoadRoles()
-	if err != nil {
+	if err := w.newNameTaken(file, name); err != nil {
 		return err
-	}
-	if _, taken := FindRole(roles, name); taken {
-		return ErrRoleNameTaken
 	}
 	data, err := os.ReadFile(w.RolePath(srcFile))
 	if err != nil {

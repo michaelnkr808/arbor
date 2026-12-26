@@ -507,7 +507,7 @@ func (m *State) heldNext() tea.Cmd {
 			}
 			why := gone
 			if why == "" {
-				why = heldChanged(e, t, row)
+				why = heldChanged(m.followHeld(e, row), t, row)
 			}
 			if why == "" {
 				return m.fixHeld(key, e, name+" is listed again; its held message is held again", func(cur *workspace.HeldMessage) bool {
@@ -557,6 +557,7 @@ func (m *State) heldNext() tea.Cmd {
 		if gone != "" {
 			return m.stopUnlessUnlisted(key, e, "", m.stopHeld(key, e, gone, missing))
 		}
+		e = m.followHeld(e, row)
 		if changed := heldChanged(e, t, row); changed != "" {
 			return m.stopUnlessUnlisted(key, e, t.Pane.PaneID, m.stopHeld(key, e, changed, false))
 		}
@@ -851,7 +852,7 @@ func (m *State) sendHeld(key string, e workspace.HeldMessage, t answerTarget) te
 		// Claude's conversation, read again from its session card (the poll's
 		// may be a few seconds old): a /clear since stops it.
 		if t.Program == tmuxdesk.ProgramClaude && cards != "" {
-			if card, err := claudecode.ReadCard(cards, t.Pane.PID); err == nil && card.SessionID != e.Conversation {
+			if card, err := claudecode.ReadCard(cards, t.Pane.PID); err == nil && (parking{m}).conversation(card) != e.Conversation {
 				return stop(heldOtherConversation(name))
 			}
 		}
@@ -1015,6 +1016,10 @@ func heldRefusal(err error) string {
 		return "the agent's input box holds text"
 	case errors.Is(err, tmuxdesk.ErrScreenChanged):
 		return "the agent's screen changed"
+	case errors.Is(err, tmuxdesk.ErrAgentView):
+		return "the agent's pane shows Claude Code's list of agents, not the conversation"
+	case errors.Is(err, tmuxdesk.ErrOtherOnPane):
+		return "Arbor can't tell that the agent's pane shows its conversation"
 	}
 	return common.CleanLine(err.Error(), 100)
 }

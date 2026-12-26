@@ -432,6 +432,10 @@ func allFailure(err error) string {
 		return "its pane isn't running the agent any more"
 	case errors.Is(err, tmuxdesk.ErrProcessUnread):
 		return "Arbor couldn't check its process just now"
+	case errors.Is(err, tmuxdesk.ErrAgentView):
+		return "its pane shows Claude Code's list of agents"
+	case errors.Is(err, tmuxdesk.ErrOtherOnPane):
+		return "its pane may not show its conversation"
 	case errors.Is(err, context.Canceled):
 		return "Arbor stopped first"
 	}

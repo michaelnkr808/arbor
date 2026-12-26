@@ -597,6 +597,9 @@ func (m *Model) updateViewMsg(msg tea.Msg) (tea.Cmd, bool) {
 		m.handleOutsideRead(msg)
 		return nil, true
 	}
+	if msg, ok := msg.(closeLookedMsg); ok {
+		return m.closeLooked(msg), true
+	}
 	if cmd, ok := m.closeUpdate(msg); ok { // a :close step or a leads read ended (close.go, leadkeep.go)
 		return cmd, true
 	}

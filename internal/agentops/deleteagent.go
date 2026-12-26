@@ -139,6 +139,9 @@ func (m *State) BeginDeleteAgent() tea.Cmd {
 
 // planDelete works out what d would do to a node, or says why it can't.
 func (m *State) planDelete(n *tree.Node) (agentDelete, string) {
+	if why := m.backgroundOnly(n); why != "" && (n.Paused || n.StoppedByRestart) {
+		return agentDelete{}, why
+	}
 	if n == nil || n.Type != tree.NodeAgent {
 		return agentDelete{}, "Only an agent can be deleted this way"
 	}

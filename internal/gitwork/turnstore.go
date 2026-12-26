@@ -305,22 +305,63 @@ func (t *TurnStore) DiffTurnStat(ctx context.Context, record string) (stats []Fi
 	return stats, truncated, nil
 }
 
-// GC repacks the store and prunes what no turn ref reaches. It runs without
-// the source repository in its environment, so it cannot touch the source.
-// Base trees have no ref and go: the caller takes new baselines right after.
-func (t *TurnStore) GC(ctx context.Context) error {
+// GC repacks the store and prunes what no turn ref reaches, base trees
+// included. It runs without the source repository in its environment, so it
+// cannot touch the source.
+func (t *TurnStore) GC(ctx context.Context) error { return t.tidy(ctx, nil, "now") }
+
+const (
+	turnTidyTime  = 5 * time.Minute
+	turnTidyGrace = "10.minutes.ago"
+	turnTidyLeft  = time.Hour
+)
+
+func (t *TurnStore) Tidy(ctx context.Context, bases []string) error {
+	return t.tidy(ctx, bases, turnTidyGrace)
+}
+
+func (t *TurnStore) tidy(ctx context.Context, bases []string, expire string) error {
 	s := t.session()
-	if _, err := s.turnMust(ctx, t.env(), nil, "repack", "-a", "-d", "-q"); err != nil {
+	s.limit = turnTidyTime
+	killed, _ := filepath.Glob(filepath.Join(t.dir, "objects", "pack", ".tmp-*"))
+	for _, p := range killed {
+		if info, err := os.Lstat(p); err == nil && info.Mode().IsRegular() && time.Since(info.ModTime()) > turnTidyLeft {
+			_ = os.Remove(p)
+		}
+	}
+	if _, err := s.turnMust(ctx, t.env(), nil, "repack", "-A", "-d", "-q"); err != nil {
 		return err
 	}
-	_, err := s.turnMust(ctx, t.env(), nil, "prune", "--expire=now")
+	now := time.Now()
+	for _, b := range bases {
+		if !objectIDRe.MatchString(b) {
+			return fmt.Errorf("not an object id: %q", sanitize(b, 80))
+		}
+		err := os.Chtimes(filepath.Join(t.dir, "objects", b[:2], b[2:]), now, now)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("could not keep a base tree: %w", err)
+		}
+	}
+	_, err := s.turnMust(ctx, t.env(), nil, "prune", "--expire="+expire)
 	return err
+}
+
+func (t *TurnStore) LooseObjects() int {
+	files, err := os.ReadDir(filepath.Join(t.dir, "objects", "17"))
+	if err != nil {
+		return 0
+	}
+	return len(files) * 256
 }
 
 // runIO runs git like run, with -c gc.auto=0 added, optional input on stdin,
 // and stdout going to w when w is not nil (result.out stays empty then).
 func (s *session) runIO(ctx context.Context, env []string, stdin io.Reader, w io.Writer, args ...string) (*result, error) {
-	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
+	limit := s.limit
+	if limit <= 0 {
+		limit = gitTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	all := append(append([]string{}, hardening...), s.extra...)
 	all = append(all, "-c", "gc.auto=0")

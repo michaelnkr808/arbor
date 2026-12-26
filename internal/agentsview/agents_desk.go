@@ -38,6 +38,7 @@ import (
 func (m *State) EnableDesk(d *tmuxdesk.Desk) {
 	m.desk = d
 	m.sidebar = nil
+	m.GuardParked(d)
 	if d != nil {
 		m.sidebar = tmuxdesk.NewSidebar(d)
 	}

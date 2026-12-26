@@ -320,9 +320,7 @@ func (m *Model) remoteReplyKey(msg tea.KeyMsg) tea.Cmd {
 		}
 	}
 	in.SetWidth(ui.ReplyAreaWidth(max(1, s.width)))
-	var cmd tea.Cmd
-	*in, cmd = in.Update(msg)
-	return cmd
+	return ui.UpdateReplyArea(in, msg)
 }
 
 func remoteClean(runes []rune) []rune {

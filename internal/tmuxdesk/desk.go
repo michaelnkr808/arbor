@@ -94,6 +94,7 @@ type Desk struct {
 	ReadJob   func(ctx context.Context, pid int) (Job, error)
 	ReadStart claudecode.ProcStartFunc
 
+	Parking        Parking
 	ReadForeground func(ctx context.Context, pids []int) (map[int]int, error)
 	ReadArgv       func(pid int) ([]string, error)
 	// ReadOnly refuses every tmux command that is not a read (see

@@ -121,6 +121,8 @@ type Role struct {
 	// variant_of header line), or "". It only says where the role is listed:
 	// a name no role has is not an error, the role is listed on its own.
 	VariantOf string
+	Formerly  []string
+	notFor    []string
 	// ExtraFlags are the identity's default extra flags (the extra_flags
 	// header line), as written: the c picker's Command line starts from them.
 	// Only for a Claude Code agent.
@@ -179,6 +181,7 @@ func (w *Workspace) LoadRoles() ([]Role, []RoleProblem, error) {
 		owner[strings.ToLower(role.Name)] = e.Name()
 		roles = append(roles, role)
 	}
+	w.withFormerNames(roles)
 	return roles, problems, nil
 }
 
@@ -203,7 +206,8 @@ func (w *Workspace) isOldQueueWorkerFile(file string) bool {
 	return norm(string(data)) == norm(oldQueueWorkerFile)
 }
 
-// FindRole returns the loaded role with this name, ignoring case.
+// FindRole returns the loaded role with this name, ignoring case, else the
+// one that had it before it was renamed.
 func FindRole(roles []Role, name string) (Role, bool) {
 	for _, r := range roles {
 		if strings.EqualFold(r.Name, name) {
@@ -220,7 +224,7 @@ func FindRole(roles []Role, name string) (Role, bool) {
 			}
 		}
 	}
-	return Role{}, false
+	return formerRole(roles, name)
 }
 
 // loadRole reads and checks one role file.
@@ -340,7 +344,18 @@ func (w *Workspace) DeleteRole(file string) error {
 			return err
 		}
 	}
+	name := strings.TrimSuffix(file, ".md")
+	if role, err := w.loadRole(file); err == nil {
+		name = role.Name
+	}
+	undo := func() {}
+	if _, err := os.Lstat(w.RolePath(file)); err == nil {
+		if undo, err = w.noteDeleted(name); err != nil {
+			return err
+		}
+	}
 	if err := os.Remove(w.RolePath(file)); err != nil {
+		undo()
 		return err
 	}
 	_ = os.Remove(w.RolePromptCopy(file)) // usually there is no copy

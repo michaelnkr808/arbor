@@ -21,7 +21,7 @@ func (m *State) StartGrokFresh(ctx context.Context, dir, name, id string) (tmuxd
 	if !tmuxdesk.NamedSessionID(k, id) {
 		return tmuxdesk.Started{}, tmuxdesk.NothingStarted(errors.New("Arbor has no new session id for it"))
 	}
-	opts := tmuxdesk.StartOptions{Program: k.Program, Name: tmuxdesk.SanitizeName(name), Dir: dir, SessionID: id}
+	opts := tmuxdesk.StartOptions{Program: k.Program, Name: tmuxdesk.SanitizeName(name), Dir: dir, SessionID: id, SkipPermissions: skipIn(ctx)}
 	if st, ok := m.agents.Started[name]; ok {
 		opts.ProjectID = st.ProjectID
 	}
@@ -44,7 +44,7 @@ func (m *State) StartGrokFresh(ctx context.Context, dir, name, id string) (tmuxd
 				problem = "its prompt can't be read (" + common.CleanLine(err.Error(), 80) + ")"
 			}
 		}
-		if problem != "" {
+		if problem != "" && !identityLostIn(ctx) {
 			return tmuxdesk.Started{}, tmuxdesk.NothingStarted(errors.New("its identity " + common.CleanLine(r.Role, 30) + " can't be used now: " + common.CleanLine(problem, 100)))
 		}
 		if text, promptCut = m.placedIdentity(opts, "", r.Role, text, promptCut, startPos{}); text != "" {
@@ -57,7 +57,7 @@ func (m *State) StartGrokFresh(ctx context.Context, dir, name, id string) (tmuxd
 	m.givenNamesAgain(&opts, asked, self)
 	ctx, cancel := context.WithTimeout(ctx, m.host.StartTimeout()+30*time.Second)
 	defer cancel()
-	briefedOpts, left, linesCut := m.briefedCut(opts, "", startPos{})
+	briefedOpts, left, linesCut := m.briefedCut(opts, "", startPos{handover: HandoverIn(ctx)})
 	briefedOpts, err := tmuxdesk.WithFirstTurn(briefedOpts, firstTurnIn(ctx))
 	if err != nil {
 		return tmuxdesk.Started{}, tmuxdesk.NothingStarted(err)

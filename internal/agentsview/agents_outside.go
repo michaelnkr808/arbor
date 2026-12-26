@@ -42,6 +42,7 @@ type OutsideSession struct {
 	// Branch is the branch of the linked worktree the session works in, "" when
 	// it works in the folder of its project itself.
 	Branch string
+	Parked string
 }
 
 // outsideOps are the ways the adoption reads the machine, so tests can stand in.
@@ -187,7 +188,7 @@ func outsideSessions(sessions []claudecode.Session, cards map[int]claudecode.Car
 		}
 		out[s.ID] = OutsideSession{
 			PID: c.PID, ProcStart: c.ProcStart, SessionID: c.SessionID, Cwd: c.Cwd, Status: c.Status,
-			TmuxSession: name, Pane: pane, PanePID: panePID, Branch: linkedWorktreeBranch(c.Cwd),
+			TmuxSession: name, Pane: pane, PanePID: panePID, Branch: linkedWorktreeBranch(c.Cwd), Parked: s.Parked.Job,
 		}
 	}
 	return out
@@ -399,7 +400,7 @@ func recogniseCard(in recogniseInput, o OutsideSession, rec recognisedAgent, ps 
 	case !card.IsLive(ps) || card.ProcStart != o.ProcStart:
 		return none, "its process ended or was replaced during the check"
 	}
-	if card.SessionID != o.SessionID || card.PaneID() != o.Pane {
+	if card.SessionID != o.SessionID && (card.ParkedJob == "" || card.ParkedJob != o.Parked) || card.PaneID() != o.Pane {
 		return none, "its card changed during the check"
 	}
 	if rec.Marks.PromptForSession {
@@ -530,16 +531,21 @@ func promptInProject(home, projectID, file string) bool {
 // agent back as plain Claude without saying so, so such an agent stays outside.
 func roleOfPrompt(ws *workspace.Workspace, projectID, name, asked, promptFile string) (role string, sure bool) {
 	original := ws.OriginalPrompt(promptFile)
+	roles, _, err := ws.LoadRoles()
+	if err != nil {
+		return "", false
+	}
 	if original != "" && filepath.Clean(original) != filepath.Clean(promptFile) {
-		roles, _, err := ws.LoadRoles()
-		if err != nil {
-			return "", false
-		}
 		for _, r := range roles {
 			if r.File != "" && filepath.Clean(ws.RolePromptCopy(r.File)) == filepath.Clean(original) {
 				if role != "" {
 					return "", false // two roles share the copy
 				}
+				role = r.Name
+			}
+		}
+		if slug := strings.TrimSuffix(filepath.Base(original), ".md"); role == "" && filepath.Clean(ws.RolePromptCopy(slug+".md")) == filepath.Clean(original) {
+			if r, ok := workspace.FindRole(roles, slug); ok {
 				role = r.Name
 			}
 		}
@@ -553,6 +559,9 @@ func roleOfPrompt(ws *workspace.Workspace, projectID, name, asked, promptFile st
 	}
 	for _, key := range []string{name, tmuxdesk.PlainNameAsked(name, asked)} {
 		if note, ok := notes[key]; ok && note.Role != "" && note.Role != role {
+			if r, found := workspace.FindRole(roles, note.Role); found && r.Name == role {
+				continue
+			}
 			return "", false // the team file remembers another identity (or one where the prompt has none)
 		}
 	}
@@ -653,7 +662,7 @@ func outsideFreshAt(dir string, ps claudecode.ProcStartFunc, pid int, start stri
 	if liveCardFor(dir, card.SessionID, card.PID, ps) != 0 {
 		return card, "Two running sessions are in that conversation; end one of them first"
 	}
-	if !card.Idle() {
+	if run, parked := parkedProcess(dir, card.ParkedJob, ps); !card.Idle() || parked && !run.Idle() {
 		return card, outsideBusy
 	}
 	return card, ""
@@ -730,6 +739,12 @@ func (m *State) OutsideStop(ctx context.Context, pid int, start string) error {
 	}
 	if liveCardFor(dir, card.SessionID, pid, ps) != 0 {
 		return errors.New("two running sessions are in that conversation; end one of them first")
+	}
+	if !claudecode.SameProcess(pid, start, ps) {
+		return claudecode.ErrNotSameProcess
+	}
+	if err := (parking{m}).End(ctx, pid); err != nil {
+		return err
 	}
 	if err := claudecode.Terminate(pid, start, ps, m.agents.outside.signal); err != nil {
 		return err

@@ -283,6 +283,8 @@ func (m *State) projectRowWhy(r Row) (string, projectPick) {
 		return "ended", projectPick{}
 	case r.NodeID != "" && r.State == "paused":
 		return "paused", projectPick{}
+	case r.InBackground():
+		return "in the background, with no terminal", projectPick{}
 	case r.NodeID != "":
 		return "not running", projectPick{}
 	case r.State == "starting":

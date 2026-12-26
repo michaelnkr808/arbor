@@ -105,7 +105,7 @@ var paletteCmds = []paletteCmd{
 	{name: "quit", also: []string{"q"}, help: "quit Arbor", run: func(m *Model, _ string) tea.Cmd { _, cmd := m.quitOrAsk(); return cmd }},
 
 	{name: "close", args: "[NAME | off]", help: "end a stretch of work on the agent under the cursor (or the agent named NAME, in any project): Arbor asks it to wrap up (types your /close command into " + programs.With(programs.OwnCloseCommand) + " when you have one, its own message otherwise), waits until it is done and idle, then stops it as :restart does and starts it as a new conversation (same name, identity and folder; the old conversation stays on disk; a lead is told to read its brief); on a project's heading every agent of that project, after one question, 3 at a time and the lead last; off cancels while it waits (on a project's close: starts no more)",
-		run: func(m *Model, arg string) tea.Cmd { return m.closeCommand(arg) }},
+		run: func(m *Model, arg string) tea.Cmd { return m.closeAfterLook(arg) }},
 
 	{name: "restart", args: "[NAME]", help: "restart every idle agent Arbor started (on a project's heading: that project's agents only; NAME: only the agent named NAME, in any project, one you started by hand too) so it picks up new settings of its program; each keeps its conversation (asks first)", run: func(m *Model, arg string) tea.Cmd {
 		return m.restartCommand(strings.TrimSpace(arg))

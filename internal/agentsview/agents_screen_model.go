@@ -16,6 +16,7 @@ type screenModel struct {
 	name, level string
 	at          time.Time
 	base, first string
+	started     string
 }
 
 func (s screenModel) picked() string {
@@ -119,6 +120,10 @@ func (m *State) followScreenModels(now time.Time) {
 				}
 			case programs.ScreenModelUntilSent:
 				at, started := a.ModelsAt[key], m.startedModel(p.Name)
+				if started != "" && s.base == s.started {
+					s.base = started
+				}
+				s.started = started
 				base := firstText(a.Models[key], s.base, started)
 				unsent := !at.IsZero() && at.Before(s.at)
 				recorded := at.IsZero() || !at.Before(p.Created) || base == started

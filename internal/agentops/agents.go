@@ -400,9 +400,9 @@ func (m *State) SyncClaudeNodes(polledAt time.Time) {
 			structural = m.markStoppedByRestart(n) || structural
 		case tracking.Ended:
 			m.host.ForgetMiss(n.ID)
-			structural = m.endRecord(n, entries) || structural
+			structural = m.keepsInBackground(n) || m.endRecord(n, entries) || structural
 		case tracking.Missing:
-			structural = m.noteGone(n) || structural
+			structural = m.backgroundOnly(n) == "" && m.noteGone(n) || structural
 		case tracking.Unchanged, tracking.Wait:
 		}
 	}

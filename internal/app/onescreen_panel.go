@@ -268,6 +268,9 @@ func (m *Model) oneAskedFor(msg tea.Msg) bool {
 	if r, ok := msg.(requestLoadedMsg); ok {
 		return r.keySeq == m.one.keySeq
 	}
+	if l, ok := msg.(closeLookedMsg); ok {
+		return l.keySeq == m.one.keySeq
+	}
 	if seq, ok := agentsview.AskedKeySeq(msg); ok {
 		return seq == m.one.keySeq
 	}
@@ -461,6 +464,9 @@ func (m *Model) oneSettle(msg oneSettleMsg) tea.Cmd {
 // oneDrawPanel is the panel argument of the screen: nil when nothing is open.
 func (m *Model) oneDrawPanel() (func(w, h int) string, string) {
 	if m.onePanelKind() == panelNone {
+		if m.closeEndShows() {
+			return m.closeEndText, ovCloseAll.name()
+		}
 		return nil, ""
 	}
 	return m.onePanelText, m.onePanelTitle()

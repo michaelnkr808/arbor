@@ -74,7 +74,7 @@ type pauseItem struct {
 	// node and project are its record and the project that holds it, as
 	// they were right before its pause started (pauseAllIsPaused).
 	node, project string
-	left          tracking.Left
+	left, later   tracking.Left
 	done          bool
 	paused        bool   // the run did what it set out to: paused (or, resuming, back)
 	why           string // why it was not paused (a single w's words)
@@ -277,7 +277,7 @@ func (m *Model) pauseProjectCommand(row agentsview.Row) tea.Cmd {
 			continue
 		}
 		isLead := lead != "" && (workspace.SameAgentName(lead, leadName(rr)) || workspace.SameAgentName(lead, rr.Name))
-		it := &pauseItem{key: rr.Key, name: label, lead: isLead, node: id, project: project}
+		it := &pauseItem{key: rr.Key, name: label, lead: isLead, node: id, project: project, later: m.leftOf(project, id, label)}
 		if isLead {
 			leadItem = it
 			continue
@@ -362,11 +362,15 @@ func (m *Model) pauseAllText(width, height int) string {
 		case it.lead:
 			line += " (the lead, last)"
 		}
+		if it.later.Identity != "" {
+			wrap(text, "  "+line[3:]+"; w later brings it back"+tracking.Left{Identity: it.later.Identity, Asks: it.later.Asks, MayRun: it.later.MayRun}.Words()+it.later.WayOut(it.name))
+			continue
+		}
 		if it.left.None() {
 			body = append(body, text(line))
 			continue
 		}
-		wrap(text, "  "+line[3:]+it.left.Words())
+		wrap(text, "  "+line[3:]+it.left.Words()+it.left.WayOut(it.name))
 	}
 	if len(b.skipped) > 0 || b.workers > 0 {
 		body = append(body, "", head(" Skipped:"))

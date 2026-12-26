@@ -193,6 +193,12 @@ func GrokAsked(screen string) Question {
 	if GrokNotIdle(screen) != GrokAsksWhy {
 		return Question{}
 	}
+	if a, ok := readGrokApproval(grokLines(screen)); ok {
+		if !a.whole() {
+			return Question{}
+		}
+		return NewQuestion(a.about, a.choices)
+	}
 	var about, choices []string
 	for _, l := range cleanLines(screen) {
 		t := strings.TrimSpace(l)

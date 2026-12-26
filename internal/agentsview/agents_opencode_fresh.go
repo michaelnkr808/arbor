@@ -40,7 +40,7 @@ func (m *State) StartOpenCodeFresh(ctx context.Context, dir, name, id string) (t
 	m.givenNamesAgain(&opts, asked, self)
 	ctx, cancel := context.WithTimeout(ctx, m.host.StartTimeout()+30*time.Second)
 	defer cancel()
-	briefedOpts, left := m.briefed(opts, "")
+	briefedOpts, left := m.briefedFresh(ctx, opts)
 	briefedOpts, err := tmuxdesk.WithFirstTurn(briefedOpts, firstTurnIn(ctx))
 	if err != nil {
 		return tmuxdesk.Started{}, tmuxdesk.NothingStarted(err)

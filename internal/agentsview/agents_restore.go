@@ -512,7 +512,7 @@ func (m *State) restoreCount() int {
 		for _, n := range p.Tree.State().Nodes {
 			// As R offers them: never a record of a program Arbor does not
 			// bring back (agentops.BringBackRefusal).
-			if n.AwaitsRestore() && programs.ByRuntime(n.AgentRuntime).Allows(programs.BringBack) && tracking.SharedFolderRefusal(n) == "" && !unknownNamed(n) &&
+			if n.AwaitsRestore() && m.BackgroundOnly(n) == "" && programs.ByRuntime(n.AgentRuntime).Allows(programs.BringBack) && tracking.SharedFolderRefusal(n) == "" && !unknownNamed(n) &&
 				m.ProgramMissing(programs.ByRuntime(n.AgentRuntime)) == "" {
 				count++
 			}
@@ -713,14 +713,15 @@ func (m *State) RestoreAgent(ctx context.Context, spec RestoreSpec) (Restored, e
 	}
 	ctx, cancel := context.WithTimeout(ctx, m.host.StartTimeout()+30*time.Second)
 	defer cancel()
-	briefedOpts, left := m.briefedKeeping(opts, spec.ID)
+	pos := m.handedAgain(ctx, k, id, fresh)
+	briefedOpts, left := m.briefedAgain(opts, pos, spec.ID)
 	if newAgain {
-		briefedOpts, left, linesCut = m.briefedCut(opts, "", startPos{})
+		briefedOpts, left, linesCut = m.briefedCut(opts, "", pos)
 	}
 	plain := typed == "" && len(opts.Args) == 0
 	if newAgain {
 		var typedLeft, typedCut string
-		typed, typedLeft, typedCut = m.typedBriefed(opts, typed, "", false, true)
+		typed, typedLeft, typedCut = m.typedBriefedAt(opts, typed, "", pos, true)
 		left, linesCut = firstText(left, typedLeft), firstText(linesCut, typedCut)
 	}
 	message := NewFirstMessage(typed)
@@ -729,6 +730,9 @@ func (m *State) RestoreAgent(ctx context.Context, spec RestoreSpec) (Restored, e
 	st, reused, err := start(linesOnly(withStartNode(ctx, spec.Node), opts, briefedOpts), briefedOpts, spec.OldPID)
 	if err != nil {
 		return Restored{}, startFailed(err)
+	}
+	if !st.Running {
+		toldAgain(ctx, pos)
 	}
 	m.carryPositions(opts.Dir, had, st.Name)
 	if newAgain {

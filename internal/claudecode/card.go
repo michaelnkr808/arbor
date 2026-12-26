@@ -40,6 +40,9 @@ type Card struct {
 	Tmux       string // "session:@window.%pane" at start; only its pane id is used
 	Status     string // "idle", "busy", ... as the card wrote it
 	Kind       string // "interactive" for a session in a terminal
+	Name       string
+	JobID      string
+	ParkedJob  string
 	NameSource string // who named the session: "user" (/rename or --name), or Claude's own "derived" / "auto" / "collision"; "" when the card does not say
 	Started    time.Time
 }
@@ -85,6 +88,9 @@ func ParseCard(data []byte) (Card, error) {
 		Status:     cleanLine(textField(f, "status")),
 		Kind:       cleanLine(textField(f, "kind")),
 		NameSource: cleanLine(textField(f, "nameSource")),
+		Name:       cleanLine(textField(f, "name")),
+		JobID:      cleanLine(textField(f, "jobId")),
+		ParkedJob:  cleanLine(textField(f, "parkedJobId")),
 	}
 	if ms := numberField(f, "startedAt"); ms > 0 {
 		c.Started = time.UnixMilli(int64(ms))

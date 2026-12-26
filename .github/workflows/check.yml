@@ -13,16 +13,20 @@ concurrency:
   group: check-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
-# Three jobs side by side. For "unit" and "scenarios", scripts/check.sh --only
-# <part> runs one part, and with no option it runs both (what the local done
-# check does); both are required checks. "downloads" builds the release archives
-# and installs them with scripts/install.sh in containers that have no Go; it
-# runs only in the arbor-ci repository.
+# Jobs side by side. "unit" (three parts: rest, app-1, app-2) and "scenarios"
+# run scripts/check.sh --only <part>; with no option it runs all of them (what
+# the local done check does), and all are required checks. "downloads" builds
+# the release archives and installs them with scripts/install.sh in containers
+# that have no Go; it runs only in the arbor-ci repository.
 jobs:
   unit:
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [rest, app-1, app-2]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -36,7 +40,7 @@ jobs:
           git config --global user.name ci
           git config --global user.email ci@example.invalid
           git config --global init.defaultBranch main
-      - run: scripts/check.sh --only unit
+      - run: scripts/check.sh --only ${{ matrix.part }}
 
   scenarios:
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false

@@ -71,6 +71,9 @@ func (m *Model) resolveAgentAt(dir, roleName, program string, write bool) (tmuxd
 	if problem := m.rolePrompt(&opts, role, write); problem != "" {
 		return opts, problem
 	}
+	if write {
+		m.ws.RememberFormerRole(roleName)
+	}
 	opts.PromptFile = common.ExpandHome(opts.PromptFile, m.userHome)
 	if opts.PromptFile != "" && opts.Program != tmuxdesk.ProgramCodex && !programs.ByProgram(opts.Program).Limited() && !programs.ByProgram(opts.Program).IsOpenCode() {
 		// The agent is marked with the prompt's absolute path, so a hook of
@@ -92,6 +95,9 @@ func (m *Model) agentRole(name, program string) (workspace.Role, string) {
 		return workspace.Role{}, "Could not read the identities: " + err.Error()
 	}
 	role, ok := workspace.FindRole(roles, name)
+	if !ok {
+		role, ok = m.ws.FindFormerRole(name)
+	}
 	if !ok {
 		reason := "The identity " + common.CleanLine(name, 30) + " was not found (see the Identities page)"
 		if len(problems) > 0 {

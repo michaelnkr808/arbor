@@ -171,6 +171,7 @@ type session struct {
 	g     *Git
 	dir   string
 	extra []string
+	limit time.Duration
 }
 
 var hardening = []string{

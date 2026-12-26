@@ -30,6 +30,12 @@ const (
 	grokStandInLines = 4
 	GrokAsksWhy      = "Grok Build is asking a question"
 	GrokQuestion     = grokTrustAsk
+	GrokApprovalAsk  = "Grok Build asks for your permission"
+	grokPlaceholder  = "Build anything"
+	grokModeHint     = "Shift+Tab:mode"
+	grokSendHint     = "Enter:send"
+	grokArchiveHint  = "Ctrl+x:archive"
+	grokDashboard    = "Ctrl+\\:dashboard"
 	GrokWorkingWhy   = "Grok Build is working"
 	GrokDraftWhy     = "it has a draft in its box"
 	GrokUnreadWhy    = "Arbor can't read Grok Build's screen as idle at an empty box"
@@ -42,9 +48,9 @@ const (
 	HeldByDraft      = "something is already typed in its input box"
 )
 
-var grokEmptyIdleHints = []string{"Shift+Tab:mode", "Ctrl+x:shortcuts"}
+var grokEmptyIdleHints = []string{grokModeHint, grokArchiveHint, "Ctrl+x:shortcuts"}
 
-var grokIdleHints = []string{"Shift+Tab:mode", "Ctrl+x:shortcuts", "Enter:send"}
+var grokIdleHints = []string{grokModeHint, grokArchiveHint, "Ctrl+x:shortcuts", grokSendHint}
 
 var grokClock = regexp.MustCompile(`\s{2,}\d{1,2}:\d{2}( [AP]M)?$`)
 
@@ -123,6 +129,9 @@ func (b grokBox) typed() string {
 }
 
 func grokAsks(lines []string) bool {
+	if _, ok := readGrokApproval(lines); ok {
+		return true
+	}
 	return slices.ContainsFunc(lines, func(l string) bool { return strings.TrimSpace(l) == grokTrustAsk })
 }
 
@@ -166,16 +175,35 @@ func grokAtBox(lines []string) (grokBox, NotReady, string) {
 	return box, Ready, ""
 }
 
+func grokFocusHidden(lines []string) bool {
+	last := lines[len(lines)-1]
+	return strings.Contains(last, grokDashboard) && !slices.ContainsFunc(grokFooterHints(last), func(h string) bool {
+		return h == grokModeHint || h == grokSendHint || strings.HasSuffix(h, grokNewline)
+	})
+}
+
+func grokAtRest(lines []string) (box grokBox, r NotReady, why string) {
+	box, r, why = grokAtBox(lines)
+	if r == Ready && box.typed() == grokPlaceholder && grokFocusHidden(lines) {
+		return grokBox{}, NotReadyNoInput, GrokUnfocusedWhy
+	}
+	return box, r, why
+}
+
 func GrokReadiness(screen string) (NotReady, string) {
-	_, r, why := grokAtBox(cleanLines(screen))
-	if r == NotReadyWorking {
+	lines := cleanLines(screen)
+	box, r, why := grokAtRest(lines)
+	switch {
+	case r == NotReadyWorking:
 		return r, WorkingWhy + WorkingAdvice
+	case r == Ready && box.typed() != "" && grokFocusHidden(lines):
+		return NotReadyNoInput, GrokUnreadWhy
 	}
 	return r, why
 }
 
 func GrokNotIdle(screen string) string {
-	box, r, why := grokAtBox(cleanLines(screen))
+	box, r, why := grokAtRest(cleanLines(screen))
 	switch {
 	case r == Ready && box.typed() != "":
 		return GrokDraftWhy
@@ -239,7 +267,7 @@ func grokTextProblem(text string) string {
 }
 
 func grokQuitReady(screen string) string {
-	switch box, r, why := grokAtBox(cleanLines(screen)); {
+	switch box, r, why := grokAtRest(cleanLines(screen)); {
 	case r == NotReadyAsking:
 		return HeldByQuestion
 	case r == NotReadyWorking:
@@ -284,7 +312,7 @@ func grokSeenIdle(screen string, box grokBox) bool {
 		return false
 	}
 	hints := grokFooterHints(lines[len(lines)-1])
-	if !slices.Contains(hints, grokEmptyIdleHints[0]) {
+	if !slices.Contains(hints, grokModeHint) && !slices.Contains(hints, grokArchiveHint) {
 		return false
 	}
 	for _, h := range hints {

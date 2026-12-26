@@ -30,7 +30,7 @@ func (m *Model) owedNow() string {
 	if m.tv.RestoreWaiting() {
 		return "a restore you asked for has not started yet"
 	}
-	if m.home.closeSaid.leftOut != "" {
+	if m.home.closeSaid.leftOut != "" || len(m.home.closeSaid.bare) > 0 {
 		return "what a close left out is still to be read (y takes it away)"
 	}
 	if why := m.owedElsewhere(); why != "" {

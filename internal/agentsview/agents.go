@@ -49,6 +49,7 @@ const (
 // ClaudePollMsg is the answer to one "list the sessions" call.
 type ClaudePollMsg struct {
 	startsLook    startsLook
+	behind        map[string]BackgroundRun
 	Sessions      []claudecode.Session
 	ClaudeUnknown bool
 	// ShellOnly are the unlisted start records the poll checked, and whether
@@ -151,6 +152,7 @@ type agentsState struct {
 	Stopped       bool          // Arbor is quitting: no new work
 	Found         bool          // the claude program was found on PATH
 	OthersFound   bool
+	Looked        bool
 	ClaudeUnknown bool
 	// ClaudeListFailed is set while the latest poll's Claude Code list
 	// failed: the poll took in everything else, with the last good list.
@@ -318,6 +320,8 @@ type agentsState struct {
 	ShowWorktrees bool
 	wtReader      worktreeStatter
 
+	Behind map[string]BackgroundRun
+
 	// openAll lays every project and every lead's workers out open while the
 	// Tree looks up a row (see treeRows). It is set only for that call.
 	openAll bool
@@ -370,7 +374,7 @@ func (m *State) pollNow() tea.Cmd {
 	if !m.claudeEnabled() || a.Stopped || a.Polling {
 		return nil
 	}
-	a.Found = m.claude.Available()
+	a.Found, a.Looked = m.claude.Available(), true
 	found := a.Found
 	a.OthersFound = !found && len(m.otherProgramsInstalled()) > 0
 	if !found && !a.OthersFound {
@@ -428,14 +432,15 @@ func (m *State) pollNow() tea.Cmd {
 	began := time.Now()
 	mcpOn, mcpGen := mcpHanded(), m.mcpOld.gen // Arbor hands its MCP servers to its agents (mcp_old.go)
 	showWorktrees, knownWorkers := a.ShowWorktrees, workersOf(a.Crews)
+	ours, convs := m.parkedSetup()
 	return func() tea.Msg {
 		callCtx, cancel := context.WithTimeout(ctx, callTimeout)
 		defer cancel()
 		stamp := cardsStamp(cardsDir)
-		var sessions []claudecode.Session
+		var sessions, background []claudecode.Session
 		var err error
 		if found {
-			sessions, err = client.List(callCtx, claudecode.ListOptions{All: true})
+			sessions, background, err = client.ListWithBackground(callCtx, claudecode.ListOptions{All: true})
 		}
 		if !found || err != nil {
 			sessions = lastClaude
@@ -464,7 +469,9 @@ func (m *State) pollNow() tea.Cmd {
 		}
 		applyShown(&msg, shown)
 		allCards := liveCardsAll(cardsDir, psStart) // every card whose process is really alive (agents_outside.go)
-		cards := interactiveCards(allCards)         // the cards of the terminal sessions
+		msg.behind = backgroundRuns(background, allCards, convs, userHome, wentOn)
+		msg.Sessions = followParked(userHome, msg.Sessions, background, allCards, ours, wentOn)
+		cards := interactiveCards(allCards) // the cards of the terminal sessions
 		applyCards(msg.Sessions, cards)
 		GiveIDs(msg.Sessions, startedPIDs(startedNow))
 		msg.Starts = cardStarts(msg.Sessions, cards)
@@ -494,6 +501,7 @@ func (m *State) pollNow() tea.Cmd {
 		shownMarks(callCtx, desk, &msg.Tmux, shown)
 		msg.Sessions = withoutOwnChildren(msg.Sessions, msg.Tmux.Throwaway)
 		msg.Outside = outsideSessions(msg.Sessions, cards, msg.Tmux)
+		lookElsewhere(callCtx, desk, msg.Sessions, msg.Tmux.Panes, msg.Outside)
 		msg.Recognised = recogniseOwn(recog, msg.Outside, allCards, msg.Tmux, msg.Projects)
 		if mcpOn {
 			msg.MCPNow, msg.MCPGen = lookMCPNow(ws, msg.Sessions, msg.Tmux), mcpGen
@@ -502,7 +510,7 @@ func (m *State) pollNow() tea.Cmd {
 			msg.Repairs, msg.RepairTried = findRestarted(repair, allCards, msg.Sessions, msg.Tmux, msg.PIDStarts, asked, time.Now())
 			msg.RepairsRead = true
 		}
-		msg.Quiet = AskQuiet(callCtx, desk, runQuiet, QuietTargets(msg.Sessions, msg.Tmux.Names, msg.Tmux.Panes, ownPane, msg.Tmux.Own, slices.Concat(msg.Codex.Panes, msg.OpenCode.Panes, msg.Basic.Panes)))
+		msg.Quiet = AskQuiet(callCtx, desk, runQuiet, QuietTargets(notParked(msg.Sessions), msg.Tmux.Names, msg.Tmux.Panes, ownPane, msg.Tmux.Own, slices.Concat(msg.Codex.Panes, msg.OpenCode.Panes, msg.Basic.Panes)))
 		targets := tokenTargets(userHome, codexHome(userHome), msg.Sessions, msg.Tmux.Names, msg.Codex.Panes,
 			codexConversations(ws, codexHome(userHome), codexOf, msg.Codex.Panes))
 		targets = inTurn(tokenCache, withActivity(targets, claudeActivity(msg.Tmux.Active)))
@@ -678,6 +686,7 @@ func (m *State) handlePoll(msg ClaudePollMsg) tea.Cmd {
 			a.EmptyPolls, a.PollErr, a.Polled = 0, "", true
 		}
 		a.Sessions, a.autoGroups = msg.Sessions, msg.Groups
+		a.Behind = msg.behind
 		a.restore.take(msg)      // agents_restore.go
 		if msg.Projects != nil { // a list that could not be read keeps the old one
 			a.Projects, a.Parents = msg.Projects, msg.Parents
@@ -789,6 +798,8 @@ type Row struct {
 	// lead's live workers (agents_crew.go). Enter opens and closes it.
 	WorkersGroup bool
 
+	Behind BackgroundRun
+
 	// StartLate is set on a "starting" row (unlistedRows) whose agent has
 	// gone longer than a start takes without Claude Code listing it: it may
 	// be waiting on a prompt in its pane.
@@ -860,6 +871,7 @@ func (m *State) agentRowsWith(honorFolds bool) []Row {
 	}
 	for _, p := range m.host.ProjectTrees() { // every project's paused and stopped agents, under that project
 		if rows := withoutListed(p, arborRows(p), byGroup[p.ID], f.ix); len(rows) > 0 {
+			m.markBehind(p, rows)
 			for i := range rows {
 				if starting[rows[i].Key] {
 					rows[i].State, rows[i].Dim = "starting", false
@@ -1728,6 +1740,10 @@ func (m *State) enterRow(row Row, ok bool) tea.Cmd {
 		lost := tracking.LostWords(row.Lost)
 		if lost != "" {
 			lost = ". It comes back " + lost
+		}
+		if row.InBackground() {
+			m.host.SetNotice(row.Name + ": " + behindWhy(row.Behind.Job))
+			return nil
 		}
 		if row.State == StoppedByRestartWords {
 			m.host.SetNotice("Stopped by a restart: w restores it, R restores every agent stopped this way" + lost)

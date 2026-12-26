@@ -45,5 +45,10 @@ func OwnModes() string {
 	for i, words := range order {
 		out[i] = JoinNames(names[words], "and") + ": " + words + "."
 	}
+	for _, k := range kinds {
+		if k.OwnModeExcept != "" {
+			out = append(out, k.OwnModeExcept)
+		}
+	}
 	return strings.Join(out, " ")
 }

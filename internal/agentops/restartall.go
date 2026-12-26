@@ -195,6 +195,7 @@ type restartStepMsg struct {
 	Err  error
 	// ClaimKey is the start claim given back with this answer (startclaim.go).
 	ClaimKey string
+	Told     bool
 	// Report is the report the start gave the agent
 	// (tmuxdesk.WithReportSink), zero when it gave none.
 	Report tmuxdesk.Report
@@ -792,11 +793,11 @@ func (m *State) restartView() string {
 		if !it.Own {
 			mark = " [not started by Arbor]"
 		}
-		status := ""
+		status, wayOut := "", it.Left.WayOut(common.CleanLine(it.Row.Name, 40))
 		if working {
-			status = "  " + run.status(i)
+			status, wayOut = "  "+run.status(i), ""
 		}
-		b.WriteString("  " + common.CleanLine(it.Row.Name, 40) + " (" + common.CleanLine(it.Row.Project, 30) + ")" + mark + it.Left.Words() + status + "\n")
+		b.WriteString("  " + common.CleanLine(it.Row.Name, 40) + " (" + common.CleanLine(it.Row.Project, 30) + ")" + mark + it.Left.Words() + wayOut + status + "\n")
 	}
 	if len(run.ByHand) > 0 {
 		b.WriteString("\nLeft out (started by hand; :restart NAME takes one): " + agentNames(run.ByHand) + "\n")
@@ -892,11 +893,16 @@ func (m *State) restartStep(i int) tea.Cmd {
 	if reported {
 		oldReport = node.ReportAs
 	}
+	var handover *tree.Handover
+	if node != nil {
+		handover = node.Handover
+	}
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 4*foldTimeout)
 		defer cancel()
 		out := restartStepMsg{Index: i, Project: project, ClaimKey: it.Row.SessionID, WasState: wasState, WasStatus: wasStatus, Noted: noted}
 		ctx = tmuxdesk.WithReportSink(tracking.StartAgainContext(ctx, it.Left.Barred), &out.Report)
+		ctx = tracking.WithHandover(ctx, handover, &out.Told)
 		if reported {
 			ctx = tmuxdesk.WithOldReport(tmuxdesk.WithReported(ctx, it.Row.SessionID), oldReport)
 		}
@@ -1193,6 +1199,7 @@ func (m *State) handleRestartStep(msg restartStepMsg) tea.Cmd {
 			m.noteOwnStart(n)
 			tracking.Replacing(n, tracking.Proc{PID: it.Row.PID, Start: it.Row.ProcStart}) // the row's process, listed until the next poll
 			keepContinued(n, it.Row.SessionID)
+			tracking.HandoverMoved(n, msg.Told, it.Row.SessionID)
 			m.takeReport(n, msg.Report)
 			if msg.Pane.Session != "" {
 				startedAs(n, msg.Pane.Session) // restore.go

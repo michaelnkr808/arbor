@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"math"
 	"os"
 	"path/filepath"
@@ -29,6 +30,7 @@ const (
 	turnMaxCaptures = 2
 	turnSweepEvery  = 10 * time.Minute
 	turnGCEvery     = time.Hour
+	turnLooseMost   = 2000
 	turnRetryFirst  = time.Minute
 	turnRetryMost   = 30 * time.Minute
 )
@@ -271,7 +273,11 @@ type turnStore interface {
 	workspace.TurnRefs
 	Capture(ctx context.Context, workTree, prevBase string) (*gitwork.TurnCapture, error)
 	UpdateTurnRef(ctx context.Context, ref, record string) error
-	GC(ctx context.Context) error
+}
+
+type turnTidier interface {
+	Tidy(ctx context.Context, bases []string) error
+	LooseObjects() int
 }
 
 type gitTurnOps struct{ g *gitwork.Git }
@@ -288,8 +294,13 @@ func (o gitTurnOps) WorktreeRoots(ctx context.Context, dir string) ([]string, er
 		return nil, err
 	}
 	var roots []string
-	for _, w := range review.ParseWorktrees(out) {
-		roots = append(roots, w.Dir)
+	for _, one := range strings.Split(string(out), "\n\n") {
+		if strings.Contains(one+"\n", "\nbare\n") {
+			continue
+		}
+		for _, w := range review.ParseWorktrees([]byte(one)) {
+			roots = append(roots, w.Dir)
+		}
 	}
 	if len(roots) == 0 {
 		return nil, errors.New("git listed no worktrees")
@@ -379,6 +390,10 @@ func mergeTurnJobs(a, b *turnJob) *turnJob {
 		out.agents[k] = n
 	}
 	out.notes = unionWords(a.notes, b.notes)
+	if a.edge == workspace.TurnEdgeEnd && b.edge == workspace.TurnEdgeStart {
+		out.unclear = true
+		out.notes = unionWords(out.notes, []string{turnNoteFoldedGap})
+	}
 	return out
 }
 
@@ -481,6 +496,7 @@ type turnEngine struct {
 	trees      map[string]*turnTree
 	pumping    bool
 	sweepDue   bool
+	sweeping   bool
 	lastSweep  time.Time
 	writer     *workspace.TurnsWriter
 	wake       chan struct{}
@@ -492,6 +508,7 @@ type turnEngine struct {
 	repairs   map[string]workspace.TurnRepair
 	repoLocks map[string]*sync.RWMutex
 	lastGC    map[string]time.Time
+	untidy    map[string]bool
 }
 
 func newTurnEngine(ws *workspace.Workspace, ops turnOps) *turnEngine {
@@ -501,7 +518,7 @@ func newTurnEngine(ws *workspace.Workspace, ops turnOps) *turnEngine {
 		resolving: map[string]bool{}, held: map[string][]turnEdge{}, trees: map[string]*turnTree{},
 		wake: make(chan struct{}, 1), slots: make(chan struct{}, turnMaxCaptures),
 		stores: map[string]turnStore{}, repaired: map[string]bool{}, repairs: map[string]workspace.TurnRepair{},
-		repoLocks: map[string]*sync.RWMutex{}, lastGC: map[string]time.Time{},
+		repoLocks: map[string]*sync.RWMutex{}, lastGC: map[string]time.Time{}, untidy: map[string]bool{},
 	}
 }
 
@@ -634,7 +651,7 @@ func (e *turnEngine) applyLocked(root string, ed turnEdge) {
 }
 
 func (e *turnEngine) workLocked() bool {
-	if len(e.unresolved) > 0 || e.sweepDue {
+	if len(e.unresolved) > 0 || e.sweepDue && !e.sweeping {
 		return true
 	}
 	for _, t := range e.trees {
@@ -671,16 +688,23 @@ func (e *turnEngine) pump(ctx context.Context) {
 		e.mu.Lock()
 		dirs := e.unresolved
 		e.unresolved = nil
-		sweep := e.sweepDue
-		e.sweepDue = false
 		e.mu.Unlock()
 		if len(dirs) > 0 {
 			e.resolve(ctx, dirs)
 		}
-		if sweep {
-			e.sweep(ctx)
-		}
 		e.mu.Lock()
+		if e.sweepDue && !e.sweeping {
+			e.sweepDue, e.sweeping = false, true
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				e.sweep(ctx)
+				e.mu.Lock()
+				e.sweeping = false
+				e.mu.Unlock()
+				e.poke()
+			}()
+		}
 		roots := make([]string, 0, len(e.trees))
 		for r := range e.trees {
 			roots = append(roots, r)
@@ -699,7 +723,7 @@ func (e *turnEngine) pump(ctx context.Context) {
 			}
 			busy = busy || t.running
 		}
-		if !busy && len(e.unresolved) == 0 && !e.sweepDue || ctx.Err() != nil {
+		if !busy && len(e.unresolved) == 0 && (!e.sweepDue || e.sweeping) || ctx.Err() != nil {
 			e.pumping = false
 			e.mu.Unlock()
 			wg.Wait()
@@ -745,20 +769,31 @@ func (e *turnEngine) resolve(ctx context.Context, dirs []string) {
 }
 
 func (e *turnEngine) drain(ctx context.Context, t *turnTree) {
+	rl := e.repoLock(t.repoID)
 	for {
+		rl.RLock()
+		e.slots <- struct{}{}
 		e.mu.Lock()
 		j := t.job
 		t.job = nil
-		if j == nil || ctx.Err() != nil {
+		done := j == nil || ctx.Err() != nil
+		if done {
 			t.running = false
-			e.mu.Unlock()
+		}
+		e.mu.Unlock()
+		var st turnStore
+		if !done {
+			st = e.runJob(ctx, t, j)
+		}
+		<-e.slots
+		rl.RUnlock()
+		if done {
 			e.poke()
 			return
 		}
-		e.mu.Unlock()
-		e.slots <- struct{}{}
-		e.runJob(ctx, t, j)
-		<-e.slots
+		if st != nil {
+			e.collect(ctx, st, t.repoID)
+		}
 	}
 }
 
@@ -823,24 +858,23 @@ func turnRefusal(err error) bool {
 		errors.Is(err, gitwork.ErrTurnsSparse) || errors.Is(err, gitwork.ErrTurnsNotTop)
 }
 
-func (e *turnEngine) runJob(ctx context.Context, t *turnTree, j *turnJob) {
+func (e *turnEngine) runJob(ctx context.Context, t *turnTree, j *turnJob) turnStore {
 	w := e.holdWriter()
 	if w == nil {
-		return
+		return nil
 	}
 	st, err := e.prepare(ctx, w, t.repoID, t.root)
 	if err != nil {
 		e.fail(t.root, err)
-		return
+		return nil
 	}
 	dropped, err := e.capture(ctx, w, st, t, j)
 	if err != nil {
 		e.fail(t.root, err)
-		return
+		return nil
 	}
-	if len(dropped) > 0 {
-		e.collect(ctx, st, t)
-	}
+	e.dropped(t.repoID, dropped)
+	return st
 }
 
 func (e *turnEngine) fail(root string, err error) {
@@ -857,9 +891,6 @@ func (e *turnEngine) fail(root string, err error) {
 }
 
 func (e *turnEngine) capture(ctx context.Context, w *workspace.TurnsWriter, st turnStore, t *turnTree, j *turnJob) ([]string, error) {
-	rl := e.repoLock(t.repoID)
-	rl.RLock()
-	defer rl.RUnlock()
 	e.mu.Lock()
 	base, loaded, snapAt := t.base, t.loaded, t.snapAt
 	e.mu.Unlock()
@@ -929,7 +960,7 @@ func (e *turnEngine) capture(ctx context.Context, w *workspace.TurnsWriter, st t
 		entry.Working = j.names()
 	}
 	if j.foldedGap {
-		entry.Notes = append(entry.Notes, turnNoteFoldedGap)
+		entry.Notes = unionWords(entry.Notes, []string{turnNoteFoldedGap})
 		unclear = true
 	}
 	if foldEdits {
@@ -1021,55 +1052,69 @@ func turnSnapTime(c *gitwork.TurnCapture, now time.Time) time.Time {
 	return c.End
 }
 
-func (e *turnEngine) repoQuiet(repoID string, self *turnTree) bool {
-	for _, t := range e.trees {
-		if t.repoID != repoID {
-			continue
-		}
-		if len(t.open) > 0 || t.job != nil || t.running && t != self {
-			return false
-		}
+func (e *turnEngine) dropped(repoID string, refs []string) {
+	if len(refs) == 0 {
+		return
 	}
-	return true
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.untidy[repoID] = true
 }
 
-func (e *turnEngine) collect(ctx context.Context, st turnStore, self *turnTree) {
-	e.mu.Lock()
-	due := e.now().Sub(e.lastGC[self.repoID]) >= turnGCEvery && e.repoQuiet(self.repoID, self)
-	e.mu.Unlock()
-	if !due {
+func (e *turnEngine) collect(ctx context.Context, st turnStore, repoID string) {
+	tidier, ok := st.(turnTidier)
+	if !ok {
 		return
 	}
-	rl := e.repoLock(self.repoID)
+	e.mu.Lock()
+	due, untidy := e.now().Sub(e.lastGC[repoID]) >= turnGCEvery, e.untidy[repoID]
+	e.mu.Unlock()
+	if !due || !untidy && tidier.LooseObjects() < turnLooseMost {
+		return
+	}
+	rl := e.repoLock(repoID)
 	rl.Lock()
 	defer rl.Unlock()
+	tl, err := e.ws.ReadTimeline(repoID)
+	if err != nil {
+		return
+	}
 	e.mu.Lock()
-	if !e.repoQuiet(self.repoID, self) {
+	if e.now().Sub(e.lastGC[repoID]) < turnGCEvery {
 		e.mu.Unlock()
 		return
 	}
-	e.lastGC[self.repoID] = e.now()
-	var trees []*turnTree
-	for _, t := range e.trees {
-		if t.repoID == self.repoID && t.loaded {
-			trees = append(trees, t)
-		}
-	}
+	e.lastGC[repoID] = e.now()
+	bases := e.basesLocked(repoID, tl)
 	e.mu.Unlock()
-	if err := st.GC(ctx); err != nil {
-		e.fail(self.root, err)
+	if err := tidier.Tidy(ctx, bases); err != nil {
 		return
 	}
-	for _, t := range trees {
-		c, err := st.Capture(ctx, t.root, "")
-		e.mu.Lock()
-		if err != nil {
-			t.base, t.loaded, t.snapAt = "", true, time.Time{}
-		} else {
-			t.base, t.loaded, t.snapAt = c.Base, true, turnSnapTime(c, e.now())
+	e.mu.Lock()
+	delete(e.untidy, repoID)
+	e.mu.Unlock()
+}
+
+func (e *turnEngine) basesLocked(repoID string, tl workspace.Timeline) []string {
+	seen := map[string]bool{"": true}
+	var out []string
+	add := func(base string) {
+		if !seen[base] {
+			seen[base] = true
+			out = append(out, base)
 		}
-		e.mu.Unlock()
 	}
+	for _, tr := range tl.Trees {
+		base, _ := lastBase(tl, tr.Root)
+		add(base)
+	}
+	for _, t := range e.trees {
+		if t.repoID == repoID && t.loaded {
+			add(t.base)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 func (e *turnEngine) sweep(ctx context.Context) {
@@ -1092,17 +1137,22 @@ func (e *turnEngine) sweep(ctx context.Context) {
 		}
 		var live []string
 		for _, tr := range tl.Trees {
-			if _, err := os.Lstat(tr.Root); err == nil {
+			if liveTurnRoot(ops, id, tr.Root) {
 				live = append(live, tr.Root)
 			}
 		}
-		listed, ok := e.listedWorktrees(ctx, ops, live)
+		for _, root := range e.knownRoots(id) {
+			if liveTurnRoot(ops, id, root) {
+				live = append(live, root)
+			}
+		}
+		listed, whole, ok := e.listedWorktrees(ctx, ops, id, live)
 		if !ok {
 			continue
 		}
 		var gone []string
 		for _, tr := range tl.Trees {
-			if !listed[tr.Root] {
+			if !listed[tr.Root] && turnRootGone(ops, id, tr.Root, whole) {
 				gone = append(gone, tr.Root)
 			}
 		}
@@ -1113,27 +1163,62 @@ func (e *turnEngine) sweep(ctx context.Context) {
 		rl := e.repoLock(id)
 		rl.RLock()
 		if len(gone) > 0 {
-			_, _ = w.DropTurnTrees(id, gone, st)
+			refs, _ := w.DropTurnTrees(id, gone, st)
+			e.dropped(id, refs)
 		}
-		_, _ = w.PruneTurns(id, st)
+		refs, _ := w.PruneTurns(id, st)
+		e.dropped(id, refs)
 		rl.RUnlock()
+		e.collect(ctx, st, id)
 	}
 }
 
-func (e *turnEngine) listedWorktrees(ctx context.Context, ops turnOps, live []string) (map[string]bool, bool) {
+func (e *turnEngine) knownRoots(repoID string) []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	var out []string
+	for root, t := range e.trees {
+		if t.repoID == repoID {
+			out = append(out, root)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func liveTurnRoot(ops turnOps, repoID, root string) bool {
+	if _, err := os.Lstat(root); err != nil {
+		return false
+	}
+	id, err := ops.RepoID(root)
+	return err == nil && id == repoID
+}
+
+func turnRootGone(ops turnOps, repoID, root string, whole bool) bool {
+	if _, err := os.Lstat(root); err != nil {
+		return whole && errors.Is(err, fs.ErrNotExist)
+	}
+	id, err := ops.RepoID(root)
+	return err == nil && id != repoID
+}
+
+func (e *turnEngine) listedWorktrees(ctx context.Context, ops turnOps, repoID string, live []string) (listed map[string]bool, whole, ok bool) {
 	for _, root := range live {
 		dirs, err := ops.WorktreeRoots(ctx, root)
 		if err != nil {
 			continue
 		}
-		listed := map[string]bool{}
+		listed, whole := map[string]bool{}, true
 		for _, d := range dirs {
+			if _, err := os.Lstat(d); err == nil && !liveTurnRoot(ops, repoID, d) {
+				whole = false
+			}
 			listed[filepath.Clean(d)] = true
 			listed[resolvedTurnPath(d)] = true
 		}
-		return listed, true
+		return listed, whole, true
 	}
-	return nil, false
+	return nil, false, false
 }
 
 func resolvedTurnPath(p string) string {

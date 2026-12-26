@@ -205,6 +205,8 @@ func oneStateOf(r agentsview.Row) (string, ui.OneClass) {
 		return "ended", ui.OneIdle
 	case r.Warn && r.Rank == agentsview.RankNeedsYou:
 		return "asks", ui.OneNeedsYou
+	case r.InBackground():
+		return "away", ui.OneIdle
 	case r.State == "paused":
 		return "paused", ui.OneIdle
 	case r.State == agentsview.StoppedByRestartWords:
@@ -453,6 +455,9 @@ func (m *Model) oneLines() []oneLine {
 			hint = stoppedHint
 		case "live":
 			hint = liveHint
+		}
+		if s := r.Session; s != nil && s.AlsoRuns != "" {
+			hint = "also in the background: claude stop " + s.AlsoRuns
 		}
 		if hint != "" {
 			if last == "" {
@@ -871,7 +876,7 @@ func (m *Model) oneDraw() string {
 		case r.Remote != nil: // the title counts this computer's projects and agents
 		case r.Head && r.ProjectID != "" && r.ProjectID != agentsview.RecentKey:
 			projects++
-		case oneIsAgent(r) && !r.Worker && r.ProjectID != agentsview.RecentKey && (r.NodeID == "" && !r.Dim || r.State == agentsview.StoppedByRestartWords || r.State == agentsview.LookingWords):
+		case oneIsAgent(r) && !r.Worker && r.ProjectID != agentsview.RecentKey && (r.NodeID == "" && !r.Dim || r.InBackground() || r.State == agentsview.StoppedByRestartWords || r.State == agentsview.LookingWords):
 			agents++
 		}
 	}
@@ -967,7 +972,10 @@ func (m *Model) oneBottom(needs int) string {
 	if msg := m.statusMessage(); msg != "" {
 		// A notice too long for one row (Arbor's pane is only the list while
 		// another pane is shown) goes on a second row instead of being cut off.
-		note := m.noteLines(msg, 3)
+		note := m.noteLines(msg, m.noteRows())
+		if msg == m.home.closeSaid.line && !m.closeEndShows() {
+			note = strings.Join(append([]string{note}, m.closeLeftRows()...), "\n")
+		}
 		m.floatRows = strings.Count(note, "\n")
 		return note
 	}
@@ -975,7 +983,7 @@ func (m *Model) oneBottom(needs int) string {
 		return ui.RenderOneNote(pending, m.width)
 	}
 	if note := m.agents.StatusNote(); note != "" && !m.oneOverlayOpen() {
-		return ui.RenderOneAmber(note, m.width) // claude missing, or the last poll failed (agentsview)
+		return m.withCloseLeft(ui.RenderOneAmber(note, m.width)) // claude missing, or the last poll failed (agentsview)
 	}
 	if m.one.overlay == ovPipeline && m.pipe.pick != "" {
 		var keys []string
@@ -984,7 +992,7 @@ func (m *Model) oneBottom(needs int) string {
 		}
 		return ui.RenderOneNote(strings.Join(keys, "   "), m.width)
 	}
-	return ui.RenderOneBar(m.oneBar(needs))
+	return m.withCloseLeft(ui.RenderOneBar(m.oneBar(needs)))
 }
 
 func (m *Model) questionRows(usual int) int {
@@ -1034,6 +1042,11 @@ func (m *Model) noteLines(msg string, maxLines int) string {
 		out = append(out, ui.RenderOneNote(l, m.width))
 	}
 	return strings.Join(out, "\n")
+}
+
+func (m *Model) noteRows() int {
+	const cells = 320
+	return max(3, min((cells+m.width-1)/max(1, m.width), m.height/4))
 }
 
 // amberLines is noteLines in the amber of a wait: every word stays readable.

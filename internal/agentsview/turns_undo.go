@@ -937,7 +937,8 @@ func (o engineUndo) run(ctx context.Context, r turnUndoReq) turnUndoMsg {
 	}
 	if err == nil {
 		e.settleRoot(r.root, after.Base, turnSnapTime(after, e.now()))
-		_, _ = w.PruneTurns(repoID, st)
+		refs, _ := w.PruneTurns(repoID, st)
+		e.dropped(repoID, refs)
 	}
 	rl.Unlock()
 	out := turnUndoMsg{result: res, err: applyErr}

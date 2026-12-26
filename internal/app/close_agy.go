@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -119,7 +120,7 @@ func (m *Model) closeScreenSummaryCmd(r *closeState, answer func(string) string)
 		defer cancel()
 		screen, err := read(ctx, pane)
 		if err == nil {
-			msg.done = closeAgyDone(answer(screen))
+			msg.said, msg.done = closeAgyEnding(answer(screen))
 		}
 		return msg
 	}
@@ -137,7 +138,7 @@ var closeStartAgy = func(m *Model) func(ctx context.Context, dir, name string, s
 // first message (CloseFirstText) goes with the start, after its identity's
 // prompt.
 func (m *Model) closeStartAgyCmd(r *closeState, n *tree.Node) tea.Cmd {
-	start, dir, name, token, project, skip := closeStartAgy(m), r.dir, r.name, r.token, r.projectID, n.SkipPermissions
+	start, dir, name, token, project, skip := closeStartAgy(m), r.dir, r.name, r.token, r.projectID, n.SkipPermissions && !r.left.Barred
 	lead, brief := r.lead, r.briefPath
 	old := ""
 	if r.oldID != "" {
@@ -145,18 +146,19 @@ func (m *Model) closeStartAgyCmd(r *closeState, n *tree.Node) tea.Cmd {
 	}
 	identify := m.agents.Identifier()
 	ws, key := m.ws, r.claimKey
+	handover, ctx := m.closeHandover(r, old), closeIdentityContext(r)
 	return func() tea.Msg {
 		_ = ws.StageCloseJournal(key, token, workspace.CloseStarting, "")
-		greeting := ""
+		greeting, ctx := "", agentsview.WithHandover(ctx, handover())
 		if lead {
 			greeting = CloseFirstText(brief, newestDecisionsLog(dir), old)
 		}
-		fresh, err := start(context.Background(), dir, name, skip, greeting)
+		fresh, err := start(ctx, dir, name, skip, greeting)
 		var pstart, server string
 		if err == nil {
 			pstart, server = identify(context.Background(), fresh.Started.PID)
 		}
-		return closeStartedMsg{token: token, project: project, st: fresh.Started, agy: &fresh, start: pstart, server: server, err: err}
+		return closeStartedMsg{token: token, project: project, st: fresh.Started, agy: &fresh, start: pstart, server: server, err: err, told: cmp.Or(greeting, agentsview.ToldIn(ctx))}
 	}
 }
 
@@ -185,10 +187,11 @@ func (m *Model) closeStartedFresh(r *closeState, msg closeStartedMsg, k programs
 		tracking.WriteProcess(n, tracking.Written{Pane: tracking.Pane{Server: msg.server, Session: st.Name, ID: st.Pane, First: tracking.Proc{PID: st.PID, Start: msg.start}}, At: time.Now()})
 		closeKeyAs(n, st.Name)
 		_ = t.SetClaudeState(n.ID, "", tree.StatusIdle)
+		lost := m.closeIdentitySaid(r, n)
 		m.agents.NoteRestarted(agentsview.RestoreSpec{Runtime: n.AgentRuntime, Dir: r.dir, Name: r.name, Model: n.AgentModel, Skip: n.SkipPermissions,
 			Role: n.AgentRole, Effort: n.AgentEffort, Permission: n.AgentPermission, Flags: n.AgentFlags, OwnerName: n.AgentName, AskedName: n.AskedName, ProjectID: r.projectID},
 			agentsview.Restored{Name: st.Name, Pane: st.Pane, PID: st.PID})
-		said = m.closeModelSaid(r, n)
+		said = m.closeModelSaid(r, n) + lost
 		m.persistKeys()
 	}
 	line := "Agent " + common.Quoted(name) + " closed: started again as a new " + k.Name + " " + word + said
@@ -201,8 +204,12 @@ func (m *Model) closeStartedFresh(r *closeState, msg closeStartedMsg, k programs
 	if r.lead {
 		line += "; its first message went with its start"
 	}
+	if fresh.LinesCut == "" {
+		line += closeToldWords(r)
+	}
 	_ = m.closeLog(r, line)
 	lead := r.lead
+	wayOut := r.left.WayOut(name)
 	release := m.closeClear(r)
 	m.notice = "Closed " + name + ": it starts again as a new " + word + said
 	if st.Note != "" {
@@ -221,6 +228,7 @@ func (m *Model) closeStartedFresh(r *closeState, msg closeStartedMsg, k programs
 	if cut := agentsview.FirstMessageCut(fresh.PromptCut, fresh.LinesCut); cut != "" {
 		m.notice += "; " + cut
 	}
+	m.notice += wayOut
 	return release
 }
 
@@ -231,6 +239,11 @@ func (m *Model) closeStartedFresh(r *closeState, msg closeStartedMsg, k programs
 // The wrap-up's own words name the labels too, but never at the start of its
 // last lines.
 func closeAgyDone(answer string) bool {
+	_, done := closeAgyEnding(answer)
+	return done
+}
+
+func closeAgyEnding(answer string) (string, bool) {
 	lines := strings.Split(strings.TrimSpace(answer), "\n")
 	at := len(lines)
 	for i := len(closeWrapUpEnding) - 1; i >= 0; i-- {
@@ -244,11 +257,11 @@ func closeAgyDone(answer string) bool {
 			}
 		}
 		if found < 0 {
-			return false
+			return "", false
 		}
 		at = found
 	}
-	return true
+	return strings.Join(lines[at:], "\n"), true
 }
 
 // closeAgyWrapRows is how many screen lines one labelled line of the wrap-up

@@ -50,6 +50,19 @@ func (m *State) OnlyOtherPrograms() bool {
 	return m.claudeEnabled() && !m.agents.Found && m.agents.OthersFound
 }
 
+func (m *State) NoPrograms() bool {
+	return m.claudeEnabled() && m.agents.Looked && !m.agents.Found && !m.agents.OthersFound
+}
+
+func ProgramsLookedFor() string {
+	var names []string
+	for _, word := range pickerPrograms {
+		names = append(names, pickerKind(word).Program)
+	}
+	last := len(names) - 1
+	return "Install one of them: " + strings.Join(names[:last], ", ") + " or " + names[last]
+}
+
 func (m *State) ClaudeListUnknown() bool { return m.agents.ClaudeUnknown }
 
 // ClaudeListUnread reports whether the latest poll read no Claude Code list:
