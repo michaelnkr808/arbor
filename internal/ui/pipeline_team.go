@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -527,6 +528,41 @@ func (l lane) rows() int {
 	return n
 }
 
+func fitLanes(lanes []lane, room int, selected string) ([]lane, int) {
+	has := func(l lane) bool {
+		return l.head.ID == selected || slices.ContainsFunc(l.kids, func(k pipeline.TeamNode) bool { return k.ID == selected })
+	}
+	hidden, rows := 0, 0
+	for _, l := range lanes {
+		rows += l.rows()
+	}
+	drop := func() {
+		i := len(lanes) - 1
+		if has(lanes[i]) {
+			i--
+		}
+		hidden += 1 + len(lanes[i].kids)
+		rows -= lanes[i].rows()
+		lanes = slices.Delete(lanes, i, i+1)
+	}
+	for len(lanes) > room {
+		drop()
+	}
+	for i := len(lanes) - 1; i >= 0; i-- {
+		for j := len(lanes[i].kids) - 1; j >= 0 && rows > room && lanes[i].rows() > 1; j-- {
+			if lanes[i].kids[j].ID != selected {
+				lanes[i].kids = slices.Delete(lanes[i].kids, j, j+1)
+				rows--
+				hidden++
+			}
+		}
+	}
+	for rows > room && len(lanes) > 1 {
+		drop()
+	}
+	return lanes, hidden
+}
+
 func teamParts(t pipeline.Team) (top pipeline.TeamNode, lanes []lane, steps []pipeline.TeamNode) {
 	topID := pipeline.YouID
 	if lead, ok := t.Lead(); ok {
@@ -724,10 +760,15 @@ func drawTeamWide(v TeamView, width, height int, picture bool) (*flowCanvas, boo
 	if bh == 0 {
 		bh, gap = 3, 0
 		room := diag - busRows - 1
-		for len(lanes) > 1 && subrows*bh > room {
-			subrows -= lanes[len(lanes)-1].rows()
-			lanes = lanes[:len(lanes)-1]
-			hidden++
+		if len(lanes) > 0 && lanes[0].rows()*bh+busRows > diag {
+			return nil, false
+		}
+		if len(lanes) > 1 && subrows*bh > room {
+			lanes, hidden = fitLanes(lanes, max(1, room/bh), v.Selected)
+			subrows = 0
+			for _, l := range lanes {
+				subrows += l.rows()
+			}
 		}
 		if subrows*bh+busRows > diag {
 			return nil, false
@@ -1613,7 +1654,9 @@ func renderTeamOutline(v TeamView, width, height int) []string {
 			kg = append(kg, label(ke, k.ID)...)
 			marks := []mark{{a: l.head.ID, b: k.ID, from: 4, to: kg.width() - 1}}
 			kg = append(kg, outPickedName(v, k)...)
-			if k.Live() {
+			if k.Tone == pipeline.ToneNeeds {
+				kg.add("  asks you", fcNeeds)
+			} else if k.Live() {
 				kg.add("  live", fcDim)
 			}
 			from := kg.width()

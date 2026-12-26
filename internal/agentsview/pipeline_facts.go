@@ -34,6 +34,8 @@ type PipelineProject struct {
 type PipelineAgent struct {
 	Row  Row
 	Lead bool // the project's lead
+
+	StartedBy string
 	// Dir is the folder the agent works in ("" when unknown); for a crew
 	// worker it is its own worktree ("" when it has none).
 	Dir string
@@ -140,7 +142,26 @@ func (m *State) PipelineFacts() ([]PipelineProject, []PipelineAgent) {
 			agents = append(agents, wa)
 		}
 	}
+	m.pipelineStarters(agents)
 	return projects, agents
+}
+
+func (m *State) pipelineStarters(agents []PipelineAgent) {
+	for i := range agents {
+		parent, ok := m.workerParentOf(agents[i].Row)
+		if !ok {
+			continue
+		}
+		for _, s := range agents {
+			if s.Row.ProjectID != agents[i].Row.ProjectID || !m.rowCalled(s.Row, parent) {
+				continue
+			}
+			if _, worker := m.workerParentOf(s.Row); !worker {
+				agents[i].StartedBy = s.Row.Key
+				break
+			}
+		}
+	}
 }
 
 func (m *State) pipelineLines(pa *PipelineAgent) {

@@ -49,6 +49,7 @@ type TeamHandoff struct {
 type TeamMember struct {
 	Agent      Agent
 	Specialist bool
+	StartedBy  string
 	Since      time.Time
 	Asks       string
 	AsksAt     time.Time
@@ -439,6 +440,12 @@ func BuildTeam(f TeamFacts) Team {
 	for _, m := range members {
 		isKey[m.Agent.Key] = true
 	}
+	hasOwn := map[string]bool{}
+	for _, m := range members {
+		if m.Agent.Role == "worker" {
+			hasOwn[m.Agent.LeadKey] = true
+		}
+	}
 	var rest []TeamMember
 	for _, m := range members {
 		if lead != nil && m.Agent.Key == lead.Agent.Key {
@@ -446,6 +453,11 @@ func BuildTeam(f TeamFacts) Team {
 		}
 		if m.Agent.Role == "worker" && m.Agent.LeadKey != "" && isKey[m.Agent.LeadKey] {
 			workersOf[m.Agent.LeadKey] = append(workersOf[m.Agent.LeadKey], m)
+			continue
+		}
+		s, ok := byKey[m.StartedBy]
+		if ok && m.StartedBy != m.Agent.Key && !m.Specialist && !hasOwn[m.Agent.Key] && s.StartedBy == "" && (lead == nil || m.StartedBy != lead.Agent.Key) {
+			workersOf[m.StartedBy] = append(workersOf[m.StartedBy], m)
 			continue
 		}
 		rest = append(rest, m)
