@@ -135,6 +135,7 @@ type PaneOwner struct {
 	Marked bool
 	Asked  string
 	Active int64
+	Size   string
 }
 
 // PaneOwnerInfo is PaneOwners with the pane id of each pane as well, from the
@@ -163,7 +164,7 @@ func (d *Desk) PaneOwnerInfo(ctx context.Context) (map[int]PaneOwner, error) {
 // A pane an Arbor shows beside itself (it carries @arbor-origin) gets an "o"
 // before its pid, so a poll knows when to read whose it is (ShownOrigins) with
 // no extra call when no Arbor shows anything.
-const paneOwnerFormat = "#{?" + ViewerOption + ",v,}#{?" + originOption + ",o,}#{pane_pid} #{window_activity}\t#{session_name}\t#{pane_id}\t#{pane_start_path}\t#{@arbor-project}\t#{@arbor-flags}\t#{" + MCPOption + "}\t#{" + MCPToolsOption + "}\t#{" + AskedOption + "}"
+const paneOwnerFormat = "#{?" + ViewerOption + ",v,}#{?" + originOption + ",o,}#{pane_pid} #{window_activity} #{pane_width}x#{pane_height}\t#{session_name}\t#{pane_id}\t#{pane_start_path}\t#{@arbor-project}\t#{@arbor-flags}\t#{" + MCPOption + "}\t#{" + MCPToolsOption + "}\t#{" + AskedOption + "}"
 
 // parsePaneOwners turns the list-panes output into a pid to owner map. A line
 // without a pane id at its end (the older two-field shape) has an empty one.
@@ -209,6 +210,7 @@ func parsePaneOwners(out string) map[int]PaneOwner {
 			owner = PaneOwner{Session: strings.Join(parts[:n-1], "\t"), PaneID: parts[n-1]}
 		}
 		owner.Marked = marked
+		activeText, owner.Size, _ = strings.Cut(activeText, " ")
 		if at, err := strconv.ParseInt(activeText, 10, 64); err == nil {
 			owner.Active = at
 		}

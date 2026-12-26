@@ -50,30 +50,19 @@ func claudeAsked(about string) string {
 
 type askRead struct{ pane, size, about string }
 
-func readAsks(ctx context.Context, desk *tmuxdesk.Desk, sessions []claudecode.Session, panes map[string]string, ownPane string) map[string]askRead {
+func readAsks(ctx context.Context, desk *tmuxdesk.Desk, sessions []claudecode.Session, tmux tmuxResult, ownPane string) map[string]askRead {
 	if desk == nil || !desk.Available() {
 		return nil
 	}
 	k, began, reads := programs.ByID(programs.IDClaudeCode), time.Now(), map[string]askRead{}
 	for _, s := range sessions {
-		pane := panes[s.ID]
+		pane := tmux.Panes[s.ID]
 		if s.State != claudecode.StateNeedsYou || pane == "" || pane == ownPane || time.Since(began) >= asksTime {
 			continue
 		}
 		if text, err := desk.CapturePaneByID(ctx, pane, previewLines); err == nil {
-			reads[s.ID] = askRead{pane: pane, about: askedWords[k.ID](ScreenQuestion(k.Program, text).About)}
+			reads[s.ID] = askRead{pane: pane, size: tmux.Sizes[s.ID], about: askedWords[k.ID](ScreenQuestion(k.Program, text).About)}
 		}
-	}
-	if len(reads) == 0 {
-		return nil
-	}
-	sizes, err := desk.PaneSizes(ctx)
-	if err != nil {
-		return nil
-	}
-	for id, r := range reads {
-		r.size = sizes[r.pane]
-		reads[id] = r
 	}
 	return reads
 }

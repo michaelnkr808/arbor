@@ -176,6 +176,7 @@ type tmuxResult struct {
 	// Arbor did not start it is recorded with the pane (agents_outside.go).
 	PanePIDs map[string]int
 	Active   map[string]int64
+	Sizes    map[string]string
 	// Projects is the @arbor-project option of each agent's session: the
 	// project id Arbor started it for (see tmuxdesk.ProjectOption).
 	Projects map[string]string
@@ -281,7 +282,7 @@ func askTmux(ctx context.Context, desk *tmuxdesk.Desk, sessions []claudecode.Ses
 	if desk == nil || !desk.Available() {
 		return tmuxResult{}
 	}
-	res := tmuxResult{Ok: true, Names: map[string]string{}, Panes: map[string]string{}, PanePIDs: map[string]int{}, Active: map[string]int64{}, Projects: map[string]string{}, Flags: map[string]string{}, MCP: map[string]tmuxdesk.MCPRecord{}, MCPTools: map[string]string{}, Asked: map[string]string{}, Own: knownOwn}
+	res := tmuxResult{Ok: true, Names: map[string]string{}, Panes: map[string]string{}, PanePIDs: map[string]int{}, Active: map[string]int64{}, Sizes: map[string]string{}, Projects: map[string]string{}, Flags: map[string]string{}, MCP: map[string]tmuxdesk.MCPRecord{}, MCPTools: map[string]string{}, Asked: map[string]string{}, Own: knownOwn}
 	if start, _, noted, err := desk.ServerStartNotes(ctx); err == nil { // which server: a restart replaces it (agents_restore.go)
 		res.Server, res.ServerRead = start, true
 		// A session arbor attach looks after for a viewer from another
@@ -355,6 +356,7 @@ func askTmux(ctx context.Context, desk *tmuxdesk.Desk, sessions []claudecode.Ses
 			res.Names[s.ID] = owner.Session
 			res.PanePIDs[s.ID] = panePID
 			res.Active[s.ID] = owner.Active
+			res.Sizes[s.ID] = owner.Size
 			if owner.PaneID != "" {
 				res.Panes[s.ID] = owner.PaneID
 			}

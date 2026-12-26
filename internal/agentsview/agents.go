@@ -513,7 +513,7 @@ func (m *State) pollNow() tea.Cmd {
 			msg.RepairsRead = true
 		}
 		msg.Quiet = AskQuiet(callCtx, desk, runQuiet, QuietTargets(notParked(msg.Sessions), msg.Tmux.Names, msg.Tmux.Panes, ownPane, msg.Tmux.Own, slices.Concat(msg.Codex.Panes, msg.OpenCode.Panes, msg.Basic.Panes)))
-		msg.asks = readAsks(callCtx, desk, notParked(msg.Sessions), msg.Tmux.Panes, ownPane)
+		msg.asks = readAsks(callCtx, desk, notParked(msg.Sessions), msg.Tmux, ownPane)
 		targets := tokenTargets(userHome, codexHome(userHome), msg.Sessions, msg.Tmux.Names, msg.Codex.Panes,
 			codexConversations(ws, codexHome(userHome), codexOf, msg.Codex.Panes))
 		targets = inTurn(tokenCache, withActivity(targets, claudeActivity(msg.Tmux.Active)))
