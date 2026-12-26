@@ -4,6 +4,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/michaelnkr808/arbor/internal/programs"
 )
@@ -37,13 +38,22 @@ func ProgramStrippedEnv(program string) []string {
 // AllKeyVariables are every key variable any start removes: StrippedEnv and
 // every row's programs.Launch.StripEnv, sorted, each once.
 func AllKeyVariables() []string {
+	return slices.Clone(sharedKeyVariables())
+}
+
+func IsKeyVariable(name string) bool {
+	_, found := slices.BinarySearch(sharedKeyVariables(), name)
+	return found
+}
+
+var sharedKeyVariables = sync.OnceValue(func() []string {
 	names := StrippedEnv()
 	for _, k := range programs.All() {
 		names = append(names, k.Launch().StripEnv...)
 	}
 	slices.Sort(names)
 	return slices.Compact(names)
-}
+})
 
 // Environ returns the current environment minus every StrippedEnv name, and
 // minus any name for which extra returns true (extra may be nil). The result

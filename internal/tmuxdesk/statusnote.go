@@ -560,7 +560,11 @@ func (d *Desk) ServerStartNotes(ctx context.Context) (start string, running bool
 	}
 	first, _, _ := strings.Cut(strings.TrimSpace(out), "\n")
 	start, _, _ = strings.Cut(first, "\t")
-	return start, true, StatusNoted(out), nil
+	noted = StatusNoted(out)
+	for i := range noted {
+		noted[i] = strings.Clone(noted[i])
+	}
+	return strings.Clone(start), true, noted, nil
 }
 
 // HealStatus is StatusHeal for this Desk: the running Arbor's poll, which
