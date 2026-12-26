@@ -214,6 +214,9 @@ func parsePaneOwners(out string) map[int]PaneOwner {
 		if at, err := strconv.ParseInt(activeText, 10, 64); err == nil {
 			owner.Active = at
 		}
+		for _, field := range []*string{&owner.Session, &owner.PaneID, &owner.StartPath, &owner.Project, &owner.Flags, &owner.MCP.Print, &owner.MCP.Project, &owner.MCPTools, &owner.Asked, &owner.Size} {
+			*field = strings.Clone(*field)
+		}
 		owners[pid] = owner
 	}
 	return owners
