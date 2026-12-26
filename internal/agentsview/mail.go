@@ -20,14 +20,18 @@ type mailStanding int
 
 const (
 	standsUnknown mailStanding = iota
+	standsUnread
 	standsNot
 	standsSame
 )
 
 func (m *State) mailStands(project, name string, at time.Time) (mailStanding, tree.Process) {
 	for _, p := range m.host.ProjectTrees() {
-		if p.ID != project || p.Tree == nil || p.Held {
+		if p.ID != project {
 			continue
+		}
+		if p.Tree == nil || p.Held {
+			break
 		}
 		stands := standsNot
 		for _, n := range p.Tree.State().Nodes {
@@ -41,7 +45,7 @@ func (m *State) mailStands(project, name string, at time.Time) (mailStanding, tr
 		}
 		return stands, tree.Process{}
 	}
-	return standsUnknown, tree.Process{}
+	return standsUnread, tree.Process{}
 }
 
 func (m *State) mailSettled(key string) bool {
@@ -128,9 +132,9 @@ func (m *State) mailNext() tea.Cmd {
 			delete(h.unsure, mailKey(e))
 			continue
 		}
-		same := stands == standsSame && !projectMessage(m.host.Workspace(), e.Project, e.From, e.To, e.Text)
+		same := (stands == standsSame || stands == standsUnread) && !projectMessage(m.host.Workspace(), e.Project, e.From, e.To, e.Text)
 		again := same && own.TmuxPane == t.Pane.PaneID
-		if same && !again && t.Pane.PaneID != e.Pane && !m.mailSettled(mailKey(e)) {
+		if same && !again && t.Pane.PaneID != e.Pane && (stands == standsUnread || !m.mailSettled(mailKey(e))) {
 			continue
 		}
 		if m.listUnread(t.Program) != "" || m.heldWorking(row) {

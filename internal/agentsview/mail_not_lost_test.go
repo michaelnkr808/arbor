@@ -291,3 +291,25 @@ func TestAMailFolderMessageForAnAgentBeingRestartedIsKept(t *testing.T) {
 		}
 	})
 }
+
+func TestMailWaitsWhileAnotherWindowHoldsTheProject(t *testing.T) {
+	for name, pane := range map[string]string{"in a new pane": "%3", "in the same pane": "%7"} {
+		t.Run(name, func(t *testing.T) {
+			eachMailRig(t, func(t *testing.T, r *mailRig) {
+				r.mail(t, "lead", "run the tests", pane, 90, r.now.Add(-time.Minute))
+				own := r.h.project
+				r.h.project = workspace.Project{ID: "another"}
+				r.h.others = []ProjectTree{{ID: own.ID, Tree: r.h.tree, Held: true}}
+				r.polls(t, 6, time.Minute)
+				if mail := r.mailFile(t); len(mail) != 1 || mail[0].To != "ag" || r.pasted() != 0 {
+					t.Fatalf("mail %+v, held %+v, notice %q", mail, r.heldFile(t), r.h.notice)
+				}
+				r.h.project, r.h.others = own, nil
+				r.polls(t, 3, time.Minute)
+				if r.pasted() != 1 {
+					t.Errorf("pasted %d times, notice %q", r.pasted(), r.h.notice)
+				}
+			})
+		})
+	}
+}

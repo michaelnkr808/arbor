@@ -513,12 +513,15 @@ func (m *State) heldNext() tea.Cmd {
 			if !live || missing {
 				continue
 			}
-			if gone != "" && stands == standsSame {
+			if gone != "" && (stands == standsSame || stands == standsUnread) {
 				continue
 			}
 			why := gone
 			if why == "" {
 				why = heldChanged(m.followHeld(e, row), t, row)
+			}
+			if why != "" && stands == standsUnread {
+				continue
 			}
 			if why != "" && stands == standsSame {
 				if own.TmuxPane == t.Pane.PaneID {
@@ -575,7 +578,7 @@ func (m *State) heldNext() tea.Cmd {
 		}
 		delete(h.missing, key)
 		if gone != "" {
-			return m.stopUnlessUnlisted(key, e, "", m.stopHeld(key, e, gone, missing || stands == standsSame))
+			return m.stopUnlessUnlisted(key, e, "", m.stopHeld(key, e, gone, missing || stands == standsSame || stands == standsUnread))
 		}
 		e = m.followHeld(e, row)
 		if changed := heldChanged(e, t, row); changed != "" {
@@ -583,7 +586,7 @@ func (m *State) heldNext() tea.Cmd {
 				h.sending, h.tried[key] = key, now
 				return m.carryHeld(key, e, t, row, own.TmuxPID)
 			}
-			if stands == standsSame && !m.mailSettled(e.ID) {
+			if stands == standsUnread || stands == standsSame && !m.mailSettled(e.ID) {
 				continue
 			}
 			return m.stopUnlessUnlisted(key, e, t.Pane.PaneID, m.stopHeld(key, e, changed, false))
@@ -593,7 +596,7 @@ func (m *State) heldNext() tea.Cmd {
 		}
 		h.sending, h.tried[key] = key, now
 		var again tea.Cmd
-		if stands == standsSame && own.TmuxPane == t.Pane.PaneID {
+		if stands == standsUnread || stands == standsSame && own.TmuxPane == t.Pane.PaneID {
 			again = m.carryHeld(key, e, t, row, own.TmuxPID)
 		}
 		return m.sendHeld(key, e, t, again)
