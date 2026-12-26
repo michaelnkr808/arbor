@@ -9,12 +9,13 @@ import (
 
 	"github.com/michaelnkr808/arbor/internal/claudecode"
 	"github.com/michaelnkr808/arbor/internal/common"
+	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/workspace"
 )
 
 type seenWait struct {
-	snap  common.AgentSnap
-	began int64
+	snap common.AgentSnap
+	who  workspace.Alerted
 }
 
 func (m *State) alertWaiting(events []common.AgentEvent) {
@@ -23,11 +24,9 @@ func (m *State) alertWaiting(events []common.AgentEvent) {
 		return
 	}
 	if n.alerted == nil {
-		n.alerted = map[string]int64{}
+		n.alerted = map[string]workspace.Alerted{}
 		if kept, err := m.host.Workspace().Alerted(); err == nil {
-			for key, a := range kept {
-				n.alerted[key] = a.Began
-			}
+			maps.Copy(n.alerted, kept)
 		}
 	}
 	said := map[string]bool{}
@@ -38,14 +37,24 @@ func (m *State) alertWaiting(events []common.AgentEvent) {
 	}
 	waits, over := m.waitsNow()
 	before := n.waited
-	n.waited = map[string]int64{}
+	n.waited = map[string]workspace.Alerted{}
+	known := map[string]bool{}
 	var fresh, ended []string
 	for key, w := range waits {
-		n.waited[key] = w.began
-		if began, told := n.alerted[key]; told && began == w.began {
+		was, seen := before[key]
+		for _, known := range []workspace.Alerted{was, n.alerted[key]} {
+			if w.who.PID == 0 && known.Pane == w.who.Pane {
+				w.who.PID = known.PID
+				waits[key] = w
+			}
+		}
+		n.waited[key] = w.who
+		a, told := n.alerted[key]
+		known[key] = told && a.Same(w.who)
+		if known[key] && (a.PID > 0 || w.who.PID == 0) {
 			continue
 		}
-		if began, seen := before[key]; said[key] || seen && began == w.began {
+		if known[key] || said[key] || seen && was.Same(w.who) {
 			fresh = append(fresh, key)
 		}
 	}
@@ -65,10 +74,10 @@ func (m *State) alertWaiting(events []common.AgentEvent) {
 		}
 		for _, key := range fresh {
 			a, told := kept[key]
-			elsewhere[key] = told && a.Began == waits[key].began
-			if !elsewhere[key] {
-				kept[key] = workspace.Alerted{Began: waits[key].began, At: n.Now()}
-			}
+			who := waits[key].who
+			elsewhere[key] = told && a.Told(who)
+			who.At = n.Now()
+			kept[key] = who
 		}
 	})
 	if errors.Is(err, workspace.ErrAlertedBusy) {
@@ -80,8 +89,8 @@ func (m *State) alertWaiting(events []common.AgentEvent) {
 	var late []common.AgentEvent
 	for _, key := range fresh {
 		w := waits[key]
-		n.alerted[key] = w.began
-		if !said[key] && !elsewhere[key] {
+		n.alerted[key] = w.who
+		if !said[key] && !known[key] && !elsewhere[key] {
 			late = append(late, common.AgentEvent{Kind: common.EventNeedsYou, Text: w.snap.Name + " needs you", Name: w.snap.Name, Tmux: w.snap.Tmux, Key: key})
 		}
 	}
@@ -109,9 +118,9 @@ func (m *State) queueTogether(late []common.AgentEvent) {
 
 func (m *State) waitsNow() (waits map[string]seenWait, over []string) {
 	waits = map[string]seenWait{}
-	began := map[string]int64{}
+	who := map[string]workspace.Alerted{}
 	for _, p := range slices.Concat(m.agents.CodexPanes, m.agents.OpenCodePanes, m.agents.BasicPanes) {
-		began[p.Name] = p.Created.Unix()
+		who[programs.ByRuntime(p.Runtime).RowKey(p.Name)] = workspace.Alerted{Began: p.Created.Unix(), Pane: p.PaneID, PID: p.proc}
 	}
 	all := maps.Clone(m.notify.CodexPrev)
 	if all == nil {
@@ -125,7 +134,7 @@ func (m *State) waitsNow() (waits map[string]seenWait, over []string) {
 		case claudecode.StateNeedsYou:
 			w := seenWait{snap: a}
 			if a.Codex {
-				w.began = began[a.Tmux]
+				w.who = who[key]
 			}
 			waits[key] = w
 		case stateStarting, claudecode.StateUnknown:
