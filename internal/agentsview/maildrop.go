@@ -41,13 +41,18 @@ type mailDropPosted struct {
 
 type mailDropsPosted []mailDropPosted
 
-func (m *State) codexSenders() map[string]bool {
-	names, elsewhere := map[string]bool{}, map[string]bool{}
+func (m *State) unreadProjects() map[string]bool {
+	unread := map[string]bool{}
 	for _, p := range m.host.ProjectTrees() {
-		elsewhere[p.ID] = p.Tree == nil || p.Held
+		unread[p.ID] = p.Tree == nil || p.Held
 	}
+	return unread
+}
+
+func (m *State) codexSenders() map[string]bool {
+	names, unread := map[string]bool{}, m.unreadProjects()
 	for _, r := range m.agentRowsWith(false) {
-		if r.Head || r.Remote != nil || r.TmuxName == "" || elsewhere[r.ProjectID] || !programs.ByRuntime(r.Runtime).IsCodex() {
+		if r.Head || r.Remote != nil || r.TmuxName == "" || unread[r.ProjectID] || !programs.ByRuntime(r.Runtime).IsCodex() {
 			continue
 		}
 		names[r.TmuxName] = true
@@ -120,7 +125,7 @@ func (m *State) handleMailDrops(msg mailDropsMsg) tea.Cmd {
 	}
 	var order []string
 	var filed []tea.Cmd
-	byTarget := map[string][]mailDropTaken{}
+	byTarget, unread := map[string][]mailDropTaken{}, m.unreadProjects()
 	for _, t := range msg.taken {
 		from := common.CleanLine(t.agent, common.MaxTitleRunes)
 		if t.err != nil {
@@ -129,6 +134,10 @@ func (m *State) handleMailDrops(msg mailDropsMsg) tea.Cmd {
 			} else {
 				m.host.SetNotice("A message left by " + from + " was not sent: " + common.CleanLine(t.err.Error(), 100))
 			}
+			continue
+		}
+		if _, _, _, unlisted, _ := m.heldAgent(workspace.HeldMessage{Project: t.drop.Project, Agent: t.agent}); unread[t.drop.Project] && !unlisted {
+			filed = append(filed, m.keepMailDrop(t, "Arbor can't read its project right now (another window may be changing it)"))
 			continue
 		}
 		if why := m.mailDropProblem(t.agent, t.drop); why != "" && (m.startsUnseen(t.drop) || m.dropWaits(t.drop)) {
