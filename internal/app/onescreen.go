@@ -914,7 +914,8 @@ func (m *Model) oneDraw() string {
 	panel, panelTitle := m.oneDrawPanel()
 	usageForms, usageWarn := m.oneUsageFigure()
 	drawn := false
-	screen := ui.RenderOneScreen(ui.OneScreen{
+	said := m.agents.AnswerNotice(m.notice)
+	parts := ui.OneScreen{
 		Rows: rows, Title: title, ShortTitle: short, TinyTitle: tiny, ListWidth: m.oneListOuter(),
 		Width: m.width, Height: m.height, Bottom: bottom, Float: m.floatRows,
 		Panel: panel, PanelTitle: panelTitle, PanelDrawn: &drawn,
@@ -922,7 +923,13 @@ func (m *Model) oneDraw() string {
 		Waiting: waiting, WaitingTitle: m.oneWaitingTitle(),
 		HideSummaries: hide, Inbox: m.inbox.Open,
 		ListTop: m.oneListTop(), ListPlace: m.motion.onePlace,
-	})
+	}
+	screen := ui.RenderOneScreen(parts)
+	if m.agents.AnswerNotice(m.notice) != said { // this draw found, or lost, the room for the question
+		parts.Bottom = m.oneBottom(needs)
+		parts.Float = m.floatRows
+		screen = ui.RenderOneScreen(parts)
+	}
 	if !m.inbox.Open {
 		m.motion.onePlace = ""
 	}
@@ -972,7 +979,7 @@ func (m *Model) oneBottom(needs int) string {
 		m.floatRows = strings.Count(out, "\n")
 		return out
 	}
-	if msg := m.statusMessage(); msg != "" {
+	if msg := m.agents.AnswerNotice(m.statusMessage()); msg != "" {
 		// A notice too long for one row (Arbor's pane is only the list while
 		// another pane is shown) goes on a second row instead of being cut off.
 		note := m.noteLines(msg, m.noteRows())

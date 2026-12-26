@@ -409,51 +409,81 @@ type ClaudeDetail struct {
 
 // RenderClaudeDetail draws the details as plain labelled lines.
 func RenderClaudeDetail(d ClaudeDetail, width, height int) string {
-	// When a question waits for an answer, its options come first: the less
-	// important lines are dropped one by one, then the oldest lines of the
-	// question, until the options are on screen (the 80x24 case).
-	// As a last step each option is cut to one line instead of wrapped.
-	drop, skip, short := 0, 0, false
-	head := detailHead(d, drop, skip, short, width)
-	reserve := 0
-	if d.Slim {
-		reserve = 2 // the blank line and the hint line under the message
+	// When a question waits for an answer, it comes first: the less important
+	// lines are dropped one by one, then each option is cut to one line, and
+	// only then lines of the question (FitQuestion).
+	drop := 0
+	lines := wrapAll(detailHead(d, drop), width)
+	for d.AnswerOptions > 0 && drop < detailDroppable && len(lines) > height {
+		drop++
+		lines = wrapAll(detailHead(d, drop), width)
 	}
-	for d.AnswerOptions > 0 && len(wrapAll(head, width)) > height-reserve {
-		if drop < detailDroppable {
-			drop++
-		} else if skip < len(d.Answer)-d.AnswerOptions-1-d.AnswerSubject {
-			skip++
-		} else if !short {
-			short = true
-		} else if skip < len(d.Answer)-d.AnswerOptions-1 {
-			skip = len(d.Answer) - d.AnswerOptions - 1
-			d.Answer = slices.Clone(d.Answer)
-			d.Answer[skip] = "… what it asks about is hidden; Enter shows it"
-		} else {
-			break
-		}
-		head = detailHead(d, drop, skip, short, width)
+	if d.AnswerOptions > 0 && len(lines) > height {
+		split := len(d.Answer) - d.AnswerOptions - 1
+		question, tail := d.Answer[:split], d.Answer[split:]
+		d.Answer = nil
+		lines = append(wrapAll(detailHead(d, drop), width), "")
+		lines = lines[:min(len(lines), max(0, height-d.AnswerOptions))]
+		fitted, _ := FitQuestion(question, tail, d.AnswerSubject, width, height-len(lines))
+		lines = append(lines, fitted...)
 	}
-	lines := wrapAll(head, width)
 	if d.Slim {
 		return clipLines(slimTail(d, lines, width, height), height)
 	}
 	return clipLines(lines, height)
 }
 
+// FitQuestion fits a question and its tail (a blank line, a heading and one
+// line for each option) in height rows. When they are too tall each option is
+// cut to one line first, then lines of the question are left out: the first
+// ones and the last one stay longest, and one line says how many are hidden.
+// The last subject lines of the question are shown whole or not at all, and
+// shown is false when they are not.
+func FitQuestion(question, tail []string, subject, width, height int) (lines []string, shown bool) {
+	width, height = max(1, width), max(1, height)
+	start, options := wrapAll(question, width), wrapAll(tail, width)
+	if len(start)+len(options) > height {
+		options = nil
+		for _, l := range tail {
+			options = append(options, ansi.Truncate(l, width, "…"))
+		}
+	}
+	if len(start)+len(options) <= height {
+		return append(start, options...), true
+	}
+	room := height - len(options)
+	options = options[min(len(options), 2, max(0, 1-room)):]
+	if len(question) == 0 {
+		return options[:min(len(options), height)], true
+	}
+	end := wrapAll(question[len(question)-min(len(question), max(1, subject)):], width)
+	shown = subject == 0 || room > len(end)
+	notice := "… what it asks about is hidden; Enter shows it"
+	if !shown {
+		start, end = nil, nil
+	} else {
+		if room <= len(end) {
+			end = nil
+		}
+		start = start[:len(start)-len(end)]
+		keep := max(0, room-1-len(end))
+		notice = "… " + plural(len(start)-keep, "more line") + " hidden; make this pane taller, or Enter shows the agent"
+		start = start[:keep]
+	}
+	lines = slices.Concat(start, []string{ansi.Truncate(notice, width, "…")}, end, options)
+	return lines[:min(len(lines), height)], shown
+}
+
 // detailDroppable is how many optional lines detailHead can leave out.
 const detailDroppable = 10
 
 // detailHead is the labelled lines at the top of the details. drop leaves out
-// that many of the optional lines, least important first; skip leaves out
-// that many of the first lines of the question under the hint; short cuts
-// each option to one line.
-func detailHead(d ClaudeDetail, drop, skip int, short bool, width int) []string {
+// that many of the optional lines, least important first.
+func detailHead(d ClaudeDetail, drop int) []string {
 	// keep says whether optional line number n (0 = first to go) stays.
 	keep := func(n int) bool { return n >= drop }
 	if d.Slim {
-		return slimHead(d, drop, skip, short, width)
+		return slimHead(d, drop)
 	}
 	head := []string{HeadingStyle.Render(OneLine(d.Name))}
 	if keep(8) {
@@ -480,13 +510,7 @@ func detailHead(d ClaudeDetail, drop, skip int, short bool, width int) []string 
 	}
 	if len(d.Answer) > 0 {
 		head = append(head, "")
-		answer := append([]string(nil), d.Answer[min(skip, len(d.Answer)):]...)
-		if short && d.AnswerOptions > 0 {
-			for i := max(0, len(answer)-d.AnswerOptions+1); i < len(answer); i++ {
-				answer[i] = ansi.Truncate(answer[i], max(1, width), "…")
-			}
-		}
-		head = append(head, answer...)
+		head = append(head, d.Answer...)
 	}
 	if d.ActionNote != "" && keep(0) {
 		head = append(head, "", OneLine(d.ActionNote))
@@ -496,7 +520,7 @@ func detailHead(d ClaudeDetail, drop, skip int, short bool, width int) []string 
 
 // slimHead is the top of the three-part preview: the header line, then only
 // what the agent put there on purpose (the reason it waits) and the answer lines, which carry the options of a prompt.
-func slimHead(d ClaudeDetail, drop, skip int, short bool, width int) []string {
+func slimHead(d ClaudeDetail, drop int) []string {
 	keep := func(n int) bool { return n >= drop }
 	parts := []string{OneLine(d.Project), OneLine(d.State)}
 	if d.Since != "" {
@@ -511,13 +535,7 @@ func slimHead(d ClaudeDetail, drop, skip int, short bool, width int) []string {
 	}
 	if len(d.Answer) > 0 {
 		head = append(head, "")
-		answer := append([]string(nil), d.Answer[min(skip, len(d.Answer)):]...)
-		if short && d.AnswerOptions > 0 {
-			for i := max(0, len(answer)-d.AnswerOptions+1); i < len(answer); i++ {
-				answer[i] = ansi.Truncate(answer[i], max(1, width), "…")
-			}
-		}
-		head = append(head, answer...)
+		head = append(head, d.Answer...)
 	}
 	if d.ActionNote != "" && keep(0) {
 		head = append(head, "", OneLine(d.ActionNote))
