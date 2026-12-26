@@ -1250,14 +1250,16 @@ func (L *teamLayout) drawNode(n pipeline.TeamNode, b nodeBox) {
 		return
 	}
 	var lines []struct {
-		s   string
-		cls fcls
+		s      string
+		cls    fcls
+		fitted bool
 	}
 	add := func(s string, cls fcls) {
 		lines = append(lines, struct {
-			s   string
-			cls fcls
-		}{s, cls})
+			s      string
+			cls    fcls
+			fitted bool
+		}{s: s, cls: cls})
 	}
 	switch n.Kind {
 	case pipeline.NodeYou:
@@ -1308,12 +1310,13 @@ func (L *teamLayout) drawNode(n pipeline.TeamNode, b nodeBox) {
 		if n.SaysHowLong() {
 			age = ""
 		}
-		words := n.Words
+		words := OneLine(n.Words)
 		pad := inner - ansi.StringWidth(words) - ansi.StringWidth(age)
 		if pad < 1 {
 			add(words, toneCls(n.Tone))
 		} else {
 			add(words+strings.Repeat(" ", pad)+age, toneCls(n.Tone))
+			lines[len(lines)-1].fitted = true
 		}
 		left := rows - 1
 		if n.Kind == pipeline.NodeLead && left >= 2 {
@@ -1335,7 +1338,10 @@ func (L *teamLayout) drawNode(n pipeline.TeamNode, b nodeBox) {
 			more := " +" + strconv.Itoa(len(lines)-i-1)
 			s = ansi.Truncate(s, max(0, inner-ansi.StringWidth(more)), "") + more
 		}
-		c.put(b.y+1+i, b.x+2, fitText(s, inner), lines[i].cls)
+		if !lines[i].fitted {
+			s = fitText(s, inner)
+		}
+		c.put(b.y+1+i, b.x+2, s, lines[i].cls)
 	}
 }
 
