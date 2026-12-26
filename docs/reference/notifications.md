@@ -53,7 +53,8 @@ installed, only the bell rings. An event is one of:
 - a Grok Build agent in tmux starts asking its folder-trust question or for your
   permission to run something ("<agent> needs you"), goes from working to idle and is still idle at the next poll
   ("<agent> finished"), or its session disappears after being seen, read from
-  its screen the same way as Antigravity's. Arbor never answers either question;
+  its screen the same way as Antigravity's. Its request for permission you can answer from
+  the list or the inbox with A and a number; the folder-trust question you answer in its pane;
 - a working agent in tmux goes quiet (see Quiet agents in [Agents](agents.md):
   "<agent> has been quiet for 20 min");
 - a worker from a Claude Code lead starts waiting for your approval

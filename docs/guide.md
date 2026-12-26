@@ -40,7 +40,7 @@ One surprise to know about: in a Claude Code agent, the left arrow at an empty i
 
 ## When an agent asks you something
 
-When an agent asks you something, it moves to the "needs you" part at the top of the list, and `W` jumps to the next one. Then `r` answers in words, and on a Claude Code or Codex agent `A` then a digit picks an option of a numbered question, such as a permission prompt. Some questions Arbor never answers for you: the trust question of every program but Claude Code, and any question an OpenCode, Grok Build, Antigravity or Muse Code agent asks. The right side then says to answer in the agent's own screen, and `Enter` shows it.
+When an agent asks you something, it moves to the "needs you" part at the top of the list, and `W` jumps to the next one. Then `r` answers in words, and on a Claude Code, Codex or Grok Build agent `A` then a digit picks an option of a numbered question, such as a permission prompt. Some questions Arbor never answers for you: the trust question of every program but Claude Code, and any question an OpenCode, Antigravity or Muse Code agent asks. The right side then says to answer in the agent's own screen, and `Enter` shows it.
 
 The backtick key, `` ` ``, flips back to the agent you had open before.
 

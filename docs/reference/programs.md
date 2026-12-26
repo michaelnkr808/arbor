@@ -15,7 +15,7 @@ Arbor treats Claude Code, Codex, OpenCode, Grok Build, Antigravity and Muse Code
 | Arbor's own tools | Claude Code, Codex, OpenCode and Muse Code | Arbor hasn't built handing its own tools (team, messages, workers) to Grok Build or Antigravity yet. |
 | a specialist a lead asks for | Claude Code, Codex, Grok Build, Antigravity and Muse Code | Arbor hasn't built a safe way for a lead to ask for a specialist on OpenCode yet, so only you start one. |
 | workers started without asking | Claude Code, Codex, Grok Build, Antigravity and Muse Code | Arbor hasn't built a safe way to start OpenCode workers without your y yet. |
-| numbered answers with A | Claude Code and Codex | Arbor never answers OpenCode, Grok Build, Antigravity or Muse Code's questions; answer them in its pane. |
+| numbered answers with A | Claude Code, Codex and Grok Build | Arbor never answers OpenCode, Antigravity or Muse Code's questions; answer them in its pane. |
 | one answer for every agent with the same question | Claude Code | Arbor hasn't built answering the same question on every Codex, OpenCode, Grok Build, Antigravity or Muse Code agent at once yet. |
 | the trust question of a first start | Claude Code and OpenCode | Arbor hasn't built answering the trust question of Codex, Grok Build, Antigravity or Muse Code yet: answer it in its pane. |
 | the last-said line | Claude Code, Codex, OpenCode, Grok Build and Antigravity | Arbor hasn't built reading the last message of Muse Code agents yet. |
@@ -46,6 +46,7 @@ Where a program is under "Works on" with a condition:
 - the lead prompt, on Grok Build: Arbor puts a copy in its own home and the start tells the lead to read it first.
 - the lead prompt, on Antigravity: Arbor puts a copy in its own home and the start tells the lead to read it first.
 - the lead prompt, on Muse Code: Arbor puts a copy in its own home and the start tells the lead to read it first.
+- numbered answers with A, on Grok Build: only its approval card for a command, an edit or a tool, while Arbor can read all of it on its screen and the card has the keys.
 - the trust question of a first start, on OpenCode: it asks no such question.
 - the asked? mark, on Grok Build: only while Arbor can read its last answer in its file or on its screen.
 - the asked? mark, on Antigravity: only while Arbor can read its last answer in its file or on its screen.

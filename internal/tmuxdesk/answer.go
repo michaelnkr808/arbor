@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -24,17 +25,17 @@ import (
 
 // This file answers an agent's question from Arbor.
 //
-// The idea in plain words: when Claude Code or Codex stops to ask "may I run
+// The idea in plain words: when Claude Code, Codex or Grok Build stops to ask "may I run
 // this?", the question is just text on its screen with numbered choices. Arbor
 // reads that text, shows the choices, and when you press a number it presses
 // the same number in the agent's pane. Typing into another program is the
 // risky part, so the rules are strict: only screens that look exactly like
-// the two prompts we have seen are accepted, the pane must still be running
+// the prompts we have seen are accepted, the pane must still be running
 // the agent (never a shell), and right before pressing the key Arbor looks at
 // the screen once more. If the prompt is not the very same one you chose from,
 // nothing is pressed.
 //
-// The shapes were captured from real Claude Code and Codex screens.
+// The shapes were captured from real Claude Code, Codex and Grok Build screens.
 
 // PromptKind says what a screen shows, for answering.
 type PromptKind int
@@ -74,6 +75,7 @@ const (
 	// A multi-select dialog ("[ ]" boxes, where a digit only ticks a box) is
 	// not one either.
 	PromptClaudeChoice
+	PromptGrokApproval
 )
 
 func (k PromptKind) program() programs.Kind {
@@ -82,6 +84,8 @@ func (k PromptKind) program() programs.Kind {
 		return programs.ByProgram(ProgramClaude)
 	case PromptCodexApproval:
 		return programs.ByProgram(ProgramCodex)
+	case PromptGrokApproval:
+		return programs.ByID(programs.IDGrok)
 	case PromptNone, PromptRefused:
 	}
 	return programs.ByProgram("")
@@ -114,7 +118,9 @@ type Prompt struct {
 	// PaneID is the pane the screen was read from. ParsePrompt leaves it
 	// empty; the caller that captured the pane sets it, and AnswerChoice
 	// refuses a prompt that was read from another pane than the target.
-	PaneID string
+	PaneID  string
+	above   []string
+	subject int
 }
 
 // Above is the part of Block that comes before the first numbered option: the
@@ -122,6 +128,9 @@ type Prompt struct {
 // the owner can see what they would approve. Blank lines at the edges are left
 // out.
 func (p Prompt) Above() []string {
+	if p.Kind == PromptGrokApproval {
+		return slices.Clone(p.above)
+	}
 	if p.Kind == PromptClaudeStartup {
 		return []string{"Claude Code asks: turn on Code Mode (experimental)?", "A session started in Code Mode can be resumed only with Code Mode on."}
 	}
@@ -189,7 +198,7 @@ func (p Prompt) Summary() string {
 
 // Answerable reports whether the prompt can be answered with a digit.
 func (p Prompt) Answerable() bool {
-	return (p.Kind == PromptClaudePermission || p.Kind == PromptCodexApproval || p.Kind == PromptClaudeStartup || p.Kind == PromptClaudeTrust || p.Kind == PromptClaudeChoice) && len(p.Options) > 0
+	return (p.Kind == PromptClaudePermission || p.Kind == PromptCodexApproval || p.Kind == PromptClaudeStartup || p.Kind == PromptClaudeTrust || p.Kind == PromptClaudeChoice || p.Kind == PromptGrokApproval) && len(p.Options) > 0
 }
 
 // Label is the words of option number n, "" when there is no such option.
@@ -214,6 +223,10 @@ func (p Prompt) ShortLabel(n int) string {
 	for _, w := range strings.Fields(label) {
 		if w == "for" || w == "from" || w == "access" || w == "that" || w == "·" ||
 			strings.HasPrefix(w, "(") || strings.ContainsAny(w, "/`$~\\") {
+			break
+		}
+		if rule, ok := strings.CutSuffix(w, ":"); ok && p.Kind == PromptGrokApproval {
+			words = append(words, rule)
 			break
 		}
 		words = append(words, w)
@@ -995,7 +1008,7 @@ func replyReadinessIn(screen, program string, window, codexWindow int) (NotReady
 		return NotReadyRefused, p.Refusal
 	case PromptClaudePermission, PromptCodexApproval, PromptClaudeStartup, PromptClaudeTrust, PromptClaudeChoice:
 		return NotReadyAsking, AskingWhy + AskingAdvice
-	case PromptNone:
+	case PromptNone, PromptGrokApproval:
 		// not a prompt Arbor knows: the input line decides below
 	}
 	lines := cleanLines(screen)
@@ -1796,7 +1809,7 @@ const answerLines = 60
 // AnswerChoice presses the digit of option number n in the target pane, but
 // only if the pane still shows exactly the prompt the user chose from (want,
 // as ParsePrompt read it from this same pane). Only the digit goes in
-// (send-keys -l), with no Enter: both programs take the digit alone. It goes
+// (send-keys -l), with no Enter: all three programs take the digit alone. It goes
 // through the same guard inside tmux as a reply's paste (agentGuard): the
 // pane must be as it was when the prompt was read, and the agent must still
 // run in it, at the moment tmux types the digit. It returns the short label
@@ -1826,29 +1839,47 @@ func (d *Desk) AnswerChoice(ctx context.Context, t Target, want Prompt, n int) (
 	if err != nil {
 		return "", err
 	}
+	tries := 1
+	if want.Kind == PromptGrokApproval {
+		tries = grokAnswerTries
+	}
+	for ; ; tries-- {
+		refused, err := d.pressDigit(ctx, t, want, n, pid, name)
+		switch {
+		case errors.Is(err, ErrSendTried):
+			return label, err
+		case err != nil:
+			return "", err
+		case !refused:
+			return label, nil
+		}
+		if gone, err := d.agentGone(ctx, t, pid, name); err == nil && gone {
+			return "", ErrNotAgent
+		}
+		if tries <= 1 {
+			return "", ErrScreenChanged
+		}
+	}
+}
+
+func (d *Desk) pressDigit(ctx context.Context, t Target, want Prompt, n, pid int, name string) (refused bool, err error) {
 	token := replyToken()
 	screen, err := d.captureForPaste(ctx, t.PaneID, false, token)
 	if err != nil {
-		return "", err
+		return false, err
 	}
-	if got := ParsePrompt(screen); got.Kind != want.Kind || got.Block != want.Block || want.Whole && !got.Whole {
-		return "", ErrScreenChanged
+	if got := ParsePromptFor(want.Program().Program, screen); got.Kind != want.Kind || got.Block != want.Block || want.Whole && !got.Whole {
+		return false, ErrScreenChanged
 	}
 	if err := ctx.Err(); err != nil {
-		return "", err
+		return false, err
 	}
 	g := agentGuard{pane: t.PaneID, token: token, pid: pid, name: name}
 	out, err := d.tmux(ctx, d.Timeout, g.args("send-keys -t "+t.PaneID+" -l -- "+strconv.Itoa(n), "display-message -p "+digitRefused, false)...)
 	if err != nil {
-		return label, sendTried{err}
+		return false, sendTried{err}
 	}
-	if strings.Contains(out, digitRefused) {
-		if gone, err := d.agentGone(ctx, t, pid, name); err == nil && gone {
-			return "", ErrNotAgent
-		}
-		return "", ErrScreenChanged
-	}
-	return label, nil
+	return strings.Contains(out, digitRefused), nil
 }
 
 const digitRefused = "arbor-digit-refused"
@@ -2731,7 +2762,7 @@ func commandBox(screen, command string) commandScreen {
 	switch ParsePrompt(screen).Kind {
 	case PromptRefused, PromptClaudePermission, PromptCodexApproval, PromptClaudeStartup, PromptClaudeTrust, PromptClaudeChoice:
 		return out
-	case PromptNone:
+	case PromptNone, PromptGrokApproval:
 	}
 	lines := cleanLines(screen)
 	tail := lines[max(0, len(lines)-claudeComposerLines-slashMenuLines):]

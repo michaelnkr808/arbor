@@ -629,7 +629,7 @@ func (m *Model) inboxHintContext() string {
 }
 
 // inboxAnsweredInPane reports whether the agent of a needs-you item is of a
-// program Arbor can't reply to, or an agent that asks a question on a program with no numbered answers
+// program Arbor can't reply to, or an agent that asks a question Arbor has no numbered answer for
 // (answered in its pane, never by Arbor), so r and A are not offered for it.
 func (m *Model) inboxAnsweredInPane(it inboxview.Item) bool {
 	k, _, ok := programs.OfKey(it.RowKey)
@@ -647,12 +647,12 @@ func (m *Model) inboxAnsweredInPane(it inboxview.Item) bool {
 		}
 		return true
 	}
-	if k.Has(programs.NumberedAnswers) {
+	if k.Has(programs.NumberedAnswers) && !k.AnswersCardOnly() {
 		return false
 	}
 	for _, r := range m.agents.InboxRows() {
 		if r.Key == it.RowKey {
-			return r.Asks != ""
+			return r.Asks != "" && !m.agents.AnswersWithDigit(r)
 		}
 	}
 	return true

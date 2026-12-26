@@ -27,12 +27,12 @@ import (
 //
 // The idea in plain words: an agent in a tmux pane sometimes stops and asks
 // "may I run this?". You can answer it here without jumping in. When the
-// agent's screen shows one of the two prompts Arbor knows, the right pane
+// agent's screen shows one of the prompts Arbor knows, the right pane
 // lists its numbered options and pressing a number presses it for you. `r`
 // opens a box of several lines and sends what you type as a new message
 // (Enter sends; Ctrl+J or Alt+Enter starts a new line). Arbor never
 // types on its own: only on these keys, only into a pane it has identified as
-// a Claude Code or Codex agent, and only after looking at the screen once more
+// an agent of that program, and only after looking at the screen once more
 // to see it is still what you chose from (tmuxdesk/answer.go has the checks).
 
 // answerState is what answering remembers. All of it is memory only.
@@ -48,7 +48,8 @@ type answerState struct {
 	// dropped (handlePreview), so an old prompt is never shown as new.
 	Gen int
 	// Last is the prompt that was answered last, and when.
-	Last lastAnswer
+	Last    lastAnswer
+	Unshown string
 	// All is the offer to answer the other agents that show the same
 	// question (answer_all.go).
 	All answerAll
@@ -300,7 +301,7 @@ func (m *State) selectedPrompt() (p tmuxdesk.Prompt, t answerTarget, ok bool) {
 		return p, t, false // the prompt was read for another agent
 	}
 	t, why := m.answerTargetFor(row)
-	if why != "" || pre.Pane != t.Pane.PaneID || pre.Prompt.PaneID != t.Pane.PaneID {
+	if why != "" || pre.Pane != t.Pane.PaneID || pre.Prompt.PaneID != t.Pane.PaneID || !promptOfProgram(pre.Prompt, programs.ByProgram(t.Program)) {
 		return p, t, false
 	}
 	return pre.Prompt, t, true
@@ -425,6 +426,10 @@ func (m *State) openAnswerMode(mayWait bool, tag string) tea.Cmd {
 				m.host.SetNotice(why)
 				return nil
 			}
+			if why := refusalFor(rowKind(row), p); ok && rowKind(row).AnswersCardOnly() && why != "" {
+				m.host.SetNotice(why)
+				return nil
+			}
 		}
 		m.host.SetNotice("No numbered options to answer here")
 		return nil
@@ -494,6 +499,9 @@ func (m *State) answerDigit(n int) (tea.Cmd, bool) {
 	}
 	a := &m.agents.Answer
 	switch {
+	case a.Unshown != "" && a.Unshown == p.Block:
+		m.host.SetNotice(tooShortForSubject)
+		return nil, true
 	case a.Busy:
 		m.host.SetNotice("Still sending the last key")
 		return nil, true
@@ -1457,7 +1465,10 @@ func (m *State) WaitingPrompt(width, height int) []string {
 		return out
 	}
 	tail := wrap(d.Answer[max(0, len(d.Answer)-d.AnswerOptions-1):]) // the blank, the header, the options
-	above := promptAbove(p, len(p.Above())+1)                        // every line
+	if p.Subject() > 0 {
+		return m.subjectPrompt(p, wrap, tail, height)
+	}
+	above := promptAbove(p, len(p.Above())+1) // every line
 	if len(above) == 0 {
 		return tail
 	}
@@ -1520,16 +1531,17 @@ func (m *State) withAnswer(d ui.ClaudeDetail, row Row) ui.ClaudeDetail {
 	pre := m.agents.Preview
 	if pre.Name == row.TmuxName && pre.Name != "" && pre.Pane == t.Pane.PaneID {
 		switch p := pre.Prompt; {
-		case p.Kind == tmuxdesk.PromptRefused:
-			d.Answer = []string{ui.OneLine(p.Refusal)}
+		case refusalFor(rowKind(row), p) != "":
+			d.Answer = []string{ui.OneLine(refusalFor(rowKind(row), p))}
 			return d
-		case p.Answerable() && p.PaneID == t.Pane.PaneID:
+		case p.Answerable() && p.PaneID == t.Pane.PaneID && promptOfProgram(p, rowKind(row)):
 			mode := m.modeValid()
 			// The question and what it is about, so you can see what you
 			// would approve: the tool and the command's start first, the
 			// question last, and a line that says so when some are left out.
 			// Lines are whole; the pane wraps them.
-			d.Answer = append(d.Answer, promptAbove(p, maxPromptLines)...)
+			d.AnswerSubject = p.Subject()
+			d.Answer = append(d.Answer, promptAbove(p, promptLimit(p))...)
 			d.Answer = append(d.Answer, "", "Options (A answers):")
 			d.AnswerOptions = 1 + len(p.Options)
 			mark := "  "

@@ -60,7 +60,7 @@ func (p Prompt) wholeBlock() bool {
 		return strings.HasPrefix(first, "Accessing workspace") || strings.HasPrefix(first, trustAddHeader)
 	case PromptClaudeStartup:
 		return true
-	case PromptNone, PromptCodexApproval, PromptRefused:
+	case PromptNone, PromptCodexApproval, PromptRefused, PromptGrokApproval:
 	}
 	return false
 }
