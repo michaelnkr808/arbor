@@ -1447,9 +1447,9 @@ func (m *State) WaitingSummary(key string) string {
 // WaitingPrompt is the question the agent under the cursor waits on, as the
 // one screen's right pane (and the answer panel after A) shows it: what it is
 // about, then its numbered options, wrapped to width and fitted in height.
-// When they do not fit, ui.FitQuestion says what gives way; nil when the
-// cursor's agent shows no prompt Arbor can answer (or it is shown beside
-// Arbor, where it is answered in its own pane).
+// When they do not fit, fitPrompt says what gives way. nil when the cursor's
+// agent shows no prompt Arbor can answer (or it is shown beside Arbor, where
+// it is answered in its own pane).
 func (m *State) WaitingPrompt(width, height int) []string {
 	row, ok := m.CursorRow()
 	if !ok || row.TmuxName == "" {
@@ -1460,15 +1460,66 @@ func (m *State) WaitingPrompt(width, height int) []string {
 	if d.AnswerOptions == 0 || !ok {
 		return nil
 	}
-	split := len(d.Answer) - d.AnswerOptions - 1 // the blank, the header, the options
-	lines, shown := ui.FitQuestion(d.Answer[:split], d.Answer[split:], d.AnswerSubject, width, height)
+	width, height = max(1, width), max(1, height)
+	above := promptAbove(p, len(p.Above())+1)                  // every line
+	tail := d.Answer[max(0, len(d.Answer)-d.AnswerOptions-1):] // the blank, the header, the options
+	lines, shown := fitPrompt(above, tail, p.Subject(), width, height)
 	m.agents.Answer.Unshown = ""
 	if !shown {
 		m.agents.Answer.Unshown = p.Block
 		lines = ui.WrapText(tooShortForSubject, width)
-		lines = lines[:min(len(lines), max(1, height))]
 	}
-	return lines
+	return lines[:min(len(lines), height)]
+}
+
+// fitPrompt wraps a prompt and its tail (a blank line, a heading and the
+// options) to width and fits them in height. When they are too tall each
+// option is cut to one line first, then lines above are left out: the first
+// ones and the question (the last one) stay longest, and a notice says how
+// many are hidden. A prompt with subject lines (its last ones) has them and
+// its options whole, or shown is false: there is no room for it.
+func fitPrompt(above, tail []string, subject, width, height int) (lines []string, shown bool) {
+	start, options := wrapLines(above, width), wrapLines(tail, width)
+	if subject == 0 && len(start)+len(options) > height {
+		options = nil
+		for _, l := range tail {
+			options = append(options, ansi.Truncate(l, width, "…"))
+		}
+	}
+	if len(above) == 0 || len(start)+len(options) <= height {
+		return append(start, options...), true
+	}
+	question := wrapLines(above[len(above)-max(1, subject):], width)
+	room := height - len(options)
+	if room <= len(question) {
+		if subject > 0 {
+			return nil, false
+		}
+		question = nil
+		options = options[min(2, max(0, 1-room)):] // the blank and the heading go before the notice
+		room = max(1, height-len(options))
+	}
+	start, room = start[:len(start)-len(question)], room-len(question)
+	marker := len(hiddenNotice(len(start), width, room)) // the most room the notice takes
+	keep := room - marker
+	return slices.Concat(start[:keep], hiddenNotice(len(start)-keep, width, marker), question, options), true
+}
+
+func wrapLines(lines []string, width int) []string {
+	var out []string
+	for _, l := range lines {
+		out = append(out, ui.WrapText(l, width)...)
+	}
+	return out
+}
+
+// hiddenNotice is hiddenLine wrapped to width, or cut to one line when it
+// would take more than room.
+func hiddenNotice(n, width, room int) []string {
+	if lines := ui.WrapText(hiddenLine(n), width); len(lines) <= room {
+		return lines
+	}
+	return []string{ansi.Truncate(hiddenLine(n), width, "…")}
 }
 
 // maxPromptRunes is the most characters of one prompt line Arbor keeps (the
@@ -1496,6 +1547,10 @@ func promptAbove(p tmuxdesk.Prompt, limit int) []string {
 	return append(out, above[len(above)-1])
 }
 
+// maxPromptLines is how many lines of a prompt (its question, the command or
+// file it is about) the right pane shows above the options.
+const maxPromptLines = 8
+
 // withAnswer adds what answering has to say to a tmux agent's details: the
 // options, the reply box, or the refusal for a first-run screen.
 func (m *State) withAnswer(d ui.ClaudeDetail, row Row) ui.ClaudeDetail {
@@ -1521,9 +1576,10 @@ func (m *State) withAnswer(d ui.ClaudeDetail, row Row) ui.ClaudeDetail {
 			mode := m.modeValid()
 			// The question and what it is about, so you can see what you
 			// would approve: the tool and the command's start first, the
-			// question last. Lines are whole; the pane wraps and fits them.
+			// question last, and a line that says so when some are left out.
+			// Lines are whole; the pane wraps them.
 			d.AnswerSubject = p.Subject()
-			d.Answer = append(d.Answer, promptAbove(p, len(p.Above()))...)
+			d.Answer = append(d.Answer, promptAbove(p, promptLimit(p))...)
 			d.Answer = append(d.Answer, "", "Options (A answers):")
 			d.AnswerOptions = 1 + len(p.Options)
 			mark := "  "

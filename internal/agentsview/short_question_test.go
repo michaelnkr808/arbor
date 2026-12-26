@@ -98,6 +98,13 @@ func TestAShortQuestionSaysWhatItHides(t *testing.T) {
 					if notices > 1 || (notices == 1) != (hidden > 0) {
 						t.Errorf("%s: %d lines hidden, %d notices:\n%s", where, hidden, notices, out)
 					}
+					if p.Subject() > 0 {
+						for _, o := range p.Options {
+							if !strings.Contains(strings.Join(strings.Fields(out), " "), fmt.Sprintf("%d %s", o.Number, o.Label)) {
+								t.Errorf("%s: option %d is not whole:\n%s", where, o.Number, out)
+							}
+						}
+					}
 					if height > len(p.Options) {
 						for _, o := range p.Options {
 							if !strings.Contains(out, fmt.Sprintf(" %d  %s", o.Number, ansi.Truncate(o.Label, 20, ""))) {
@@ -129,32 +136,6 @@ func TestANumberAnswersAnyHeightButNotAGrokCardWithNoRoom(t *testing.T) {
 			}
 			if strings.HasPrefix(hint, "Press ") == refused {
 				t.Errorf("%s at %d rows: the bottom line says %q", name, height, hint)
-			}
-		}
-	}
-}
-
-func TestAShortDetailOfARealQuestionSaysWhatItHides(t *testing.T) {
-	for name, rig := range shortAskRigs(t) {
-		r := rig()
-		p := r.s.agents.Preview.Prompt
-		for _, width := range []int{38, 60, 109} {
-			for height := 1; height <= 60; height++ {
-				out := r.s.agentsDetail(width, height)
-				hidden, notices := false, 0
-				for _, l := range p.Above() {
-					for _, q := range ui.WrapText(l, width) {
-						hidden = hidden || !strings.Contains("\n"+out+"\n", "\n"+q+"\n")
-					}
-				}
-				for _, l := range strings.Split(out, "\n") {
-					if strings.HasPrefix(l, "… ") && strings.Contains(l, "hidden") {
-						notices++
-					}
-				}
-				if notices > 1 || (notices == 1) != hidden || strings.Count(out, "\n") >= height {
-					t.Errorf("%s %dx%d: hidden %v, %d notices:\n%s", name, width, height, hidden, notices, out)
-				}
 			}
 		}
 	}
