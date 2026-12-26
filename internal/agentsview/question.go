@@ -25,6 +25,15 @@ var screenQuestions = map[string]func(string) tmuxdesk.Question{
 	programs.IDMuse:        tmuxdesk.MuseAsked,
 }
 
+var askedWords = map[string]func(about string) string{programs.IDOpenCode: openCodeAsked}
+
+func questionAsked(p CodexPane) string {
+	if words := askedWords[programs.ByRuntime(p.Runtime).ID]; words != nil {
+		return words(p.Question.About)
+	}
+	return p.Question.About
+}
+
 func claudeQuestion(screen string) tmuxdesk.Question {
 	return tmuxdesk.PromptQuestion(programs.ByID(programs.IDClaudeCode).Program, screen)
 }
@@ -161,6 +170,18 @@ func openCodeQuestion(screen string) tmuxdesk.Question {
 		return openCodeForm(rows[top:last], keys, top)
 	}
 	return openCodeAsks(rows, top, last, end)
+}
+
+const openCodeFormAsked = "an OpenCode form"
+
+func openCodeAsked(about string) string {
+	switch {
+	case about == "", strings.HasPrefix(about, openCodeReject):
+		return ""
+	case strings.HasPrefix(about, openCodePermission), strings.HasPrefix(about, openCodeOfferTitle):
+		return about
+	}
+	return openCodeFormAsked
 }
 
 func openCodeForm(box, keys []string, top int) tmuxdesk.Question {
