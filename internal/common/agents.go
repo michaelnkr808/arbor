@@ -50,9 +50,9 @@ type AgentSnap struct {
 	Codex    bool
 	Failed   bool
 	Question string
-	Unproven string
-	Redrawn  bool
-	Gap      int
+	Waiting  string
+	Another  bool
+	Unread   bool
 }
 
 // AgentSet maps a session id to what was seen of it.

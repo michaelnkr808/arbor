@@ -35,6 +35,10 @@ func (r *askRig) pane(screen, size string) CodexPane {
 
 func (r *askRig) take(p CodexPane) int {
 	r.t.Helper()
+	return r.poll(r.answer(p))
+}
+
+func (r *askRig) answer(p CodexPane) ClaudePollMsg {
 	msg := ClaudePollMsg{At: time.Now(), Codex: CodexResult{Ok: true}, OpenCode: CodexResult{Ok: true}, Basic: CodexResult{Ok: true}}
 	switch k := programs.ByID(r.id); {
 	case k.IsCodex():
@@ -44,6 +48,11 @@ func (r *askRig) take(p CodexPane) int {
 	default:
 		msg.Basic.Panes = []CodexPane{p}
 	}
+	return msg
+}
+
+func (r *askRig) poll(msg ClaudePollMsg) int {
+	r.t.Helper()
 	r.heard = nil
 	r.s.handlePoll(msg)
 	rings := 0
@@ -59,11 +68,26 @@ func (r *askRig) rings(screens ...string) []int {
 	r.t.Helper()
 	r.take(r.pane(askWorking[r.id], "80x24"))
 	var out []int
+	last := ""
 	for _, screen := range screens {
-		out = append(out, r.take(r.pane(screen, "80x24")))
+		switch screen {
+		case askTmuxFailed:
+			out = append(out, r.poll(ClaudePollMsg{At: time.Now()}))
+		case askNotRead:
+			p := r.pane(last, "80x24")
+			p.Unread = true
+			out = append(out, r.take(p))
+		default:
+			out, last = append(out, r.take(r.pane(screen, "80x24"))), screen
+		}
 	}
 	return out
 }
+
+const (
+	askTmuxFailed = "tmux could not be asked"
+	askNotRead    = "the screen missed its turn"
+)
 
 func wantRings(t *testing.T, what string, got []int, want ...int) {
 	t.Helper()
@@ -99,27 +123,29 @@ func codexAsk(command string) string {
 	return "  Would you like to run the following command?\n\n  $ " + command + "\n\n› 1. Yes, proceed (y)\n  2. No (esc)\n\n  Press enter to confirm or esc to cancel\n"
 }
 
+func askScreen(t *testing.T, id string, rows ...string) string {
+	t.Helper()
+	indent := map[string]string{programs.IDCodex: "    ", programs.IDOpenCode: "┃  ", programs.IDAntigravity: "   ", programs.IDGrok: "  ┃  │ ", programs.IDMuse: "  "}[id]
+	command := strings.Join(rows, "\n"+indent)
+	switch id {
+	case programs.IDCodex:
+		return codexAsk(command)
+	case programs.IDOpenCode:
+		return strings.Replace(ocPermissionScreen, "go test ./...", command, 1)
+	case programs.IDAntigravity:
+		return strings.Replace(readAsk(t, "testdata/antigravity/04-perm-later.txt"), "   ls\n", "   "+command+"\n", 1)
+	case programs.IDGrok:
+		return strings.Replace(readAsk(t, "../tmuxdesk/testdata/grok/approval-command-captured-80x24.txt"), "  ┃  │ touch approval-test.txt", "  ┃  │ "+command, 1)
+	case programs.IDMuse:
+		return strings.Replace(readAsk(t, "../tmuxdesk/testdata/muse/trust-120.txt"), "/private/tmp/claude-501/s/904020542473/scratchpad/musehome/work2", command, 1)
+	}
+	t.Fatal(id)
+	return ""
+}
+
 func asksOf(t *testing.T, id string) (first, wrapped, second string) {
 	t.Helper()
-	const long, broken, other = "go test ./internal/one ./internal/two", "go test ./internal/one\n%s./internal/two", "rm -r build"
-	put := func(command string) string {
-		switch id {
-		case programs.IDCodex:
-			return codexAsk(command)
-		case programs.IDOpenCode:
-			return strings.Replace(ocPermissionScreen, "go test ./...", command, 1)
-		case programs.IDAntigravity:
-			return strings.Replace(readAsk(t, "testdata/antigravity/04-perm-later.txt"), "   ls\n", "   "+command+"\n", 1)
-		case programs.IDGrok:
-			return strings.Replace(readAsk(t, "../tmuxdesk/testdata/grok/approval-command-captured-80x24.txt"), "  ┃  │ touch approval-test.txt", "  ┃  │ "+command, 1)
-		case programs.IDMuse:
-			return strings.Replace(readAsk(t, "../tmuxdesk/testdata/muse/trust-120.txt"), "/private/tmp/claude-501/s/904020542473/scratchpad/musehome/work2", command, 1)
-		}
-		t.Fatal(id)
-		return ""
-	}
-	indent := map[string]string{programs.IDCodex: "    ", programs.IDOpenCode: "┃  ", programs.IDAntigravity: "   ", programs.IDGrok: "  ┃  │ ", programs.IDMuse: "  "}[id]
-	return put(long), put(strings.Replace(broken, "%s", indent, 1)), put(other)
+	return askScreen(t, id, "go test ./internal/one ./internal/two"), askScreen(t, id, "go test ./internal/one", "./internal/two"), askScreen(t, id, "rm -r build")
 }
 
 var askPrograms = []string{programs.IDCodex, programs.IDOpenCode, programs.IDAntigravity, programs.IDGrok, programs.IDMuse}
@@ -132,10 +158,13 @@ func TestASecondQuestionRightBehindTheFirstAlertsAgain(t *testing.T) {
 				t.Fatalf("%s: the %s question is not read: %q %q\n%s", id, what, p.State, p.Question, screen)
 			}
 		}
-		wantRings(t, id+", next to each other", newAskRig(t, id).rings(first, second), 1, 1)
-		wantRings(t, id+", each seen for a while", newAskRig(t, id).rings(first, first, second, second, second), 1, 0, 1, 0, 0)
-		wantRings(t, id+", over a gap", newAskRig(t, id).rings(first, "", second, second), 1, 0, 1, 0)
-		wantRings(t, id+", back to the first", newAskRig(t, id).rings(first, second, first), 1, 1, 1)
+		wantRings(t, id+", next to each other", newAskRig(t, id).rings(first, second, second), 1, 0, 1)
+		wantRings(t, id+", each seen for a while", newAskRig(t, id).rings(first, first, second, second, second), 1, 0, 0, 1, 0)
+		wantRings(t, id+", over a gap", newAskRig(t, id).rings(first, "", second, second), 1, 0, 0, 1)
+		wantRings(t, id+", back to the first", newAskRig(t, id).rings(first, second, second, first, first), 1, 0, 1, 0, 1)
+		third := askScreen(t, id, "git push")
+		wantRings(t, id+", three in a row", newAskRig(t, id).rings(first, first, second, second, third, third), 1, 0, 0, 1, 0, 1)
+		wantRings(t, id+", the second seen once", newAskRig(t, id).rings(first, second, first, first), 1, 0, 0, 0)
 	}
 }
 
@@ -156,8 +185,9 @@ func TestAQuestionThatIsNotReadWholeAlertsForNothingNew(t *testing.T) {
 			t.Fatalf("%s: %q %q", id, p.State, p.Question)
 		}
 		wantRings(t, id+", the second is cut", newAskRig(t, id).rings(first, cut, cut), 1, 0, 0)
-		wantRings(t, id+", the first is cut", newAskRig(t, id).rings(cut, first, first, second), 1, 0, 0, 1)
-		wantRings(t, id+", cut between two", newAskRig(t, id).rings(first, cut, second), 1, 0, 1)
+		wantRings(t, id+", the first is cut", newAskRig(t, id).rings(cut, first, first, second, second), 1, 0, 0, 0, 1)
+		wantRings(t, id+", cut between two", newAskRig(t, id).rings(first, cut, second, second), 1, 0, 0, 1)
+		wantRings(t, id+", the same one cut after a gap", newAskRig(t, id).rings(first, "", strings.Replace(first, "./internal/two", "./internal/two…", 1), first, first), 1, 0, 0, 0, 0)
 	}
 }
 
@@ -184,35 +214,62 @@ func TestTheCapturedGrokCardsAlertOncePerCommand(t *testing.T) {
 		card("command-captured-80x24"), card("command-captured-100x30"), card("command-captured-130x42"), card("command-captured-45x24"), card("command-widened-captured-130x42"), card("command-captured-80x24")), 1, 0, 0, 0, 0, 0)
 	wantRings(t, "typing a reason", newAskRig(t, programs.IDGrok).rings(card("command-composed-from-source"), card("feedback-typed-composed-from-source")), 1, 0)
 	wantRings(t, "three cards", newAskRig(t, programs.IDGrok).rings(
-		card("command-captured-130x42"), card("edit-captured-130x42"), card("focus-scrollback-captured-130x42"), card("focus-scrollback-selected-captured-130x42"), card("focus-scrollback-captured-80x24")), 1, 1, 1, 0, 0)
+		card("command-captured-130x42"), card("edit-captured-130x42"), card("edit-captured-130x42"), card("focus-scrollback-captured-130x42"), card("focus-scrollback-selected-captured-130x42"), card("focus-scrollback-captured-80x24")), 1, 0, 1, 0, 1, 0)
 }
 
-func TestAResizeHoldsANewQuestionForOneMoreRead(t *testing.T) {
+func TestANewQuestionAfterAResizeAlertsOnItsSecondRead(t *testing.T) {
 	for _, id := range askPrograms {
 		first, wrapped, second := asksOf(t, id)
 		r := newAskRig(t, id)
 		r.rings(first)
 		got := []int{r.take(r.pane(wrapped, "40x24")), r.take(r.pane("", "40x24")), r.take(r.pane(second, "40x24")), r.take(r.pane(second, "40x24")), r.take(r.pane(second, "40x24"))}
-		sum := 0
-		for _, n := range got {
-			sum += n
-		}
-		if sum != 1 || got[0]+got[1] != 0 {
-			t.Errorf("%s: rings by poll after a resize %v", id, got)
-		}
+		wantRings(t, id+", after a resize", got, 0, 0, 0, 1, 0)
 	}
 }
 
 func TestAnOpenCodeAnswerOnItsWayIsNotANewQuestion(t *testing.T) {
 	rejectLater := strings.Replace(ocRejectScreen, "use go vet instead", "use go vet instead, please", 1)
 	next := strings.Replace(ocPermissionScreen, "go test ./...", "rm -r build", 1)
-	wantRings(t, "rejecting", newAskRig(t, programs.IDOpenCode).rings(ocPermissionScreen, ocRejectScreen, rejectLater, ocPermissionScreen, next), 1, 0, 0, 0, 1)
+	wantRings(t, "rejecting", newAskRig(t, programs.IDOpenCode).rings(ocPermissionScreen, ocRejectScreen, rejectLater, ocPermissionScreen, next, next), 1, 0, 0, 0, 0, 1)
 	typed := strings.Replace(ocFormScreen, "Which database", "Whichever database", 1)
-	wantRings(t, "a form", newAskRig(t, programs.IDOpenCode).rings(ocPermissionScreen, ocFormScreen, typed, next), 1, 1, 0, 1)
+	wantRings(t, "a form", newAskRig(t, programs.IDOpenCode).rings(ocPermissionScreen, ocFormScreen, typed, next, next), 1, 0, 1, 0, 1)
 }
 
 func TestTheSameCommandAskedAgainAfterWorkAlertsAgain(t *testing.T) {
 	ask := codexAsk("go test ./...")
 	wantRings(t, "codex", newAskRig(t, programs.IDCodex).rings(ask, askWorking[programs.IDCodex], ask), 1, 0, 1)
 	wantRings(t, "opencode", newAskRig(t, programs.IDOpenCode).rings(ocPermissionScreen, ocWorkingScreen, ocPermissionScreen), 1, 0, 1)
+}
+
+func TestALaterQuestionIsComparedWithTheLongestVersionSeen(t *testing.T) {
+	for _, id := range askPrograms {
+		a, ab, ac := askScreen(t, id, "cd web"), askScreen(t, id, "cd web", "npm run build"), askScreen(t, id, "cd web", "rm -r dist")
+		wantRings(t, id+", A AB AC", newAskRig(t, id).rings(a, ab, ab, ac, ac, ac), 1, 0, 0, 0, 1, 0)
+		wantRings(t, id+", AB AC", newAskRig(t, id).rings(ab, ac, ac), 1, 0, 1)
+		wantRings(t, id+", AB A AB AC", newAskRig(t, id).rings(ab, a, a, ab, ab, ac, ac), 1, 0, 0, 0, 0, 0, 1)
+	}
+}
+
+func TestOneBadReadNeverAlerts(t *testing.T) {
+	for _, id := range askPrograms {
+		whole, half := askScreen(t, id, "go test ./one ./two"), askScreen(t, id, "go test ./one")
+		wantRings(t, id+", half drawn, then tmux fails", newAskRig(t, id).rings(whole, half, askTmuxFailed, whole, whole), 1, 0, 0, 0, 0)
+		wantRings(t, id+", half drawn, then not read", newAskRig(t, id).rings(whole, half, askNotRead, whole, whole), 1, 0, 0, 0, 0)
+		first, second := askScreen(t, id, "cd web", "npm run build"), askScreen(t, id, "cd api", "rm -r dist")
+		mixed, both := askScreen(t, id, "cd api", "npm run build"), askScreen(t, id, "cd web", "npm run build", "cd api", "rm -r dist")
+		for what, frame := range map[string]string{"mixed": mixed, "both": both} {
+			wantRings(t, id+", "+what+", then the second", newAskRig(t, id).rings(first, frame, second, second, second), 1, 0, 0, 1, 0)
+			wantRings(t, id+", "+what+", then the first", newAskRig(t, id).rings(first, frame, first, first), 1, 0, 0, 0)
+		}
+	}
+}
+
+func TestAPollThatDidNotReadThePaneNeitherConfirmsNorClears(t *testing.T) {
+	for _, id := range askPrograms {
+		short, long := askScreen(t, id, "go test ./one"), askScreen(t, id, "go test ./one ./two")
+		for what, missed := range map[string]string{"not read": askNotRead, "tmux failed": askTmuxFailed} {
+			wantRings(t, id+", longer, "+what, newAskRig(t, id).rings(short, missed, long, missed, missed, long, missed, long), 1, 0, 0, 0, 0, 1, 0, 0)
+			wantRings(t, id+", shorter, "+what, newAskRig(t, id).rings(long, missed, short, missed, short, missed, short), 1, 0, 0, 0, 1, 0, 0)
+		}
+	}
 }
