@@ -1319,10 +1319,18 @@ Its row "Yes, and don't ask again for anything (always-approve mode)" has no
 number in version 2.0.15, so `A` never offers it; an older version that numbers
 it shows it with its full words, like any row. The number of "No, reject" rejects
 at once, with no message to the agent; to say why, show the pane with `Enter` and
-type on that row there. Arbor offers the card only when all of it is on the screen
-and Grok Build's keys go to it. When the command, the file or a row is cut short,
-`A` and the right pane say "Grok Build cut its question short on this screen; Enter
-shows its pane, answer it there". When you moved to its conversation with `Esc`, or
+type on that row there. Arbor offers the card only when it can read all of it
+and Grok Build's keys go to it. It must know what the card is for and have read the
+part that says what would happen: the command, the file of an edit, or a tool with
+its arguments. Anything else, such as a web page or a tool with no arguments, you
+answer in the pane. Grok Build can also cut a row with no mark, so a row that reaches
+the card's right edge counts as cut, even when it only just fits, and so does any
+command with a heredoc (`<<`), whose lines Grok Build does not wrap. A long command
+that fills a row can be refused for that reason; a wider pane can help. In all
+these cases `A` and the right pane say "Arbor can't be sure it sees all of Grok
+Build's question; Enter shows its pane, answer it there". When Arbor's own answer
+panel has no room for the command or the file, it says so and takes no number until
+you make it taller. When you moved to its conversation with `Esc`, or
 are typing in the card, they say "Keys in Grok Build's pane don't go to its choices
 now; Enter shows its pane, answer it there" (`Tab` there goes back to the choices).
 

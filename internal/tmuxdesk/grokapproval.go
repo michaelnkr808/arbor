@@ -33,7 +33,7 @@ var (
 	grokKeyRow     = regexp.MustCompile(`^(?:(?:← →|←/→|←|→) .*(?:scope|edit pattern)|e edit pattern)$`)
 )
 
-type grokApproval struct{ about, labels, choices []string }
+type grokApproval struct{ about, labels, choices, head []string }
 
 func grokLines(screen string) []string {
 	var out []string
@@ -153,7 +153,7 @@ func anyStartsWith(texts, starts []string) bool {
 func readGrokApproval(lines []string) (grokApproval, bool) {
 	rows := grokCardRows(lines)
 	first, options := grokOptionRows(rows)
-	a := grokApproval{about: grokAbout(rows[:first])}
+	a := grokApproval{about: grokAbout(rows[:first]), head: rows[:first]}
 	var last byte
 	for i, row := range options {
 		m := grokOption.FindStringSubmatch(row)

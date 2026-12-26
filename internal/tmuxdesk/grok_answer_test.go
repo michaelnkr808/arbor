@@ -50,10 +50,16 @@ func grokAnswerDesk(t *testing.T, screens ...string) (*Desk, string) {
 	return d, log
 }
 
+func grokPromptOf(screen string) Prompt {
+	p := ParsePromptFor(programs.ByID(programs.IDGrok).Program, screen)
+	p.PaneID = "%7"
+	return p
+}
+
 func TestEveryNumberOnACapturedGrokCardIsPressedOnce(t *testing.T) {
 	for name, options := range grokAnswerable {
 		screen := grokScreen(t, name)
-		p := promptOf(screen)
+		p := grokPromptOf(screen)
 		if p.Kind != PromptGrokApproval || !p.Answerable() || !slices.Equal(p.Options, options) {
 			t.Errorf("%s: read %+v", name, p)
 			continue
@@ -81,11 +87,11 @@ func TestEveryNumberOnACapturedGrokCardIsPressedOnce(t *testing.T) {
 func TestAGrokCardThatIsCutOrHasNoKeysTakesNoDigit(t *testing.T) {
 	for name, why := range grokRefused {
 		screen := grokScreen(t, name)
-		p := promptOf(screen)
+		p := grokPromptOf(screen)
 		if p.Kind != PromptRefused || p.Refusal != why || p.Answerable() || len(p.Options) != 0 {
 			t.Errorf("%s: read %+v", name, p)
 		}
-		whole := promptOf(grokScreen(t, "approval-command-captured-130x42"))
+		whole := grokPromptOf(grokScreen(t, "approval-command-captured-130x42"))
 		d, log := grokAnswerDesk(t, screen)
 		if _, err := d.AnswerChoice(context.Background(), grokTarget, whole, 3); !errors.Is(err, ErrScreenChanged) || len(typed(t, log)) != 0 {
 			t.Errorf("%s: %v, typed %q", name, err, typed(t, log))
@@ -112,11 +118,11 @@ func TestAGrokCardChangedToOneThatIsNotWholeTakesNoDigit(t *testing.T) {
 		if screen == c.screen {
 			t.Fatalf("%s: nothing changed", name)
 		}
-		if p := promptOf(screen); p.Kind != PromptRefused || p.Refusal != c.why {
+		if p := grokPromptOf(screen); p.Kind != PromptRefused || p.Refusal != c.why {
 			t.Errorf("%s: read %+v", name, p)
 		}
 		d, log := grokAnswerDesk(t, screen)
-		if _, err := d.AnswerChoice(context.Background(), grokTarget, promptOf(c.screen), 3); !errors.Is(err, ErrScreenChanged) || len(typed(t, log)) != 0 {
+		if _, err := d.AnswerChoice(context.Background(), grokTarget, grokPromptOf(c.screen), 3); !errors.Is(err, ErrScreenChanged) || len(typed(t, log)) != 0 {
 			t.Errorf("%s: %v, typed %q", name, err, typed(t, log))
 		}
 	}
@@ -124,7 +130,7 @@ func TestAGrokCardChangedToOneThatIsNotWholeTakesNoDigit(t *testing.T) {
 
 func TestOnlyTheVeryGrokCardThatWasChosenFromTakesTheDigit(t *testing.T) {
 	screen := grokScreen(t, "approval-command-captured-130x42")
-	want := promptOf(screen)
+	want := grokPromptOf(screen)
 	for name, now := range map[string]string{
 		"another command, the same choices": strings.Replace(screen, "│ touch approval-test.txt", "│ touch approval-test.txt && rm -r proj", 1),
 		"another title, the same choices":   strings.Replace(screen, "›  Create approval-test.txt empty file", "›  Remove everything", 1),
@@ -154,7 +160,7 @@ func TestOnlyTheVeryGrokCardThatWasChosenFromTakesTheDigit(t *testing.T) {
 
 func TestAGrokDigitGoesOnlyIntoTheCardsOwnPaneWhileItRunsGrok(t *testing.T) {
 	screen := grokScreen(t, "approval-command-captured-130x42")
-	want := promptOf(screen)
+	want := grokPromptOf(screen)
 	for _, info := range []string{"ag\tzsh\t100\tgrok", "ag\tclaude\t100\tclaude", "ag\tcodex\t100\tcodex", "ag\tmuse\t100\tmuse", "other\tgrok\t100\tgrok"} {
 		d, log := grokAnswerDesk(t, screen)
 		t.Setenv("FAKE_TMUX_PANEINFO", info)
@@ -173,11 +179,11 @@ func TestAGrokDigitGoesOnlyIntoTheCardsOwnPaneWhileItRunsGrok(t *testing.T) {
 }
 
 func TestTheGrokTrustQuestionIsNoCardToAnswer(t *testing.T) {
-	if p := promptOf(grokScreen(t, "trust-question")); p.Answerable() || len(p.Options) != 0 {
+	if p := grokPromptOf(grokScreen(t, "trust-question")); p.Answerable() || len(p.Options) != 0 {
 		t.Errorf("read %+v", p)
 	}
 	for _, name := range []string{"idle-empty", "idle-draft", "turn-finished", "turn-waiting", "working-shell-command", "slash-menu"} {
-		if p := promptOf(grokScreen(t, name)); p.Kind != PromptNone {
+		if p := grokPromptOf(grokScreen(t, name)); p.Kind != PromptNone {
 			t.Errorf("%s: read %+v", name, p)
 		}
 	}
@@ -185,12 +191,12 @@ func TestTheGrokTrustQuestionIsNoCardToAnswer(t *testing.T) {
 
 func TestTheGrokRowThatStopsAskingShowsItsWholeWords(t *testing.T) {
 	const always = "Yes, and don't ask again for anything (always-approve mode)"
-	older := promptOf(grokScreen(t, "approval-command-older-order-composed-from-source"))
+	older := grokPromptOf(grokScreen(t, "approval-command-older-order-composed-from-source"))
 	if older.Label(1) != always || older.ShortLabel(1) != "1 Yes, and don't ask again" {
 		t.Errorf("numbered: %q, %q", older.Label(1), older.ShortLabel(1))
 	}
 	for name := range grokAnswerable {
-		for _, o := range promptOf(grokScreen(t, name)).Options {
+		for _, o := range grokPromptOf(grokScreen(t, name)).Options {
 			if o.Label == always {
 				t.Errorf("%s: %d is offered for a row with no number", name, o.Number)
 			}
@@ -199,8 +205,8 @@ func TestTheGrokRowThatStopsAskingShowsItsWholeWords(t *testing.T) {
 }
 
 func TestAGrokPromptSaysWhatItIsAboutAndLogsNoCommand(t *testing.T) {
-	p := promptOf(grokScreen(t, "approval-command-captured-130x42"))
-	if got := strings.Join(p.Above(), "|"); got != "Create approval-test.txt empty file|touch approval-test.txt|A permission rule asks before this action." {
+	p := grokPromptOf(grokScreen(t, "approval-command-captured-130x42"))
+	if got := strings.Join(p.Above(), "|"); got != "Create approval-test.txt empty file|A permission rule asks before this action.|touch approval-test.txt" {
 		t.Errorf("above %q", got)
 	}
 	for n, want := range map[int]string{1: "1 Always allow", 3: "3 Yes, proceed", 4: "4 No, reject", 5: "5 Never allow"} {
@@ -221,7 +227,7 @@ func TestADigitTheGuardKeepsRefusingNeverReachesGrok(t *testing.T) {
 		t.Fatal(err)
 	}
 	d.TmuxBin = bin
-	if label, err := d.AnswerChoice(context.Background(), grokTarget, promptOf(screen), 3); !errors.Is(err, ErrScreenChanged) || label != "" {
+	if label, err := d.AnswerChoice(context.Background(), grokTarget, grokPromptOf(screen), 3); !errors.Is(err, ErrScreenChanged) || label != "" {
 		t.Errorf("label %q, %v", label, err)
 	}
 	if got := typed(t, log); len(got) != 0 {
@@ -270,7 +276,7 @@ func TestADigitReachesARunningGrokPaneExactlyOnce(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		p := ParsePrompt(screen)
+		p := ParsePromptFor(programs.ByID(programs.IDGrok).Program, screen)
 		p.PaneID = target.PaneID
 		if label, err := d.AnswerChoice(ctx, target, p, 3); err != nil || !strings.HasPrefix(label, "3 Yes") {
 			t.Fatalf("%s: %q, %v", c.screen, label, err)

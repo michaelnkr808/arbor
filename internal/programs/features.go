@@ -87,7 +87,7 @@ const (
 	toldOnce               = "once, in a message Arbor types while it is idle, and again only when its position changed"
 	readFirst              = "Arbor puts a copy in its own home and the start tells the lead to read it first"
 	askedOnScreen          = "only while Arbor can read its last answer on its screen"
-	wholeCard              = "only its approval card, while the whole card is on its screen and has the keys"
+	wholeCard              = "only its approval card for a command, an edit or a tool, while Arbor can read all of it on its screen and the card has the keys"
 	askedInFile            = "only while Arbor can read its last answer in its file or on its screen"
 	noMCPServers           = "Arbor hasn't built handing its MCP servers to {program} yet"
 	noArborTools           = "Arbor hasn't built handing its own tools (team, messages, workers) to {program} yet"

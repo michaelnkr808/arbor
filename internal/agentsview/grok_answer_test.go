@@ -1,12 +1,14 @@
 package agentsview
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
+	"github.com/michaelnkr808/arbor/internal/ui"
 )
 
 const grokCard = "approval-command-captured-130x42"
@@ -32,9 +34,14 @@ func grokAnswerRig(t *testing.T, name string) (*answerRig, string) {
 func (r *answerRig) grokShows(t *testing.T, screen string) {
 	t.Helper()
 	r.setScreens(t, "_7", screen)
-	r.seePrompt(screen)
-	r.s.agents.Preview.Question = tmuxdesk.GrokAsked(screen)
+	r.s.agents.Preview = ScreenPreview{Name: "ag", Pane: "%7", Text: "x", Prompt: grokPromptIn(screen), Question: tmuxdesk.GrokAsked(screen)}
 	r.s.agents.BasicPanes[0].Question = tmuxdesk.GrokAsked(screen)
+}
+
+func grokPromptIn(screen string) tmuxdesk.Prompt {
+	p := tmuxdesk.ParsePromptFor(programs.ByID(programs.IDGrok).Program, screen)
+	p.PaneID = "%7"
+	return p
 }
 
 func TestAThenADigitAnswersAGrokApproval(t *testing.T) {
@@ -128,7 +135,7 @@ func TestAOnAGrokCardArborCannotAnswerSaysWhy(t *testing.T) {
 }
 
 func TestOnlyAGrokRowIsAnsweredWithAGrokCard(t *testing.T) {
-	grokPrompt := tmuxdesk.ParsePrompt(grokRealScreen(t, grokCard))
+	grokPrompt := grokPromptIn(grokRealScreen(t, grokCard))
 	claudePrompt := tmuxdesk.ParsePrompt(permScreen)
 	for _, k := range programs.All() {
 		if got := promptOfProgram(grokPrompt, k); got != k.IsGrok() {
@@ -171,7 +178,7 @@ func TestAGrokAnswerIsNeverOfferedToTheOthers(t *testing.T) {
 	if programs.ByID(programs.IDGrok).Has(programs.AnswerAll) {
 		t.Error("Grok Build has the answer for every agent")
 	}
-	if offerable(tmuxdesk.ParsePrompt(grokRealScreen(t, grokCard))) {
+	if offerable(grokPromptIn(grokRealScreen(t, grokCard))) {
 		t.Error("a Grok Build card is offered to the others")
 	}
 }
@@ -183,6 +190,69 @@ func TestWhichGrokQuestionsTakeADigit(t *testing.T) {
 		row.Asks = GrokAsks(screen)
 		if got := r.s.AnswersWithDigit(row); got != want {
 			t.Errorf("%s: %v, want %v", name, got, want)
+		}
+	}
+}
+
+func TestTheGrokCommandIsTheLastThingAShortPanelDrops(t *testing.T) {
+	for name, subject := range map[string]string{grokCard: "touch approval-test.txt", "approval-edit-captured-130x42": "Allow Edit to /p/work/proj/notes.txt?"} {
+		r, _ := grokAnswerRig(t, name)
+		r.key("A")
+		full := r.s.WaitingPrompt(120, 40)
+		options := 2 + len(r.s.agents.Preview.Prompt.Options)
+		for height := len(full); height > 0; height-- {
+			shown := r.s.WaitingPrompt(120, height)
+			has := slices.Contains(shown, subject)
+			if has != (height >= options+2) || len(shown) > height {
+				t.Errorf("%s: height %d:\n%s", name, height, strings.Join(shown, "\n"))
+			}
+			if !has && (len(shown) != 1 || shown[0] != tooShortForSubject) {
+				t.Errorf("%s: height %d does not say why: %q", name, height, shown)
+			}
+		}
+	}
+}
+
+func TestADigitIsRefusedWhileTheGrokCommandHasNoRoom(t *testing.T) {
+	r, _ := grokAnswerRig(t, grokCard)
+	r.key("A")
+	r.s.WaitingPrompt(120, 6)
+	if cmd, _ := r.key("3"); cmd != nil || len(r.typed()) != 0 || r.h.notice != tooShortForSubject {
+		t.Fatalf("typed %q, notice %q", r.typed(), r.h.notice)
+	}
+	r.key("A")
+	r.s.WaitingPrompt(120, 20)
+	cmd, _ := r.key("3")
+	r.run(t, cmd)
+	if got := r.typed(); len(got) != 1 || got[0] != "send-keys -t %7 -l -- 3" {
+		t.Errorf("typed %q", got)
+	}
+}
+
+func TestTheShortPreviewKeepsTheGrokCommandLongest(t *testing.T) {
+	r, _ := grokAnswerRig(t, grokCard)
+	seen := false
+	for height := 4; height <= 40; height++ {
+		pane := r.s.agentsDetail(130, height)
+		has := strings.Contains(pane, "touch approval-test.txt\n\nOptions")
+		if seen && !has || strings.Contains(pane, "A permission rule") && !has {
+			t.Errorf("height %d:\n%s", height, pane)
+		}
+		seen = seen || has
+	}
+	if !seen {
+		t.Error("the command is never shown")
+	}
+}
+
+func TestAShortPreviewOfTheOtherProgramsIsAsItWas(t *testing.T) {
+	d := ui.ClaudeDetail{Name: "ag", Project: "p", State: "needs you", Slim: true, AnswerOptions: 3,
+		Answer: []string{"one", "two", "three", "", "Options (A answers):", "  1  Yes", "  2  No"}}
+	for height, want := range map[int]string{11: "one", 10: "two", 9: "three", 8: "Options", 7: "Options"} {
+		lines := strings.Split(ui.RenderClaudeDetail(d, 60, height), "\n")
+		i := slices.IndexFunc(lines[1:], func(l string) bool { return l != "" })
+		if !strings.HasPrefix(lines[i+1], want) {
+			t.Errorf("height %d starts with %q, want %q", height, lines[i+1], want)
 		}
 	}
 }

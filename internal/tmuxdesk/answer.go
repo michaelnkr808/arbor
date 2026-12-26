@@ -118,8 +118,9 @@ type Prompt struct {
 	// PaneID is the pane the screen was read from. ParsePrompt leaves it
 	// empty; the caller that captured the pane sets it, and AnswerChoice
 	// refuses a prompt that was read from another pane than the target.
-	PaneID string
-	above  []string
+	PaneID  string
+	above   []string
+	subject int
 }
 
 // Above is the part of Block that comes before the first numbered option: the
@@ -291,19 +292,16 @@ func cleanLines(screen string) []string {
 // indentOf is the number of spaces a line starts with.
 func indentOf(line string) int { return len(line) - len(strings.TrimLeft(line, " ")) }
 
-// ParsePrompt reads a captured screen. It returns a PromptClaudePermission,
-// PromptCodexApproval or PromptGrokApproval only for the exact shapes captured, anchored
+// ParsePrompt reads a captured screen. It returns a PromptClaudePermission or
+// PromptCodexApproval only for the exact shapes the spike captured, anchored
 // to the bottom of the screen (the footer line is the last line, so an old
 // prompt further up the scrollback, or the same words in some output, do not
-// count). The Claude trust dialog, the Codex update screen and a Grok Build card
-// that is cut short or doesn't have the keys come back as PromptRefused. Everything else is PromptNone.
+// count). The Claude trust dialog and the Codex update screen come back as
+// PromptRefused. Everything else is PromptNone.
 func ParsePrompt(screen string) Prompt {
 	lines := cleanLines(screen)
 	if len(lines) == 0 {
 		return Prompt{}
-	}
-	if p := parseGrokApproval(lines); p.Kind != PromptNone {
-		return p
 	}
 	if p := parseTrust(lines); p.Kind != PromptNone {
 		return p
@@ -1008,9 +1006,9 @@ func replyReadinessIn(screen, program string, window, codexWindow int) (NotReady
 	switch p := ParsePrompt(screen); p.Kind {
 	case PromptRefused:
 		return NotReadyRefused, p.Refusal
-	case PromptClaudePermission, PromptCodexApproval, PromptClaudeStartup, PromptClaudeTrust, PromptClaudeChoice, PromptGrokApproval:
+	case PromptClaudePermission, PromptCodexApproval, PromptClaudeStartup, PromptClaudeTrust, PromptClaudeChoice:
 		return NotReadyAsking, AskingWhy + AskingAdvice
-	case PromptNone:
+	case PromptNone, PromptGrokApproval:
 		// not a prompt Arbor knows: the input line decides below
 	}
 	lines := cleanLines(screen)
@@ -1870,7 +1868,7 @@ func (d *Desk) pressDigit(ctx context.Context, t Target, want Prompt, n, pid int
 	if err != nil {
 		return false, err
 	}
-	if got := ParsePrompt(screen); got.Kind != want.Kind || got.Block != want.Block || want.Whole && !got.Whole {
+	if got := ParsePromptFor(want.Program().Program, screen); got.Kind != want.Kind || got.Block != want.Block || want.Whole && !got.Whole {
 		return false, ErrScreenChanged
 	}
 	if err := ctx.Err(); err != nil {
@@ -2762,9 +2760,9 @@ var argHint = regexp.MustCompile(`^\[[^\]]*\]$`)
 func commandBox(screen, command string) commandScreen {
 	var out commandScreen
 	switch ParsePrompt(screen).Kind {
-	case PromptRefused, PromptClaudePermission, PromptCodexApproval, PromptClaudeStartup, PromptClaudeTrust, PromptClaudeChoice, PromptGrokApproval:
+	case PromptRefused, PromptClaudePermission, PromptCodexApproval, PromptClaudeStartup, PromptClaudeTrust, PromptClaudeChoice:
 		return out
-	case PromptNone:
+	case PromptNone, PromptGrokApproval:
 	}
 	lines := cleanLines(screen)
 	tail := lines[max(0, len(lines)-claudeComposerLines-slashMenuLines):]

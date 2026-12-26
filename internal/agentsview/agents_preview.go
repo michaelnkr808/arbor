@@ -111,7 +111,7 @@ func (m *State) fetchPreview() tea.Cmd {
 		var prompt tmuxdesk.Prompt
 		var question tmuxdesk.Question
 		if err == nil {
-			prompt = tmuxdesk.ParsePrompt(text)
+			prompt = tmuxdesk.ParsePromptFor(program, text)
 			prompt.PaneID = pane
 			question = ScreenQuestion(program, text)
 		}

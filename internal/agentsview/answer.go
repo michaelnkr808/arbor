@@ -48,7 +48,8 @@ type answerState struct {
 	// dropped (handlePreview), so an old prompt is never shown as new.
 	Gen int
 	// Last is the prompt that was answered last, and when.
-	Last lastAnswer
+	Last    lastAnswer
+	Unshown string
 	// All is the offer to answer the other agents that show the same
 	// question (answer_all.go).
 	All answerAll
@@ -498,6 +499,9 @@ func (m *State) answerDigit(n int) (tea.Cmd, bool) {
 	}
 	a := &m.agents.Answer
 	switch {
+	case a.Unshown != "" && a.Unshown == p.Block:
+		m.host.SetNotice(tooShortForSubject)
+		return nil, true
 	case a.Busy:
 		m.host.SetNotice("Still sending the last key")
 		return nil, true
@@ -1461,7 +1465,10 @@ func (m *State) WaitingPrompt(width, height int) []string {
 		return out
 	}
 	tail := wrap(d.Answer[max(0, len(d.Answer)-d.AnswerOptions-1):]) // the blank, the header, the options
-	above := promptAbove(p, len(p.Above())+1)                        // every line
+	if p.Subject() > 0 {
+		return m.subjectPrompt(p, wrap, tail, height)
+	}
+	above := promptAbove(p, len(p.Above())+1) // every line
 	if len(above) == 0 {
 		return tail
 	}
@@ -1533,7 +1540,8 @@ func (m *State) withAnswer(d ui.ClaudeDetail, row Row) ui.ClaudeDetail {
 			// would approve: the tool and the command's start first, the
 			// question last, and a line that says so when some are left out.
 			// Lines are whole; the pane wraps them.
-			d.Answer = append(d.Answer, promptAbove(p, maxPromptLines)...)
+			d.AnswerSubject = p.Subject()
+			d.Answer = append(d.Answer, promptAbove(p, promptLimit(p))...)
 			d.Answer = append(d.Answer, "", "Options (A answers):")
 			d.AnswerOptions = 1 + len(p.Options)
 			mark := "  "

@@ -46,7 +46,7 @@ Where a program is under "Works on" with a condition:
 - the lead prompt, on Grok Build: Arbor puts a copy in its own home and the start tells the lead to read it first.
 - the lead prompt, on Antigravity: Arbor puts a copy in its own home and the start tells the lead to read it first.
 - the lead prompt, on Muse Code: Arbor puts a copy in its own home and the start tells the lead to read it first.
-- numbered answers with A, on Grok Build: only its approval card, while the whole card is on its screen and has the keys.
+- numbered answers with A, on Grok Build: only its approval card for a command, an edit or a tool, while Arbor can read all of it on its screen and the card has the keys.
 - the trust question of a first start, on OpenCode: it asks no such question.
 - the asked? mark, on Grok Build: only while Arbor can read its last answer in its file or on its screen.
 - the asked? mark, on Antigravity: only while Arbor can read its last answer in its file or on its screen.

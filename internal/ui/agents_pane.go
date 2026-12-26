@@ -400,6 +400,7 @@ type ClaudeDetail struct {
 	// their heading (0 when Answer is not a list of options). They are kept
 	// on screen before anything else when the pane is short.
 	AnswerOptions int
+	AnswerSubject int
 	// AnswerKeys is the hint for answering ("A then 1-3"); the slim preview
 	// puts it first on its hint line while a numbered prompt is up.
 	AnswerKeys string
@@ -420,10 +421,12 @@ func RenderClaudeDetail(d ClaudeDetail, width, height int) string {
 	for d.AnswerOptions > 0 && len(wrapAll(head, width)) > height-reserve {
 		if drop < detailDroppable {
 			drop++
-		} else if skip < len(d.Answer)-d.AnswerOptions-1 {
+		} else if skip < len(d.Answer)-d.AnswerOptions-1-d.AnswerSubject {
 			skip++
 		} else if !short {
 			short = true
+		} else if skip < len(d.Answer)-d.AnswerOptions-1 {
+			skip = len(d.Answer) - d.AnswerOptions - 1
 		} else {
 			break
 		}
