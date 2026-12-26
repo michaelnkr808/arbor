@@ -68,16 +68,47 @@ func TestAGrokCardMissingWhatWouldHappenTakesNoDigit(t *testing.T) {
 
 func TestAGrokCardWithItsPartsIsStillAnswered(t *testing.T) {
 	for name, subject := range map[string][]string{
-		"approval-command-captured-130x42":                     {"touch approval-test.txt"},
-		"approval-command-captured-80x24":                      {"touch approval-test.txt"},
-		"approval-command-from-dashboard-composed-from-source": {"rm -r hello-arbor"},
-		"approval-command-80x24-composed-from-source":          {"rm -r hello-arbor"},
+		"approval-command-captured-130x42":                     {"touch approval-test.txt", "A permission rule asks before this action.", "← widen scope · e edit pattern"},
+		"approval-command-captured-80x24":                      {"touch approval-test.txt", "A permission rule asks before this action.", "← widen scope · e edit pattern"},
+		"approval-command-from-dashboard-composed-from-source": {"rm -r hello-arbor", "← → narrow scope  ·  e edit pattern"},
+		"approval-command-80x24-composed-from-source":          {"rm -r hello-arbor", "← → narrow scope  ·  e edit pattern"},
 		"approval-edit-captured-130x42":                        {"Allow Edit to /p/work/proj/notes.txt?"},
 		"approval-edit-composed-from-source":                   {"Allow Edit to /private/tmp/work/grokproj/notes.txt?"},
-		grokToolCard:                                           {"(Linear) List Issues", "{", "\"team\": \"ARB\"", "}"},
+		grokToolCard:                                           {"(Linear) List Issues", "{", "\"team\": \"ARB\"", "}", "→ narrow scope"},
 	} {
 		p := grokPromptOf(grokScreen(t, name))
 		if !p.Answerable() || p.Subject() != len(subject) || !slices.Equal(p.Above()[len(p.Above())-p.Subject():], subject) {
+			t.Errorf("%s: read %+v", name, p)
+		}
+	}
+}
+
+func TestEveryRowOfAGrokCommandIsWhatWouldHappen(t *testing.T) {
+	const captured, composed = "approval-command-captured-130x42", "approval-command-from-dashboard-composed-from-source"
+	const hint = "  ┃  ← → narrow scope  ·  e edit pattern"
+	for name, c := range map[string]struct {
+		screen string
+		rows   []string
+	}{
+		"a row with no bar after one with a bar": {
+			grokSwapped(t, captured, "│ touch approval-test.txt", "│ make build test lint docs\n  ┃    && rm -rf src"),
+			[]string{"make build test lint docs", "&& rm -rf src", grokRuleAsks, "← widen scope · e edit pattern"},
+		},
+		"a last row that looks like the key hint": {
+			strings.Replace(grokWithout(t, composed, hint), "┃  rm -r hello-arbor", "┃  make build\n  ┃  → || rm -rf work #scope", 1),
+			[]string{"make build", "→ || rm -rf work #scope"},
+		},
+		"the rule's sentence inside the command": {
+			grokSwapped(t, composed, "┃  rm -r hello-arbor", "┃  make build\n  ┃  "+grokRuleAsks+"\n  ┃  rm -rf work"),
+			[]string{"make build", grokRuleAsks, "rm -rf work", "← → narrow scope  ·  e edit pattern"},
+		},
+		"a row after a tool's arguments": {
+			grokSwapped(t, grokToolCard, "┃  }\n", "┃  }\n  ┃  and one more row\n"),
+			[]string{"(Linear) List Issues", "{", "\"team\": \"ARB\"", "}", "and one more row", "→ narrow scope"},
+		},
+	} {
+		p := grokPromptOf(c.screen)
+		if !p.Answerable() || p.Subject() != len(c.rows) || !slices.Equal(p.Above()[len(p.Above())-p.Subject():], c.rows) {
 			t.Errorf("%s: read %+v", name, p)
 		}
 	}
@@ -120,9 +151,13 @@ func TestAGrokCardsWidthIsReadFromItsStatusRowToo(t *testing.T) {
 		t.Errorf("a short footer under a full status row: %+v", p)
 	}
 	const file = "Allow Edit to /p/work/proj/notes.txt?"
+	atEdge := file + strings.Repeat("?", 126-7-len(file))
+	marks := strings.Repeat(string(rune(0x301)), 8)
 	refusedAsCut(t, map[string]string{
-		"at the edge the status row gives": strings.Replace(short, file, file+strings.Repeat("?", 126-7-len(file)), 1),
-		"no row that gives the width":      strings.Replace(short, "[stop]", "", 1),
+		"at the edge the status row gives":  strings.Replace(short, file, atEdge, 1),
+		"no row that gives the width":       strings.Replace(short, "[stop]", "", 1),
+		"combining marks in the status row": strings.NewReplacer("[stop]", marks+"[stop]", file, atEdge).Replace(short),
+		"combining marks in the footer":     strings.NewReplacer("[unified]", marks+"[unified]", file, atEdge).Replace(grokScreen(t, name)),
 	})
 }
 

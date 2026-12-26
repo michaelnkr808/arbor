@@ -206,7 +206,7 @@ func TestTheGrokRowThatStopsAskingShowsItsWholeWords(t *testing.T) {
 
 func TestAGrokPromptSaysWhatItIsAboutAndLogsNoCommand(t *testing.T) {
 	p := grokPromptOf(grokScreen(t, "approval-command-captured-130x42"))
-	if got := strings.Join(p.Above(), "|"); got != "Create approval-test.txt empty file|A permission rule asks before this action.|touch approval-test.txt" {
+	if got := strings.Join(p.Above(), "|"); got != "Create approval-test.txt empty file|touch approval-test.txt|A permission rule asks before this action.|← widen scope · e edit pattern" {
 		t.Errorf("above %q", got)
 	}
 	for n, want := range map[int]string{1: "1 Always allow", 3: "3 Yes, proceed", 4: "4 No, reject", 5: "5 Never allow"} {

@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
@@ -427,6 +428,8 @@ func RenderClaudeDetail(d ClaudeDetail, width, height int) string {
 			short = true
 		} else if skip < len(d.Answer)-d.AnswerOptions-1 {
 			skip = len(d.Answer) - d.AnswerOptions - 1
+			d.Answer = slices.Clone(d.Answer)
+			d.Answer[skip] = "… what it asks about is hidden; Enter shows it"
 		} else {
 			break
 		}

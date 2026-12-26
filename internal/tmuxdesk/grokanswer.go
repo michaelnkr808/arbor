@@ -81,7 +81,7 @@ func grokCardKeys(footer string) (rows int, focused, folded bool) {
 func grokAtEdge(lines []string) bool {
 	footer := strings.TrimRight(lines[len(lines)-1], " ")
 	margin := indentOf(footer)
-	edge := max(utf8.RuneCountInString(footer), grokStatusEnd(lines, margin)) - grokEdgeRoom
+	edge := max(grokCertainWidth(footer), grokStatusEnd(lines, margin)) - grokEdgeRoom
 	return slices.ContainsFunc(grokCardRows(lines), func(row string) bool {
 		return margin+utf8.RuneCountInString(grokCardBar)+grokWidth(strings.TrimRight(row, " ")) >= edge
 	})
@@ -93,13 +93,23 @@ func grokStatusEnd(lines []string, margin int) int {
 		_, card := grokCardRow(l, margin)
 		if inCard && !card {
 			if l = strings.TrimRight(l, " "); strings.HasSuffix(l, grokStop) {
-				return utf8.RuneCountInString(l)
+				return grokCertainWidth(l)
 			}
 			return 0
 		}
 		inCard = inCard || card
 	}
 	return 0
+}
+
+func grokCertainWidth(row string) int {
+	width := 0
+	for _, r := range row {
+		if r < utf8.RuneSelf || strings.ContainsRune(grokNarrow, r) {
+			width++
+		}
+	}
+	return width
 }
 
 func grokWidth(row string) int {
@@ -139,9 +149,6 @@ func (a grokApproval) cutShort(rows int) bool {
 
 func (a grokApproval) says() (rest, subject []string) {
 	rows := slices.DeleteFunc(slices.Clone(a.head), func(l string) bool { return strings.TrimSpace(l) == "" })
-	if n := len(rows); n > 0 && grokKeyRow.MatchString(strings.TrimSpace(rows[n-1])) {
-		rows = rows[:n-1]
-	}
 	if len(rows) > 0 && grokWhose.MatchString(strings.TrimSpace(rows[0])) {
 		rest, rows = []string{strings.TrimSpace(rows[0])}, rows[1:]
 	}
@@ -152,55 +159,38 @@ func (a grokApproval) says() (rest, subject []string) {
 	title, body := strings.TrimSpace(title), rows[1:]
 	edits := anyStartsWith(a.labels, []string{grokEditsRow})
 	yes := slices.Contains(a.labels, grokYes)
-	var after []string
 	switch {
-	case slices.Contains(a.labels, grokYesProceed) && !edits && !yes:
-		subject, after = grokCommand(body, marked)
 	case edits && yes && grokEditAsk.MatchString(title):
 		return slices.Concat(rest, grokPlain(body)), []string{title}
-	case !edits && yes && anyStartsWith(a.labels, []string{grokAlwaysAllow, grokNeverAllow}) && grokAllowAsk.MatchString(title):
-		subject, after = grokTool(body)
+	case slices.Contains(a.labels, grokYesProceed) && !edits && !yes && grokHasCommand(body, marked),
+		!edits && yes && anyStartsWith(a.labels, []string{grokAlwaysAllow, grokNeverAllow}) && grokAllowAsk.MatchString(title) && grokHasTool(body):
+		return append(rest, title), grokPlain(body)
 	}
-	return slices.Concat(rest, []string{title}, after), subject
+	return nil, nil
 }
 
-func grokCommand(body []string, marked bool) (command, after []string) {
-	n := slices.IndexFunc(body, func(l string) bool {
+func grokHasCommand(body []string, marked bool) bool {
+	heredoc := slices.ContainsFunc(body, func(l string) bool { return strings.Contains(strings.ReplaceAll(l, "<<<", ""), "<<") })
+	return !heredoc && slices.ContainsFunc(body, func(l string) bool {
 		_, barred := grokUnbarred(l)
-		return marked && !barred || strings.TrimSpace(l) == grokRuleAsks
+		text := strings.TrimSpace(l)
+		return barred || !marked && text != grokRuleAsks && !grokKeyRow.MatchString(text)
 	})
-	if n < 0 {
-		n = len(body)
-	}
-	command, after = grokPlain(body[:n]), grokPlain(body[n:])
-	if slices.ContainsFunc(body[n:], func(l string) bool { _, barred := grokUnbarred(l); return barred }) {
-		return nil, after
-	}
-	if slices.ContainsFunc(command, func(l string) bool { return strings.Contains(strings.ReplaceAll(l, "<<<", ""), "<<") }) {
-		return nil, after
-	}
-	return command, after
 }
 
-func grokTool(body []string) (tool, after []string) {
-	first, last := -1, -1
-	for i, l := range body {
+func grokHasTool(body []string) bool {
+	first := slices.IndexFunc(body, func(l string) bool {
 		row, _ := grokUnbarred(l)
-		text := strings.TrimSpace(row)
-		switch {
-		case first < 0 && grokBrackets[text] != "":
-			first = i
-		case first >= 0 && last < 0:
-			open, _ := grokUnbarred(body[first])
-			if text == grokBrackets[strings.TrimSpace(open)] && indentOf(row) == indentOf(open) {
-				last = i
-			}
-		}
+		return grokBrackets[strings.TrimSpace(row)] != ""
+	})
+	if first < 1 {
+		return false
 	}
-	if first < 1 || last < 0 {
-		return nil, grokPlain(body)
-	}
-	return grokPlain(body[:last+1]), grokPlain(body[last+1:])
+	open, _ := grokUnbarred(body[first])
+	return slices.ContainsFunc(body[first+1:], func(l string) bool {
+		row, _ := grokUnbarred(l)
+		return strings.TrimSpace(row) == grokBrackets[strings.TrimSpace(open)] && indentOf(row) == indentOf(open)
+	})
 }
 
 func grokUnbarred(row string) (string, bool) {

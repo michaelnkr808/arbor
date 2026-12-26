@@ -195,20 +195,42 @@ func TestWhichGrokQuestionsTakeADigit(t *testing.T) {
 }
 
 func TestTheGrokCommandIsTheLastThingAShortPanelDrops(t *testing.T) {
-	for name, subject := range map[string]string{grokCard: "touch approval-test.txt", "approval-edit-captured-130x42": "Allow Edit to /p/work/proj/notes.txt?"} {
+	for name, subject := range map[string][]string{
+		grokCard:                        {"touch approval-test.txt", "A permission rule asks before this action.", "← widen scope · e edit pattern"},
+		"approval-edit-captured-130x42": {"Allow Edit to /p/work/proj/notes.txt?"},
+	} {
 		r, _ := grokAnswerRig(t, name)
 		r.key("A")
 		full := r.s.WaitingPrompt(120, 40)
 		options := 2 + len(r.s.agents.Preview.Prompt.Options)
 		for height := len(full); height > 0; height-- {
 			shown := r.s.WaitingPrompt(120, height)
-			has := slices.Contains(shown, subject)
-			if has != (height >= options+2) || len(shown) > height {
+			has := strings.Contains(strings.Join(shown, "\n"), strings.Join(subject, "\n")+"\n\n")
+			if has != (height >= options+1+len(subject)) || len(shown) > height {
 				t.Errorf("%s: height %d:\n%s", name, height, strings.Join(shown, "\n"))
 			}
 			if !has && (len(shown) != 1 || shown[0] != tooShortForSubject) {
 				t.Errorf("%s: height %d does not say why: %q", name, height, shown)
 			}
+		}
+	}
+}
+
+func TestAGrokCommandRowWithNoBarIsNeverFolded(t *testing.T) {
+	r, screen := grokAnswerRig(t, grokCard)
+	r.grokShows(t, strings.Replace(screen, "│ touch approval-test.txt", "│ make build test lint docs\n  ┃    && rm -rf src", 1))
+	for height := 20; height > 0; height-- {
+		r.key("A")
+		shown := strings.Join(r.s.WaitingPrompt(98, height), "\n")
+		if strings.Contains(shown, "make build") != strings.Contains(shown, "rm -rf src") {
+			t.Errorf("height %d folds the command:\n%s", height, shown)
+		}
+		if strings.Contains(shown, "rm -rf src") {
+			r.key("esc")
+			continue
+		}
+		if cmd, _ := r.key("3"); cmd != nil || len(r.typed()) != 0 {
+			t.Errorf("height %d: typed %q", height, r.typed())
 		}
 	}
 }
@@ -234,8 +256,8 @@ func TestTheShortPreviewKeepsTheGrokCommandLongest(t *testing.T) {
 	seen := false
 	for height := 4; height <= 40; height++ {
 		pane := r.s.agentsDetail(130, height)
-		has := strings.Contains(pane, "touch approval-test.txt\n\nOptions")
-		if seen && !has || strings.Contains(pane, "A permission rule") && !has {
+		has := strings.Contains(pane, "touch approval-test.txt\nA permission rule asks before this action.\n← widen scope · e edit pattern\n\nOptions")
+		if seen && !has || strings.Contains(pane, "A permission rule") && !has || !has && height > 8 && !strings.Contains(pane, "what it asks about is hidden") {
 			t.Errorf("height %d:\n%s", height, pane)
 		}
 		seen = seen || has
