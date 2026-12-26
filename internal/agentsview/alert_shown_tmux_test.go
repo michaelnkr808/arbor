@@ -293,6 +293,24 @@ func TestTheReleasedVersionsAlertedFileIsStillGood(t *testing.T) {
 				a.toggle(k.ID)
 				a.want("told of "+what+", then put away", 3, 0)
 			}
+			told := time.Now()
+			time.Sleep(1100 * time.Millisecond)
+			later := run("new-session", "-d", "-s", "later", "-x", "300", "-y", "50", "-P", "-F", "#{pane_id}", "sleep", "600")
+			t.Cleanup(func() { run("kill-session", "-t", "=later") })
+			a.m.desk.Getenv = func(name string) string {
+				return map[string]string{"TMUX": "/tmp/tmux-test,1,0", "TMUX_PANE": later}[name]
+			}
+			if a.began("later") <= told.Unix() {
+				t.Fatal("this Arbor's session is not newer than the alert: this test proves nothing")
+			}
+			released(a.began(k.ID), told)
+			a.want("told before this Arbor opened", 3, 0)
+			for range 2 {
+				a.toggle("later")
+				a.want("told before this Arbor opened, then shown", 3, 0)
+				a.toggle(k.ID)
+				a.want("told before this Arbor opened, then put away", 3, 0)
+			}
 			if !k.IsClaudeCode() {
 				released(a.began(k.ID)-7200, time.Now().Add(-time.Hour))
 				a.want("told of an earlier agent of the same name", 3, 1)

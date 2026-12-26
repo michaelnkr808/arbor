@@ -38,6 +38,7 @@ func (m *State) alertWaiting(events []common.AgentEvent) {
 	waits, over := m.waitsNow()
 	before := n.waited
 	n.waited = map[string]workspace.Alerted{}
+	known := map[string]bool{}
 	var fresh, ended []string
 	for key, w := range waits {
 		was, seen := before[key]
@@ -48,10 +49,12 @@ func (m *State) alertWaiting(events []common.AgentEvent) {
 			}
 		}
 		n.waited[key] = w.who
-		if a, told := n.alerted[key]; told && a.Same(w.who) {
+		a, told := n.alerted[key]
+		known[key] = told && a.Same(w.who)
+		if known[key] && (a.PID > 0 || w.who.PID == 0) {
 			continue
 		}
-		if said[key] || seen && was.Same(w.who) {
+		if known[key] || said[key] || seen && was.Same(w.who) {
 			fresh = append(fresh, key)
 		}
 	}
@@ -87,7 +90,7 @@ func (m *State) alertWaiting(events []common.AgentEvent) {
 	for _, key := range fresh {
 		w := waits[key]
 		n.alerted[key] = w.who
-		if !said[key] && !elsewhere[key] {
+		if !said[key] && !known[key] && !elsewhere[key] {
 			late = append(late, common.AgentEvent{Kind: common.EventNeedsYou, Text: w.snap.Name + " needs you", Name: w.snap.Name, Tmux: w.snap.Tmux, Key: key})
 		}
 	}
