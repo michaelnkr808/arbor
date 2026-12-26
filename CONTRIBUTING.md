@@ -12,7 +12,7 @@ Before you open a pull request, run:
 scripts/check.sh
 ```
 
-It runs gofmt, `go vet`, the exhaustive analyzer, the race tests with every AI key variable unset, and the scenario suite (the real Arbor in a private tmux with a stand-in for `claude`). Open the pull request as a draft while it is being reviewed and fixed, and run `scripts/check.sh` locally in that time. Mark it ready for review when it is finished, and CI runs the same script, in parts side by side. No test talks to a real model.
+It runs gofmt, `go vet`, the exhaustive analyzer, the race tests with every AI key variable unset, and the scenario suite (the real Arbor in a private tmux with a stand-in for `claude`). Open the pull request as a draft while it is being reviewed and fixed, and run `scripts/check.sh` locally in that time. Mark it ready for review when it is finished. The checks run on GitHub on every pull request that is not a draft, and on main: the same script, in parts side by side. No test talks to a real model.
 
 What a good pull request has:
 
@@ -21,7 +21,7 @@ What a good pull request has:
 - For a change to live behaviour, a note on how you tried it: after a restart and `R`, with two Arbor windows open, with an agent shown beside Arbor, with an agent of another project, and after quitting and reopening Arbor. Say which apply.
 - For a bug in an everyday flow, a scenario in `internal/scenario`.
 
-The full guidelines, how to run one test, the live tests, and how to add a scenario are in [Development](docs/reference/development.md). For a large change, open an issue first so we can agree on the shape before you write the code.
+The full guidelines, how to run one test, the live tests, and how to add a scenario are in [Development](docs/reference/development.md). How a release is made is in [Releasing Arbor](docs/releasing.md). For a large change, open an issue first so we can agree on the shape before you write the code.
 
 Never run tests or experiments against your real tmux sessions, `~/.claude` or Arbor home. Use a private tmux server (`tmux -L <name>`) and a throwaway Arbor home (`--config-dir`).
 
