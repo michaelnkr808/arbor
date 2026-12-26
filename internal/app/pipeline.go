@@ -815,7 +815,7 @@ func (m *Model) pipelineTeamFacts(b pipeline.Board, facts pipeline.Facts) pipeli
 				pa.State = pipeline.StateWorking
 			}
 		}
-		tm := pipeline.TeamMember{Agent: pa, Specialist: a.Specialist, Since: a.Since, Asks: common.CleanLine(a.Asks, 200), AsksAt: a.AsksAt,
+		tm := pipeline.TeamMember{Agent: pa, Specialist: a.Specialist, StartedBy: a.StartedBy, Since: a.Since, Asks: common.CleanLine(a.Asks, 200), AsksAt: a.AsksAt,
 			Task: common.CleanLine(a.Task, 200)}
 		if words, asked := m.pipelineAsk(a.Row); words != "" {
 			tm.Asks, tm.Asked = common.CleanLine(words, 200), asked
