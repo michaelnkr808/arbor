@@ -79,7 +79,7 @@ for the agent whose tmux session Arbor itself runs in.
 
 An agent of any program that asks something different right after you answered says
 "<agent> needs you" again, once two looks in a row read that new question on its tmux
-screen. There is no second alert where Arbor can't read the question whole (an agent outside tmux, a pane too short for
+screen. There is no second alert where Arbor can't read the question whole (an agent outside tmux, a pane too small for
 it), for the first question it can read when it has read none since the agent began to wait, when an agent asks the same thing twice in a row, or when the new question
 is the one before it with lines added or left out (`git add .`, then `git add .` and `git commit`). On Claude Code there is
 none either for a question it already asked during the same wait (A, then B, then A), nor for a second plan right behind a plan,
