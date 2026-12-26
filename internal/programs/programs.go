@@ -246,6 +246,7 @@ type Kind struct {
 	conversations []Conversation
 	shows         bool
 	background    bool
+	cardOnly      bool
 	skipFlag      string
 	promptFlag    string
 	process       string
@@ -263,6 +264,8 @@ func (k Kind) Known() bool { return k.ID != "" && k.rules != nil }
 func (k Kind) Basic() bool { return k.Known() && k.Support == SupportBasic }
 
 func (k Kind) Limited() bool { return k.Known() && k.Support != SupportFull }
+
+func (k Kind) AnswersCardOnly() bool { return k.Known() && k.cardOnly }
 
 func (k Kind) ShowsBeside() bool { return k.Known() && k.shows }
 
@@ -304,11 +307,18 @@ func (k Kind) SupportNote() string {
 	case k.Basic():
 		return "Arbor has basic support for " + k.Name + ": it starts it and lists it, but can't tell whether it is working or needs you"
 	case k.Limited() && k.Allows(Notify):
-		return "Arbor has partial support for " + k.Name + ": it starts it, lists it and reads working, idle or needs you from its screen; " + k.worksToo() + "you answer its questions in its pane"
+		return "Arbor has partial support for " + k.Name + ": it starts it, lists it and reads working, idle or needs you from its screen; " + k.worksToo() + k.answered()
 	case k.Limited():
 		return "Arbor has partial support for " + k.Name + ": it starts it, lists it and reads working or idle from its screen, but can't tell whether it needs you"
 	}
 	return ""
+}
+
+func (k Kind) answered() string {
+	if k.AnswersCardOnly() {
+		return "you answer its approval card with A and a number, and its other questions in its pane"
+	}
+	return "you answer its questions in its pane"
 }
 
 func (k Kind) worksToo() string {
@@ -605,7 +615,7 @@ var openCode = Kind{
 
 var grok = Kind{
 	ID: IDGrok, Runtime: "grok", Program: "grok", Name: "Grok Build",
-	Mark: "✕", Letter: "G", shows: true,
+	Mark: "✕", Letter: "G", shows: true, cardOnly: true,
 	AsksByDefault: true,
 	OwnMode:       "its own mode (auto-review)",
 	DefaultMayRun: true,
@@ -624,8 +634,8 @@ var grok = Kind{
 	rules: map[Action]Rule{
 		StartPicker:   {Allowed: true, Note: "a person starts it from the picker", Ref: "agentsview/agents_picker.go agentOptions; agentsview/agents_picker_program.go programProblem, cycleProgram"},
 		StartIdentity: {Allowed: true, Note: "the identity's prompt goes in with Grok Build's own --rules, joined to it in one word (--rules=text) so a prompt that starts with - is never read as a flag, which it appends to its own system prompt in a block of its own and keeps with the session, so a resume keeps it", Ref: "app/agentstart.go applyRole; agentsview/agents_specialists.go StartSpecialist; agentsview/agents_codex.go takeCodexPrompt; tmuxdesk/start.go launchFlags"},
-		Reply: yesIf("typed only while it is idle at an empty input box that has the focus, with no list over it and nothing in its footer but its own idle hints: line breaks stay, and Enter goes only once the pasted text, or Grok Build's own \"[Pasted: N lines]\" for a paste of four lines or more, shows in its box; a reply Grok Build would not send to its model as it is (a first & sends it to a cloud agent, a last word that starts with @ opens its list of files) is refused before anything is typed; while it works the message is held, as for Claude Code, and goes in through the same check once it is idle; a question it asks is answered in its pane",
-			"tmuxdesk/grokinput.go GrokReadiness, grokAtBox, grokPasted, grokStandIn, GrokReplyProblem; tmuxdesk/answer.go pasteReply, ReplyMessage; agentsview/answer.go answerTargetOf; agentsview/held.go heldAgent, heldByProcess, heldWorking"),
+		Reply: yesIf("typed only while it is idle at an empty input box that has the focus, with no list over it and nothing in its footer but its own idle hints: line breaks stay, and Enter goes only once the pasted text, or Grok Build's own \"[Pasted: N lines]\" for a paste of four lines or more, shows in its box; a reply Grok Build would not send to its model as it is (a first & sends it to a cloud agent, a last word that starts with @ opens its list of files) is refused before anything is typed; while it works the message is held, as for Claude Code, and goes in through the same check once it is idle; its approval card takes A and a number, never a message, and its folder trust question is answered in its pane",
+			"tmuxdesk/grokanswer.go parseGrokApproval; tmuxdesk/answer.go AnswerChoice; tmuxdesk/grokinput.go GrokReadiness, grokAtBox, grokPasted, grokStandIn, GrokReplyProblem; tmuxdesk/answer.go pasteReply, ReplyMessage; agentsview/answer.go answerTargetOf; agentsview/held.go heldAgent, heldByProcess, heldWorking"),
 		Notify: {Allowed: true, Note: "working, asking and idle are read from its screen, and finished is said after two idle reads in a row: working is a turn's status row ending in [stop], its waiting row or a footer that queues the message, asking is its folder trust question or its approval prompt (the card at the bottom with its rows to allow and to reject), idle is its input box at the bottom with only its own idle hints under it; a screen that shows none of them reads running", Ref: "agentsview/agents_grok.go GrokScreen, GrokAsks; tmuxdesk/grokinput.go GrokNotIdle, grokAtBox; tmuxdesk/grokapproval.go readGrokApproval; agentsview/notify.go codexSeen, settleScreens, diffCodex"},
 		Usage: yesIf("only one Arbor started with a session id of Arbor's own: the row shows the size of the session's last turn as Grok Build counts it, and the right pane what the session used (input, output, reasoning and cache tokens), read from the session's own usage.json, the file grok usage prints",
 			"agentsview/agents_program_tokens.go programTargets, readPrograms; agentsview/agents_lead.go programConversation; tokens/programs.go ReadGrok, GrokUsageFile"),
