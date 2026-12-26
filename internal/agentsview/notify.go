@@ -53,8 +53,8 @@ type notifyState struct {
 	// than Codex, and in a gap of a Codex question (settleScreens).
 	Screens map[string]screenRead
 	Moves   movesSeen
-	alerted map[string]int64
-	waited  map[string]int64
+	alerted map[string]workspace.Alerted
+	waited  map[string]workspace.Alerted
 }
 
 // The fan-out. The diff below says what happened; what to do

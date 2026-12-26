@@ -16,7 +16,20 @@ var ErrAlertedBusy = errors.New("another Arbor window is busy with " + AlertedFi
 
 type Alerted struct {
 	Began int64     `json:"began,omitempty"`
+	Pane  string    `json:"pane,omitempty"`
+	PID   int       `json:"pid,omitempty"`
 	At    time.Time `json:"at"`
+}
+
+func (a Alerted) Same(wait Alerted) bool {
+	if a.PID > 0 && wait.PID > 0 {
+		return a.Pane == wait.Pane && a.PID == wait.PID
+	}
+	return a.Began == wait.Began
+}
+
+func (a Alerted) Told(wait Alerted) bool {
+	return a.Same(wait) || a.PID == 0 && wait.PID > 0 && wait.Began <= a.At.Unix()
 }
 
 type alertedFile struct {
