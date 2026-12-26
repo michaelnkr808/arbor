@@ -9,10 +9,6 @@ import (
 	"sync"
 )
 
-// ReadLine reads one line (without its newline) from r. A line longer than
-// max bytes is read and thrown away, and tooLong is true, so one huge line
-// can neither break the reader nor use up memory. n is how many bytes the
-// line took on the wire, for the total output cap.
 func ReadLine(r *bufio.Reader, max int) (line []byte, tooLong bool, n int, err error) {
 	for {
 		var piece []byte
