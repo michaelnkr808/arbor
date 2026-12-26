@@ -2,14 +2,71 @@ package agentsview
 
 import (
 	"sort"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
+	"github.com/michaelnkr808/arbor/internal/tracking"
+	"github.com/michaelnkr808/arbor/internal/tree"
 	"github.com/michaelnkr808/arbor/internal/workspace"
 )
+
+const mailSettle = 3 * time.Minute
+
+type mailStanding int
+
+const (
+	standsUnknown mailStanding = iota
+	standsUnread
+	standsOther
+	standsNot
+	standsSame
+)
+
+func (m *State) mailStands(project, name string, at time.Time) (mailStanding, tree.Process) {
+	for _, p := range m.host.ProjectTrees() {
+		if p.ID != project {
+			continue
+		}
+		if p.Tree == nil || p.Held {
+			break
+		}
+		stands := standsNot
+		for _, n := range p.Tree.State().Nodes {
+			if !tree.RecordHoldsName(n) || n.Process.TmuxSession != name {
+				continue
+			}
+			if tracking.WasIn(n, name, at) {
+				return standsSame, n.Process
+			}
+			stands = standsUnknown
+			if n.Process.Since > at.UnixMilli() {
+				stands = standsOther
+			}
+		}
+		return stands, tree.Process{}
+	}
+	return standsUnread, tree.Process{}
+}
+
+func (m *State) mailSettled(key string) bool {
+	h, now := &m.agents.Answer.Held, m.now()
+	if h.unsure == nil {
+		h.unsure = map[string]time.Time{}
+	}
+	first, seen := h.unsure[key]
+	if !seen {
+		h.unsure[key] = now
+	}
+	return seen && now.Sub(first) >= mailSettle
+}
+
+func mailEnded(name string) string {
+	return common.CleanLine(name, common.MaxTitleRunes) + " ended or was deleted before it could be typed in"
+}
 
 func MailText(from, text string) string {
 	if from == workspace.MailFromArbor {
@@ -42,7 +99,8 @@ func (m *State) mailNext() tea.Cmd {
 	busy := map[string]bool{}
 	for _, e := range mail {
 		key := workspace.HeldKey(e.Project, e.To)
-		if _, held := h.All[key]; held || busy[key+e.Pane] {
+		_, behind := h.All[key]
+		if busy[key+e.Pane] {
 			continue
 		}
 		busy[key+e.Pane] = true
@@ -51,13 +109,13 @@ func (m *State) mailNext() tea.Cmd {
 		}
 		if now.Sub(e.At) > heldMaxAge {
 			h.sending, h.tried[mailKey(e)] = key, now
-			return m.moveMail(key, e, workspace.HeldMessage{}, "it was older than a day")
+			return m.loseMail(key, e, "it was older than a day")
 		}
-		if box := a.Answer.Reply; box.Open && box.Hold != holdNone && workspace.HeldKey(box.HoldProject, box.Who.Name) == key {
+		if m.heldOpen(key) {
 			continue
 		}
 		t, row, gone, missing, live := m.heldAgent(workspace.HeldMessage{Project: e.Project, Agent: e.To})
-		if a.PanesUnread && live {
+		if a.PanesUnread && live && !behind {
 			from, to := common.CleanLine(e.From, common.MaxTitleRunes), common.CleanLine(firstText(t.shownName(), e.To), common.MaxTitleRunes)
 			why := m.listUnread(t.Program)
 			if gone != "" {
@@ -67,8 +125,25 @@ func (m *State) mailNext() tea.Cmd {
 				m.tellHeld(mailKey(e), "A message from "+from+" to "+to+" waits: "+why)
 			}
 		}
-		if !live || missing || gone != "" || !workspace.MailProgram(t.Program) {
+		stands, own := m.mailStands(e.Project, e.To, e.At)
+		if live && (missing || gone != "") && !a.PanesUnread && stands == standsNot {
+			if m.mailSettled(mailKey(e)) {
+				h.sending, h.tried[mailKey(e)] = key, now
+				return m.loseMail(key, e, mailEnded(e.To))
+			}
 			continue
+		}
+		if !live || missing || gone != "" || behind || !workspace.MailProgram(t.Program) {
+			delete(h.unsure, mailKey(e))
+			continue
+		}
+		same := (stands == standsSame || stands == standsUnread) && !projectMessage(m.host.Workspace(), e.Project, e.From, e.To, e.Text)
+		again := same && own.TmuxPane == t.Pane.PaneID
+		if same && !again && t.Pane.PaneID != e.Pane && (stands == standsUnread || !m.mailSettled(mailKey(e))) {
+			continue
+		}
+		if again || t.Pane.PaneID == e.Pane {
+			delete(h.unsure, mailKey(e))
 		}
 		if m.listUnread(t.Program) != "" || m.heldWorking(row) {
 			continue
@@ -77,19 +152,26 @@ func (m *State) mailNext() tea.Cmd {
 			ID: workspace.NewHeldID(), State: workspace.HeldWaiting,
 			Project: e.Project, Agent: e.To, Shown: t.Shown, Program: t.Program,
 			Pane: t.Pane.PaneID, PID: t.Pane.PID,
-			Text: MailText(e.From, e.Text), At: now.UTC(), From: e.From,
+			Text: MailText(e.From, e.Text), At: e.At, From: e.From,
 		}
 		if row.Session != nil {
 			held.Conversation = row.Session.SessionID
 		}
 		h.sending, h.tried[mailKey(e)] = key, now
-		if t.Pane.PaneID != e.Pane {
+		if !again && t.Pane.PaneID != e.Pane {
 			return m.dropOldMail(key, e, t)
 		}
 		if why := MailProblem(e.From, e.Text, t.Program); why != "" {
 			return m.fileMail(key, e, "it "+why)
 		}
-		return m.moveMail(key, e, held, "")
+		if !same {
+			return m.moveMail(key, e, held, "", false)
+		}
+		pid := e.PanePID
+		if again {
+			pid = own.TmuxPID
+		}
+		return m.carryMail(key, e, held, pid)
 	}
 	return nil
 }
@@ -97,7 +179,7 @@ func (m *State) mailNext() tea.Cmd {
 // fileMail takes a message its agent can't take whole out of the mailbox: the
 // text goes to a file for the person, and its sender is told.
 func (m *State) fileMail(key string, e workspace.MailMessage, why string) tea.Cmd {
-	ws, now, tell := m.host.Workspace(), m.now(), m.mailSender(e.Project, e.From, e.To)
+	ws, now, tell := m.host.Workspace(), m.now(), m.mailSender(e.Project, e.From, e.To, e.At)
 	return func() tea.Msg {
 		res := heldMsg{kind: heldMailMoved, key: key, name: e.To, agent: e.To, from: e.From, refused: why}
 		if res.filed, res.err = ws.KeepUndelivered(e.ID, e.From, e.To, e.Text, now); res.err != nil {
@@ -113,33 +195,50 @@ func (m *State) fileMail(key string, e workspace.MailMessage, why string) tea.Cm
 			}
 		})
 		if res.sent && res.err == nil {
-			tell(why, res.filed)
+			res.untold = tell(why, res.filed)
 		}
 		return res
 	}
 }
 
-// mailSender returns what tells the agent from, when it still runs, that its
-// message to the agent to was not delivered.
-func (m *State) mailSender(project, from, to string) func(why, path string) {
-	t, _, gone, missing, live := m.heldAgent(workspace.HeldMessage{Project: project, Agent: from})
-	if !live || missing || gone != "" || t.Pane.PaneID == "" || !workspace.MailProgram(t.Program) {
-		return func(string, string) {}
+// mailSender returns what tells the agent from, when the run that sent a
+// message at the time at still runs, that the agent to did not get it. What it
+// returns is said to the person: "" unless the sender could not be told.
+func (m *State) mailSender(project, from, to string, at time.Time) func(why, path string) string {
+	t, row, gone, missing, live := m.heldAgent(workspace.HeldMessage{Project: project, Agent: from})
+	began := row.Since
+	if row.Session != nil {
+		began = row.Session.Started
+	}
+	stands, _ := m.mailStands(project, from, at)
+	if !live || missing || gone != "" || t.Pane.PaneID == "" || !workspace.MailProgram(t.Program) || stands == standsOther || stands != standsSame && began.After(at) {
+		untold := ""
+		if stands == standsUnread && began.After(at) {
+			untold = " (" + common.CleanLine(from, common.MaxTitleRunes) + " was not told: another Arbor window holds its project, so this one can't tell whether it is the agent that sent it)"
+		}
+		return func(string, string) string { return untold }
 	}
 	ws, desk, ctx, now := m.host.Workspace(), m.desk, m.agents.Ctx, m.now()
-	return func(why, path string) {
-		pid, err := desk.PanePID(ctx, t.Pane.PaneID)
-		if err != nil {
-			return
+	return func(why, path string) string {
+		text := "your message to " + to + " was not delivered: " + why + "."
+		if path != "" {
+			text += " Arbor kept its text in " + path + "."
 		}
-		_ = ws.PostMail(workspace.MailMessage{ID: workspace.NewHeldID(), Project: project, To: from, From: workspace.MailFromArbor,
-			Text: "your message to " + to + " was not delivered: " + why + ". Arbor kept its text in " + path + ".", At: now.UTC(), Pane: t.Pane.PaneID, PanePID: pid})
+		pid, err := desk.PanePID(ctx, t.Pane.PaneID)
+		if err == nil {
+			err = ws.PostMail(workspace.MailMessage{ID: workspace.NewHeldID(), Project: project, To: from, From: workspace.MailFromArbor,
+				Text: text, At: now.UTC(), Pane: t.Pane.PaneID, PanePID: pid})
+		}
+		if err != nil {
+			return " (" + common.CleanLine(from, common.MaxTitleRunes) + " was not told: " + common.CleanLine(err.Error(), 100) + ")"
+		}
+		return ""
 	}
 }
 
 func (m *State) dropOldMail(key string, e workspace.MailMessage, t answerTarget) tea.Cmd {
 	desk, ctx := m.desk, m.agents.Ctx
-	drop := m.moveMail(key, e, workspace.HeldMessage{}, mailRestarted(t.shownName()))
+	drop := m.loseMail(key, e, mailRestarted(t.shownName()))
 	return func() tea.Msg {
 		runs := func() (bool, error) { return desk.PaneRuns(ctx, e.Pane, e.PanePID) }
 		if startUnlisted(ctx, desk, e.To, e.Pane, t.Pane.PaneID, runs) {
@@ -149,22 +248,58 @@ func (m *State) dropOldMail(key string, e workspace.MailMessage, t answerTarget)
 	}
 }
 
+func (m *State) loseMail(key string, e workspace.MailMessage, why string) tea.Cmd {
+	if projectMessage(m.host.Workspace(), e.Project, e.From, e.To, e.Text) {
+		return m.moveMail(key, e, workspace.HeldMessage{}, why, false)
+	}
+	return m.fileMail(key, e, why)
+}
+
+func (m *State) carryMail(key string, e workspace.MailMessage, held workspace.HeldMessage, own int) tea.Cmd {
+	desk, ctx := m.desk, m.agents.Ctx
+	moves := func(pid int) tea.Cmd {
+		e := e
+		e.PanePID = pid
+		return m.moveMail(key, e, held, "", true)
+	}
+	sent, started := moves(e.PanePID), moves(own)
+	return func() tea.Msg {
+		pid, err := desk.PanePID(ctx, held.Pane)
+		switch {
+		case err == nil && pid == own:
+			return started()
+		case err == nil && pid == e.PanePID && held.Pane == e.Pane:
+			return sent()
+		case tmuxdesk.PaneGone(err):
+			err = nil
+		}
+		return heldMsg{kind: heldMailMoved, key: key, name: held.Shown, agent: e.To, from: e.From, err: err}
+	}
+}
+
 func mailRestarted(name string) string {
 	return common.CleanLine(name, common.MaxTitleRunes) + " was restarted since it was sent"
 }
 
-func (m *State) moveMail(key string, e workspace.MailMessage, held workspace.HeldMessage, drop string) tea.Cmd {
+func (m *State) moveMail(key string, e workspace.MailMessage, held workspace.HeldMessage, drop string, same bool) tea.Cmd {
 	ws, desk, ctx, now := m.host.Workspace(), m.desk, m.agents.Ctx, m.now()
+	lose := func() tea.Msg { return nil }
+	if held.ID != "" {
+		lose = m.loseMail(key, e, mailRestarted(firstText(held.Shown, e.To)))
+	}
 	return func() tea.Msg {
 		res := heldMsg{kind: heldMailMoved, key: key, name: firstText(held.Shown, e.To), agent: e.To, from: e.From}
 		if held.ID != "" {
 			pid, err := desk.PanePID(ctx, held.Pane)
+			if same && (tmuxdesk.PaneGone(err) || err == nil && pid != e.PanePID) {
+				return res
+			}
 			if err != nil {
 				res.err = err
 				return res
 			}
 			if pid != e.PanePID {
-				held, drop = workspace.HeldMessage{}, mailRestarted(res.name)
+				return lose()
 			}
 		}
 		res.refused = drop
@@ -210,7 +345,7 @@ func (m *State) handleMailMoved(msg heldMsg) tea.Cmd {
 		return nil
 	case !msg.sent:
 	case msg.refused != "":
-		note := "The message from " + from + " to " + name + " was not delivered: " + msg.refused
+		note := "The message from " + from + " to " + name + " was not delivered: " + msg.refused + msg.untold
 		if msg.filed != "" {
 			note += ". Its text is in " + msg.filed
 		}

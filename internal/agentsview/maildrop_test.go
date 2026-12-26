@@ -101,8 +101,10 @@ func TestAMessageLeftInAMailFolderIsRefusedWithANotice(t *testing.T) {
 		if !strings.Contains(r.h.notice, "A message from cx1 was not sent: ") || !strings.Contains(r.h.notice, c.want) {
 			t.Errorf("%s: notice %q", c.to, r.h.notice)
 		}
-		if mail := r.mailFile(t); len(mail) != 0 {
-			t.Errorf("%s: mail %+v", c.to, mail)
+		for _, mail := range r.mailFile(t) {
+			if mail.From != workspace.MailFromArbor || mail.To != "cx1" {
+				t.Errorf("%s: mail %+v", c.to, mail)
+			}
 		}
 		if left, _ := os.ReadDir(dir); len(left) != 0 {
 			t.Errorf("%s: left %v", c.to, left)

@@ -16,6 +16,7 @@ import (
 	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
+	"github.com/michaelnkr808/arbor/internal/tree"
 	"github.com/michaelnkr808/arbor/internal/ui"
 	"github.com/michaelnkr808/arbor/internal/workspace"
 )
@@ -164,6 +165,7 @@ type heldState struct {
 	self     string               // this window's id, in a message it is sending
 	mine     map[string]bool
 	saves    []*heldSave
+	unsure   map[string]time.Time
 	// active is where the person types (tmuxdesk ActivePanes); a test
 	// stands in for it.
 	active func(ctx context.Context) (map[string]bool, error)
@@ -228,6 +230,7 @@ type heldMsg struct {
 	id      string
 	from    string
 	filed   string
+	untold  string
 	owed    string
 	pass    workspace.Delivered
 	passIn  string
@@ -443,7 +446,8 @@ func (m *State) keepHeldText(msg heldMsg, why string) {
 
 // heldNext picks the one held message to try now, if any: the oldest whose
 // agent is the same as when it was written and that the poll does not show
-// working. A message whose agent changed is kept back as a draft instead, one
+// working. A message of yours whose agent changed is kept back as a draft
+// instead (another agent's goes to a file, and its sender is told), one
 // found "sending" too long becomes an unsent draft, and a draft kept back
 // because its agent was not listed goes back to held when the same agent is
 // listed again.
@@ -469,6 +473,10 @@ func (m *State) heldNext() tea.Cmd {
 				}
 			}
 			continue
+		}
+		stands, own := m.heldStands(e)
+		if why := m.heldLost(key, e, stands); why != "" {
+			return m.giveUpHeld(key, e, why)
 		}
 		switch {
 		case e.State == workspace.HeldSending:
@@ -505,9 +513,24 @@ func (m *State) heldNext() tea.Cmd {
 			if !live || missing {
 				continue
 			}
+			if gone != "" && (stands == standsSame || stands == standsUnread) {
+				continue
+			}
 			why := gone
 			if why == "" {
 				why = heldChanged(m.followHeld(e, row), t, row)
+			}
+			if why != "" && stands == standsUnread {
+				continue
+			}
+			if why != "" && stands == standsSame {
+				if own.TmuxPane == t.Pane.PaneID {
+					h.sending, h.tried[key] = key, now
+					return m.carryHeld(key, e, t, row, own.TmuxPID)
+				}
+				if !m.mailSettled(e.ID) {
+					continue
+				}
 			}
 			if why == "" {
 				return m.fixHeld(key, e, name+" is listed again; its held message is held again", func(cur *workspace.HeldMessage) bool {
@@ -517,6 +540,12 @@ func (m *State) heldNext() tea.Cmd {
 					cur.Stopped, cur.Gone = "", false
 					return true
 				})
+			}
+			if m.fromAgent(e) {
+				if m.heldOpen(key) {
+					continue
+				}
+				return m.stopUnlessUnlisted(key, e, t.Pane.PaneID, m.giveUpHeld(key, e, why))
 			}
 			return m.stopUnlessUnlisted(key, e, t.Pane.PaneID, m.fixHeld(key, e, "The held message for "+name+" was not sent: "+why+". r on "+name+" brings it back", func(cur *workspace.HeldMessage) bool {
 				if cur.State != workspace.HeldWaiting || cur.Stopped != e.Stopped || !cur.Gone {
@@ -533,7 +562,7 @@ func (m *State) heldNext() tea.Cmd {
 			m.tellHeld(key, "The held message for "+name+" is older than a day and was not sent; r on "+name+", Enter holds it again")
 			continue
 		}
-		if box := a.Answer.Reply; box.Open && box.Hold != holdNone && workspace.HeldKey(box.HoldProject, box.Who.Name) == key {
+		if m.heldOpen(key) {
 			continue // being changed in this window's box
 		}
 		if last, ok := h.tried[key]; ok && now.Sub(last) < heldRetryGap {
@@ -555,19 +584,113 @@ func (m *State) heldNext() tea.Cmd {
 		}
 		delete(h.missing, key)
 		if gone != "" {
-			return m.stopUnlessUnlisted(key, e, "", m.stopHeld(key, e, gone, missing))
+			return m.stopUnlessUnlisted(key, e, "", m.stopHeld(key, e, gone, missing || stands == standsSame || stands == standsUnread || m.fromAgent(e)))
 		}
 		e = m.followHeld(e, row)
 		if changed := heldChanged(e, t, row); changed != "" {
+			if stands == standsSame && own.TmuxPane == t.Pane.PaneID {
+				h.sending, h.tried[key] = key, now
+				return m.carryHeld(key, e, t, row, own.TmuxPID)
+			}
+			if stands == standsUnread || stands == standsSame && !m.mailSettled(e.ID) {
+				continue
+			}
+			if m.fromAgent(e) {
+				return m.stopUnlessUnlisted(key, e, t.Pane.PaneID, m.giveUpHeld(key, e, changed))
+			}
 			return m.stopUnlessUnlisted(key, e, t.Pane.PaneID, m.stopHeld(key, e, changed, false))
+		}
+		moved := stands == standsSame && own.TmuxPane != t.Pane.PaneID
+		if !moved {
+			delete(h.unsure, e.ID)
 		}
 		if m.heldWorking(row) {
 			continue
 		}
 		h.sending, h.tried[key] = key, now
-		return m.sendHeld(key, e, t)
+		var again tea.Cmd
+		switch {
+		case stands == standsUnread || stands == standsSame && !moved:
+			again = m.carryHeld(key, e, t, row, own.TmuxPID)
+		case moved && !m.mailSettled(e.ID):
+			again = func() tea.Msg {
+				return heldMsg{kind: heldTried, key: key, name: e.Shown, agent: e.Agent, wait: newStartWait}
+			}
+		}
+		return m.sendHeld(key, e, t, again)
 	}
 	return m.mailNext()
+}
+
+func (m *State) heldOpen(key string) bool {
+	box := m.agents.Answer.Reply
+	return box.Open && box.Hold != holdNone && workspace.HeldKey(box.HoldProject, box.Who.Name) == key
+}
+
+func (m *State) fromAgent(e workspace.HeldMessage) bool {
+	return e.From != "" && e.State == workspace.HeldWaiting && !projectMessage(m.host.Workspace(), e.Project, e.From, e.Agent, e.Text)
+}
+
+func (m *State) giveUpHeld(key string, e workspace.HeldMessage, why string) tea.Cmd {
+	h, ws, now, tell := &m.agents.Answer.Held, m.host.Workspace(), m.now(), m.mailSender(e.Project, e.From, e.Agent, e.At)
+	h.sending, h.tried[key] = key, now
+	return func() tea.Msg { return fileHeldMail(ws, key, e, why, now, tell) }
+}
+
+func (m *State) heldStands(e workspace.HeldMessage) (mailStanding, tree.Process) {
+	if !m.fromAgent(e) {
+		return standsUnknown, tree.Process{}
+	}
+	return m.mailStands(e.Project, e.Agent, e.At)
+}
+
+func (m *State) heldLost(key string, e workspace.HeldMessage, stands mailStanding) string {
+	h, now := &m.agents.Answer.Held, m.now()
+	last, tried := h.tried[key]
+	if !m.fromAgent(e) || tried && now.Sub(last) < heldRetryGap || m.heldOpen(key) {
+		return ""
+	}
+	if now.Sub(e.At) > heldMaxAge {
+		return "it was older than a day"
+	}
+	_, _, gone, missing, live := m.heldAgent(e)
+	if live && (missing || gone != "") && !m.agents.PanesUnread && stands == standsNot && m.mailSettled(e.ID) {
+		return mailEnded(e.Agent)
+	}
+	if stands == standsSame && missing {
+		delete(h.unsure, e.ID)
+	}
+	return ""
+}
+
+func (m *State) carryHeld(key string, e workspace.HeldMessage, t answerTarget, row Row, pid int) tea.Cmd {
+	desk, ctx, ws := m.desk, m.agents.Ctx, m.host.Workspace()
+	delete(m.agents.Answer.Held.unsure, e.ID)
+	next := e
+	next.Program, next.Pane, next.PID, next.Conversation, next.Process = t.Program, t.Pane.PaneID, t.Pane.PID, "", ""
+	if row.Session != nil {
+		next.Conversation = row.Session.SessionID
+	}
+	return func() tea.Msg {
+		wait := heldMsg{kind: heldTried, key: key, name: e.Shown, agent: e.Agent, wait: newStartWait}
+		if now, err := desk.PanePID(ctx, next.Pane); err != nil || now != pid {
+			return wait
+		}
+		if heldByProcess(next.Program) {
+			var err error
+			if next.Process, err = desk.PaneProcess(ctx, next.Pane); err != nil {
+				return wait
+			}
+		}
+		return fixHeldNow(ws, key, e, "", func(cur *workspace.HeldMessage) bool {
+			if cur.State != workspace.HeldWaiting || cur.Stopped != e.Stopped {
+				return false
+			}
+			cur.Program, cur.Pane, cur.PID, cur.Conversation, cur.Process = next.Program, next.Pane, next.PID, next.Conversation, next.Process
+			cur.Stopped, cur.Gone, cur.Refused, cur.Why = "", false, "", ""
+			return true
+		})
+	}
 }
 
 // listUnread says why the list that shows the agents of program could not be
@@ -732,7 +855,7 @@ func fixHeldNow(ws *workspace.Workspace, key string, e workspace.HeldMessage, no
 }
 
 // fileHeldMail is fileMail for another agent's message that is held already.
-func fileHeldMail(ws *workspace.Workspace, key string, e workspace.HeldMessage, why string, now time.Time, tell func(why, path string)) heldMsg {
+func fileHeldMail(ws *workspace.Workspace, key string, e workspace.HeldMessage, why string, now time.Time, tell func(why, path string) string) heldMsg {
 	did := false
 	path, err := ws.KeepUndelivered(e.ID, e.From, e.Agent, e.Text, now)
 	if err != nil {
@@ -744,14 +867,15 @@ func fileHeldMail(ws *workspace.Workspace, key string, e workspace.HeldMessage, 
 			did = true
 		}
 	})
+	untold := ""
 	if did && err == nil {
-		tell(why, path)
+		untold = tell(why, path)
 	}
-	return heldMsg{kind: heldMailMoved, key: key, name: e.Shown, agent: e.Agent, from: e.From, refused: why, filed: path, sent: did, err: err, pruned: pruned}
+	return heldMsg{untold: untold, kind: heldMailMoved, key: key, name: e.Shown, agent: e.Agent, from: e.From, refused: why, filed: path, sent: did, err: err, pruned: pruned}
 }
 
 // sendHeld tries to send one held message (off the Update loop).
-func (m *State) sendHeld(key string, e workspace.HeldMessage, t answerTarget) tea.Cmd {
+func (m *State) sendHeld(key string, e workspace.HeldMessage, t answerTarget, again tea.Cmd) tea.Cmd {
 	desk, ctx, ws := m.desk, m.agents.Ctx, m.host.Workspace()
 	h := &m.agents.Answer.Held
 	active := h.active
@@ -765,14 +889,17 @@ func (m *State) sendHeld(key string, e workspace.HeldMessage, t answerTarget) te
 	cards, _ := m.cardOps()
 	now := m.now()
 	clock := m.now
-	tell := func(string, string) {}
-	if e.From != "" {
-		tell = m.mailSender(e.Project, e.From, e.Agent)
-	}
+	tell, agents := m.mailSender(e.Project, e.From, e.Agent, e.At), m.fromAgent(e)
 	return func() tea.Msg {
 		res := heldMsg{kind: heldTried, key: key, name: t.shownName(), agent: t.Name}
 		name := common.CleanLine(t.shownName(), common.MaxTitleRunes)
 		stop := func(why string) tea.Msg {
+			if again != nil {
+				return again()
+			}
+			if agents {
+				return fileHeldMail(ws, key, e, why, now, tell)
+			}
 			return fixHeldNow(ws, key, e, "The held message for "+name+" was not sent: "+why+". r on "+name+" brings it back", func(cur *workspace.HeldMessage) bool {
 				if cur.State != workspace.HeldWaiting || cur.Stopped != "" {
 					return false
@@ -853,6 +980,10 @@ func (m *State) sendHeld(key string, e workspace.HeldMessage, t answerTarget) te
 		// may be a few seconds old): a /clear since stops it.
 		if t.Program == tmuxdesk.ProgramClaude && cards != "" {
 			if card, err := claudecode.ReadCard(cards, t.Pane.PID); err == nil && (parking{m}).conversation(card) != e.Conversation {
+				if agents {
+					res.wait = "waiting: Arbor's list doesn't show " + name + "'s new conversation yet"
+					return res
+				}
 				return stop(heldOtherConversation(name))
 			}
 		}
@@ -933,8 +1064,12 @@ func (m *State) sendHeld(key string, e workspace.HeldMessage, t answerTarget) te
 			back := func(cur *workspace.HeldMessage) {}
 			var stampErr heldStampError
 			switch {
+			case errors.Is(err, tmuxdesk.ErrNotAgent) && again != nil:
+				res.wait = "waiting: " + name + "'s pane isn't running the agent now"
 			case errors.Is(err, tmuxdesk.ErrNotAgent):
-				back = func(cur *workspace.HeldMessage) { cur.Stopped = name + "'s pane isn't running the agent any more" }
+				back = func(cur *workspace.HeldMessage) {
+					cur.Stopped, cur.Gone = name+"'s pane isn't running the agent any more", agents
+				}
 			case errors.Is(err, tmuxdesk.ErrPaneInMode):
 				res.wait, res.note = heldCopyMode(name)
 			case errors.Is(err, context.Canceled), errors.As(err, &stampErr):

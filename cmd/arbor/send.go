@@ -136,7 +136,7 @@ func runSend(args []string, stdin io.Reader, stdout, stderr io.Writer, ops reque
 			return 0
 		}
 		fmt.Fprintf(stdout, "Left for Arbor to put in %s's mailbox. Arbor types it into %s's input box, marked as from %s, once %s is at rest; it waits while %s works.\n", target.Name, target.Name, from, target.Name, target.Name)
-		fmt.Fprintf(stdout, "It needs an Arbor window open, and a message not typed in within a day is dropped. %s answers with arbor send %s.\n", target.Name, from)
+		fmt.Fprintf(stdout, "It needs an Arbor window open. A message not typed in within a day, or before %s ends for good, is dropped, and Arbor tells you if you still run. %s answers with arbor send %s.\n", target.Name, target.Name, from)
 		return 0
 	}
 	pane, err := sendPane(ops, target)
@@ -151,7 +151,7 @@ func runSend(args []string, stdin io.Reader, stdout, stderr io.Writer, ops reque
 		return 0
 	}
 	fmt.Fprintf(stdout, "Sent to %s's mailbox. Arbor types it into %s's input box, marked as from %s, once %s is at rest; it waits while %s works.\n", target.Name, target.Name, from, target.Name, target.Name)
-	fmt.Fprintf(stdout, "It needs an Arbor window open, and a message not typed in within a day is dropped. %s answers with arbor send %s.\n", target.Name, from)
+	fmt.Fprintf(stdout, "It needs an Arbor window open. A message not typed in within a day, or before %s ends for good, is dropped, and Arbor tells you if you still run. %s answers with arbor send %s.\n", target.Name, target.Name, from)
 	return 0
 }
 

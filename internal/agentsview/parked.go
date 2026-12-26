@@ -435,6 +435,9 @@ func (p parking) conversation(c claudecode.Card) string {
 }
 
 func (m *State) followHeld(e workspace.HeldMessage, row Row) workspace.HeldMessage {
+	if row.Session != nil && m.fromAgent(e) {
+		e.Conversation = row.Session.SessionID
+	}
 	if row.Session == nil || row.Session.Parked.Job == "" || e.Conversation == row.Session.SessionID {
 		return e
 	}
