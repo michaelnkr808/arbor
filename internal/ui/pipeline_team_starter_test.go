@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -192,6 +193,75 @@ func TestTheOutlineSaysWhichWorkerAsksYou(t *testing.T) {
 		}
 		if !found {
 			t.Errorf("%s does not say it asks you:\n%s", name, strings.Join(lines, "\n"))
+		}
+	}
+}
+
+func TestTheSelectedAgentIsAlwaysOnTheShortPage(t *testing.T) {
+	for _, c := range []struct{ started, subagents int }{{4, 0}, {0, 4}, {2, 2}, {9, 3}} {
+		f := shortFacts(c.started, c.subagents, false)
+		team := pipeline.BuildTeam(f)
+		total := 3 + c.started + c.subagents
+		for _, sel := range team.Nodes {
+			if !sel.Agent() {
+				continue
+			}
+			for _, width := range []int{80, 100, 140, 200} {
+				for height := 20; height <= 44; height++ {
+					page := &LightPage{}
+					lines := stripAll(RenderTeam(TeamView{Team: team, Selected: sel.ID, Now: f.Now, Status: teamStatus(f.Now), Page: page}, width, height))
+					what := fmt.Sprintf("%d started, %d subagents, %s at %dx%d", c.started, c.subagents, sel.Name, width, height)
+					if page.wide == nil {
+						marked := false
+						for _, l := range lines {
+							marked = marked || strings.Contains(l, "▎") && strings.Contains(l, sel.Name)
+						}
+						if !marked {
+							t.Errorf("%s: not marked in the outline:\n%s", what, strings.Join(lines, "\n"))
+							return
+						}
+						continue
+					}
+					if _, ok := page.wide.boxes[sel.ID]; !ok {
+						t.Errorf("%s: no box:\n%s", what, strings.Join(lines, "\n"))
+						return
+					}
+					drawn, counted := 0, 0
+					for _, n := range team.Nodes {
+						if _, ok := page.wide.boxes[n.ID]; ok && n.Agent() && n.Kind != pipeline.NodeLead {
+							drawn++
+						}
+					}
+					for _, l := range lines {
+						if m := moreAgents.FindStringSubmatch(l); m != nil {
+							counted, _ = strconv.Atoi(m[1])
+						}
+					}
+					if drawn+counted != total {
+						t.Errorf("%s: %d boxes and %d counted, %d agents", what, drawn, counted, total)
+						return
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestOneSpecialistWithManyWorkersIsListedWhole(t *testing.T) {
+	for _, c := range []struct{ started, subagents int }{{12, 0}, {0, 12}} {
+		f := shortFacts(c.started, c.subagents, false)
+		f.Specialists = []string{"tester"}
+		f.Members = slices.DeleteFunc(f.Members, func(m pipeline.TeamMember) bool {
+			return m.Agent.Name == "auditor" || m.Agent.Name == "critic"
+		})
+		for _, width := range []int{80, 100, 140, 200} {
+			lines := strings.Join(stripAll(teamRender(t, f, "", width, 44)), "\n")
+			for _, n := range pipeline.BuildTeam(f).Children("k-tester") {
+				if !strings.Contains(lines, n.Name) {
+					t.Errorf("%d started, %d subagents, %d wide: no %s in\n%s", c.started, c.subagents, width, n.Name, lines)
+					break
+				}
+			}
 		}
 	}
 }
