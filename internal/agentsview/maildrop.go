@@ -163,12 +163,13 @@ func (m *State) targetAway(d workspace.MailDrop) bool {
 }
 
 func (m *State) dropWaits(d workspace.MailDrop) bool {
-	since := m.now().Sub(d.At)
-	if since < 0 || since > mailSettle || !m.targetAway(d) {
-		return false
-	}
+	key := "drop\x00" + d.ID
 	stands, _ := m.mailStands(d.Project, d.To, d.At)
-	return stands == standsSame
+	if stands == standsSame && m.targetAway(d) && m.now().Sub(d.At) <= heldMaxAge && !m.mailSettled(key) {
+		return true
+	}
+	delete(m.agents.Answer.Held.unsure, key)
+	return false
 }
 
 func (m *State) keepMailDrop(t mailDropTaken, why string) tea.Cmd {

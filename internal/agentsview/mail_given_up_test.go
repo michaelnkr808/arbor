@@ -236,6 +236,13 @@ func TestACodexSenderIsToldOnceWhenItsMailFolderMessageIsRefused(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			eachMailRig(t, func(t *testing.T, r *mailRig) {
 				r.folder(t, c.text, c.old, c.names...)
+				if name == "not running" {
+					if mail := r.mailFile(t); len(mail) != 0 {
+						t.Fatalf("given up at once: %+v", mail)
+					}
+					*r.now = r.now.Add(4 * time.Minute)
+					runDrops(t, r.s, r.s.mailDropTick())
+				}
 				told := r.told(t, "cx1")
 				if len(told) != 1 || len(r.mailFile(t)) != 1 || told[0].Pane != "%31" || !strings.Contains(told[0].Text, "your message to ag was not delivered: ") || !strings.Contains(told[0].Text, c.want) {
 					t.Fatalf("mail %+v, notice %q", r.mailFile(t), r.h.notice)

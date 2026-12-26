@@ -600,14 +600,22 @@ func (m *State) heldNext() tea.Cmd {
 			}
 			return m.stopUnlessUnlisted(key, e, t.Pane.PaneID, m.stopHeld(key, e, changed, false))
 		}
-		delete(h.unsure, e.ID)
+		moved := stands == standsSame && own.TmuxPane != t.Pane.PaneID
+		if !moved {
+			delete(h.unsure, e.ID)
+		}
 		if m.heldWorking(row) {
 			continue
 		}
 		h.sending, h.tried[key] = key, now
 		var again tea.Cmd
-		if stands == standsUnread || stands == standsSame && own.TmuxPane == t.Pane.PaneID {
+		switch {
+		case stands == standsUnread || stands == standsSame && !moved:
 			again = m.carryHeld(key, e, t, row, own.TmuxPID)
+		case moved && !m.mailSettled(e.ID):
+			again = func() tea.Msg {
+				return heldMsg{kind: heldTried, key: key, name: e.Shown, agent: e.Agent, wait: newStartWait}
+			}
 		}
 		return m.sendHeld(key, e, t, again)
 	}
@@ -972,6 +980,10 @@ func (m *State) sendHeld(key string, e workspace.HeldMessage, t answerTarget, ag
 		// may be a few seconds old): a /clear since stops it.
 		if t.Program == tmuxdesk.ProgramClaude && cards != "" {
 			if card, err := claudecode.ReadCard(cards, t.Pane.PID); err == nil && (parking{m}).conversation(card) != e.Conversation {
+				if agents {
+					res.wait = "waiting: Arbor's list doesn't show " + name + "'s new conversation yet"
+					return res
+				}
 				return stop(heldOtherConversation(name))
 			}
 		}
