@@ -47,8 +47,12 @@ type AgentSnap struct {
 	// Codex is true for a Codex agent. Its state is worked out from its
 	// screen (working, idle, needs you) and it has no "done": it finishes
 	// when it goes from working to idle, or when its session ends.
-	Codex  bool
-	Failed bool
+	Codex    bool
+	Failed   bool
+	Question string
+	Unproven string
+	Redrawn  bool
+	Gap      int
 }
 
 // AgentSet maps a session id to what was seen of it.

@@ -4,7 +4,9 @@ import (
 	"context"
 	"slices"
 	"sort"
+	"strings"
 	"time"
+	"unicode"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -124,12 +126,12 @@ func (m *State) codexSeen() common.AgentSet {
 	claude := m.claudeTmuxNames()
 	for _, p := range m.agents.CodexPanes {
 		if !claude[p.Name] { // a session that hosts a Claude agent is that agent
-			snap[programs.CodexKey(p.Name)] = common.AgentSnap{Name: common.CleanLine(p.Name, common.MaxTitleRunes), Tmux: p.Name, State: CodexAsState(p.State), Codex: true}
+			snap[programs.CodexKey(p.Name)] = common.AgentSnap{Name: common.CleanLine(p.Name, common.MaxTitleRunes), Tmux: p.Name, State: CodexAsState(p.State), Codex: true, Question: questionSeen(p), Redrawn: p.unsettled > 0}
 		}
 	}
 	for _, p := range slices.Concat(m.agents.OpenCodePanes, m.agents.BasicPanes) {
 		if k := programs.ByRuntime(p.Runtime); !claude[p.Name] && countsScreen(k) {
-			snap[k.RowKey(p.Name)] = common.AgentSnap{Name: common.CleanLine(p.Name, common.MaxTitleRunes), Tmux: p.Name, State: CodexAsState(p.State), Codex: true, Failed: p.Failed}
+			snap[k.RowKey(p.Name)] = common.AgentSnap{Name: common.CleanLine(p.Name, common.MaxTitleRunes), Tmux: p.Name, State: CodexAsState(p.State), Codex: true, Failed: p.Failed, Question: questionSeen(p), Redrawn: p.unsettled > 0}
 		}
 	}
 	return snap
@@ -226,11 +228,11 @@ func DiffAgents(prev, next common.AgentSet) []common.AgentEvent {
 }
 
 // diffCodex is diffAgents for one Codex agent: it needs you when it just
-// started asking for an approval, and it finished when it went from working
-// to idle (its answer is on screen).
+// started asking for an approval or asks a different one, and it finished
+// when it went from working to idle (its answer is on screen).
 func diffCodex(id string, was, now common.AgentSnap) []common.AgentEvent {
 	switch {
-	case now.State == claudecode.StateNeedsYou && was.State != claudecode.StateNeedsYou:
+	case asksAnew(was, now):
 		return []common.AgentEvent{{Kind: common.EventNeedsYou, Text: now.Name + " needs you", Name: now.Name, Tmux: now.Tmux, Key: id}}
 	case now.State == claudecode.StateIdle && was.State == claudecode.StateWorking:
 		kind, text := common.EventFinished, now.Name+" finished"
@@ -290,6 +292,103 @@ func (n *notifyState) settleScreens(prev, next common.AgentSet) {
 	n.Screens = reads
 }
 
+const openCodeFormAsked = "an OpenCode form"
+
+func questionSeen(p CodexPane) string {
+	if p.State != CodexNeedsYou || p.Unread || p.kept {
+		return ""
+	}
+	about := p.Question.About
+	switch {
+	case about == "" || !programs.ByRuntime(p.Runtime).IsOpenCode():
+		return about
+	case strings.HasPrefix(about, openCodeReject):
+		return ""
+	case strings.HasPrefix(about, openCodePermission), strings.HasPrefix(about, openCodeOfferTitle):
+		return about
+	}
+	return openCodeFormAsked
+}
+
+func asksAnew(was, now common.AgentSnap) bool {
+	if now.State != claudecode.StateNeedsYou {
+		return false
+	}
+	if was.Question != "" && now.Question != "" {
+		return was.Question != now.Question
+	}
+	return was.State != claudecode.StateNeedsYou
+}
+
+func settleQuestions(prev, next common.AgentSet) {
+	for id, now := range next {
+		was := prev[id]
+		read := now.Question
+		now.Unproven = ""
+		switch {
+		case now.State == stateStarting && programs.IsCodexKey(id) && was.Question != "" && was.Gap < screenGapPolls:
+			now.Question, now.Gap = was.Question, was.Gap+1
+		case now.State != claudecode.StateNeedsYou:
+			now.Question = ""
+		case was.Question == "":
+		case read == "":
+			if was.State == claudecode.StateNeedsYou {
+				now.Question = was.Question
+			}
+		case sameAsk(was.Question, read) || partOfQuestion(was.Question, read):
+			now.Question = was.Question
+		case (now.Redrawn || mayBeHalfDrawn(was.Question, read)) && !sameAsk(was.Unproven, read):
+			now.Question, now.Unproven = was.Question, read
+		}
+		next[id] = now
+	}
+}
+
+func sameAsk(a, b string) bool {
+	x, y := []rune(strings.TrimSpace(a)), []rune(strings.TrimSpace(b))
+	for len(x) > 0 && len(y) > 0 {
+		gapX, gapY := leadingSpace(x), leadingSpace(y)
+		wrapped := slices.Contains(x[:gapX], '\n') || slices.Contains(y[:gapY], '\n')
+		if !wrapped && (gapX > 0) != (gapY > 0) {
+			return false
+		}
+		x, y = x[gapX:], y[gapY:]
+		if x[0] != y[0] {
+			return false
+		}
+		x, y = x[1:], y[1:]
+	}
+	return len(x) == 0 && len(y) == 0
+}
+
+func leadingSpace(text []rune) int {
+	n := 0
+	for n < len(text) && unicode.IsSpace(text[n]) {
+		n++
+	}
+	return n
+}
+
+func partOfQuestion(a, b string) bool {
+	same := func(row, part string) bool { return row == part }
+	return rowsWithin(a, b, same) || rowsWithin(b, a, same)
+}
+
+func rowsWithin(part, whole string, holds func(row, part string) bool) bool {
+	left := strings.Split(part, "\n")
+	for _, row := range strings.Split(whole, "\n") {
+		if len(left) > 0 && holds(row, left[0]) {
+			left = left[1:]
+		}
+	}
+	return len(left) == 0
+}
+
+func mayBeHalfDrawn(a, b string) bool {
+	x, y := strings.Join(strings.Fields(a), ""), strings.Join(strings.Fields(b), "")
+	return strings.Contains(x, y) || strings.Contains(y, x) || rowsWithin(a, b, strings.HasPrefix) || rowsWithin(b, a, strings.HasPrefix)
+}
+
 // rowKeyOf is the Agents list's row key of a snapshot id: the id of an agent
 // whose screen is read (Codex, OpenCode) is already its key
 // ("<program>:<tmux name>"), a Claude session's is its id.
@@ -336,6 +435,7 @@ func (m *State) screenEvents() []common.AgentEvent {
 	prev := m.notify.CodexPrev
 	m.notify.settleScreens(prev, next)
 	m.keepWorking(prev, next)
+	settleQuestions(prev, next)
 	m.notify.Moves.before = prev
 	m.notify.CodexPrev = next
 	return DiffAgents(prev, next)
