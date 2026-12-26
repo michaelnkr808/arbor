@@ -36,6 +36,10 @@ func Own(cmd *exec.Cmd) {
 // Kill ends every process in the program's group. A group with no member left
 // is not signalled, because its id could by then belong to another group.
 func Kill(cmd *exec.Cmd) {
+	signal(cmd, syscall.SIGKILL)
+}
+
+func signal(cmd *exec.Cmd, sig syscall.Signal) {
 	if cmd.Process == nil {
 		return
 	}
@@ -43,7 +47,16 @@ func Kill(cmd *exec.Cmd) {
 	if syscall.Kill(-pgid, 0) != nil {
 		return
 	}
-	_ = syscall.Kill(-pgid, syscall.SIGKILL)
+	_ = syscall.Kill(-pgid, sig)
+}
+
+func Stop(cmd *exec.Cmd, exited <-chan struct{}, grace time.Duration) {
+	signal(cmd, syscall.SIGINT)
+	select {
+	case <-exited:
+	case <-time.After(grace):
+	}
+	Kill(cmd)
 }
 
 // Start starts the program and records it, in one step under the registry's

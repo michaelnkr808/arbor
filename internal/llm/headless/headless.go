@@ -103,8 +103,8 @@ func (p *Provider) run(ctx context.Context, req llm.Request, out chan<- llm.Even
 	}
 	cmd := exec.Command(p.binary, p.buildArgs(req)...)
 	cmd.Env = envFor(req)
-	startInOwnGroup(cmd)
-	stderr := &tailBuffer{max: stderrKeep}
+	procgroup.Own(cmd)
+	stderr := &procgroup.TailBuffer{Max: stderrKeep}
 	cmd.Stderr = stderr
 	// io.Pipe is an in-memory pipe. Setting cmd.Stdout to its writer makes
 	// the exec package copy the process output into it in a goroutine, which
@@ -137,7 +137,7 @@ func (p *Provider) run(ctx context.Context, req llm.Request, out chan<- llm.Even
 	go func() {
 		select {
 		case <-ctx.Done():
-			stopGroup(cmd, exited, p.grace)
+			procgroup.Stop(cmd, exited, p.grace)
 		case <-done:
 		}
 	}()
@@ -147,24 +147,24 @@ func (p *Provider) run(ctx context.Context, req llm.Request, out chan<- llm.Even
 	timer := time.AfterFunc(p.initTimeout, func() {
 		if !t.sawInit.Load() {
 			timedOut.Store(true)
-			signalGroup(cmd, sigKill)
+			procgroup.Kill(cmd)
 		}
 	})
 	defer timer.Stop()
 
-	fatal := p.readEvents(pr, t, func() { signalGroup(cmd, sigKill) })
+	fatal := p.readEvents(pr, t, func() { procgroup.Kill(cmd) })
 	pr.Close() // unblocks the copier if we stopped reading early
 	if fatal != nil {
-		signalGroup(cmd, sigKill)
+		procgroup.Kill(cmd)
 	}
 	<-exited
-	signalGroup(cmd, sigKill) // sweep up anything the process left behind
+	procgroup.Kill(cmd) // sweep up anything the process left behind
 
 	p.report(ctx, out, t, fatal, timedOut.Load(), stderr, waitErr)
 }
 
 // report sends the single last event for the turn.
-func (p *Provider) report(ctx context.Context, out chan<- llm.Event, t *turn, fatal error, timedOut bool, stderr *tailBuffer, waitErr error) {
+func (p *Provider) report(ctx context.Context, out chan<- llm.Event, t *turn, fatal error, timedOut bool, stderr *procgroup.TailBuffer, waitErr error) {
 	switch {
 	case errors.Is(fatal, errReaderGone):
 		return
@@ -192,7 +192,7 @@ func (p *Provider) readEvents(r io.Reader, t *turn, kill func()) error {
 	total := 0
 	var lingerTimer *time.Timer
 	for {
-		line, tooLong, n, err := readLine(br, p.maxLine)
+		line, tooLong, n, err := procgroup.ReadLine(br, p.maxLine)
 		total += n
 		if total > p.maxOutput {
 			return errors.New("the reply was larger than Arbor accepts")
@@ -226,8 +226,8 @@ func endedMessage(waitErr error) string {
 
 // withStderr builds an error from msg plus the last lines claude wrote to
 // stderr, when there are any.
-func withStderr(msg string, stderr *tailBuffer) error {
-	if tail := stderr.lastLines(5); tail != "" {
+func withStderr(msg string, stderr *procgroup.TailBuffer) error {
+	if tail := stderr.LastLines(5); tail != "" {
 		return fmt.Errorf("%s: %s", msg, tail)
 	}
 	return errors.New(msg)
