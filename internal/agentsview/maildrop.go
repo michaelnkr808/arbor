@@ -126,7 +126,7 @@ func (m *State) handleMailDrops(msg mailDropsMsg) tea.Cmd {
 			}
 			continue
 		}
-		if why := m.mailDropProblem(t.agent, t.drop); why != "" && m.startsUnseen(t.drop) {
+		if why := m.mailDropProblem(t.agent, t.drop); why != "" && (m.startsUnseen(t.drop) || m.dropWaits(t.drop)) {
 			filed = append(filed, m.keepMailDrop(t, why))
 			continue
 		} else if why != "" {
@@ -155,8 +155,21 @@ func (m *State) startsUnseen(d workspace.MailDrop) bool {
 	if !ok || st.ProjectID != d.Project || st.Pane == "" || since < 0 || since > startShownWithin {
 		return false
 	}
+	return m.targetAway(d)
+}
+
+func (m *State) targetAway(d workspace.MailDrop) bool {
 	_, _, gone, missing, _ := m.heldAgent(workspace.HeldMessage{Project: d.Project, Agent: d.To})
 	return missing || gone != ""
+}
+
+func (m *State) dropWaits(d workspace.MailDrop) bool {
+	since := m.now().Sub(d.At)
+	if since < 0 || since > mailSettle || !m.targetAway(d) {
+		return false
+	}
+	stands, _ := m.mailStands(d.Project, d.To, d.At)
+	return stands == standsSame
 }
 
 func (m *State) keepMailDrop(t mailDropTaken, why string) tea.Cmd {

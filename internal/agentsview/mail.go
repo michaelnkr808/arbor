@@ -2,14 +2,63 @@ package agentsview
 
 import (
 	"sort"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
+	"github.com/michaelnkr808/arbor/internal/tracking"
+	"github.com/michaelnkr808/arbor/internal/tree"
 	"github.com/michaelnkr808/arbor/internal/workspace"
 )
+
+const mailSettle = 3 * time.Minute
+
+type mailStanding int
+
+const (
+	standsUnknown mailStanding = iota
+	standsNot
+	standsSame
+)
+
+func (m *State) mailStands(project, name string, at time.Time) (mailStanding, tree.Process) {
+	for _, p := range m.host.ProjectTrees() {
+		if p.ID != project || p.Tree == nil || p.Held {
+			continue
+		}
+		stands := standsNot
+		for _, n := range p.Tree.State().Nodes {
+			if !tree.RecordHoldsName(n) || n.Process.TmuxSession != name {
+				continue
+			}
+			if tracking.WasIn(n, name, at) {
+				return standsSame, n.Process
+			}
+			stands = standsUnknown
+		}
+		return stands, tree.Process{}
+	}
+	return standsUnknown, tree.Process{}
+}
+
+func (m *State) mailSettled(key string) bool {
+	h, now := &m.agents.Answer.Held, m.now()
+	if h.unsure == nil {
+		h.unsure = map[string]time.Time{}
+	}
+	first, seen := h.unsure[key]
+	if !seen {
+		h.unsure[key] = now
+	}
+	return seen && now.Sub(first) >= mailSettle
+}
+
+func mailEnded(name string) string {
+	return common.CleanLine(name, common.MaxTitleRunes) + " ended or was deleted before it could be typed in"
+}
 
 func MailText(from, text string) string {
 	if from == workspace.MailFromArbor {
@@ -51,7 +100,7 @@ func (m *State) mailNext() tea.Cmd {
 		}
 		if now.Sub(e.At) > heldMaxAge {
 			h.sending, h.tried[mailKey(e)] = key, now
-			return m.moveMail(key, e, workspace.HeldMessage{}, "it was older than a day")
+			return m.loseMail(key, e, "it was older than a day")
 		}
 		if box := a.Answer.Reply; box.Open && box.Hold != holdNone && workspace.HeldKey(box.HoldProject, box.Who.Name) == key {
 			continue
@@ -67,7 +116,21 @@ func (m *State) mailNext() tea.Cmd {
 				m.tellHeld(mailKey(e), "A message from "+from+" to "+to+" waits: "+why)
 			}
 		}
+		stands, own := m.mailStands(e.Project, e.To, e.At)
+		if live && (missing || gone != "") && !a.PanesUnread && stands == standsNot {
+			if m.mailSettled(mailKey(e)) {
+				h.sending, h.tried[mailKey(e)] = key, now
+				return m.loseMail(key, e, mailEnded(e.To))
+			}
+			continue
+		}
 		if !live || missing || gone != "" || !workspace.MailProgram(t.Program) {
+			delete(h.unsure, mailKey(e))
+			continue
+		}
+		same := stands == standsSame && !projectMessage(m.host.Workspace(), e.Project, e.From, e.To, e.Text)
+		again := same && own.TmuxPane == t.Pane.PaneID
+		if same && !again && t.Pane.PaneID != e.Pane && !m.mailSettled(mailKey(e)) {
 			continue
 		}
 		if m.listUnread(t.Program) != "" || m.heldWorking(row) {
@@ -77,19 +140,27 @@ func (m *State) mailNext() tea.Cmd {
 			ID: workspace.NewHeldID(), State: workspace.HeldWaiting,
 			Project: e.Project, Agent: e.To, Shown: t.Shown, Program: t.Program,
 			Pane: t.Pane.PaneID, PID: t.Pane.PID,
-			Text: MailText(e.From, e.Text), At: now.UTC(), From: e.From,
+			Text: MailText(e.From, e.Text), At: e.At, From: e.From,
 		}
 		if row.Session != nil {
 			held.Conversation = row.Session.SessionID
 		}
 		h.sending, h.tried[mailKey(e)] = key, now
-		if t.Pane.PaneID != e.Pane {
+		if !again && t.Pane.PaneID != e.Pane {
 			return m.dropOldMail(key, e, t)
 		}
 		if why := MailProblem(e.From, e.Text, t.Program); why != "" {
 			return m.fileMail(key, e, "it "+why)
 		}
-		return m.moveMail(key, e, held, "")
+		delete(h.unsure, mailKey(e))
+		if !same {
+			return m.moveMail(key, e, held, "")
+		}
+		pid := e.PanePID
+		if again {
+			pid = own.TmuxPID
+		}
+		return m.carryMail(key, e, held, pid)
 	}
 	return nil
 }
@@ -139,7 +210,7 @@ func (m *State) mailSender(project, from, to string) func(why, path string) {
 
 func (m *State) dropOldMail(key string, e workspace.MailMessage, t answerTarget) tea.Cmd {
 	desk, ctx := m.desk, m.agents.Ctx
-	drop := m.moveMail(key, e, workspace.HeldMessage{}, mailRestarted(t.shownName()))
+	drop := m.loseMail(key, e, mailRestarted(t.shownName()))
 	return func() tea.Msg {
 		runs := func() (bool, error) { return desk.PaneRuns(ctx, e.Pane, e.PanePID) }
 		if startUnlisted(ctx, desk, e.To, e.Pane, t.Pane.PaneID, runs) {
@@ -149,12 +220,43 @@ func (m *State) dropOldMail(key string, e workspace.MailMessage, t answerTarget)
 	}
 }
 
+func (m *State) loseMail(key string, e workspace.MailMessage, why string) tea.Cmd {
+	if projectMessage(m.host.Workspace(), e.Project, e.From, e.To, e.Text) {
+		return m.moveMail(key, e, workspace.HeldMessage{}, why)
+	}
+	return m.fileMail(key, e, why)
+}
+
+func (m *State) carryMail(key string, e workspace.MailMessage, held workspace.HeldMessage, own int) tea.Cmd {
+	desk, ctx := m.desk, m.agents.Ctx
+	moves := func(pid int) tea.Cmd {
+		e := e
+		e.PanePID = pid
+		return m.moveMail(key, e, held, "")
+	}
+	sent, started := moves(e.PanePID), moves(own)
+	return func() tea.Msg {
+		pid, err := desk.PanePID(ctx, held.Pane)
+		switch {
+		case err == nil && pid == own:
+			return started()
+		case err == nil && pid == e.PanePID && held.Pane == e.Pane:
+			return sent()
+		}
+		return heldMsg{kind: heldMailMoved, key: key, name: held.Shown, agent: e.To, from: e.From, err: err}
+	}
+}
+
 func mailRestarted(name string) string {
 	return common.CleanLine(name, common.MaxTitleRunes) + " was restarted since it was sent"
 }
 
 func (m *State) moveMail(key string, e workspace.MailMessage, held workspace.HeldMessage, drop string) tea.Cmd {
 	ws, desk, ctx, now := m.host.Workspace(), m.desk, m.agents.Ctx, m.now()
+	lose := func() tea.Msg { return nil }
+	if held.ID != "" {
+		lose = m.loseMail(key, e, mailRestarted(firstText(held.Shown, e.To)))
+	}
 	return func() tea.Msg {
 		res := heldMsg{kind: heldMailMoved, key: key, name: firstText(held.Shown, e.To), agent: e.To, from: e.From}
 		if held.ID != "" {
@@ -164,7 +266,7 @@ func (m *State) moveMail(key string, e workspace.MailMessage, held workspace.Hel
 				return res
 			}
 			if pid != e.PanePID {
-				held, drop = workspace.HeldMessage{}, mailRestarted(res.name)
+				return lose()
 			}
 		}
 		res.refused = drop
