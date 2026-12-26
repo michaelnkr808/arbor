@@ -370,9 +370,9 @@ func TestOneScreenEnterOnARecentRecordShowsItInAPanel(t *testing.T) {
 	sc := oneScene(t, 120, 30)
 	m := sc.m
 	m.agents.Inner().Folded = nil
-	m.agents.PointAgentsAt("head:recent")
+	m.agents.PointAgentsAt("head:" + agentsview.RecentKey)
 	if row, _ := m.agents.CursorRow(); !row.Head {
-		t.Skip("no Recent heading")
+		t.Fatal("no Recent heading")
 	}
 	m.agents.Fold("o")
 	var rec agentsview.Row
