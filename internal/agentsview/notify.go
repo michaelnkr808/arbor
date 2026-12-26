@@ -53,6 +53,8 @@ type notifyState struct {
 	// than Codex, and in a gap of a Codex question (settleScreens).
 	Screens map[string]screenRead
 	Moves   movesSeen
+	reads   map[string]askRead
+	asked   map[string]askedSoFar
 	alerted map[string]workspace.Alerted
 	waited  map[string]workspace.Alerted
 }
@@ -165,7 +167,8 @@ func hasEnded(s claudecode.State) bool {
 
 // DiffAgents compares two snapshots and says what changed that the user
 // should hear about:
-//   - an agent that was there before and now needs you;
+//   - an agent that was there before and now needs you, or asks another
+//     question than the one it waited with;
 //   - an agent in a tmux session that is now done or stopped, or has gone
 //     from the list after being seen;
 //   - an agent in a tmux session that failed (ended with an error).
@@ -192,7 +195,7 @@ func DiffAgents(prev, next common.AgentSet) []common.AgentEvent {
 			tmux = was.Tmux // a finished session may have lost its tmux mapping
 		}
 		switch {
-		case now.State == claudecode.StateNeedsYou && was.State != claudecode.StateNeedsYou:
+		case now.State == claudecode.StateNeedsYou && (was.State != claudecode.StateNeedsYou || now.Another):
 			events = append(events, common.AgentEvent{Kind: common.EventNeedsYou, Text: now.Name + " needs you", Name: now.Name, Tmux: tmux, Key: rowKeyOf(id)})
 		case tmux != "" && hasEnded(now.State) && !hasEnded(was.State):
 			kind, text := common.EventFinished, now.Name+" finished"
@@ -321,6 +324,53 @@ func settleQuestions(prev, next common.AgentSet) {
 	}
 }
 
+type askedSoFar struct {
+	pane, size, waiting string
+	told                []string
+	moved               bool
+}
+
+func (n *notifyState) settleAsks(next common.AgentSet) {
+	asked := map[string]askedSoFar{}
+	for id, now := range next {
+		if now.State != claudecode.StateNeedsYou {
+			continue
+		}
+		was, seen := n.asked[id]
+		read, ok := n.reads[id]
+		if !ok {
+			if seen {
+				asked[id] = was
+			}
+			continue
+		}
+		moved := seen && (read.pane != was.pane || read.size != was.size)
+		was.pane, was.size = read.pane, read.size
+		about, waited := read.about, was.waiting
+		was.waiting = ""
+		holds := func(told string) bool { return sameAsk(told, about) || rowsWithin(about, told) }
+		grew := slices.IndexFunc(was.told, func(told string) bool { return rowsWithin(told, about) })
+		switch {
+		case moved:
+			was.moved = true
+		case about == "":
+		case was.moved || len(was.told) == 0:
+			was.told, was.moved = append(was.told, about), false
+		case slices.ContainsFunc(was.told, holds):
+		case !sameAsk(waited, about):
+			was.waiting = about
+		case grew >= 0:
+			was.told[grew] = about
+		default:
+			was.told = append(was.told, about)
+			now.Another = true
+			next[id] = now
+		}
+		asked[id] = was
+	}
+	n.asked, n.reads = asked, nil
+}
+
 func sameAsk(a, b string) bool {
 	x, y := []rune(strings.TrimSpace(a)), []rune(strings.TrimSpace(b))
 	for len(x) > 0 && len(y) > 0 {
@@ -386,10 +436,11 @@ func sortedIDs(s common.AgentSet) []string {
 // events, to every listener once (see emitAgentEvents).
 func (m *State) queueAgentEvents(prev common.AgentSet, hadPolled bool) []common.AgentEvent {
 	screens := m.screenEvents()
+	next, _ := m.agentsSeen()
+	m.notify.settleAsks(next)
 	if !hadPolled {
 		return screens
 	}
-	next, _ := m.agentsSeen()
 	return append(DiffAgents(prev, next), screens...)
 }
 

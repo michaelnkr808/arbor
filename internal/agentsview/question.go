@@ -1,10 +1,12 @@
 package agentsview
 
 import (
+	"context"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/charmbracelet/x/ansi"
 
@@ -25,7 +27,56 @@ var screenQuestions = map[string]func(string) tmuxdesk.Question{
 	programs.IDMuse:        tmuxdesk.MuseAsked,
 }
 
-var askedWords = map[string]func(about string) string{programs.IDOpenCode: openCodeAsked}
+var askedWords = map[string]func(about string) string{programs.IDClaudeCode: claudeAsked, programs.IDOpenCode: openCodeAsked}
+
+const (
+	claudeTabsRow = "←"
+	asksTime      = 2 * time.Second
+)
+
+var claudeTabMarks = strings.NewReplacer("☐", "", "☒", "")
+
+func claudeAsked(about string) string {
+	head, rest, _ := strings.Cut(about, "\n")
+	bare := claudeTabMarks.Replace(head)
+	switch {
+	case strings.HasPrefix(head, claudeTabsRow):
+		return bare
+	case bare != head:
+		return bare + "\n" + rest
+	}
+	return about
+}
+
+type askRead struct{ pane, size, about string }
+
+func readAsks(ctx context.Context, desk *tmuxdesk.Desk, sessions []claudecode.Session, panes map[string]string, ownPane string) map[string]askRead {
+	if desk == nil || !desk.Available() {
+		return nil
+	}
+	k, began, reads := programs.ByID(programs.IDClaudeCode), time.Now(), map[string]askRead{}
+	for _, s := range sessions {
+		pane := panes[s.ID]
+		if s.State != claudecode.StateNeedsYou || pane == "" || pane == ownPane || time.Since(began) >= asksTime {
+			continue
+		}
+		if text, err := desk.CapturePaneByID(ctx, pane, previewLines); err == nil {
+			reads[s.ID] = askRead{pane: pane, about: askedWords[k.ID](ScreenQuestion(k.Program, text).About)}
+		}
+	}
+	if len(reads) == 0 {
+		return nil
+	}
+	sizes, err := desk.PaneSizes(ctx)
+	if err != nil {
+		return nil
+	}
+	for id, r := range reads {
+		r.size = sizes[r.pane]
+		reads[id] = r
+	}
+	return reads
+}
 
 func questionAsked(p CodexPane) string {
 	if words := askedWords[programs.ByRuntime(p.Runtime).ID]; words != nil {
