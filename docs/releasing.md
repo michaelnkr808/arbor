@@ -26,7 +26,7 @@ Steps 3, 4 and 6 are public the moment you do them.
    From this moment the install line gives people this release. Never make a release without its files to add them later: until they are there, the installer finds nothing to download.
 5. Try the install line from the README, on a Mac and on Linux if you can. Then `arbor --version` must print `arbor VERSION`, and `arbor` in a git repository must open Home (`q` leaves).
 6. In a clone of the tap, replace `Formula/arbor.rb` with the recipe step 2 printed, commit and push. This comes after the release, because the recipe downloads its archives.
-7. Try it: `brew update`, then `brew install michaelnkr808/tap/arbor` (or `brew upgrade arbor`). `arbor --version` must print the same.
+7. Try it: `brew update`, then `brew install michaelnkr808/tap/arbor` (or `brew upgrade arbor`). `"$(brew --prefix)/bin/arbor" --version` must print `arbor VERSION`. Plain `arbor` may be the copy from step 5.
 
 Don't rename the archives: the installer, the recipe and Arbor's own update look for them by name.
 

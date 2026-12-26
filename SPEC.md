@@ -79,13 +79,22 @@ Arbor's own short jobs, such as the summary of a fold, run on Claude Code or Cod
 
 The full rules are in [Safety](docs/reference/safety.md). The ones a change must not break:
 
-- Arbor strips AI key variables from what it starts. OpenCode is the exception: it runs on your own login and keys, so it keeps them.
+- Arbor strips AI key variables from what it starts. OpenCode is the exception: it runs on your own login and keys, so it keeps them. A custom outside checker also gets the variables you list under "May read" in Settings.
 - Arbor keeps its files, and the worktrees it makes, in its own home folder. In your repository it makes `arbor/*` branches, and it changes a project folder's files only when you confirm a fold or the undo of a turn.
 - It never merges a pull request and never force-pushes.
 - It types only into a pane it has identified as an agent, after reading the screen. Without a key press it types only the few kinds of message Safety lists.
-- It stops a program only after checking that it is the one it recorded, never by name alone.
+- It stops an agent it started only after checking that it is the one it recorded, never by name alone. An agent you started by hand can be ended with `d` after your `y`, and then only the process the question named.
 - It never edits a program's saved conversations.
-- There is no telemetry. The one request Arbor makes by itself asks GitHub once a day for the newest version, and you can turn it off.
+- There is no telemetry: nothing about you is sent to Arbor's makers. While it is open, Arbor makes these requests without a key press, and no others of its own:
+  - It asks GitHub once a day for the newest version. You can turn this off.
+  - It reads your projects' pull requests with `gh`, about every 5 minutes. There is no setting for this; it needs `gh` signed in.
+  - It asks Claude for a fresh usage figure when the saved one is over 15 minutes old. You can turn this off.
+  - It asks Codex for your plan's limits, about every 2 minutes. There is no setting for this; it needs `codex` logged in.
+  - It asks the summary model once what each new agent is for, for the team file. You can turn this off.
+  - It has the outside checker read a lead's autopilot decisions log, at most once a day per project. You can turn this off.
+  - It keeps an `ssh` connection to each computer you added, until you remove it.
+
+  An autopilot run you started makes a few more. [Safety](docs/reference/safety.md#outward-actions) says what each one sends and how to turn it off.
 
 ## Where things are in the code
 
