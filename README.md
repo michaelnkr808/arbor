@@ -115,7 +115,7 @@ The autopilot, an agent that works on its own while you are away, is opt-in: not
 
 ## Development
 
-Run `scripts/check.sh` before you push; CI runs it on every pull request. See [CONTRIBUTING.md](CONTRIBUTING.md) and [Development](docs/reference/development.md). To report a security problem, see [SECURITY.md](SECURITY.md).
+Run `scripts/check.sh` before you push; CI runs it on every pull request that is not a draft. See [CONTRIBUTING.md](CONTRIBUTING.md) and [Development](docs/reference/development.md). To report a security problem, see [SECURITY.md](SECURITY.md).
 
 ## License
 

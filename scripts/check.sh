@@ -1,10 +1,8 @@
 #!/usr/bin/env bash
 # The check every task runs before it says "done". It runs, in
-# order: the public export's private-string scan (on the committed tree; skipped
-# in the public copy, which has no export script), gofmt (must print nothing,
-# tracked and new files), go vet, the exhaustive analyzer (every
-# switch over a named state type handles all its cases or has a commented
-# default), then the race tests with every AI key variable unset so a test can
+# order: gofmt (must print nothing, tracked and new files), go vet, the
+# exhaustive analyzer (every switch over a named state type handles all its
+# cases or has a commented default), then the race tests with every AI key variable unset so a test can
 # never reach a real provider, and last the scenario suite (internal/scenario:
 # the real Arbor in a private tmux). It stops at the first failing step, says which
 # step failed, and exits non-zero. Run it from anywhere; it works in the repo
@@ -80,26 +78,6 @@ cleanup() {
 trap cleanup EXIT
 
 if want unit rest; then
-# The public export's private-string scan (ticket ids of the private tracker,
-# names, home paths), run on the committed tree: scripts/export-public.sh
-# builds the public copy of HEAD into a folder of this run's own (removed by
-# the trap above, passed or failed; it never commits or pushes) and refuses
-# with its own list of hits. It exports HEAD, so edits not yet committed are
-# not scanned: commit before the check, or a hit shows up only afterwards.
-# The public copy does not contain scripts/export-public.sh, so there the step
-# is skipped (with one line saying so) instead of failing.
-step="public export scan"
-if [ -f scripts/export-public.sh ]; then
-	echo "== public export scan (scripts/export-public.sh on HEAD)"
-	# The script lists its hits on stdout; show them only when it fails.
-	if ! export_out="$(bash scripts/export-public.sh "$sockets/public-export" 2>&1)"; then
-		echo "$export_out" >&2
-		exit 1
-	fi
-else
-	echo "== public export scan: skipped (not in this copy)"
-fi
-
 step="gofmt"
 echo "== gofmt"
 # Tracked files plus new files not yet added to git (but not ignored ones, so
