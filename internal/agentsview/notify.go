@@ -2,6 +2,7 @@ package agentsview
 
 import (
 	"context"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -355,12 +356,11 @@ func (n *notifyState) settleAsks(next common.AgentSet) {
 		case read.about == "":
 		case len(was.told) == 0:
 			was.told = []askRead{read}
-		case held >= 0:
-			if was.told[held].size != read.size {
-				was.told[held] = read
-			}
-		case !waited.same(read):
+		case held >= 0 && was.told[held].size == read.size:
+		case waited.size != read.size || !waited.same(read):
 			was.waiting = read
+		case held >= 0:
+			was.told[held] = read
 		case grew >= 0:
 			was.told[grew] = read
 		default:
@@ -386,13 +386,14 @@ func (r askRead) same(other askRead) bool {
 	return title == otherTitle && a != "" && b != "" && (strings.HasSuffix(a, b) || strings.HasSuffix(b, a))
 }
 
+var claudeEditAsk = regexp.MustCompile(`Doyouwantto(makethisedit|overwrite)`)
+
 func unwrapped(text string) string {
-	return strings.Map(func(r rune) rune {
-		if unicode.IsSpace(r) || strings.ContainsRune("│+-", r) {
-			return -1
-		}
-		return r
-	}, text)
+	text = strings.ReplaceAll(strings.Join(strings.Fields(text), ""), "│", "")
+	if claudeEditAsk.MatchString(text) {
+		return strings.NewReplacer("+", "", "-", "").Replace(text)
+	}
+	return text
 }
 
 func sameAsk(a, b string) bool {

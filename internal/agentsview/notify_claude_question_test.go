@@ -146,15 +146,41 @@ func TestTheNextClaudeCodeQuestionAlertsAfterItsPaneIsPutAway(t *testing.T) {
 	c.toggle("desk")
 	wantRings(t, "another one the moment it is shown", []int{c.see(third)}, 0)
 	c.toggle(c.k.ID)
-	wantRings(t, "and put away at once", []int{c.see(third), c.see(third)}, 1, 0)
+	wantRings(t, "and put away at once", []int{c.see(third), c.see(third), c.see(third)}, 0, 1, 0)
+}
+
+func claudeEdit(rows ...string) string {
+	return claudeRule + "\n Edit file\n main.go\n╌╌╌╌╌╌╌╌╌╌╌╌\n " + strings.Join(rows, "\n ") + "\n╌╌╌╌╌╌╌╌╌╌╌╌\n Do you want to make this edit to main.go?\n ❯ 1. Yes\n   2. No\n\n Esc to cancel · Tab to amend\n"
+}
+
+func TestAClaudeCodeQuestionReadBeforeItsRedrawStaysSilent(t *testing.T) {
+	c := newClaudeWait(t)
+	wide := strings.Replace(claudeAskAt(140, "go test ./one ./two"), " Run shell command\n", "", 1)
+	narrow := strings.Replace(claudeAskAt(60, "go test ./one ./two"), " Run shell command\n", " the end of a tip\n", 1)
+	first := claudeAsk("git status")
+	for what, q := range map[string]struct{ narrow, wide string }{
+		"a tip":   {narrow, wide},
+		"an edit": {claudeEdit("12 - old words", "   - here", "12 + new words", "   + here"), claudeEdit("12 - old words here", "12 + new words here")},
+	} {
+		c.resize(60)
+		wantRings(t, what, c.rings(q.narrow, q.narrow), 1, 0)
+		c.resize(140)
+		wantRings(t, what+", wider, one look before the redraw", []int{c.see(q.narrow), c.see(q.wide), c.see(q.wide), c.see(q.wide)}, 0, 0, 0, 0)
+		c.resize(60)
+		wantRings(t, what+", narrower, one look before the redraw", []int{c.see(q.wide), c.see(q.narrow), c.see(q.narrow), c.see(q.narrow)}, 0, 0, 0, 0)
+		wantRings(t, what+", as the second question", c.rings(first, first, q.narrow), 1, 0, 0)
+		c.resize(140)
+		wantRings(t, what+", as the second question, before and after the redraw", []int{c.see(q.narrow), c.see(q.wide), c.see(q.wide), c.see(q.wide)}, 0, 0, 1, 0)
+	}
+	plus, minus := claudeAsk("chmod +x run.sh"), claudeAsk("chmod -x run.sh")
+	wantRings(t, "a plus", c.rings(plus, plus), 1, 0)
+	c.resize(100)
+	wantRings(t, "a minus at another width", []int{c.see(minus), c.see(minus), c.see(minus)}, 0, 1, 0)
 }
 
 func TestOneClaudeCodeQuestionStaysSilentAtEveryWidth(t *testing.T) {
 	c := newClaudeWait(t)
 	long := "go test -race -count=1 ./internal/one ./internal/two --run 'TestThatHasAVeryLongName|AndAnother' && rm -rf build/one build/two && git commit -m done"
-	diff := func(rows ...string) string {
-		return claudeRule + "\n Edit file\n main.go\n╌╌╌╌╌╌╌╌╌╌╌╌\n " + strings.Join(rows, "\n ") + "\n╌╌╌╌╌╌╌╌╌╌╌╌\n Do you want to make this edit to main.go?\n ❯ 1. Yes\n   2. No\n\n Esc to cancel · Tab to amend\n"
-	}
 	wantRings(t, "the question", c.rings(claudeAskAt(140, long)), 1)
 	for _, cols := range []int{100, 72, 61, 48, 80, 139, 53, 140} {
 		c.resize(cols)
@@ -165,9 +191,9 @@ func TestOneClaudeCodeQuestionStaysSilentAtEveryWidth(t *testing.T) {
 	c.resize(120)
 	wantRings(t, "one word of it changed", []int{c.see(next), c.see(next), c.see(next)}, 0, 1, 0)
 	c.resize(140)
-	wantRings(t, "an edit", c.rings(diff("12 - old words here", "12 + new words here")), 1)
+	wantRings(t, "an edit", c.rings(claudeEdit("12 - old words here", "12 + new words here")), 1)
 	c.resize(60)
-	narrow := diff("12 - old words", "   - here", "12 + new words", "   + here")
+	narrow := claudeEdit("12 - old words", "   - here", "12 + new words", "   + here")
 	wantRings(t, "the edit, wrapped", []int{c.see(narrow), c.see(narrow), c.see(narrow)}, 0, 0, 0)
 	tip := strings.Replace(claudeAskAt(60, long), " Bash command\n", " Bash command\n the end of a tip\n", 1)
 	c.resize(140)
