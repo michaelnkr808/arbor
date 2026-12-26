@@ -1486,8 +1486,11 @@ func fitPrompt(above, tail []string, subject, width, height int) (lines []string
 			options = append(options, ansi.Truncate(l, width, "…"))
 		}
 	}
-	if len(above) == 0 || len(start)+len(options) <= height {
+	if len(start)+len(options) <= height {
 		return append(start, options...), true
+	}
+	if len(above) == 0 {
+		return options[min(2, len(options)-height):], true // the blank and the heading go before an option
 	}
 	question := wrapLines(above[len(above)-max(1, subject):], width)
 	room := height - len(options)

@@ -140,3 +140,13 @@ func TestANumberAnswersAnyHeightButNotAGrokCardWithNoRoom(t *testing.T) {
 		}
 	}
 }
+
+func TestAPromptWithNoQuestionLinesKeepsItsOptions(t *testing.T) {
+	tail := []string{"", "Options (A answers):", "  1  Yes", "  2  " + strings.Repeat("Yes, and always allow it ", 4), "  3  No"}
+	for height := 3; height <= 12; height++ {
+		lines, shown := fitPrompt(nil, tail, 0, 38, height)
+		if out := strings.Join(lines, "\n"); !shown || len(lines) > height || !strings.Contains(out, "  1  Yes") || !strings.Contains(out, "  2  Yes, and") || !strings.HasSuffix(out, "  3  No") {
+			t.Errorf("height %d:\n%s", height, out)
+		}
+	}
+}
