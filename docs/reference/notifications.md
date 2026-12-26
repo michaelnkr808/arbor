@@ -79,8 +79,9 @@ for the agent whose tmux session Arbor itself runs in.
 
 An agent of any program that asks something different right after you answered says
 "<agent> needs you" again, once two looks in a row read that new question on its tmux
-screen. Where Arbor can't read the question whole (an agent outside tmux, a pane too short for
-it, a Claude Code plan or tick-box list), or an agent asks the same thing twice in a row, there is no second alert.
+screen. There is no second alert where Arbor can't read the question whole (an agent outside tmux, a pane too short for
+it, a Claude Code plan or tick-box list), for the first question it can read after such a one, or when an agent asks
+the same thing twice in a row; on Claude Code, nor for any question it already asked during the same wait (A, then B, then A).
 
 An agent of any program that is already waiting for an answer when Arbor first
 sees it says "<agent> needs you" too, once: when Arbor's next look finds it
