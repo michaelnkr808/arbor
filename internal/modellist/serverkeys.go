@@ -54,7 +54,7 @@ func agentServer() (tmuxServer, bool) {
 // from another program's start and every name ending in a secret suffix,
 // never an ARBOR_ name or a session variable of another agent.
 func keyName(name string) bool {
-	return !strings.HasPrefix(name, "ARBOR_") && !keys.ChildStripped(name) && (slices.Contains(keys.AllKeyVariables(), name) || isSecretName(name))
+	return !strings.HasPrefix(name, "ARBOR_") && !keys.ChildStripped(name) && (keys.IsKeyVariable(name) || isSecretName(name))
 }
 
 // serverKeyNames are the names of the key variables (keyName) set in the
