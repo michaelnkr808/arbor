@@ -155,8 +155,9 @@ func claudeEdit(rows ...string) string {
 
 func TestAClaudeCodeQuestionReadBeforeItsRedrawStaysSilent(t *testing.T) {
 	c := newClaudeWait(t)
-	wide := strings.Replace(claudeAskAt(140, "go test ./one ./two"), " Run shell command\n", "", 1)
-	narrow := strings.Replace(claudeAskAt(60, "go test ./one ./two"), " Run shell command\n", " the end of a tip\n", 1)
+	command := "go test -race ./internal/one ./internal/two ./internal/three && git status"
+	wide := strings.Replace(claudeAskAt(140, command), " Run shell command\n", "", 1)
+	narrow := strings.Replace(claudeAskAt(60, command), " Run shell command\n", " the end of a tip\n", 1)
 	first := claudeAsk("git status")
 	for what, q := range map[string]struct{ narrow, wide string }{
 		"a tip":   {narrow, wide},
