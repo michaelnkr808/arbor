@@ -334,7 +334,7 @@ func TestOnlyWorkingTmuxAgentsAreCaptured(t *testing.T) {
 	d.listing(
 		interactive("i0000001", "x", d.a.Path, 500, "working", "busy"),               // read
 		interactive("i0000002", "y", d.a.Path, 700, "idle", "idle"),                  // idle: not read
-		blockedInteractive("i0000003", d.a.Path, 900),                                // needs you: not read
+		blockedInteractive("i0000003", d.a.Path, 900),                                // needs you: only its question is read
 		interactive("i0000004", "z", d.a.Path, 1100, "done", "idle"),                 // done: not read
 		interactive("i0000005", "plain-terminal", d.a.Path, 1300, "working", "busy"), // not in tmux: not read
 		working("bg000001", "arbor-bg", d.a.Path),                                    // --bg: not read
@@ -344,7 +344,10 @@ func TestOnlyWorkingTmuxAgentsAreCaptured(t *testing.T) {
 	for _, c := range d.tmuxCallsNamed(t, "capture-pane") {
 		got = append(got, strings.Join(c, " "))
 	}
-	want := []string{"capture-pane -p -J -t %400 -S -60"} // the pane the agent runs in, not the session
+	want := []string{
+		"capture-pane -p -J -t %400 -S -60", // the quiet watch: the pane the agent runs in, not the session
+		"capture-pane -p -t %800 -S -60",    // the waiting agent's question, for its next alert
+	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("captures = %q, want %q", got, want)
 	}

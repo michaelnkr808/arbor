@@ -117,6 +117,8 @@ type ClaudePollMsg struct {
 	ModelsOf   map[string]modelOf
 	ModelsSaid map[string]string
 
+	asks map[string]askRead
+
 	Quiet QuietResult // the fingerprints of the working tmux agents, every other poll (agents_quiet.go)
 
 	// What the same poll learned about the leads' workers (agents_crew.go).
@@ -511,6 +513,7 @@ func (m *State) pollNow() tea.Cmd {
 			msg.RepairsRead = true
 		}
 		msg.Quiet = AskQuiet(callCtx, desk, runQuiet, QuietTargets(notParked(msg.Sessions), msg.Tmux.Names, msg.Tmux.Panes, ownPane, msg.Tmux.Own, slices.Concat(msg.Codex.Panes, msg.OpenCode.Panes, msg.Basic.Panes)))
+		msg.asks = readAsks(callCtx, desk, notParked(msg.Sessions), msg.Tmux, ownPane)
 		targets := tokenTargets(userHome, codexHome(userHome), msg.Sessions, msg.Tmux.Names, msg.Codex.Panes,
 			codexConversations(ws, codexHome(userHome), codexOf, msg.Codex.Panes))
 		targets = inTurn(tokenCache, withActivity(targets, claudeActivity(msg.Tmux.Active)))
@@ -718,6 +721,7 @@ func (m *State) handlePoll(msg ClaudePollMsg) tea.Cmd {
 		}
 		a.Polls++
 		m.takeInCrews(msg) // agents_crew.go
+		m.notify.reads = msg.asks
 		events = withoutLeftEvents(m.queueAgentEvents(prev, hadPolled), left)
 		crew := m.crewEvents() // a worker newly blocked
 		team = m.takeCutStarts(msg.startsLook)

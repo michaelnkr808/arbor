@@ -77,6 +77,14 @@ printed, and nothing is written to the daily log for a notification. There is
 no event during the first 10 seconds after Arbor starts, and none
 for the agent whose tmux session Arbor itself runs in.
 
+An agent of any program that asks something different right after you answered says
+"<agent> needs you" again, once two looks in a row read that new question on its tmux
+screen. There is no second alert where Arbor can't read the question whole (an agent outside tmux, a pane too short for
+it), for the first question it can read when it has read none since the agent began to wait, when an agent asks the same thing twice in a row, or when the new question
+is the one before it with lines added or left out (`git add .`, then `git add .` and `git commit`). On Claude Code there is
+none either for a question it already asked during the same wait (A, then B, then A), nor for a second plan right behind a plan,
+or a second tick-box list right behind one with the same tab names.
+
 An agent of any program that is already waiting for an answer when Arbor first
 sees it says "<agent> needs you" too, once: when Arbor's next look finds it
 still waiting (a question that goes by itself while a program starts is not

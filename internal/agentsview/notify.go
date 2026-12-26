@@ -2,6 +2,7 @@ package agentsview
 
 import (
 	"context"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -53,6 +54,8 @@ type notifyState struct {
 	// than Codex, and in a gap of a Codex question (settleScreens).
 	Screens map[string]screenRead
 	Moves   movesSeen
+	reads   map[string]askRead
+	asked   map[string]askedSoFar
 	alerted map[string]workspace.Alerted
 	waited  map[string]workspace.Alerted
 }
@@ -165,7 +168,8 @@ func hasEnded(s claudecode.State) bool {
 
 // DiffAgents compares two snapshots and says what changed that the user
 // should hear about:
-//   - an agent that was there before and now needs you;
+//   - an agent that was there before and now needs you, or asks another
+//     question than the one it waited with;
 //   - an agent in a tmux session that is now done or stopped, or has gone
 //     from the list after being seen;
 //   - an agent in a tmux session that failed (ended with an error).
@@ -192,7 +196,7 @@ func DiffAgents(prev, next common.AgentSet) []common.AgentEvent {
 			tmux = was.Tmux // a finished session may have lost its tmux mapping
 		}
 		switch {
-		case now.State == claudecode.StateNeedsYou && was.State != claudecode.StateNeedsYou:
+		case now.State == claudecode.StateNeedsYou && (was.State != claudecode.StateNeedsYou || now.Another):
 			events = append(events, common.AgentEvent{Kind: common.EventNeedsYou, Text: now.Name + " needs you", Name: now.Name, Tmux: tmux, Key: rowKeyOf(id)})
 		case tmux != "" && hasEnded(now.State) && !hasEnded(was.State):
 			kind, text := common.EventFinished, now.Name+" finished"
@@ -321,6 +325,77 @@ func settleQuestions(prev, next common.AgentSet) {
 	}
 }
 
+type askedSoFar struct {
+	waiting askRead
+	told    []askRead
+}
+
+func (n *notifyState) settleAsks(next common.AgentSet) {
+	asked := map[string]askedSoFar{}
+	for id, now := range next {
+		if now.State != claudecode.StateNeedsYou {
+			continue
+		}
+		was, seen := n.asked[id]
+		read, ok := n.reads[id]
+		if !ok {
+			if seen {
+				asked[id] = was
+			}
+			continue
+		}
+		waited := was.waiting
+		was.waiting = askRead{}
+		held := slices.IndexFunc(was.told, func(told askRead) bool {
+			return told.same(read) || told.size == read.size && rowsWithin(read.about, told.about)
+		})
+		grew := slices.IndexFunc(was.told, func(told askRead) bool {
+			return told.size == read.size && rowsWithin(told.about, read.about)
+		})
+		switch {
+		case read.about == "":
+		case len(was.told) == 0:
+			was.told = []askRead{read}
+		case held >= 0 && was.told[held].size == read.size:
+		case waited.size != read.size || !waited.same(read):
+			was.waiting = read
+		case held >= 0:
+			was.told[held] = read
+		case grew >= 0:
+			was.told[grew] = read
+		default:
+			was.told = append(was.told, read)
+			now.Another = true
+			next[id] = now
+		}
+		asked[id] = was
+	}
+	n.asked, n.reads = asked, nil
+}
+
+func (r askRead) same(other askRead) bool {
+	if r.size == other.size {
+		return sameAsk(r.about, other.about)
+	}
+	title, rest, _ := strings.Cut(r.about, "\n")
+	otherTitle, otherRest, _ := strings.Cut(other.about, "\n")
+	a, b := unwrapped(rest), unwrapped(otherRest)
+	if unwrapped(title)+a == unwrapped(otherTitle)+b {
+		return true
+	}
+	return title == otherTitle && a != "" && b != "" && (strings.HasSuffix(a, b) || strings.HasSuffix(b, a))
+}
+
+var claudeEditAsk = regexp.MustCompile(`Doyouwantto(makethisedit|overwrite)`)
+
+func unwrapped(text string) string {
+	text = strings.ReplaceAll(strings.Join(strings.Fields(text), ""), "│", "")
+	if claudeEditAsk.MatchString(text) {
+		return strings.NewReplacer("+", "", "-", "").Replace(text)
+	}
+	return text
+}
+
 func sameAsk(a, b string) bool {
 	x, y := []rune(strings.TrimSpace(a)), []rune(strings.TrimSpace(b))
 	for len(x) > 0 && len(y) > 0 {
@@ -386,10 +461,11 @@ func sortedIDs(s common.AgentSet) []string {
 // events, to every listener once (see emitAgentEvents).
 func (m *State) queueAgentEvents(prev common.AgentSet, hadPolled bool) []common.AgentEvent {
 	screens := m.screenEvents()
+	next, _ := m.agentsSeen()
+	m.notify.settleAsks(next)
 	if !hadPolled {
 		return screens
 	}
-	next, _ := m.agentsSeen()
 	return append(DiffAgents(prev, next), screens...)
 }
 

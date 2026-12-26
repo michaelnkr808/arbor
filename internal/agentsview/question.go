@@ -1,10 +1,12 @@
 package agentsview
 
 import (
+	"context"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/charmbracelet/x/ansi"
 
@@ -26,6 +28,72 @@ var screenQuestions = map[string]func(string) tmuxdesk.Question{
 }
 
 var askedWords = map[string]func(about string) string{programs.IDOpenCode: openCodeAsked}
+
+const (
+	claudeTabsRow  = "←"
+	claudeTabsEnd  = "→"
+	claudeRuleRow  = "──"
+	claudeAmendRow = "Tab to amend"
+	claudePlanAsk  = "Would you like to proceed?"
+	claudePlanEdit = "ctrl+g to edit"
+	asksTime       = 2 * time.Second
+)
+
+var claudeTabMarks = strings.NewReplacer("☐", "", "☒", "")
+
+func claudeAsked(about string) string {
+	head, rest, _ := strings.Cut(about, "\n")
+	bare := claudeTabMarks.Replace(head)
+	switch {
+	case strings.HasPrefix(head, claudeTabsRow):
+		return bare
+	case bare != head:
+		return bare + "\n" + rest
+	}
+	return about
+}
+
+func claudeAskOf(screen string) string {
+	k := programs.ByID(programs.IDClaudeCode)
+	if q := ScreenQuestion(k.Program, screen); q.Read() {
+		return claudeAsked(q.About)
+	}
+	rows := nonBlankTail(screen, previewLines)
+	picks, edits := false, false
+	for i := len(rows) - 1; i > 0; i-- {
+		row := rows[i]
+		switch {
+		case strings.HasSuffix(row, claudeAmendRow), strings.HasPrefix(row, claudeTabsRow) && screenShortened.MatchString(row):
+			return ""
+		case picks && strings.HasPrefix(row, claudeTabsRow) && strings.HasSuffix(row, claudeTabsEnd) && strings.HasPrefix(rows[i-1], claudeRuleRow):
+			return claudeAsked(row)
+		case edits && row == claudePlanAsk:
+			return row
+		}
+		picks = picks || strings.HasPrefix(row, "Enter to select") || strings.HasSuffix(row, ". Cancel")
+		edits = edits || strings.HasPrefix(row, claudePlanEdit)
+	}
+	return ""
+}
+
+type askRead struct{ size, about string }
+
+func readAsks(ctx context.Context, desk *tmuxdesk.Desk, sessions []claudecode.Session, tmux tmuxResult, ownPane string) map[string]askRead {
+	if desk == nil || !desk.Available() {
+		return nil
+	}
+	began, reads := time.Now(), map[string]askRead{}
+	for _, s := range sessions {
+		pane := tmux.Panes[s.ID]
+		if s.State != claudecode.StateNeedsYou || pane == "" || pane == ownPane || time.Since(began) >= asksTime {
+			continue
+		}
+		if text, err := desk.CapturePaneByID(ctx, pane, previewLines); err == nil {
+			reads[s.ID] = askRead{size: pane + " " + tmux.Sizes[s.ID], about: claudeAskOf(text)}
+		}
+	}
+	return reads
+}
 
 func questionAsked(p CodexPane) string {
 	if words := askedWords[programs.ByRuntime(p.Runtime).ID]; words != nil {
