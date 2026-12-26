@@ -9,6 +9,7 @@ import (
 
 	"github.com/michaelnkr808/arbor/internal/claudecode"
 	"github.com/michaelnkr808/arbor/internal/common"
+	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/workspace"
 )
 
@@ -40,9 +41,11 @@ func (m *State) alertWaiting(events []common.AgentEvent) {
 	var fresh, ended []string
 	for key, w := range waits {
 		was, seen := before[key]
-		if w.who.PID == 0 && was.Pane == w.who.Pane {
-			w.who.PID = was.PID
-			waits[key] = w
+		for _, known := range []workspace.Alerted{was, n.alerted[key]} {
+			if w.who.PID == 0 && known.Pane == w.who.Pane {
+				w.who.PID = known.PID
+				waits[key] = w
+			}
 		}
 		n.waited[key] = w.who
 		if a, told := n.alerted[key]; told && a.Same(w.who) {
@@ -114,7 +117,7 @@ func (m *State) waitsNow() (waits map[string]seenWait, over []string) {
 	waits = map[string]seenWait{}
 	who := map[string]workspace.Alerted{}
 	for _, p := range slices.Concat(m.agents.CodexPanes, m.agents.OpenCodePanes, m.agents.BasicPanes) {
-		who[p.Name] = workspace.Alerted{Began: p.Created.Unix(), Pane: p.PaneID, PID: p.proc}
+		who[programs.ByRuntime(p.Runtime).RowKey(p.Name)] = workspace.Alerted{Began: p.Created.Unix(), Pane: p.PaneID, PID: p.proc}
 	}
 	all := maps.Clone(m.notify.CodexPrev)
 	if all == nil {
@@ -128,7 +131,7 @@ func (m *State) waitsNow() (waits map[string]seenWait, over []string) {
 		case claudecode.StateNeedsYou:
 			w := seenWait{snap: a}
 			if a.Codex {
-				w.who = who[a.Tmux]
+				w.who = who[key]
 			}
 			waits[key] = w
 		case stateStarting, claudecode.StateUnknown:
