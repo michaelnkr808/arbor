@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -50,10 +52,10 @@ func newShownWait(t *testing.T, k programs.Kind, socket, own string, run func(..
 	m.EnableDesk(desk)
 	m.SetOutsideOps(t.TempDir(), nil, nil)
 	a := &shownWait{t: t, k: k, m: m, run: run, script: filepath.Join(t.TempDir(), k.Program)}
-	if err := os.WriteFile(a.script, []byte("#!/bin/sh\nexec sleep 600\n"), 0o755); err != nil {
+	if err := os.WriteFile(a.script, []byte("#!/bin/sh\necho $$ > \"$0.runs\"\nexec sleep 600\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	run("new-session", "-d", "-s", k.ID, "-c", alpha.Path, "-x", "140", "-y", "50", a.script)
+	a.start("new-session", "-d", "-s", k.ID, "-c", alpha.Path, "-x", "140", "-y", "50")
 	t.Cleanup(func() { run("kill-session", "-t", "="+k.ID) })
 	a.pane = run("list-panes", "-t", "="+k.ID+":", "-F", "#{pane_id}")
 	a.settled()
@@ -65,11 +67,35 @@ func (a *shownWait) ask(pane, format string) string {
 	return a.run("display-message", "-p", "-t", pane, format)
 }
 
+func (a *shownWait) start(tmux ...string) {
+	a.t.Helper()
+	a.run(append(tmux, "/usr/bin/env", "-u", "ARBOR_TEST_UNSET", a.script)...)
+}
+
+func (a *shownWait) seen() string {
+	a.t.Helper()
+	wrote, err := os.ReadFile(a.script + ".runs")
+	return a.ask(a.pane, "pane #{pane_id} in #{session_name}, pid #{pane_pid}, dead #{pane_dead}, runs #{pane_current_command}, started as #{pane_start_command}, title #{pane_title}") +
+		"\nthe stand-in wrote " + strconv.Quote(string(wrote)) + " " + errText(err) + "\nits screen:\n" + a.run("capture-pane", "-p", "-t", a.pane)
+}
+
+func errText(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}
+
 func (a *shownWait) settled() {
 	a.t.Helper()
-	for end := time.Now().Add(15 * time.Second); a.ask(a.pane, "#{pane_current_command}") != "sleep"; time.Sleep(20 * time.Millisecond) {
+	runs := func() bool {
+		wrote, _ := os.ReadFile(a.script + ".runs")
+		pid, now, _ := strings.Cut(a.ask(a.pane, "#{pane_pid} #{pane_current_command}"), " ")
+		return strings.TrimSpace(string(wrote)) == pid && !slices.Contains([]string{"sh", "dash", "bash", "zsh"}, now)
+	}
+	for end := time.Now().Add(15 * time.Second); !runs(); time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(end) {
-			a.t.Fatal("the stand-in never started")
+			a.t.Fatal("the stand-in never started: " + a.seen())
 		}
 	}
 	pid, err := strconv.Atoi(a.ask(a.pane, "#{pane_pid}"))
@@ -85,7 +111,7 @@ func (a *shownWait) reopen() {
 
 func (a *shownWait) draw(screen string) {
 	a.t.Helper()
-	tty, err := os.OpenFile(a.ask(a.pane, "#{pane_tty}"), os.O_WRONLY, 0)
+	tty, err := os.OpenFile(a.ask(a.pane, "#{pane_tty}"), os.O_WRONLY|syscall.O_NOCTTY, 0)
 	if err != nil {
 		a.t.Fatal(err)
 	}
@@ -96,7 +122,7 @@ func (a *shownWait) draw(screen string) {
 	}
 	for end := time.Now().Add(15 * time.Second); a.ask(a.pane, "#{pane_title}") != drawn; time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(end) {
-			a.t.Fatal("the screen was never drawn")
+			a.t.Fatal("the screen was never drawn, want the title " + drawn + ": " + a.seen())
 		}
 	}
 }
@@ -147,7 +173,7 @@ func (a *shownWait) alerts(polls int) int {
 func (a *shownWait) want(what string, polls, want int) {
 	a.t.Helper()
 	if got := a.alerts(polls); got != want {
-		a.t.Errorf("%s: %d alerts, want %d", what, got, want)
+		a.t.Errorf("%s: %d alerts, want %d: %s", what, got, want, a.seen())
 	}
 }
 
@@ -155,7 +181,7 @@ func (a *shownWait) toggle(where string) {
 	a.t.Helper()
 	if _, err := a.m.sidebar.Toggle(context.Background(), tmuxdesk.Target{PaneID: a.pane, Session: a.k.ID, PID: a.pid}, a.k.Program); err != nil {
 		if _, err = layoutWarning(err); err != nil {
-			a.t.Fatal(err)
+			a.t.Fatalf("%v: %s", err, a.seen())
 		}
 	}
 	if at := a.ask(a.pane, "#{session_name}"); at != where {
@@ -220,12 +246,12 @@ func TestWhatIsNewStillAlertsAfterAnAgentWasShown(t *testing.T) {
 			}
 			a.asks("rm -r build")
 			a.want("another question", 3, 1)
-			run("respawn-pane", "-k", "-t", a.pane, a.script)
+			a.start("respawn-pane", "-k", "-t", a.pane)
 			a.settled()
 			a.asks("rm -r build")
 			a.want("a new process in the same pane", 3, 1)
 			run("kill-session", "-t", "="+k.ID)
-			run("new-session", "-d", "-s", k.ID, "-x", "140", "-y", "50", a.script)
+			a.start("new-session", "-d", "-s", k.ID, "-x", "140", "-y", "50")
 			a.pane = run("list-panes", "-t", "="+k.ID+":", "-F", "#{pane_id}")
 			a.settled()
 			a.asks("rm -r build")
