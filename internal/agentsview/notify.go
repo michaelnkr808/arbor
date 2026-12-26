@@ -325,9 +325,8 @@ func settleQuestions(prev, next common.AgentSet) {
 }
 
 type askedSoFar struct {
-	pane, size, waiting string
-	told                []string
-	moved               bool
+	waiting askRead
+	told    []askRead
 }
 
 func (n *notifyState) settleAsks(next common.AgentSet) {
@@ -344,31 +343,56 @@ func (n *notifyState) settleAsks(next common.AgentSet) {
 			}
 			continue
 		}
-		moved := seen && (read.pane != was.pane || read.size != was.size)
-		was.pane, was.size = read.pane, read.size
-		about, waited := read.about, was.waiting
-		was.waiting = ""
-		holds := func(told string) bool { return sameAsk(told, about) || rowsWithin(about, told) }
-		grew := slices.IndexFunc(was.told, func(told string) bool { return rowsWithin(told, about) })
+		waited := was.waiting
+		was.waiting = askRead{}
+		held := slices.IndexFunc(was.told, func(told askRead) bool {
+			return told.same(read) || told.size == read.size && rowsWithin(read.about, told.about)
+		})
+		grew := slices.IndexFunc(was.told, func(told askRead) bool {
+			return told.size == read.size && rowsWithin(told.about, read.about)
+		})
 		switch {
-		case moved:
-			was.moved = true
-		case about == "":
-		case was.moved || len(was.told) == 0:
-			was.told, was.moved = append(was.told, about), false
-		case slices.ContainsFunc(was.told, holds):
-		case !sameAsk(waited, about):
-			was.waiting = about
+		case read.about == "":
+		case len(was.told) == 0:
+			was.told = []askRead{read}
+		case held >= 0:
+			if was.told[held].size != read.size {
+				was.told[held] = read
+			}
+		case !waited.same(read):
+			was.waiting = read
 		case grew >= 0:
-			was.told[grew] = about
+			was.told[grew] = read
 		default:
-			was.told = append(was.told, about)
+			was.told = append(was.told, read)
 			now.Another = true
 			next[id] = now
 		}
 		asked[id] = was
 	}
 	n.asked, n.reads = asked, nil
+}
+
+func (r askRead) same(other askRead) bool {
+	if r.size == other.size {
+		return sameAsk(r.about, other.about)
+	}
+	title, rest, _ := strings.Cut(r.about, "\n")
+	otherTitle, otherRest, _ := strings.Cut(other.about, "\n")
+	a, b := unwrapped(rest), unwrapped(otherRest)
+	if unwrapped(title)+a == unwrapped(otherTitle)+b {
+		return true
+	}
+	return title == otherTitle && a != "" && b != "" && (strings.HasSuffix(a, b) || strings.HasSuffix(b, a))
+}
+
+func unwrapped(text string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsSpace(r) || strings.ContainsRune("│+-", r) {
+			return -1
+		}
+		return r
+	}, text)
 }
 
 func sameAsk(a, b string) bool {

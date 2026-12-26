@@ -98,7 +98,11 @@ func TestTheCapturedClaudeCodeScreensAlertOncePerQuestion(t *testing.T) {
 	wantRings(t, "one command while its clock runs", c.rings(screen("2.1.333-permission-timer-12s"), screen("2.1.333-permission-timer-17s"), screen("2.1.333-permission-timer-17s")), 1, 0, 0)
 	wantRings(t, "a command, a question, a plugin", c.rings(screen("2.1.323-permission"), screen("2.1.337-named-question"), screen("2.1.337-named-question"), screen("plugin-choice-named"), screen("plugin-choice-named")), 1, 0, 1, 0, 1)
 	wantRings(t, "two tabs, then their review", c.rings(screen("2.1.337-two-questions"), screen("2.1.337-review-answers"), screen("2.1.337-review-answers"), screen("2.1.337-two-questions"), screen("2.1.337-two-questions")), 1, 0, 0, 0, 0)
-	wantRings(t, "a plan and a tick-box list are not read whole", c.rings(screen("2.1.323-permission"), screen("2.1.337-plan-approval"), screen("2.1.337-plan-approval"), screen("2.1.337-multiselect"), screen("2.1.337-multiselect")), 1, 0, 0, 0, 0)
+	ask, plan, list := screen("2.1.323-permission"), screen("2.1.337-plan-approval"), screen("2.1.337-multiselect")
+	wantRings(t, "a command, a plan, a tick-box list", c.rings(ask, plan, plan, plan, list, list, list), 1, 0, 1, 0, 0, 1, 0)
+	wantRings(t, "a command behind a tick-box list", c.rings(list, ask, ask, ask), 1, 0, 1, 0)
+	wantRings(t, "a command behind a plan", c.rings(plan, ask, ask, ask), 1, 0, 1, 0)
+	wantRings(t, "a tick-box list being ticked", c.rings(list, strings.Replace(list, "1. [ ]", "1. [✔]", 1), strings.Replace(list, "1. [ ]", "1. [✔]", 1)), 1, 0, 0)
 }
 
 func TestShowingOrResizingAWaitingClaudeCodeAgentDoesNotAlert(t *testing.T) {
@@ -111,14 +115,65 @@ func TestShowingOrResizingAWaitingClaudeCodeAgentDoesNotAlert(t *testing.T) {
 		c.toggle(c.k.ID)
 		wantRings(t, "put away", []int{c.see(narrow), c.see(first), c.see(first), c.see(first)}, 0, 0, 0, 0)
 	}
-	for i, cols := range []int{100, 120} {
-		c.run("resize-window", "-t", "="+c.k.ID+":", "-x", strconv.Itoa(cols), "-y", "40")
-		wantRings(t, "resized "+strconv.Itoa(i), []int{c.see(first), c.see(claudeAsk("a new", "shape "+strconv.Itoa(i))), c.see(claudeAsk("a new", "shape "+strconv.Itoa(i)))}, 0, 0, 0)
-	}
 	c.toggle("desk")
 	wantRings(t, "a new question while shown", []int{c.see(first), c.see(first), c.see(second), c.see(second), c.see(second)}, 0, 0, 0, 1, 0)
 	c.reopen()
 	wantRings(t, "Arbor opened again", []int{c.see(second), c.see(second), c.see(second)}, 0, 0, 0)
+}
+
+func (c *claudeWait) resize(cols int) {
+	c.t.Helper()
+	c.run("resize-window", "-t", "="+c.k.ID+":", "-x", strconv.Itoa(cols), "-y", "40")
+}
+
+func claudeAskAt(cols int, command string) string {
+	var rows []string
+	for text := []rune(command); len(text) > 0; {
+		n := min(cols-4, len(text))
+		rows, text = append(rows, string(text[:n])), text[n:]
+	}
+	return strings.Replace(claudeAsk(rows...), claudeRule, strings.Repeat("─", cols), 1)
+}
+
+func TestTheNextClaudeCodeQuestionAlertsAfterItsPaneIsPutAway(t *testing.T) {
+	c := newClaudeWait(t)
+	first, second, third := claudeAsk("go test ./..."), claudeAsk("rm -r build"), claudeAsk("git push")
+	wantRings(t, "the question", c.rings(first, first), 1, 0)
+	c.toggle("desk")
+	wantRings(t, "answered in its pane", []int{c.see(first)}, 0)
+	c.toggle(c.k.ID)
+	wantRings(t, "another one once it is put away", []int{c.see(second), c.see(second), c.see(second)}, 0, 1, 0)
+	c.toggle("desk")
+	wantRings(t, "another one the moment it is shown", []int{c.see(third)}, 0)
+	c.toggle(c.k.ID)
+	wantRings(t, "and put away at once", []int{c.see(third), c.see(third)}, 1, 0)
+}
+
+func TestOneClaudeCodeQuestionStaysSilentAtEveryWidth(t *testing.T) {
+	c := newClaudeWait(t)
+	long := "go test -race -count=1 ./internal/one ./internal/two --run 'TestThatHasAVeryLongName|AndAnother' && rm -rf build/one build/two && git commit -m done"
+	diff := func(rows ...string) string {
+		return claudeRule + "\n Edit file\n main.go\n╌╌╌╌╌╌╌╌╌╌╌╌\n " + strings.Join(rows, "\n ") + "\n╌╌╌╌╌╌╌╌╌╌╌╌\n Do you want to make this edit to main.go?\n ❯ 1. Yes\n   2. No\n\n Esc to cancel · Tab to amend\n"
+	}
+	wantRings(t, "the question", c.rings(claudeAskAt(140, long)), 1)
+	for _, cols := range []int{100, 72, 61, 48, 80, 139, 53, 140} {
+		c.resize(cols)
+		screen := claudeAskAt(cols, long)
+		wantRings(t, "at "+strconv.Itoa(cols)+" columns", []int{c.see(screen), c.see(screen), c.see(screen)}, 0, 0, 0)
+	}
+	next := claudeAskAt(140, strings.Replace(long, "build/two", "build/ten", 1))
+	c.resize(120)
+	wantRings(t, "one word of it changed", []int{c.see(next), c.see(next), c.see(next)}, 0, 1, 0)
+	c.resize(140)
+	wantRings(t, "an edit", c.rings(diff("12 - old words here", "12 + new words here")), 1)
+	c.resize(60)
+	narrow := diff("12 - old words", "   - here", "12 + new words", "   + here")
+	wantRings(t, "the edit, wrapped", []int{c.see(narrow), c.see(narrow), c.see(narrow)}, 0, 0, 0)
+	tip := strings.Replace(claudeAskAt(60, long), " Bash command\n", " Bash command\n the end of a tip\n", 1)
+	c.resize(140)
+	wantRings(t, "a long one again", c.rings(claudeAskAt(140, long)), 1)
+	c.resize(60)
+	wantRings(t, "a tip's last words above it", []int{c.see(tip), c.see(tip), c.see(tip)}, 0, 0, 0)
 }
 
 func TestAClaudeCodeQuestionInTheQuietStartIsToldOnceAfterIt(t *testing.T) {
