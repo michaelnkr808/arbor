@@ -14,7 +14,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/michaelnkr808/arbor/internal/keys"
@@ -262,7 +261,7 @@ func (p *Provider) run(ctx context.Context, req llm.Request, out chan<- llm.Even
 	cmd := exec.Command(p.binary, p.args(j)...)
 	cmd.Dir, cmd.Env = j.dir, j.env
 	procgroup.Own(cmd)
-	stderr := &tailBuffer{max: stderrKeep}
+	stderr := &procgroup.TailBuffer{Max: stderrKeep}
 	cmd.Stderr = stderr
 	pr, pw := io.Pipe()
 	cmd.Stdout = pw
@@ -292,7 +291,7 @@ func (p *Provider) run(ctx context.Context, req llm.Request, out chan<- llm.Even
 	go func() {
 		select {
 		case <-ctx.Done():
-			stopGroup(cmd, exited, p.grace)
+			procgroup.Stop(cmd, exited, p.grace)
 		case <-done:
 		}
 	}()
@@ -329,7 +328,7 @@ func (p *Provider) cleanJob(j *job) bool {
 	return c.clean(context.Background(), j.rec, j.env)
 }
 
-func (p *Provider) report(ctx context.Context, out chan<- llm.Event, t *turn, fatal error, stderr *tailBuffer, waitErr error) {
+func (p *Provider) report(ctx context.Context, out chan<- llm.Event, t *turn, fatal error, stderr *procgroup.TailBuffer, waitErr error) {
 	var je *jobError
 	switch {
 	case errors.Is(fatal, errReaderGone):
@@ -352,7 +351,7 @@ func (p *Provider) readEvents(r io.Reader, t *turn) error {
 	br := bufio.NewReader(r)
 	total := 0
 	for {
-		line, tooLong, n, err := readLine(br, p.maxLine)
+		line, tooLong, n, err := procgroup.ReadLine(br, p.maxLine)
 		total += n
 		if total > p.maxOutput {
 			return errors.New("the reply was larger than Arbor accepts")
@@ -366,17 +365,6 @@ func (p *Provider) readEvents(r io.Reader, t *turn) error {
 			return nil
 		}
 	}
-}
-
-func stopGroup(cmd *exec.Cmd, exited <-chan struct{}, grace time.Duration) {
-	if cmd.Process != nil && syscall.Kill(-cmd.Process.Pid, 0) == nil {
-		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGINT)
-	}
-	select {
-	case <-exited:
-	case <-time.After(grace):
-	}
-	procgroup.Kill(cmd)
 }
 
 func emitError(ctx context.Context, out chan<- llm.Event, err error) {

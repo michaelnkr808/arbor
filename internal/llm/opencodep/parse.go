@@ -1,19 +1,15 @@
 package opencodep
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"regexp"
 	"slices"
 	"strings"
-	"sync"
 
 	"github.com/michaelnkr808/arbor/internal/llm"
+	"github.com/michaelnkr808/arbor/internal/procgroup"
 )
 
 var errReaderGone = errors.New("the reader stopped listening")
@@ -70,8 +66,8 @@ func (t *turn) keep(line []byte) {
 	}
 }
 
-func (t *turn) detail(stderr *tailBuffer) string {
-	if tail := stderr.lastLines(keepLines); tail != "" {
+func (t *turn) detail(stderr *procgroup.TailBuffer) string {
+	if tail := stderr.LastLines(keepLines); tail != "" {
 		return tail
 	}
 	if len(t.junk) > 0 {
@@ -84,7 +80,7 @@ func (t *turn) detail(stderr *tailBuffer) string {
 }
 
 func clip(s string, n int) string {
-	s = strings.Join(strings.Fields(escapeCodes.ReplaceAllString(s, "")), " ")
+	s = strings.Join(strings.Fields(procgroup.StripEscapes(s)), " ")
 	if len(s) > n {
 		s = s[:n] + "..."
 	}
@@ -329,60 +325,3 @@ func messageText(m llm.Message) string {
 	}
 	return strings.Join(parts, "\n")
 }
-
-func readLine(r *bufio.Reader, max int) (line []byte, tooLong bool, n int, err error) {
-	for {
-		var piece []byte
-		piece, err = r.ReadSlice('\n')
-		n += len(piece)
-		if !tooLong {
-			if len(line)+len(piece) > max {
-				tooLong = true
-				line = nil
-			} else {
-				line = append(line, piece...)
-			}
-		}
-		if err == bufio.ErrBufferFull {
-			continue
-		}
-		if err == io.EOF && n > 0 {
-			err = nil
-		}
-		return bytes.TrimRight(line, "\r\n"), tooLong, n, err
-	}
-}
-
-type tailBuffer struct {
-	mu   sync.Mutex
-	data []byte
-	max  int
-}
-
-func (b *tailBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.data = append(b.data, p...)
-	if len(b.data) > b.max {
-		b.data = b.data[len(b.data)-b.max:]
-	}
-	return len(p), nil
-}
-
-func (b *tailBuffer) lastLines(n int) string {
-	b.mu.Lock()
-	text := string(b.data)
-	b.mu.Unlock()
-	var lines []string
-	for _, l := range strings.Split(escapeCodes.ReplaceAllString(text, ""), "\n") {
-		if l = strings.TrimSpace(l); l != "" {
-			lines = append(lines, l)
-		}
-	}
-	if len(lines) > n {
-		lines = lines[len(lines)-n:]
-	}
-	return strings.Join(lines, " / ")
-}
-
-var escapeCodes = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07`)

@@ -331,7 +331,7 @@ func (c cleaner) command(ctx context.Context, dir string, env []string, args ...
 	cmd.Cancel = func() error { procgroup.Kill(cmd); return nil }
 	cmd.WaitDelay = time.Second
 	out := &limitBuffer{max: maxCommand}
-	stderr := &tailBuffer{max: stderrKeep}
+	stderr := &procgroup.TailBuffer{Max: stderrKeep}
 	cmd.Stdout, cmd.Stderr = out, stderr
 	end, err := procgroup.Start(cmd)
 	if err != nil {
@@ -342,7 +342,7 @@ func (c cleaner) command(ctx context.Context, dir string, env []string, args ...
 	if out.over {
 		return nil, "", errors.New("OpenCode wrote more than Arbor reads")
 	}
-	return out.buf.Bytes(), stderr.lastLines(5), err
+	return out.buf.Bytes(), stderr.LastLines(5), err
 }
 
 type limitBuffer struct {

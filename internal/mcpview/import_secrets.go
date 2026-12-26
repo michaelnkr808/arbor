@@ -2,51 +2,17 @@ package mcpview
 
 import (
 	"encoding/json"
-	"math"
 	"net/url"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 
+	"github.com/michaelnkr808/arbor/internal/keys"
 	"github.com/michaelnkr808/arbor/internal/workspace"
 )
 
 var secretFlag = regexp.MustCompile(`(?i)key|token|secret|password|passwd|auth|bearer`)
-
-var secretQuery = regexp.MustCompile(`(?i)key|token|secret|password|passwd|pwd|pass|auth|bearer|sig|cred|session`)
-
-var keyPrefixes = []string{"sk-", "ghp_", "github_pat_", "xox", "glpat-", "AKIA"}
-
-func knownKey(s string) bool {
-	for _, p := range keyPrefixes {
-		if strings.HasPrefix(s, p) {
-			return true
-		}
-	}
-	if strings.HasPrefix(s, "eyJ") && strings.Count(s, ".") == 2 {
-		return true
-	}
-	if len(s) <= 32 || strings.ContainsAny(s, " /\\:") {
-		return false
-	}
-	var digit, letter bool
-	counts := map[rune]int{}
-	for _, r := range s {
-		counts[r]++
-		digit = digit || (r >= '0' && r <= '9')
-		letter = letter || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z')
-	}
-	if !digit || !letter {
-		return false
-	}
-	var h float64
-	for _, n := range counts {
-		p := float64(n) / float64(len(s))
-		h -= p * math.Log2(p)
-	}
-	return h >= 4.0
-}
 
 func writtenSecret(v string) bool { return v != "" && !onlyRefs(v) }
 
@@ -198,13 +164,13 @@ func scrubURL(raw string) (string, []string) {
 		slots = append(slots, "url login")
 	}
 	for i, seg := range u.path {
-		if knownKey(seg) {
+		if keys.KeyLike(seg) {
 			u.path[i] = ""
 			slots = append(slots, "url path "+strconv.Itoa(i+1))
 		}
 	}
 	for i, p := range u.query {
-		if k, v, ok := strings.Cut(p, "="); ok && writtenSecret(v) && (secretQuery.MatchString(k) || knownKey(v)) {
+		if k, v, ok := strings.Cut(p, "="); ok && writtenSecret(v) && (keys.SecretQueryName(k) || keys.KeyLike(v)) {
 			u.query[i] = k + "="
 			slots = append(slots, "url query "+strconv.Itoa(i+1))
 		}
@@ -247,7 +213,7 @@ func emptyArg(prev, a string) (string, bool) {
 			if v, ok := emptyEnvArg(val); ok {
 				return flag + "=" + v, true
 			}
-		case writtenSecret(val) && (secretFlag.MatchString(flag) || knownKey(val)):
+		case writtenSecret(val) && (secretFlag.MatchString(flag) || keys.KeyLike(val)):
 			return flag + "=", true
 		}
 		return a, false
@@ -260,7 +226,7 @@ func emptyArg(prev, a string) (string, bool) {
 		return emptyEnvArg(a)
 	case afterFlag && secretFlag.MatchString(prev):
 		return "", true
-	case !strings.HasPrefix(a, "-") && knownKey(a):
+	case !strings.HasPrefix(a, "-") && keys.KeyLike(a):
 		return "", true
 	}
 	return a, false
