@@ -10,6 +10,7 @@ import (
 	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
+	"github.com/michaelnkr808/arbor/internal/tree"
 	"github.com/michaelnkr808/arbor/internal/workspace"
 )
 
@@ -127,7 +128,7 @@ func (m *State) handleMailDrops(msg mailDropsMsg) tea.Cmd {
 			}
 			continue
 		}
-		if why := m.mailDropProblem(t.agent, t.drop); why != "" && (m.startsUnseen(t.drop) || m.dropWaits(t.drop)) {
+		if why := m.mailDropProblem(t.agent, t.drop); why != "" && (m.startsUnseen(t.drop) || m.dropWaits(t.agent, t.drop)) {
 			filed = append(filed, m.keepMailDrop(t, why))
 			continue
 		} else if why != "" {
@@ -162,9 +163,26 @@ func (m *State) targetAway(d workspace.MailDrop) bool {
 	return missing || gone != ""
 }
 
-func (m *State) dropWaits(d workspace.MailDrop) bool {
+func (m *State) dropAwaits(d workspace.MailDrop) *tree.Node {
+	for _, p := range m.host.ProjectTrees() {
+		if p.ID != d.Project || p.Tree == nil || p.Held || !m.targetAway(d) {
+			continue
+		}
+		for _, n := range p.Tree.State().Nodes {
+			if tree.RecordHoldsName(n) && (n.Paused || n.StoppedByRestart) && n.Process.TmuxSession == d.To && n.Process.TmuxPane != "" && n.Process.TmuxPID > 0 {
+				return n
+			}
+		}
+	}
+	return nil
+}
+
+func (m *State) dropWaits(from string, d workspace.MailDrop) bool {
 	key := "drop\x00" + d.ID
 	stands, _ := m.mailStands(d.Project, d.To, d.At)
+	if _, _, _, unlisted, _ := m.heldAgent(workspace.HeldMessage{Project: d.Project, Agent: from}); stands == standsUnread && !unlisted && m.targetAway(d) && m.now().Sub(d.At) <= heldMaxAge {
+		return true
+	}
 	if stands == standsSame && m.targetAway(d) && m.now().Sub(d.At) <= heldMaxAge && !m.mailSettled(key) {
 		return true
 	}
@@ -208,7 +226,13 @@ func (m *State) mailDropProblem(from string, d workspace.MailDrop) string {
 		return "it was addressed to its own sender"
 	}
 	t, _, gone, missing, live := m.heldAgent(workspace.HeldMessage{Project: d.Project, Agent: d.To})
+	stands, _ := m.mailStands(d.Project, d.To, d.At)
+	n := m.dropAwaits(d)
 	switch {
+	case n != nil:
+		t.Program = programs.ByRuntime(n.AgentRuntime).Program
+	case missing && stands != standsNot && stands != standsUnread:
+		return to + " is not running now"
 	case missing:
 		return to + " is not listed in that project"
 	case gone != "":
@@ -230,7 +254,10 @@ func (m *State) mailDropProblem(from string, d workspace.MailDrop) string {
 func (m *State) postMailDrops(list []mailDropTaken) tea.Cmd {
 	t, _, _, _, _ := m.heldAgent(workspace.HeldMessage{Project: list[0].drop.Project, Agent: list[0].drop.To})
 	ws, desk, ctx, now := m.host.Workspace(), m.desk, m.agents.Ctx, m.now()
-	pane := t.Pane.PaneID
+	pane, own := t.Pane.PaneID, 0
+	if n := m.dropAwaits(list[0].drop); n != nil {
+		pane, own = n.Process.TmuxPane, n.Process.TmuxPID
+	}
 	return func() tea.Msg {
 		var out mailDropsPosted
 		var failed error
@@ -239,8 +266,10 @@ func (m *State) postMailDrops(list []mailDropTaken) tea.Cmd {
 			res := mailDropPosted{from: x.agent, to: d.To, id: d.ID}
 			err := failed
 			if err == nil {
-				var pid int
-				pid, err = desk.PanePID(ctx, pane)
+				pid := own
+				if own == 0 {
+					pid, err = desk.PanePID(ctx, pane)
+				}
 				if err == nil {
 					at := d.At.UTC()
 					if at.After(now) {
