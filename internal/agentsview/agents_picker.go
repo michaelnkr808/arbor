@@ -169,7 +169,26 @@ func (c AgentChoice) sourceNote(roleValue, value string, changed bool) string {
 // rolePermsSkip says the Permissions line is on skip only because the chosen
 // identity's role sets skip_permissions (the picker's own switch is on ask).
 func (c AgentChoice) rolePermsSkip() bool {
-	return c.Identity != nil && c.Identity.Skip && !c.PickSkip
+	return !c.PickSkip && c.roleSkips()
+}
+
+func startsSkipping(k programs.Kind, picked, role bool) bool {
+	return k.Launch().SkipFlag != "" && (picked || role)
+}
+
+func (c AgentChoice) roleSkips() bool {
+	if c.Identity == nil {
+		return false
+	}
+	if c.unpicked() {
+		return c.Identity.Skip
+	}
+	k := c.runKind()
+	return startsSkipping(k, false, c.Identity.Skip || c.Identity.Role.On(k.ID).SkipPermissions)
+}
+
+func (c AgentChoice) pickSkips() bool {
+	return !c.unpicked() && startsSkipping(c.runKind(), c.PickSkip, false)
 }
 
 // Label is the name shown in the picker.
@@ -201,7 +220,7 @@ func (c AgentChoice) Label() string {
 		if c.Where != "" {
 			label += " · " + c.Where
 		}
-		if c.PickSkip {
+		if c.pickSkips() {
 			label += " · " + skipPermsWord
 		}
 		return label
@@ -401,9 +420,7 @@ func (c AgentChoice) programOptions() tmuxdesk.StartOptions {
 	if slices.Contains(k.Launch().Efforts, c.Effort) {
 		o.Effort = c.Effort
 	}
-	if k.AsksByDefault {
-		o.SkipPermissions = c.PickSkip
-	}
+	o.SkipPermissions = startsSkipping(k, c.PickSkip, false)
 	if !o.SkipPermissions {
 		o.Sandbox = k.Launch().AskSandbox
 	}
@@ -434,7 +451,7 @@ func (c AgentChoice) commandWord() string {
 		return strings.Join(tmuxdesk.PickerProgramWords(o, c.Where == "new worktree"), " ")
 	}
 	if k, ok := c.identityProgram(); ok && k.Limited() {
-		if (c.PickSkip || c.Identity.Skip) && k.SkipFlag() != "" {
+		if c.pickSkips() || c.roleSkips() {
 			return k.Program + " " + k.SkipFlag() + " …"
 		}
 		return k.Program + " …"
@@ -527,7 +544,7 @@ func (m *State) syncPicker(p *agentPicker) {
 				c.modelShown = common.CleanLine(lm.Display, 34)
 			}
 			if c.Kind == ChoicePlain { // the default row skips when its role does
-				c.Skip = p.Identity != nil && p.Identity.Skip
+				c.Skip = c.roleSkips()
 			}
 		}
 	}
@@ -1084,7 +1101,7 @@ func (m *State) agentOptions(c AgentChoice, name string) (tmuxdesk.StartOptions,
 		return opts, ""
 	}
 	if c.Kind != choiceRole {
-		opts := tmuxdesk.StartOptions{Name: name, Dir: dir, Model: c.Model, Args: tmuxdesk.WithClaudeEffort(nil, c.Effort), SkipPermissions: c.PickSkip}
+		opts := tmuxdesk.StartOptions{Name: name, Dir: dir, Model: c.Model, Args: tmuxdesk.WithClaudeEffort(nil, c.Effort), SkipPermissions: c.pickSkips()}
 		flags, problem := m.extraFlagWords(c.Flags)
 		opts.ExtraFlags = flags
 		return opts, problem
@@ -1102,7 +1119,7 @@ func (m *State) agentOptions(c AgentChoice, name string) (tmuxdesk.StartOptions,
 	case claude:
 		opts.ExtraFlags, problem = m.extraFlagWords(c.Flags)
 	}
-	if c.PickSkip && !programs.ByProgram(opts.Program).IsOpenCode() { // the picker's Permissions line turns skip on for a role too; it never turns it off
+	if startsSkipping(pickerKind(opts.Program), c.PickSkip, false) { // the picker's Permissions line turns skip on for a role too; it never turns it off
 		opts.SkipPermissions = true
 		if opts.Program == tmuxdesk.ProgramCodex {
 			opts.Sandbox = "" // the Codex bypass flag and --sandbox can't be given together
