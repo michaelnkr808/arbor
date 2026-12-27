@@ -111,6 +111,8 @@ func (s keySet) with(hs ...keyHolder) keySet {
 	return s
 }
 
+func (s keySet) minus(o keySet) keySet { return keySet{s[0] &^ o[0], s[1] &^ o[1]} }
+
 func (s keySet) without(hs ...keyHolder) keySet {
 	for _, h := range hs {
 		s[h/64] &^= 1 << (h % 64)
@@ -118,7 +120,21 @@ func (s keySet) without(hs ...keyHolder) keySet {
 	return s
 }
 
-func (s keySet) and(o keySet) keySet { return keySet{s[0] | o[0], s[1] | o[1]} }
+func (s keySet) plus(o keySet) keySet { return keySet{s[0] | o[0], s[1] | o[1]} }
+
+var (
+	ofSwitcher = keysOf(holdSwitcher, holdSwitcherText, holdSwitcherAsk)
+	ofPicker   = keysOf(holdStartPicker, holdModelName, holdFiling)
+	ofReview   = keysOf(holdReview, holdReviewPicker, holdReviewAsk)
+	ofPipeline = keysOf(holdPipeline, holdPipelineDone, holdPipelineSwap)
+	ofRemote   = keysOf(holdRemoteReply, holdRemoteAnswer, holdRemoteStart, holdRemoteClose)
+	ofFlow     = keysOf(holdRestoreAsk, holdStopAsk, holdFoldAsk)
+	ofPrompt   = keysOf(holdPrompt, holdPromptAsk)
+	ofOverlay  = ofPipeline.with(
+		holdSettings, holdSettingsText, holdSettingsAsk, holdIdentities, holdUsage, holdBrief, holdTeam, holdSweep, holdAutopilot,
+		holdRequest, holdRequestText, holdHome, holdGuide, holdMachines, holdCloseAll, holdPauseAll, holdSearch, holdSearchText,
+	)
+)
 
 func (m *Model) keyHolder() keyHolder {
 	for h := holdNone + 1; h < holdEnd; h++ {
