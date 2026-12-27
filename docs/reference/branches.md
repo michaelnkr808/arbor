@@ -78,6 +78,24 @@ question:
    parent's), and removes the settings file and the composed prompt that start
    wrote for it. Only an OpenCode agent Arbor started with a session id of its
    own can be branched, and only while its pane is listed.
+   A Grok Build agent is copied by Grok Build itself, in the start of the
+   branch: `grok --resume <the parent's id> --fork-session --model <the parent's
+   model> --reasoning-effort <the parent's effort> -- '<instruction>'` in the
+   new folder. The same rules hold: only one Arbor started with a session id of
+   its own, only while its pane is listed, and only while its screen shows it
+   idle at its box (at `b`, at Enter and right before the start; a draft is
+   fine). Arbor first reads `grok --help`: a Grok Build that does not list
+   `--fork-session` is an older one, and nothing is started ("update Grok
+   Build, then branch again"). Grok Build names the copy, and Arbor can't choose
+   the id, so for a moment Arbor does not know which session the branch is in.
+   The row then says "no session yet", and `w`, `:close`, `:restart` and `b` on
+   it say why and do nothing. Arbor takes the id once Grok Build's own list of
+   open sessions names it for the branch's process, and never takes one that
+   another agent's record has or had, the parent's above all. When the branch
+   ends before that, Arbor says Grok Build may have refused the copy; its
+   worktree and branch are kept.
+   Antigravity and Muse Code can copy a conversation too, but Arbor hasn't built
+   branching them yet, so `b` on one says so.
 
 **Large new files.** Before anything is written (before the snapshot), Arbor
 adds up the new, unignored files the snapshot would carry (with a read-only check that runs git with the same hardening as every other git call:

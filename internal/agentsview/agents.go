@@ -532,6 +532,9 @@ func (m *State) pollNow() tea.Cmd {
 		}
 		targetsOf := programTargets(userHome, msg.OpenCode.Panes, msg.Basic.Panes, agyConvOf, openCodeNow)
 		markOpenCodeFailed(failCache, tokens.OpenCodeDB(userHome), msg.OpenCode.Panes, openCodeOf, targetsOf)
+		for i, p := range msg.Basic.Panes {
+			msg.Basic.Panes[i].copyDue = m.roles.copyDue(p.Name)
+		}
 		markShownSessions(callCtx, desk, shownNow, userHome, msg.OpenCode.Panes, msg.Basic.Panes, openCodeOf, agyConvOf, openCodeNow)
 		programFigs, later := readProgramsInTurn(tokenCache, targetsOf)
 		mergePrograms(programFigs, msg.Tokens, msg.Models)
@@ -700,6 +703,7 @@ func (m *State) handlePoll(msg ClaudePollMsg) tea.Cmd {
 			a.Outside, a.Recognised = msg.Outside, msg.Recognised
 			a.MCPPrints = msg.Tmux.MCP
 			m.takeMCPLook(msg.MCPNow, msg.MCPGen)
+			m.tellUnnamedCopiesGone(msg.Tmux.Live, msg.At)
 			a.forgetGoneAgents(msg.Tmux.Live, msg.At)
 			a.markShellOnly(msg.ShellOnly)
 			m.forgetGoneWorkerLinks(msg.Tmux.Live, msg.At)
@@ -1078,6 +1082,8 @@ func arborRows(p ProjectTree) []Row {
 // Arbor knows.
 func recordMark(n *tree.Node) string {
 	switch k, other := otherProgram(n.AgentRuntime); {
+	case tracking.CopyUnproven(n):
+		return copyDueMark
 	case !other:
 		return ""
 	case k.Known():

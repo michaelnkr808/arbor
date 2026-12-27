@@ -50,7 +50,19 @@ func NamedUnknown(n *tree.Node) string {
 	if n.ByHand || n.Outside {
 		return "Arbor didn't start this " + k.Name + " agent, so it doesn't know which " + k.Name + " session it is in"
 	}
+	if CopyUnproven(n) {
+		return CopyUnprovenReason(k)
+	}
 	return "Arbor doesn't know which " + k.Name + " session it is in: it was started without a session id of Arbor's (an older Arbor started it), so Arbor will not guess one"
+}
+
+func CopyUnproven(n *tree.Node) bool {
+	return n != nil && n.Type == tree.NodeAgent && n.BranchKind == tree.BranchAgent && n.ResumeID == "" && !n.Outside && !n.ByHand &&
+		programs.ByRuntime(n.AgentRuntime).Launch().ForkFlag != ""
+}
+
+func CopyUnprovenReason(k programs.Kind) string {
+	return "Arbor doesn't know yet which " + k.Name + " session this branch is in: " + k.Name + " names the copy itself, and its list of open sessions has not named one for this agent, so Arbor will not guess one"
 }
 
 // UnreadConfigReason is SharedFolderRefusal's reason for an agent of k whose

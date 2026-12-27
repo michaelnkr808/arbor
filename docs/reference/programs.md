@@ -2,6 +2,8 @@
 
 Arbor treats Claude Code, Codex, OpenCode, Grok Build, Antigravity and Muse Code as equals, but not everything is built for all six yet. This page lists what differs. It repeats the answers of Arbor's own programs table (`internal/programs/features.go`), and a test keeps the two the same. Whether an agent can be paused, branched, folded, closed, restarted or reviewed is in [Agents](agents.md).
 
+Branching an agent (`b`) works on Claude Code, Codex, OpenCode and Grok Build: each continues in a true copy of the conversation. Antigravity and Muse Code can copy a conversation too, but Arbor hasn't built branching them yet. Folding a branch back (`u`) works on Claude Code, Codex and OpenCode; Arbor hasn't built it for Grok Build, Antigravity or Muse Code yet. See [Agent branches](branches.md#agent-branches).
+
 | What | Works on | Not yet |
 | --- | --- | --- |
 | listing models | Codex, OpenCode, Grok Build, Antigravity and Muse Code | Arbor hasn't built reading the model list of Claude Code yet: the picker offers the model names it knows. |

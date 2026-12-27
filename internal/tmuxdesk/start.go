@@ -415,7 +415,7 @@ func (d *Desk) startChecked(outer context.Context, o StartOptions, name, program
 	if err != nil {
 		return "", true, err
 	}
-	if copied {
+	if o.Fork != nil {
 		ctx, cancel = context.WithTimeout(outer, d.StartTimeout)
 		defer cancel()
 	}
@@ -823,8 +823,12 @@ func checkOpenCodeFields(o *StartOptions) error {
 
 func checkBasicFields(o *StartOptions, k programs.Kind) error {
 	switch {
-	case o.Fork != nil:
+	case o.Fork != nil && !k.Allows(programs.Branch):
 		return errors.New(k.Rule(programs.Branch).Reason)
+	case o.Fork != nil && (o.Resume != "" || o.SessionID != "" || !NamedSessionID(k, o.Fork.From) || !paneIDRe.MatchString(o.Fork.Pane)):
+		return fmt.Errorf("a branch of a %s agent needs the session id of Arbor's it copies and the pane of that agent, and %s names the copy itself", k.Name, k.Name)
+	case o.Fork != nil && len(o.Args) > 0:
+		return fmt.Errorf("a copied %s session keeps what it was started with, so it is given no identity prompt again", k.Name)
 	case o.Resume != "" && k.Allows(programs.BringBack) && len(k.Launch().Resume) > 0 && !uuidForm.MatchString(o.Resume):
 		return fmt.Errorf("%q is not a %s conversation id, so Arbor will not resume it", o.Resume, k.Name)
 	case o.Resume != "" && !(k.Allows(programs.BringBack) && len(k.Launch().Resume) > 0):
@@ -1168,13 +1172,14 @@ func startArgs(name, programPath string, o StartOptions) []string {
 		switch f := o.Fork; {
 		case f != nil && len(l.Fork) > 0:
 			from := f.From
-			if k.Learns(programs.ConversationNamed) {
+			if copiesFirst(o) {
 				from = o.SessionID
 			}
 			args = append(args, programs.Filled(l.Fork, from, o.Dir)...)
 			args = append(args, launchFlags(l, o)...)
 			args = append(args, gitWords...)
 			args = append(args, codexMCPWords(k, o)...)
+			args = append(args, l.FirstTurn...)
 			return append(args, tmuxSafe(f.Instruction))
 		case o.Resume != "" && len(l.Resume) > 0:
 			args = append(args, programs.Filled(l.Resume, o.Resume, o.Dir)...)

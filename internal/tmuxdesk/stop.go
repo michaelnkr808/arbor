@@ -90,7 +90,7 @@ func (d *Desk) startRecordedAs(outer context.Context, o StartOptions, name, prog
 	if err != nil {
 		return Started{}, NothingStarted(err)
 	}
-	if copied {
+	if o.Fork != nil {
 		ctx, cancel = context.WithTimeout(outer, d.StartTimeout)
 		defer cancel()
 	}

@@ -121,6 +121,7 @@ type Launch struct {
 	// and the agent's folder. nil when the row does not start its program
 	// that way.
 	Resume, Fork, NewSession []string
+	ForkFlag                 string
 	// FirstTurn are the words before a message the program takes as the first
 	// turn of a new conversation at its start, always last on its command
 	// line. nil when it has none, or takes one another way (FirstPrompt).
@@ -262,6 +263,8 @@ func (k Kind) Launch() Launch {
 	l.StripEnv = slices.Clone(l.StripEnv)
 	l.Resume = slices.Clone(l.Resume)
 	l.Fork = slices.Clone(l.Fork)
+	l.NewSession = slices.Clone(l.NewSession)
+	l.FirstTurn = slices.Clone(l.FirstTurn)
 	l.Models.List = slices.Clone(k.modelsArgs)
 	l.Models.Fixed = slices.Clone(l.Models.Fixed)
 	return l

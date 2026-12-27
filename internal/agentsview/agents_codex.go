@@ -16,6 +16,7 @@ import (
 	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
+	"github.com/michaelnkr808/arbor/internal/tracking"
 	"github.com/michaelnkr808/arbor/internal/ui"
 	"github.com/michaelnkr808/arbor/internal/workspace"
 )
@@ -226,6 +227,7 @@ type CodexPane struct {
 	byHand      bool
 	shown       string
 	shownFrom   string
+	copyDue     bool
 }
 
 func (p CodexPane) who() string { return p.PaneID + " " + strconv.Itoa(p.proc) }
@@ -362,20 +364,19 @@ func unreadNotIdle(program string) string {
 }
 
 func screenNotIdle(program, text string) string {
-	switch k := programs.ByProgram(program); {
-	case k.IsOpenCode():
-		return tmuxdesk.OpenCodeNotIdle(text)
-	case k.IsMuse():
-		if why := tmuxdesk.MuseNotIdle(text); why != "" {
-			return museNotIdleWords + why
-		}
-	case k.IsGrok():
-		return tmuxdesk.GrokNotIdle(text)
+	k := programs.ByProgram(program)
+	why := tmuxdesk.NotIdle(k, text)
+	if why != "" && k.IsMuse() {
+		return museNotIdleWords + why
 	}
-	return ""
+	return why
 }
 
 const museNotIdleWords = "not idle: "
+
+const copyDueMark = "no session yet"
+
+func (r Row) CopyDue() bool { return r.Mark == copyDueMark }
 
 // claudeTmuxNames is the set of tmux sessions that host a Claude Code agent.
 // A session that hosts one is shown as that agent, never also as Codex.
@@ -433,7 +434,10 @@ func (m *State) basicDetail(row Row) ui.ClaudeDetail {
 	if row.NeedsYou() && row.Asks != "" {
 		d.Reason = "It asks \"" + row.Asks + "\"; answer it in its pane"
 	}
-	d.Hint = k.Article() + " " + k.Name + " agent" + m.identityWords(row) + ". " + k.SupportNote() + ". " + k.StartNote + m.tmuxHint()
+	if row.CopyDue() {
+		d.Hint = tracking.CopyUnprovenReason(k) + ". "
+	}
+	d.Hint += k.Article() + " " + k.Name + " agent" + m.identityWords(row) + ". " + k.SupportNote() + ". " + k.StartNote + m.tmuxHint()
 	return d
 }
 
@@ -471,6 +475,9 @@ func (m *State) basicRow(p CodexPane) Row {
 	}
 	if st, ok := m.agents.Started[p.Name]; ok && st.Skip {
 		row.Tag = "skip"
+	}
+	if m.roles.copyDue(p.Name) {
+		row.Mark = copyDueMark
 	}
 	m.markTokens(&row)
 	m.markScreenModel(&row, p)

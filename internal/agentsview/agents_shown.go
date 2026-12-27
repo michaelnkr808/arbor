@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/sqlread"
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
@@ -59,6 +60,19 @@ func runsIn(pane int, parents map[int]int) func(int) bool {
 	}
 }
 
+func (m *State) tellUnnamedCopiesGone(live map[string]bool, began time.Time) {
+	if live == nil {
+		return
+	}
+	for name, st := range m.agents.Started {
+		if live[name] || m.agents.startedAfter(name, began) || !m.roles.copyDue(name) {
+			continue
+		}
+		program := programs.ByProgram(st.Program).Name
+		m.setRoleNote(common.CleanLine(name, common.MaxTitleRunes) + " ended before " + program + " named its copy of the session, so " + program + " may have refused to copy it. Its worktree and branch are kept, and the agent it was branched from is as it was")
+	}
+}
+
 type shownMemo struct {
 	mu   sync.Mutex
 	seen map[string]shownRead
@@ -107,7 +121,7 @@ func markShownSessions(ctx context.Context, desk *tmuxdesk.Desk, memo *shownMemo
 			continue
 		}
 		own := conversationOf(p.Name)
-		if own == "" {
+		if own == "" && !p.copyDue {
 			continue
 		}
 		if parents == nil {

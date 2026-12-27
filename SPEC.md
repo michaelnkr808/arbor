@@ -57,7 +57,7 @@ These work on all six programs, mostly on agents Arbor started and with conditio
 
 ## Branches, pull requests and review
 
-- `b` branches an agent: a second agent with the same conversation, in a worktree made from a snapshot of the code, uncommitted edits included. `u` folds the branch back after a trial merge and your `y`. Both work on Claude Code, Codex and OpenCode. Arbor hasn't built them for Grok Build, Antigravity or Muse Code yet.
+- `b` branches an agent: a second agent with the same conversation, in a worktree made from a snapshot of the code, uncommitted edits included. `u` folds the branch back after a trial merge and your `y`. `b` works on Claude Code, Codex, OpenCode and Grok Build; Arbor hasn't built it for Antigravity or Muse Code yet. `u` works on Claude Code, Codex and OpenCode; Arbor hasn't built it for Grok Build, Antigravity or Muse Code yet.
 - `P` commits, pushes the agent's one branch and opens a pull request with `gh`, after your `y`.
 - `D` shows what an agent changed, also turn by turn, and can undo a turn.
 - `:review` has a second reader look over a branch. Claude Code, Codex and OpenCode can be that reader.
