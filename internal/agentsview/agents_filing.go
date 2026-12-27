@@ -198,8 +198,7 @@ func (m *State) chooseFiling(p *filingPicker, i int) {
 	}
 	a.Filings[p.Tmux] = workspace.AgentFiling{ProjectID: target, At: time.Now()}
 	m.refile()
-	m.setFolded(target, false) // the agent has to be visible where it went
-	m.PointAgentsAt(p.Key)
+	m.PointAtAgent(p.Key)
 	m.host.SetNotice("Filed " + p.Name + " under " + name)
 }
 

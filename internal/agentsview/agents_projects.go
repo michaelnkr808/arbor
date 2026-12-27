@@ -350,7 +350,7 @@ func (m *State) agentsEnterHeading(head Row) tea.Cmd {
 	}
 	rows := m.agentRowsWith(false)
 	best := m.headingTarget(rows, head)
-	if best < 0 {
+	if best < 0 || !m.PointAtAgent(rows[best].Key) {
 		notice := "Nothing in " + common.CleanLine(head.Name, 40) + " that Arbor can open"
 		if m.headingIsEmpty(rows, head) {
 			notice += "; c starts an agent in it"
@@ -358,8 +358,6 @@ func (m *State) agentsEnterHeading(head Row) tea.Cmd {
 		m.host.SetNotice(notice)
 		return nil
 	}
-	m.setFolded(rows[best].ProjectID, false) // and every project it sits in, up to this heading
-	m.PointAgentsAt(rows[best].Key)
 	return m.agentsEnter()
 }
 

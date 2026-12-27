@@ -298,9 +298,12 @@ func (m *State) clearProjectSpecialist() string {
 		return "Could not take the specialist back: " + common.CleanLine(err.Error(), 80)
 	}
 	m.reloadProjectInMemory(r.ProjectID)
-	m.openWorkersLineOf(r)
+	parent := m.openWorkersLineOf(r)
 	note := common.CleanLine(name, 30) + " is no longer a specialist of " + project
-	if slices.ContainsFunc(m.agentRowsWith(false), func(l Row) bool { return l.ProjectID == r.ProjectID && m.IsLead(l) }) {
+	switch {
+	case parent != "" && !workspace.SameAgentName(parent, p.Lead):
+		note += ". It goes back under " + common.CleanLine(parent, 30)
+	case slices.ContainsFunc(m.agentRowsWith(false), func(l Row) bool { return l.ProjectID == r.ProjectID && m.IsLead(l) }):
 		note += ". It stays under " + common.CleanLine(p.Lead, 30)
 	}
 	return note

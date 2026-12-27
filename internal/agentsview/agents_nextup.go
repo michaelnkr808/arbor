@@ -128,8 +128,7 @@ func (m *State) nextUp(skip ...string) {
 	}
 	row := rows[next]
 	m.agents.NextUpKey, m.agents.NextUpIdx, m.agents.NextUpProject = row.Key, next, first
-	m.setFolded(row.ProjectID, false)
-	m.PointAgentsAt(row.Key)
+	m.PointAtAgent(row.Key)
 	m.host.ShowView(common.ViewAgents)
 	why := "wants your OK"
 	if row.Asked {
