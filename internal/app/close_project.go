@@ -283,7 +283,7 @@ func (m *Model) closeForgetGone(id string, gone map[string]bool) {
 // closeAsking reports whether a close's question is up: a single :close's
 // y/n, a project's close's pane, or q's question while closes run.
 func (m *Model) closeAsking() bool {
-	return m.quitAsk || m.closing.phase == closeConfirm || m.closeAll != nil && m.closeAll.confirm
+	return m.anyHolds(keysOf(holdQuitAsk, holdCloseAsk, holdCloseAll))
 }
 
 // closeEscBusy reports whether Esc belongs to a close: one types or waits for
