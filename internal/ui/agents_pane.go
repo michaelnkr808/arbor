@@ -349,7 +349,7 @@ func pickerLine(c PickerChoice, selected bool, innerW int) string {
 		spans = append(spans, popSpan{name, ThemeDim})
 	} else if before, after, found := strings.Cut(name, c.Warn); c.Warn != "" && found {
 		if after == "" {
-			before = ansi.Truncate(before, max(0, room-ansi.StringWidth(c.Warn)), "… ")
+			before = CutBefore(before, c.Warn, room)
 		}
 		spans = append(spans, popSpan{before, ThemeText}, popSpan{c.Warn, ThemeNeeds}, popSpan{after, ThemeText})
 	} else {
@@ -378,6 +378,10 @@ func pickerLine(c PickerChoice, selected bool, innerW int) string {
 }
 
 const skipTag = "[skip]"
+
+func CutBefore(before, tail string, room int) string {
+	return ansi.Truncate(before, max(0, room-ansi.StringWidth(tail)), "… ")
+}
 
 // leadingSpaces is the run of plain spaces at the start of s.
 func leadingSpaces(s string) string {

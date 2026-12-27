@@ -9,6 +9,7 @@ import (
 	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/machines"
 	"github.com/michaelnkr808/arbor/internal/programs"
+	"github.com/michaelnkr808/arbor/internal/ui"
 )
 
 type remotePicker struct {
@@ -231,8 +232,9 @@ func (m *Model) remoteStartLines(width int) []string {
 	if x.NoAsk {
 		start += " · does not ask"
 	}
-	if kind.Launch().SkipFlag != "" && (x.Perms == "Permissions: skip" || x.Perms == "" && p.choices.Skip) {
-		start += " · skip perms"
+	if x.Perms == "Permissions: skip" || x.Perms == "" && p.choices.Skip && kind.Launch().SkipFlag != "" {
+		const words = "skip perms"
+		start = ui.CutBefore(start+" · ", words, width-2) + words
 	}
 	program := "Program: " + common.CleanLine(x.Name, 30)
 	if x.Refusal != "" {
