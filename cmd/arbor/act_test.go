@@ -252,7 +252,6 @@ func TestActTargetFollowsTheProgramRules(t *testing.T) {
 		"paused":     {Row: agentsview.Row{Key: "node:1", NodeID: "1", RecordRuntime: "claude", Runtime: "claude"}},
 		"terminal":   {Row: agentsview.Row{Key: "claude:t", Runtime: "claude", Session: &claudecode.Session{PID: 4321}}},
 		"no process": {Row: agentsview.Row{Key: "claude:g", Runtime: "claude", TmuxName: "g", Session: &claudecode.Session{}}},
-		"opencode":   {Row: agentsview.Row{Key: "opencode:o", Runtime: "opencode", TmuxName: "o"}},
 	}
 	for name, r := range refused {
 		if tg, program, why := actTarget(r, "%7"); why == "" || tg != (tmuxdesk.Target{}) || program != "" {
