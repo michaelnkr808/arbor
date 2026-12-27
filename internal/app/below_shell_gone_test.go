@@ -119,6 +119,7 @@ func TestRReachesAProgramStartedAgainByHandOnceTheOneOnRecordIsGone(t *testing.T
 					r.shellReadsLines()
 					r.freshInShell(agent)
 				}
+				r.isDrawn()
 				r.replies()
 				for deadline := time.Now().Add(5 * time.Second); !strings.Contains(took(), handReply); time.Sleep(50 * time.Millisecond) {
 					if time.Now().After(deadline) {
