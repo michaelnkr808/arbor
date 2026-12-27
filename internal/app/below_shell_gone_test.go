@@ -1,10 +1,12 @@
 package app
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -13,6 +15,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/michaelnkr808/arbor/internal/programs"
+	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
 )
 
 const handReply = "hello from arbor, a short reply"
@@ -57,12 +60,21 @@ func eachDrawnProgram(t *testing.T, run func(t *testing.T, r *foundRig, took fun
 	})
 }
 
+func (r *foundRig) isDrawn() {
+	r.t.Helper()
+	r.until("the program idle at an empty box", func() bool {
+		ready, _ := tmuxdesk.ReplyReadiness(r.tmux("capture-pane", "-p", "-t", r.pane), r.k.Program)
+		return ready == tmuxdesk.Ready
+	})
+}
+
 func (r *foundRig) shellReadsLines() {
 	r.t.Helper()
-	tty, err := os.OpenFile(r.tmux("display-message", "-p", "-t", r.pane, "#{pane_tty}"), os.O_RDWR|syscall.O_NOCTTY, 0)
-	if err != nil {
-		r.t.Fatal(err)
-	}
+	r.until("the terminal back with its shell", func() bool {
+		out, err := exec.Command("ps", "-o", "tpgid=", "-p", strconv.Itoa(r.pid)).Output()
+		return err == nil && strings.TrimSpace(string(out)) == strconv.Itoa(r.pid)
+	})
+	tty := r.tty()
 	defer tty.Close()
 	sane := exec.Command("stty", "sane")
 	sane.Stdin = tty
@@ -98,10 +110,11 @@ func TestRReachesAProgramStartedAgainByHandOnceTheOneOnRecordIsGone(t *testing.T
 					r.open()
 				} else {
 					_, agent := r.heldBelow()
-					if err := syscall.Kill(agent, syscall.SIGKILL); err != nil {
+					r.isDrawn()
+					if err := syscall.Kill(-agent, syscall.SIGKILL); err != nil {
 						t.Fatal(err)
 					}
-					r.until("the shell's prompt", func() bool { return !r.runs(agent) && r.front() != r.k.Process() })
+					r.until("the end of the program and its children", func() bool { return errors.Is(syscall.Kill(-agent, 0), syscall.ESRCH) })
 					r.tmux("send-keys", "-R", "-t", r.pane)
 					r.shellReadsLines()
 					r.freshInShell(agent)
@@ -121,6 +134,7 @@ func TestRReachesAProgramStartedAgainByHandOnceTheOneOnRecordIsGone(t *testing.T
 func TestRNeverTypesIntoTheProgramInFrontOfAStoppedOne(t *testing.T) {
 	eachDrawnProgram(t, func(t *testing.T, r *foundRig, took func() string) {
 		_, agent := r.heldBelow()
+		r.isDrawn()
 		if err := syscall.Kill(-agent, syscall.SIGSTOP); err != nil {
 			t.Fatal(err)
 		}
