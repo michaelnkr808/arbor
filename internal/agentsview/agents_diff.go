@@ -17,6 +17,7 @@ import (
 	"github.com/michaelnkr808/arbor/internal/claudecode"
 	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/gitwork"
+	"github.com/michaelnkr808/arbor/internal/tracking"
 	"github.com/michaelnkr808/arbor/internal/tree"
 	"github.com/michaelnkr808/arbor/internal/ui"
 	"github.com/michaelnkr808/arbor/internal/workspace"
@@ -104,16 +105,27 @@ func (m *State) branchNodeFor(key string) (*tree.Node, tree.BranchInfo) {
 		return nil, tree.BranchInfo{}
 	}
 	for _, p := range m.host.ProjectTrees() {
-		for _, n := range ui.AllNodes(p.Tree) {
-			if !n.Type.IsAgent() || nodeKey(n) != key {
-				continue
-			}
+		for _, n := range nodesOfKey(p.Tree, key) {
 			if info, ok := n.BranchInfo(); ok {
 				return n, info
 			}
 		}
 	}
 	return nil, tree.BranchInfo{}
+}
+
+func nodesOfKey(t *tree.Manager, key string) []*tree.Node {
+	var current, ended []*tree.Node
+	for _, n := range ui.AllNodes(t) {
+		switch {
+		case !n.Type.IsAgent() || nodeKey(n) != key:
+		case tracking.Current(n):
+			current = append(current, n)
+		default:
+			ended = append(ended, n)
+		}
+	}
+	return append(current, ended...)
 }
 
 func sharedDir(n *tree.Node) string {
@@ -143,11 +155,9 @@ func (m *State) diffNodeFor(key string) (*tree.Node, tree.BranchInfo) {
 		return nil, tree.BranchInfo{}
 	}
 	for _, p := range m.host.ProjectTrees() {
-		for _, n := range ui.AllNodes(p.Tree) {
-			if nodeKey(n) == key {
-				if dir := sharedDir(n); dir != "" {
-					return n, tree.BranchInfo{ClaudeCwd: dir}
-				}
+		for _, n := range nodesOfKey(p.Tree, key) {
+			if dir := sharedDir(n); dir != "" {
+				return n, tree.BranchInfo{ClaudeCwd: dir}
 			}
 		}
 	}

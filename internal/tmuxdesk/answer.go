@@ -1465,6 +1465,8 @@ type Target struct {
 	Start        string
 	Cards        string
 	Conversation string
+	RecordPID    int
+	RecordStart  string
 }
 
 func (t Target) SameAgent(o Target) bool {
@@ -1733,22 +1735,27 @@ func isClaudeArgs(line string) bool { return ClaudeAt(strings.Fields(line)) >= 0
 // terminal's foreground group (the shell's is), so keys typed into the pane go
 // to the shell and it is refused.
 func (d *Desk) foregroundIn(ctx context.Context, pid int, pane string) bool {
+	front, err := d.frontIn(ctx, pid, pane)
+	return err == nil && front
+}
+
+func (d *Desk) frontIn(ctx context.Context, pid int, pane string) (bool, error) {
 	if d.ReadJob == nil {
-		return false
+		return false, ErrProcessUnread
 	}
 	out, err := d.tmux(ctx, d.Timeout, "display-message", "-p", "-t", pane, "#{pane_id}\t#{pane_tty}")
 	if err != nil {
-		return false
+		return false, err
 	}
 	id, tty, _ := strings.Cut(strings.TrimRight(out, "\n"), "\t")
 	if id != pane || !strings.HasPrefix(tty, "/dev/") {
-		return false
+		return false, ErrProcessUnread
 	}
 	job, err := d.ReadJob(ctx, pid)
 	if err != nil {
-		return false
+		return false, err
 	}
-	return job.PGID > 1 && job.PGID == job.TPGID && job.TTY != "" && "/dev/"+strings.TrimPrefix(job.TTY, "/dev/") == tty
+	return job.PGID > 1 && job.PGID == job.TPGID && job.TTY != "" && "/dev/"+strings.TrimPrefix(job.TTY, "/dev/") == tty, nil
 }
 
 // Job is how a process stands on its terminal: its process group, the
@@ -1836,6 +1843,9 @@ func (d *Desk) AnswerChoice(ctx context.Context, t Target, want Prompt, n int) (
 		return d.answerTrust(ctx, t, want, n, label)
 	}
 	pid, name, err := d.checkedAgent(ctx, t, want.Kind.program())
+	if err == nil {
+		err = d.recordInFront(ctx, t)
+	}
 	if err != nil {
 		return "", err
 	}
@@ -1870,6 +1880,9 @@ func (d *Desk) pressDigit(ctx context.Context, t Target, want Prompt, n, pid int
 	}
 	if got := ParsePromptFor(want.Program().Program, screen); got.Kind != want.Kind || got.Block != want.Block || want.Whole && !got.Whole {
 		return false, ErrScreenChanged
+	}
+	if err := d.recordInFront(ctx, t); err != nil {
+		return false, err
 	}
 	if err := ctx.Err(); err != nil {
 		return false, err
@@ -1946,6 +1959,9 @@ func (d *Desk) pasteReply(ctx context.Context, t Target, program, text string, m
 		return errors.New("the reply " + why)
 	}
 	pid, name, err := d.checkedAgent(ctx, t, k)
+	if err == nil {
+		err = d.recordInFront(ctx, t)
+	}
 	if err != nil {
 		return err
 	}
@@ -2039,6 +2055,9 @@ func (d *Desk) pasteReply(ctx context.Context, t Target, program, text string, m
 		} else if box.typed() != "" {
 			return ErrBoxNotEmpty
 		}
+	}
+	if err := d.recordInFront(ctx, t); err != nil {
+		return err
 	}
 	if f, ok := ctx.Value(beforePasteKey{}).(func() error); ok && f != nil {
 		if err := f(); err != nil {

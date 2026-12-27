@@ -161,6 +161,12 @@ func (m *State) SyncClaudeNodes(polledAt time.Time) {
 
 	project := m.host.Project().ID
 	claudeUnknown := m.claudeListUnknown()
+	allEntries, proven := m.takeProofs(project, m.host.ProjectAgents(), polledAt)
+	listed := map[string]AgentEntry{}
+	for _, e := range allEntries {
+		listed[e.Key] = e
+	}
+	nameTaken := map[string]bool{}
 	var records []tracking.SyncRecord
 	for _, n := range m.agentNodes() {
 		if n.Type == tree.NodeReview || n.Status == tree.StatusFolded {
@@ -175,9 +181,12 @@ func (m *State) SyncClaudeNodes(polledAt time.Time) {
 		if tracking.FollowsNothing(n) {
 			continue // a program this build can't see alive: the poll never ends or changes its record (tracking.FollowsNothing)
 		}
-		records = append(records, m.syncRecord(project, n, polledAt))
+		r := m.syncRecord(project, n, polledAt)
+		if m.nameTaken(project, n, r, listed[r.Key]) {
+			r.Key, nameTaken[n.ID] = "", true
+		}
+		records = append(records, r)
 	}
-	allEntries := m.host.ProjectAgents()
 	entries := allEntries
 	if claudeUnknown {
 		entries = nil
@@ -201,7 +210,7 @@ func (m *State) SyncClaudeNodes(polledAt time.Time) {
 	}
 	ix := m.host.TrackIndex()
 	m.forgetReplaced(ix)
-	plan := tracking.Reconcile(ix, project, records, listings, m.host.MissesToRemove(), m.host.AddMiss)
+	plan := tracking.Reconcile(ix, project, records, listings, m.host.MissesToRemove(), m.countMiss(nameTaken))
 
 	folders := sharedFolders(entries)
 	var learners []learner
@@ -292,7 +301,7 @@ func (m *State) SyncClaudeNodes(polledAt time.Time) {
 		// The Agents view sets StartedHere only for the very process its start
 		// journal names (its pane and process: tracking.OriginOf row 3), or
 		// whose marks prove Arbor started it (row 4).
-		started := e.StartedHere && !heldStart
+		started := e.StartedHere && !heldStart && (!proven[e.Key] || recordsNothing(node))
 		if !e.Outside && started {
 			// An agent Arbor started that its record holds as one it did not
 			// start (an earlier run, or another window, had no memory of
@@ -387,7 +396,11 @@ func (m *State) SyncClaudeNodes(polledAt time.Time) {
 			}
 			continue
 		}
-		switch plan.Fates[n.ID] {
+		fate := plan.Fates[n.ID]
+		if fate == tracking.StoppedByRestart && nameTaken[n.ID] {
+			fate = tracking.Ended
+		}
+		switch fate {
 		case tracking.Running: // bound to a listing not on this project's list: it still runs
 			m.host.ForgetMiss(n.ID)
 			structural = m.notGone(n) || structural
@@ -750,7 +763,7 @@ func (m *State) syncRecord(project string, n *tree.Node, polledAt time.Time) tra
 	// A process written after the poll began (a start, R, :restart, :close
 	// meanwhile) is one the poll could not have listed: the poll says
 	// nothing about it.
-	r.WrittenAfterPoll = n.Process.ProcAt > 0 && !polledAt.IsZero() && time.UnixMilli(n.Process.ProcAt).After(polledAt)
+	r.WrittenAfterPoll = writtenAfter(n, polledAt)
 	r.SeenAlive = m.book().seenAlive[n.ID]
 	seen, have := m.book().seenServer[n.ID]
 	now, known := m.host.TmuxServer()
@@ -1260,8 +1273,12 @@ func (m *State) runsAgain(n *tree.Node, e AgentEntry) bool {
 }
 
 func (m *State) paneResumes(n *tree.Node, e AgentEntry) (tracking.Pane, bool) {
-	if !programs.ByRuntime(n.AgentRuntime).IsCodex() || n.ResumeID == "" || e.TmuxName == "" ||
-		e.ListedPane == "" || e.ListedPanePID <= 1 || e.ListedPaneStart == "" || !programs.ByRuntime(n.AgentRuntime).Resumes(e.ListedPaneArgv, n.ResumeID) {
+	pane := tracking.Pane{Session: e.TmuxName, ID: e.ListedPane, First: tracking.Proc{PID: e.ListedPanePID, Start: e.ListedPaneStart}}
+	resumes := programs.ByRuntime(n.AgentRuntime).Resumes(e.ListedPaneArgv, n.ResumeID)
+	if e.Below.First.PID > 1 {
+		pane, resumes = e.Below, e.RunsConv == n.ResumeID
+	}
+	if n.ResumeID == "" || !resumes || pane.Session == "" || pane.ID == "" || pane.First.PID <= 1 || pane.First.Start == "" {
 		return tracking.Pane{}, false
 	}
 	server, known := m.host.TmuxServer()
@@ -1269,15 +1286,16 @@ func (m *State) paneResumes(n *tree.Node, e AgentEntry) (tracking.Pane, bool) {
 		return tracking.Pane{}, false
 	}
 	for _, o := range m.agentNodes() {
-		if o.ID != n.ID && o.Process.TmuxPane == e.ListedPane && o.Process.TmuxPID == e.ListedPanePID {
+		if o.ID != n.ID && o.Process.TmuxPane == pane.ID && o.Process.TmuxPID == pane.First.PID {
 			return tracking.Pane{}, false
 		}
 	}
-	return tracking.Pane{Server: server, Session: e.TmuxName, ID: e.ListedPane, First: tracking.Proc{PID: e.ListedPanePID, Start: e.ListedPaneStart}}, true
+	pane.Server = server
+	return pane, true
 }
 
 func (m *State) pauseLeftPane(n *tree.Node, e AgentEntry) bool {
-	if n.ResumeID == "" || e.ListedPane == "" || e.ListedPanePID <= 1 || e.ListedPanePID == n.Process.TmuxPID || len(e.ListedPaneArgv) == 0 ||
+	if n.ResumeID == "" || e.RunsConv == n.ResumeID || e.ListedPane == "" || e.ListedPanePID <= 1 || e.ListedPanePID == n.Process.TmuxPID || len(e.ListedPaneArgv) == 0 ||
 		programs.ByRuntime(n.AgentRuntime).Resumes(e.ListedPaneArgv, n.ResumeID) {
 		return false
 	}
@@ -1307,7 +1325,7 @@ func (m *State) followPane(n *tree.Node, e AgentEntry) bool {
 		return m.pauseLeftPane(n, e)
 	}
 	tracking.WriteProcess(n, tracking.Written{Pane: pane, At: time.Now()})
-	m.host.LogEvent("Agent " + common.Quoted(agentName(n)) + ": the process its record held is gone and the codex in pane " + pane.ID + " of " + common.Quoted(pane.Session) +
+	m.host.LogEvent("Agent " + common.Quoted(agentName(n)) + ": the process its record held is gone and the " + programs.ByRuntime(n.AgentRuntime).Program + " in pane " + pane.ID + " of " + common.Quoted(pane.Session) +
 		" resumes its conversation " + n.ResumeID + ", so its record now holds that pane")
 	return true
 }

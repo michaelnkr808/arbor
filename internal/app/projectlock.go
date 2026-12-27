@@ -652,7 +652,7 @@ func mergeFresh(st, fresh *tree.TreeState, base map[string]bool) (gone, continue
 	carried := map[string]bool{}
 	byKey := map[string]string{} // a saved agent's row key -> its id
 	for id, f := range fresh.Nodes {
-		if k := agentops.NodeAgentKey(f); k != "" {
+		if k := agentops.NodeAgentKey(f); k != "" && (byKey[k] == "" || tracking.Current(f)) {
 			byKey[k] = id
 		}
 		o := old[id]
@@ -698,7 +698,7 @@ func mergeFresh(st, fresh *tree.TreeState, base map[string]bool) (gone, continue
 	})
 	moved := map[string]string{} // a node dropped for its saved twin -> the twin
 	for _, o := range mem {
-		if k := agentops.NodeAgentKey(o); k != "" && byKey[k] != "" {
+		if k := agentops.NodeAgentKey(o); k != "" && byKey[k] != "" && !earlierStart(nodes[byKey[k]], o) {
 			twin := byKey[k] // another window saved this very agent
 			if !carried[twin] {
 				carryLive(nodes[twin], o)
@@ -804,6 +804,10 @@ func sameNode(o, f *tree.Node) bool {
 	return o.ClaudeID != "" && o.ClaudeID == f.ClaudeID && !byName ||
 		o.ResumeID != "" && o.ResumeID == f.ResumeID ||
 		o.Process.TmuxSession != "" && o.Process.TmuxSession == f.Process.TmuxSession && o.Process.TmuxPane == f.Process.TmuxPane && o.Process.TmuxPID == f.Process.TmuxPID
+}
+
+func earlierStart(f, o *tree.Node) bool {
+	return !tracking.Current(f) && f.Process.TmuxPID > 1 && o.Process.TmuxPID > 1 && f.Process.TmuxPID != o.Process.TmuxPID
 }
 
 // carryLive gives a node read from the file what this window knows of it and

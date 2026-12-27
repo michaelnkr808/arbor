@@ -264,13 +264,16 @@ func (m *State) carryMail(key string, e workspace.MailMessage, held workspace.He
 	}
 	sent, started := moves(e.PanePID), moves(own)
 	return func() tea.Msg {
-		pid, err := desk.PanePID(ctx, held.Pane)
-		switch {
-		case err == nil && pid == own:
+		if held.Pane == e.Pane {
+			if holds, _ := desk.PaneHolds(ctx, held.Pane, e.PanePID); holds {
+				return sent()
+			}
+		}
+		holds, err := desk.PaneHolds(ctx, held.Pane, own)
+		if holds {
 			return started()
-		case err == nil && pid == e.PanePID && held.Pane == e.Pane:
-			return sent()
-		case tmuxdesk.PaneGone(err):
+		}
+		if tmuxdesk.PaneGone(err) {
 			err = nil
 		}
 		return heldMsg{kind: heldMailMoved, key: key, name: held.Shown, agent: e.To, from: e.From, err: err}
@@ -290,15 +293,15 @@ func (m *State) moveMail(key string, e workspace.MailMessage, held workspace.Hel
 	return func() tea.Msg {
 		res := heldMsg{kind: heldMailMoved, key: key, name: firstText(held.Shown, e.To), agent: e.To, from: e.From}
 		if held.ID != "" {
-			pid, err := desk.PanePID(ctx, held.Pane)
-			if same && (tmuxdesk.PaneGone(err) || err == nil && pid != e.PanePID) {
+			holds, err := desk.PaneHolds(ctx, held.Pane, e.PanePID)
+			if same && (tmuxdesk.PaneGone(err) || err == nil && !holds) {
 				return res
 			}
 			if err != nil {
 				res.err = err
 				return res
 			}
-			if pid != e.PanePID {
+			if !holds {
 				return lose()
 			}
 		}

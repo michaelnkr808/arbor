@@ -14,6 +14,15 @@ func (d *Desk) PaneRuns(ctx context.Context, paneID string, pid int) (bool, erro
 	return err == nil && now == pid, err
 }
 
+func (d *Desk) PaneHolds(ctx context.Context, paneID string, pid int) (bool, error) {
+	own, err := d.PanePID(ctx, paneID)
+	if err != nil || own == pid || pid <= 1 || d.ReadProcessTable == nil {
+		return err == nil && own == pid, err
+	}
+	parents, err := d.ParentTable(ctx)
+	return err == nil && HasAncestor(parents, pid, map[int]bool{own: true}), err
+}
+
 func PaneGone(err error) bool {
 	return err != nil && (errors.Is(err, ErrNotAgent) || noServer(err) || strings.Contains(err.Error(), "can't find pane"))
 }

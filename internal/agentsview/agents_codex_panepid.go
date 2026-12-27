@@ -53,7 +53,7 @@ func listedPanePIDs(ctx context.Context, desk *tmuxdesk.Desk, ps claudecode.Proc
 	if len(pids) == 0 {
 		return
 	}
-	below := codexBelow(ctx, desk, shells)
+	below := programBelow(ctx, desk, codexKind(), shells)
 	runs := map[int]codexProcess{}
 	for i := range codex.Panes {
 		p := &codex.Panes[i]
@@ -66,7 +66,7 @@ func listedPanePIDs(ctx context.Context, desk *tmuxdesk.Desk, ps claudecode.Proc
 		}
 		runs[i] = c
 		pids = append(pids, c.pid)
-		p.line = c.argv
+		p.line, p.runs = c.argv, c.pid
 		p.resumed, p.resumes = codexKind().ResumeLine(c.argv)
 		if p.resumed = strings.Trim(p.resumed, "\"';"); !codexcli.ThreadIDShaped(p.resumed) {
 			p.resumed = ""
@@ -100,7 +100,7 @@ func codexRuns(argv []string) bool {
 	return runs
 }
 
-func codexBelow(ctx context.Context, desk *tmuxdesk.Desk, shells map[int][]string) map[int]codexProcess {
+func programBelow(ctx context.Context, desk *tmuxdesk.Desk, k programs.Kind, shells map[int][]string) map[int]codexProcess {
 	if len(shells) == 0 || desk.ReadForeground == nil {
 		return nil
 	}
@@ -118,8 +118,10 @@ func codexBelow(ctx context.Context, desk *tmuxdesk.Desk, shells map[int][]strin
 			out[shell] = codexProcess{pid: shell, argv: strings.Fields(strings.Join(line, " "))}
 			continue
 		}
-		if argv, err := desk.ReadArgv(pid); err == nil && codexRuns(argv) {
-			out[shell] = codexProcess{pid: pid, argv: argv}
+		if argv, err := desk.ReadArgv(pid); err == nil {
+			if runs, _ := k.RunBy(argv); runs {
+				out[shell] = codexProcess{pid: pid, argv: argv}
+			}
 		}
 	}
 	return out
