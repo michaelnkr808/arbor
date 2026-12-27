@@ -136,14 +136,20 @@ var (
 	)
 )
 
-func (m *Model) anyHolds(set keySet) bool {
+var onlyRead = keysOf(holdHelp, holdHome, holdGuide, holdUsage, holdBrief, holdTeam, holdMachines, holdPipeline, holdPipelineDone, holdSettings, holdIdentities, holdSearch)
+
+var stopsRemote = openBoxes.minus(onlyRead)
+
+func (m *Model) firstHolding(set keySet) keyHolder {
 	for h := holdNone + 1; h < holdEnd; h++ {
 		if set.has(h) && m.holds(h) {
-			return true
+			return h
 		}
 	}
-	return false
+	return holdNone
 }
+
+func (m *Model) anyHolds(set keySet) bool { return m.firstHolding(set) != holdNone }
 
 func (h keyHolder) kind() keyKind {
 	switch h {
@@ -225,7 +231,7 @@ func (h keyHolder) String() string {
 	case holdPipelineDone:
 		return "the finished list of the pipeline"
 	case holdPipelineSwap:
-		return "the pipeline box that swaps"
+		return "a picked-up box of the pipeline"
 	case holdSettings:
 		return "settings"
 	case holdIdentities:
@@ -237,11 +243,11 @@ func (h keyHolder) String() string {
 	case holdTeam:
 		return "team"
 	case holdSweep:
-		return "sweep"
+		return "the tmux sweep question"
 	case holdAutopilot:
-		return "autopilot"
+		return "the autopilot question"
 	case holdRequest:
-		return "request"
+		return "an agent's request"
 	case holdHome:
 		return "home"
 	case holdGuide:
@@ -263,7 +269,7 @@ func (h keyHolder) String() string {
 	case holdNoteAsk:
 		return "the drop notes question"
 	case holdDiffKeys:
-		return "a diff that has the keys"
+		return "the notes of a diff"
 	case holdRestoreAsk:
 		return "the restore question"
 	case holdStopAsk:

@@ -488,6 +488,14 @@ func (m *Model) closeCommand(arg string) tea.Cmd {
 		m.notice = "Put the cursor on an agent first (:close works on an agent Arbor started), or type its name: :close NAME"
 		return nil
 	}
+	if why := m.agents.CursorJumped(":close"); why != "" { // the start row was picked again a moment ago
+		m.notice = why
+		return nil
+	}
+	return m.closeRowAsk(row)
+}
+
+func (m *Model) closeRowAsk(row agentsview.Row) tea.Cmd {
 	name := common.CleanLine(row.Name, common.MaxTitleRunes)
 	switch {
 	case row.Remote != nil:
@@ -500,10 +508,6 @@ func (m *Model) closeCommand(arg string) tea.Cmd {
 	}
 	if row.ProjectID == "" {
 		m.notice = "Not closed: " + name + " is in no project. Press a on it to add its folder as a project, then :close"
-		return nil
-	}
-	if why := m.agents.CursorJumped(":close"); why != "" { // the start row was picked again a moment ago
-		m.notice = why
 		return nil
 	}
 	if why := m.agents.StartingWhy(row, ":close"); why != "" { // Arbor started it and no poll has listed it yet
