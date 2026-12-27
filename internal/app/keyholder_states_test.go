@@ -283,6 +283,30 @@ var otherKeyStates = []keyState{
 		press(g.m, "z")
 		return g.m, func() bool { return g.m.agents.FoldPrefixPending() }
 	}},
+	{"the second key of g", func(t *testing.T) (*Model, func() bool) {
+		m := newGuardScene(t, true).m
+		press(m, "g")
+		return m, func() bool { return m.motion.prefix != "" }
+	}},
+	{"a reply box on its way", func(t *testing.T) (*Model, func() bool) {
+		m := replyState(t).m
+		m.Update(keyMsg("r"))
+		return m, func() bool { return m.replyWait.on && !m.agents.ReplyOpen() }
+	}},
+	{"a ship at work", func(t *testing.T) (*Model, func() bool) {
+		m, _ := foldQuestion("P", false, false, false)(t)
+		_, cmd := m.Update(keyMsg("y"))
+		t.Cleanup(func() { feed(m, cmd) })
+		return m, func() bool { return m.tv.AgentFoldOpen() && !m.tv.ConfirmOpen() }
+	}},
+	{"another agent as the lead", func(t *testing.T) (*Model, func() bool) {
+		sc := catchScene(t, 160, 45)
+		cursorWhere(t, sc, func(name string, head bool, _ string) bool { return name == "needy" && !head })
+		command(sc.m, "lead")
+		cursorWhere(t, sc, func(name string, head bool, id string) bool { return !head && id == sc.a.ID && name != "needy" })
+		command(sc.m, "lead")
+		return sc.m, func() bool { return sc.m.agents.PromptOpen() && sc.m.agents.Prompt().Stage.IsQuestion() }
+	}},
 	{"everything done on the pipeline", func(t *testing.T) (*Model, func() bool) {
 		m := flowTeamScene(t).m
 		press(m, "d")
@@ -471,7 +495,90 @@ var changedAnswers = map[string][]string{
 	},
 }
 
-var stateHolders = map[string]keyHolder{}
+var stateHolders = map[string]keyHolder{
+	"nothing":                                        holdNone,
+	"the reply box":                                  holdReply,
+	"the reply box of a project":                     holdReply,
+	"a reply to another computer":                    holdRemoteReply,
+	"the choices of another computer's agent":        holdRemoteAnswer,
+	"a start on another computer":                    holdRemoteStart,
+	"the choices of A":                               holdChoices,
+	"A reading the screen":                           holdAnswerComing,
+	"a diff":                                         holdDiff,
+	"a diff's notes":                                 holdDiffKeys,
+	"a diff's note box":                              holdNoteBox,
+	"keys held after a diff":                         holdDiffGone,
+	"a record":                                       holdRecord,
+	"the : line":                                     holdLine,
+	"the / line":                                     holdLine,
+	"the key list":                                   holdHelp,
+	"the Projects page":                              holdSwitcher,
+	"a folder on the Projects page":                  holdSwitcherText,
+	"a new name on the Projects page":                holdSwitcherText,
+	"the start picker":                               holdStartPicker,
+	"a model name in the start picker":               holdModelName,
+	"a new agent's name":                             holdPrompt,
+	"the project list of m":                          holdFiling,
+	"the review picker":                              holdReviewPicker,
+	"a running review":                               holdReview,
+	"a review's findings":                            holdReview,
+	"a value on Settings":                            holdSettingsText,
+	"the search of Settings":                         holdSettingsText,
+	"a server to add on Settings":                    holdSettingsText,
+	"the kind of a new identity":                     holdSettingsAsk,
+	"the name of a new identity":                     holdSettingsText,
+	"search results":                                 holdSearch,
+	"the program of a request":                       holdRequest,
+	"the model name of a request":                    holdRequestText,
+	"the inbox":                                      holdInbox,
+	"the identity of a close":                        holdCloseAsk,
+	"a close that waits":                             holdNone,
+	"the second letter of a label":                   holdLabel,
+	"the second key of z":                            holdFoldKey,
+	"everything done on the pipeline":                holdPipelineDone,
+	"a box picked up on the pipeline":                holdPipelineSwap,
+	"a reply over the pipeline":                      holdReply,
+	"the choices of A over the pipeline":             holdChoices,
+	"a close's question over the pipeline":           holdCloseAsk,
+	"the page machines":                              holdMachines,
+	"the page settings":                              holdSettings,
+	"the page identities":                            holdIdentities,
+	"the page usage":                                 holdUsage,
+	"the page brief":                                 holdBrief,
+	"the page team":                                  holdTeam,
+	"the page home":                                  holdHome,
+	"the page guide":                                 holdGuide,
+	"the page pipeline":                              holdPipeline,
+	"the page search":                                holdSearchText,
+	"asks: delete the agent":                         holdStopAsk,
+	"asks: fold":                                     holdFoldAsk,
+	"asks: ship":                                     holdFoldAsk,
+	"asks: pause one agent":                          holdFoldAsk,
+	"asks: :close one agent":                         holdCloseAsk,
+	"asks: message to a project's agents":            holdProjectAsk,
+	"asks: :close a project":                         holdCloseAll,
+	"asks: pause a project":                          holdPauseAll,
+	"asks: the person's own command":                 holdLineAsk,
+	"asks: delete an identity":                       holdSettingsAsk,
+	"asks: remove a project":                         holdSwitcherAsk,
+	"asks: post a review":                            holdReviewAsk,
+	"asks: answer all":                               holdAnswerAll,
+	"asks: sweep":                                    holdSweep,
+	"asks: autopilot":                                holdAutopilot,
+	"asks: approve a request":                        holdInbox,
+	"asks: :close on another computer's agent":       holdRemoteClose,
+	"asks: the OpenCode start's name":                holdPrompt,
+	"asks: the : line on the review's post question": holdLine,
+	"asks: Restore":                                  holdRestoreAsk,
+	"asks: the notes' drop question":                 holdNoteAsk,
+	"asks: MCP: remove a server":                     holdSettingsAsk,
+	"asks: MCP: turn a server on":                    holdSettingsAsk,
+	"asks: quit with diff notes not sent":            holdQuitAsk,
+	"the second key of g":                            holdMotion,
+	"a reply box on its way":                         holdReplyComing,
+	"a ship at work":                                 holdFoldPane,
+	"another agent as the lead":                      holdPromptAsk,
+}
 
 func answersNow(before []string, state string) []string {
 	out := slices.Clone(before)
@@ -498,7 +605,7 @@ func TestTheAnswersAboutOpenBoxesAreTheOnesOnRecord(t *testing.T) {
 		seen[name] = true
 		was, ok := before[name]
 		if !ok {
-			t.Fatalf("%s is not on record", name)
+			t.Fatalf("RECORD %s => %s", name, strings.Join(busyAnswers(m), " "))
 		}
 		got := busyAnswers(m)
 		slices.Sort(got)
@@ -520,7 +627,7 @@ func TestEveryOpenBoxIsNamedAndBusy(t *testing.T) {
 		seen[state] = true
 		want, ok := stateHolders[state]
 		if !ok {
-			t.Fatalf("HOLDER %s => %d %s", state, m.keyHolder(), m.keyHolder())
+			t.Fatalf("%q has the keys: say in stateHolders which box %s opens", m.keyHolder(), state)
 		}
 		if got := m.keyHolder(); got != want {
 			t.Errorf("%q has the keys, want %q", got, want)
