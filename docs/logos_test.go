@@ -3,8 +3,11 @@ package docs
 import (
 	"bytes"
 	"encoding/base64"
+	"image"
 	"image/png"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -35,6 +38,49 @@ func TestEveryProgramHasItsLogoInANormalBuild(t *testing.T) {
 			t.Errorf("%s: its picture is not what a terminal is sent", k.ID)
 		}
 	}
+}
+
+func TestALightLogoIsTheSameShapeInBlack(t *testing.T) {
+	names, err := filepath.Glob("logos/*-light.png")
+	if err != nil || !slices.Contains(names, "logos/codex-light.png") {
+		t.Fatalf("light logos %v, %v", names, err)
+	}
+	sent := string(ui.LogoTransmit(false))
+	for _, name := range names {
+		data, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		enc := base64.StdEncoding.EncodeToString(data)
+		if !strings.Contains(sent, enc[:min(4096, len(enc))]) {
+			t.Errorf("%s is not sent to the terminal", name)
+		}
+		light, dark := picture(t, name), picture(t, strings.Replace(name, "-light", "", 1))
+		if light.Bounds() != dark.Bounds() {
+			t.Fatalf("%s: %v, the other %v", name, light.Bounds(), dark.Bounds())
+		}
+		for y := range light.Bounds().Dy() {
+			for x := range light.Bounds().Dx() {
+				r, g, b, a := light.At(x, y).RGBA()
+				if _, _, _, was := dark.At(x, y).RGBA(); r+g+b != 0 || a != was {
+					t.Fatalf("%s at %d,%d: ink %d %d %d, alpha %d, was %d", name, x, y, r, g, b, a, was)
+				}
+			}
+		}
+	}
+}
+
+func picture(t *testing.T, name string) image.Image {
+	t.Helper()
+	data, err := os.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pic, err := png.Decode(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pic
 }
 
 func TestTheDocsSayWhatArborSetsInTmux(t *testing.T) {
