@@ -149,9 +149,18 @@ func (p Prompt) Above() []string {
 		}
 		return out
 	}
+	lines := strings.Split(p.Block, "\n")
+	first := slices.IndexFunc(lines, isFirstOption)
+	if p.Kind == PromptClaudePermission || p.Kind == PromptCodexApproval {
+		for i, line := range lines {
+			if isFirstOption(line) {
+				first = i
+			}
+		}
+	}
 	var out []string
-	for _, line := range strings.Split(p.Block, "\n") {
-		if optionNumber(line) == 1 {
+	for i, line := range lines {
+		if i == first {
 			break
 		}
 		if boxRule(line) {
@@ -167,6 +176,8 @@ func (p Prompt) Above() []string {
 	}
 	return out
 }
+
+func isFirstOption(line string) bool { return optionNumber(line) == 1 }
 
 // Summary is the prompt in one line, for a list: the tool and what it is
 // about ("Bash command: mkdir -p /tmp/x"), without the question. Claude cuts

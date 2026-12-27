@@ -55,6 +55,7 @@ type remoteActState struct {
 	prompt  machines.ActResult
 	picker  remotePicker
 	whole   bool
+	cut     bool
 	busyAct string
 	// sending is the reply on its way; drafts are the replies that did not
 	// go through, one for each agent, until they do. back says that the open
@@ -111,7 +112,7 @@ func (s *remoteActState) area() *textarea.Model {
 
 func (s *remoteActState) shut() {
 	s.mode, s.top, s.prompt, s.picker = remoteNone, 0, machines.ActResult{}, remotePicker{}
-	s.back, s.maybe, s.whole = false, false, false
+	s.back, s.maybe, s.whole, s.cut = false, false, false, false
 	if s.made {
 		s.input.SetValue("")
 	}
@@ -400,8 +401,8 @@ func (m *Model) remoteAnswerKey(msg tea.KeyMsg) tea.Cmd {
 		m.notice = "Press the number of an option, or Esc"
 		return nil
 	}
-	if s.prompt.Subject > 0 && !s.whole {
-		m.notice = remoteTooShort
+	if !s.whole {
+		m.notice = s.notWhole()
 		return nil
 	}
 	mach, why := m.remoteMachine(s.machine)
@@ -448,7 +449,11 @@ func (m *Model) remoteActDone(msg remoteActDoneMsg) tea.Cmd {
 			return nil
 		}
 		s.shut()
-		s.mode, s.prompt = remoteAnswer, msg.res
+		s.mode, s.prompt, s.cut = remoteAnswer, msg.res, msg.res.MayBeCut()
+		if s.prompt.Subject == 0 {
+			lines, whole := tmuxdesk.WholeQuestion(s.prompt.Block, s.prompt.Above)
+			s.prompt.Above, s.prompt.Subject, s.cut = lines, len(lines), s.cut || !whole
+		}
 		m.notice = ""
 		return nil
 	}
@@ -622,25 +627,31 @@ func (m *Model) remoteTitle() string {
 	return "reply"
 }
 
-const remoteTooShort = "No room to show what the agent wants to do: make this pane taller, or press Esc, then Enter, and answer in its pane"
+const (
+	remoteTooShort = "No room to show what the agent wants to do: make this pane taller, or press Esc, then Enter, and answer in its pane"
+	remoteCut      = "Not all of what the agent wants to do was sent, so no number is taken: update Arbor there, or press Esc, then Enter, and answer in its pane"
+)
+
+func (s *remoteActState) notWhole() string {
+	if s.cut {
+		return remoteCut
+	}
+	return remoteTooShort
+}
 
 func (m *Model) remotePanelLines(width, height int) []string {
 	s := &m.remote
-	if s.mode != remoteAnswer || s.prompt.Subject == 0 {
+	if s.mode != remoteAnswer {
 		return m.remoteLines(width)
 	}
-	head := ui.WrapText(m.remoteAsks(width), width)
+	asks := common.CleanLine(s.name, max(8, min(40, width-30))) + " on " + common.CleanLine(s.machine, 20) + " asks"
+	head := ui.WrapText(asks+" (a digit answers, Esc cancels):", width)
 	lines, whole := agentsview.FitQuestion(s.prompt.Above, s.optionLines(), s.prompt.Subject, width, height-len(head))
-	s.whole = whole && height > len(head)
+	s.whole = whole && !s.cut && len(head)+len(lines) <= height
 	if !s.whole {
-		lines = ui.WrapText(remoteTooShort, width)
+		return append(ui.WrapText(asks+":", width), ui.WrapText(s.notWhole(), width)...)
 	}
 	return append(head, lines...)
-}
-
-func (m *Model) remoteAsks(width int) string {
-	s := &m.remote
-	return common.CleanLine(s.name, max(8, min(40, width-30))) + " on " + common.CleanLine(s.machine, 20) + " asks (a digit answers, Esc cancels):"
 }
 
 func (s *remoteActState) optionLines() []string {
@@ -667,9 +678,7 @@ func (m *Model) remoteLines(width int) []string {
 		}
 	case remoteStart:
 		return m.remoteStartLines(width)
-	case remoteAnswer:
-		return slices.Concat([]string{m.remoteAsks(width)}, s.prompt.Above, s.optionLines())
-	case remoteReply, remoteNone:
+	case remoteAnswer, remoteReply, remoteNone:
 	}
 	in := s.area()
 	li := in.LineInfo()

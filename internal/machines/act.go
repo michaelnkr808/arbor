@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -189,6 +190,13 @@ func checkMessage(s string) error {
 		}
 	}
 	return nil
+}
+
+func (a ActResult) MayBeCut() bool {
+	const nearly = MaxString - utf8.UTFMax + 1
+	long := func(l string) bool { return len(l) >= nearly }
+	return a.Subject == 0 && (len(a.Above) >= MaxActAbove || slices.ContainsFunc(a.Above, long) ||
+		slices.ContainsFunc(a.Options, func(o ActOption) bool { return long(o.Label) }))
 }
 
 func (a ActResult) check() error {

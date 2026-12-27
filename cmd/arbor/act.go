@@ -181,10 +181,11 @@ func doAct(ctx context.Context, ops actOps, req machines.ActRequest) machines.Ac
 			}
 			return refused(name + " is not asking a numbered question")
 		}
-		if why := subjectRefusal(req, p); why != "" {
+		above, subject, why := wholeQuestion(req, p)
+		if why != "" {
 			return refused(why)
 		}
-		r := machines.ActResult{Done: true, Said: name + " asks", Block: p.Block, Above: p.Above(), Subject: p.Subject()}
+		r := machines.ActResult{Done: true, Said: name + " asks", Block: p.Block, Above: above, Subject: subject}
 		for _, o := range p.Options {
 			if len(r.Options) < machines.MaxActOptions && o.Number >= 1 && o.Number <= 9 {
 				r.Options = append(r.Options, machines.ActOption{Number: o.Number, Label: o.Label})
@@ -208,7 +209,7 @@ func doAct(ctx context.Context, ops actOps, req machines.ActRequest) machines.Ac
 		if !agentsview.TakesDigit(kind, p) || p.Block != req.Block {
 			return refused("the question on " + name + "'s screen changed; look again")
 		}
-		if why := subjectRefusal(req, p); why != "" {
+		if _, _, why := wholeQuestion(req, p); why != "" {
 			return refused(why)
 		}
 		if p.Label(req.Choice) == "" {
@@ -226,18 +227,22 @@ func doAct(ctx context.Context, ops actOps, req machines.ActRequest) machines.Ac
 	return refused("that is not an action")
 }
 
-func subjectRefusal(req machines.ActRequest, p tmuxdesk.Prompt) string {
-	above := p.Above()
-	changed := func(l string) bool { return machines.Clean(l, machines.MaxString) != l }
-	switch {
-	case p.Subject() == 0:
-		return ""
-	case !req.Subject:
-		return "update Arbor on the computer you ask from: its version can't show all of what " + p.Program().Name + " wants to do"
-	case len(above) > machines.MaxActAbove || slices.ContainsFunc(above, changed):
-		return "what " + p.Program().Name + " wants to do can't be shown whole on another computer; answer it in its pane"
+func wholeQuestion(req machines.ActRequest, p tmuxdesk.Prompt) (above []string, subject int, why string) {
+	above, subject = p.Above(), p.Subject()
+	if subject > 0 && !req.Subject {
+		return nil, 0, "update Arbor on the computer you ask from: its version can't show all of what " + p.Program().Name + " wants to do"
 	}
-	return ""
+	whole := true
+	if subject == 0 {
+		above, whole = tmuxdesk.WholeQuestion(p.Block, above)
+		subject = len(above)
+	}
+	changed := func(l string) bool { return machines.Clean(l, machines.MaxString) != l }
+	if !whole || len(above) == 0 || len(above) > machines.MaxActAbove || slices.ContainsFunc(above, changed) ||
+		slices.ContainsFunc(p.Options, func(o tmuxdesk.Option) bool { return changed(o.Label) }) {
+		return nil, 0, "what " + p.Program().Name + " wants to do can't be shown whole on another computer; press Enter on it and answer in its pane"
+	}
+	return above, subject, ""
 }
 
 func readPrompt(ctx context.Context, ops actOps, a *actAgent) (tmuxdesk.Prompt, error) {

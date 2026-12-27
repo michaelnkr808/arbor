@@ -44,7 +44,7 @@ func CardRefusal(k programs.Kind, p tmuxdesk.Prompt) string {
 }
 
 func FitQuestion(above, options []string, subject, width, height int) ([]string, bool) {
-	return fitPrompt(above, append([]string{"", "Options"}, options...), subject, max(1, width), max(1, height))
+	return fitPrompt(above, append([]string{"", "Options"}, options...), max(1, subject), max(1, width), max(1, height))
 }
 
 const tooShortForSubject = "No room to show what the agent wants to do: make this pane taller, or press Enter and answer in its pane"
