@@ -338,15 +338,28 @@ func pickerLine(c PickerChoice, selected bool, innerW int) string {
 	if pad := leadingSpaces(c.Name); pad != "" {
 		spans = append(spans, popSpan{pad, ThemeText})
 	}
+	room := innerW - 1
+	for _, sp := range spans {
+		room -= ansi.StringWidth(sp.Text)
+	}
+	if c.Skip {
+		room -= ansi.StringWidth(skipTag) + 1
+	}
 	if c.Dim {
 		spans = append(spans, popSpan{name, ThemeDim})
 	} else if before, after, found := strings.Cut(name, c.Warn); c.Warn != "" && found {
+		if after == "" {
+			before = ansi.Truncate(before, max(0, room-ansi.StringWidth(c.Warn)), "… ")
+		}
 		spans = append(spans, popSpan{before, ThemeText}, popSpan{c.Warn, ThemeNeeds}, popSpan{after, ThemeText})
 	} else {
+		if c.Skip {
+			name = ansi.Truncate(name, max(0, room), "…")
+		}
 		spans = append(spans, popSpan{name, ThemeText})
 	}
 	if c.Skip {
-		spans = append(spans, popSpan{" ", ThemeText}, popSpan{"[skip]", ThemeKilled})
+		spans = append(spans, popSpan{" ", ThemeText}, popSpan{skipTag, ThemeKilled})
 	}
 	if c.Pre != "" {
 		spans = append(spans, popSpan{"   ", ThemeText}, popSpan{OneLine(c.Pre), ThemeText})
@@ -363,6 +376,8 @@ func pickerLine(c PickerChoice, selected bool, innerW int) string {
 	}
 	return popRow(innerW, selected, spans...)
 }
+
+const skipTag = "[skip]"
 
 // leadingSpaces is the run of plain spaces at the start of s.
 func leadingSpaces(s string) string {

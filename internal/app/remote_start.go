@@ -217,6 +217,10 @@ func (m *Model) remoteStartLines(width int) []string {
 	}
 	where := common.CleanLine(s.machine, 20)
 	x := p.prog()
+	kind := programs.ByID(programs.IDClaudeCode)
+	if x.Word != "" {
+		kind = programs.ByProgram(x.Word)
+	}
 	start := "Start " + common.CleanLine(x.Name, 30) + " · " + p.modelShown()
 	if p.effort != "" {
 		start += " · " + p.effortShown()
@@ -227,7 +231,7 @@ func (m *Model) remoteStartLines(width int) []string {
 	if x.NoAsk {
 		start += " · does not ask"
 	}
-	if x.Perms == "Permissions: skip" || x.Perms == "" && p.choices.Skip {
+	if kind.Launch().SkipFlag != "" && (x.Perms == "Permissions: skip" || x.Perms == "" && p.choices.Skip) {
 		start += " · skip perms"
 	}
 	program := "Program: " + common.CleanLine(x.Name, 30)
@@ -246,10 +250,6 @@ func (m *Model) remoteStartLines(width int) []string {
 			mark = "▶ "
 		}
 		lines = append(lines, mark+it)
-	}
-	kind := programs.ByID(programs.IDClaudeCode)
-	if x.Word != "" {
-		kind = programs.ByProgram(x.Word)
 	}
 	perms := "Permissions: " + kind.PermissionWord(p.choices.Skip)
 	if x.Perms != "" {
