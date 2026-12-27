@@ -148,7 +148,7 @@ func TestSpecialistCommandMarksAndRefuses(t *testing.T) {
 }
 
 // The list nests by position: the lead first, its specialists one step in
-// under it (each with its own workers further in), then the rest as before.
+// under it (each with its own workers further in), then the rest one step in too.
 func TestListNestsSpecialistsUnderTheLead(t *testing.T) {
 	s, h, alpha := positionsState(t, "lead", "aplain", "crew", "lead", "spec1", "spec2", "zed")
 	for _, n := range []string{"spec2", "spec1"} {
@@ -175,11 +175,11 @@ func TestListNestsSpecialistsUnderTheLead(t *testing.T) {
 		"    ↳ |" + workersKey("claude:spec1"),
 		"    ↳ |worker:spec1:w1",
 		"  |claude:spec2",
-		"|claude:aplain",
-		"|claude:crew",
-		"  ↳ |" + workersKey("claude:crew"),
-		"  ↳ |worker:crew:w2",
-		"|claude:zed",
+		"  |claude:aplain",
+		"  |claude:crew",
+		"    ↳ |" + workersKey("claude:crew"),
+		"    ↳ |worker:crew:w2",
+		"  |claude:zed",
 	}
 	if len(got) != len(want) {
 		t.Fatalf("list:\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))

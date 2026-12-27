@@ -27,7 +27,7 @@ func unknownRowEnv(t *testing.T, alive bool) (*pauseEnv, string) {
 	p.list(map[string]string{"solo": "gone"})
 	p.poll(t)
 	p.m.showViewRaw(common.ViewAgents)
-	p.m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
+	p.m.Update(tea.WindowSizeMsg{Width: 160, Height: 30})
 	key := agentsview.NodeRowKey(p.a.ID, n.ID)
 	p.m.agents.SetCursorKey(key)
 	_ = oneScreenText(p.m)
