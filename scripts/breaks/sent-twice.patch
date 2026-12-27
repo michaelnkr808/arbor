@@ -1,0 +1,23 @@
+Promise: Arbor never sends a held message or agent mail twice
+Tests: ./internal/agentsview TestMailOnceTypedIsNeverLeftWaitingToBeTypedAgain/claudecode TestMailOnceTypedIsNeverLeftWaitingToBeTypedAgain/codex TestMailOnceTypedIsNeverLeftWaitingToBeTypedAgain/opencode TestMailOnceTypedIsNeverLeftWaitingToBeTypedAgain/grok TestMailOnceTypedIsNeverLeftWaitingToBeTypedAgain/antigravity TestMailOnceTypedIsNeverLeftWaitingToBeTypedAgain/muse TestHeldIsSentAtRestThroughTheReplyPath TestMailSentRightBeforeArborRestartsTheAgentIsTypedOnce
+
+diff --git a/internal/agentsview/held.go b/internal/agentsview/held.go
+index 0977f90..f80836f 100644
+--- a/internal/agentsview/held.go
++++ b/internal/agentsview/held.go
+@@ -1052,12 +1052,13 @@ func (m *State) sendHeld(key string, e workspace.HeldMessage, t answerTarget, ag
+ 			}
+ 			change = func(cur workspace.HeldMessage, all map[string]workspace.HeldMessage) {
+ 				res.afterAll = cur.State == workspace.HeldInBox
+-				delete(all, key)
++				cur.State, cur.Sender, cur.SendingAt = workspace.HeldWaiting, "", time.Time{}
++				all[key] = cur
+ 			}
+ 		case errors.Is(err, tmuxdesk.ErrPasteTried):
+ 			res.leftInBox, res.tried = true, err // it may be in the box, or sent: never sent again by itself
+ 			change = func(cur workspace.HeldMessage, all map[string]workspace.HeldMessage) {
+-				cur.State, cur.Sender, cur.SendingAt, cur.Why = workspace.HeldInBox, "", time.Time{}, heldWhy(err)
++				cur.State, cur.Sender, cur.SendingAt, cur.Why = workspace.HeldWaiting, "", time.Time{}, heldWhy(err)
+ 				all[key] = cur
+ 			}
+ 		default: // nothing was typed: held again, as it was

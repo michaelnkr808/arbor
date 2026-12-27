@@ -1,0 +1,63 @@
+Promise: A damaged saved file is set aside and Arbor goes on
+Tests: ./internal/workspace TestCheckingADamagedStartJournalSetsItAsideOnce TestADamagedCloseClaimFileIsMovedAside
+Tests: ./internal/agentsview TestADamagedStartJournalIsSetAsideAndTheStartGoesOn/claudecode TestADamagedStartJournalIsSetAsideAndTheStartGoesOn/codex TestADamagedStartJournalIsSetAsideAndTheStartGoesOn/opencode TestADamagedStartJournalIsSetAsideAndTheStartGoesOn/grok TestADamagedStartJournalIsSetAsideAndTheStartGoesOn/antigravity TestADamagedStartJournalIsSetAsideAndTheStartGoesOn/muse
+Tests: ./internal/arbormcp TestADamagedStateFileIsSetAsideAndLimitsHoldAfter
+Tests: ./internal/mcprun TestCorruptStatusFileIsSetAsideAndOnlyThreeKept
+
+diff --git a/internal/arbormcp/state.go b/internal/arbormcp/state.go
+index 18ed2e4..3cd9308 100644
+--- a/internal/arbormcp/state.go
++++ b/internal/arbormcp/state.go
+@@ -51,6 +51,9 @@ func (s *server) changeState(f func(*state) error) error {
+ 		return err
+ 	default:
+ 		if err := json.Unmarshal(data, &st); err != nil {
++			if len(data) > 0 {
++				return err
++			}
+ 			st = state{}
+ 			aside := fmt.Sprintf("%s.damaged-%d", path, time.Now().UnixNano())
+ 			if rerr := os.Rename(path, aside); rerr != nil {
+diff --git a/internal/mcprun/status.go b/internal/mcprun/status.go
+index 5f651b1..8278c4d 100644
+--- a/internal/mcprun/status.go
++++ b/internal/mcprun/status.go
+@@ -71,6 +71,9 @@ func cleanDetail(s string) string {
+ const keepAside = 3
+ 
+ func setAside(home string) {
++	if true {
++		return
++	}
+ 	name := fmt.Sprintf("%s.bad.%s", statusFile, time.Now().UTC().Format("20060102T150405.000000000"))
+ 	if os.Rename(filepath.Join(home, statusFile), filepath.Join(home, name)) != nil {
+ 		return
+diff --git a/internal/workspace/close_claim.go b/internal/workspace/close_claim.go
+index 2e4276c..95a6a1e 100644
+--- a/internal/workspace/close_claim.go
++++ b/internal/workspace/close_claim.go
+@@ -207,7 +207,7 @@ func (w *Workspace) changeCloseClaims(now time.Time, change func(map[string]Clos
+ func damagedJSON(err error) bool {
+ 	var syntax *json.SyntaxError
+ 	var typ *json.UnmarshalTypeError
+-	return errors.As(err, &syntax) || errors.As(err, &typ)
++	return false && (errors.As(err, &syntax) || errors.As(err, &typ))
+ }
+ 
+ // moveDamagedClaims moves the damaged claims file aside to
+diff --git a/internal/workspace/start_journal.go b/internal/workspace/start_journal.go
+index b5e8c2c..60d4a5d 100644
+--- a/internal/workspace/start_journal.go
++++ b/internal/workspace/start_journal.go
+@@ -348,7 +348,10 @@ func (w *Workspace) setAsideStartJournal() error {
+ 		return err
+ 	}
+ 	var f startJournalFile
+-	if json.Unmarshal(data, &f) == nil {
++	if err := json.Unmarshal(data, &f); err != nil {
++		return err
++	}
++	if len(data) > 0 {
+ 		return nil
+ 	}
+ 	aside := path + ".damaged-" + time.Now().Format("20060102-150405.000")
