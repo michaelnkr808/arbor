@@ -161,7 +161,7 @@ func (m *State) SyncClaudeNodes(polledAt time.Time) {
 
 	project := m.host.Project().ID
 	claudeUnknown := m.claudeListUnknown()
-	allEntries := m.host.ProjectAgents()
+	allEntries, proven := m.takeProofs(project, m.host.ProjectAgents(), polledAt)
 	listed := map[string]AgentEntry{}
 	for _, e := range allEntries {
 		listed[e.Key] = e
@@ -301,7 +301,7 @@ func (m *State) SyncClaudeNodes(polledAt time.Time) {
 		// The Agents view sets StartedHere only for the very process its start
 		// journal names (its pane and process: tracking.OriginOf row 3), or
 		// whose marks prove Arbor started it (row 4).
-		started := e.StartedHere && !heldStart
+		started := e.StartedHere && !heldStart && (!proven[e.Key] || recordsNothing(node))
 		if !e.Outside && started {
 			// An agent Arbor started that its record holds as one it did not
 			// start (an earlier run, or another window, had no memory of
@@ -763,7 +763,7 @@ func (m *State) syncRecord(project string, n *tree.Node, polledAt time.Time) tra
 	// A process written after the poll began (a start, R, :restart, :close
 	// meanwhile) is one the poll could not have listed: the poll says
 	// nothing about it.
-	r.WrittenAfterPoll = n.Process.ProcAt > 0 && !polledAt.IsZero() && time.UnixMilli(n.Process.ProcAt).After(polledAt)
+	r.WrittenAfterPoll = writtenAfter(n, polledAt)
 	r.SeenAlive = m.book().seenAlive[n.ID]
 	seen, have := m.book().seenServer[n.ID]
 	now, known := m.host.TmuxServer()
@@ -1273,7 +1273,7 @@ func (m *State) runsAgain(n *tree.Node, e AgentEntry) bool {
 }
 
 func (m *State) paneResumes(n *tree.Node, e AgentEntry) (tracking.Pane, bool) {
-	if !programs.ByRuntime(n.AgentRuntime).IsCodex() || n.ResumeID == "" || e.TmuxName == "" ||
+	if n.ResumeID == "" || e.TmuxName == "" ||
 		e.ListedPane == "" || e.ListedPanePID <= 1 || e.ListedPaneStart == "" || !programs.ByRuntime(n.AgentRuntime).Resumes(e.ListedPaneArgv, n.ResumeID) {
 		return tracking.Pane{}, false
 	}
@@ -1290,7 +1290,7 @@ func (m *State) paneResumes(n *tree.Node, e AgentEntry) (tracking.Pane, bool) {
 }
 
 func (m *State) pauseLeftPane(n *tree.Node, e AgentEntry) bool {
-	if n.ResumeID == "" || e.ListedPane == "" || e.ListedPanePID <= 1 || e.ListedPanePID == n.Process.TmuxPID || len(e.ListedPaneArgv) == 0 ||
+	if n.ResumeID == "" || e.RunsConv == n.ResumeID || e.ListedPane == "" || e.ListedPanePID <= 1 || e.ListedPanePID == n.Process.TmuxPID || len(e.ListedPaneArgv) == 0 ||
 		programs.ByRuntime(n.AgentRuntime).Resumes(e.ListedPaneArgv, n.ResumeID) {
 		return false
 	}
@@ -1320,7 +1320,7 @@ func (m *State) followPane(n *tree.Node, e AgentEntry) bool {
 		return m.pauseLeftPane(n, e)
 	}
 	tracking.WriteProcess(n, tracking.Written{Pane: pane, At: time.Now()})
-	m.host.LogEvent("Agent " + common.Quoted(agentName(n)) + ": the process its record held is gone and the codex in pane " + pane.ID + " of " + common.Quoted(pane.Session) +
+	m.host.LogEvent("Agent " + common.Quoted(agentName(n)) + ": the process its record held is gone and the " + programs.ByRuntime(n.AgentRuntime).Program + " in pane " + pane.ID + " of " + common.Quoted(pane.Session) +
 		" resumes its conversation " + n.ResumeID + ", so its record now holds that pane")
 	return true
 }

@@ -1,9 +1,11 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -35,12 +37,14 @@ type sameNameEnv struct {
 	*deskEnv
 	runs map[int]namedRun
 	desk string
+	dir  string
 }
 
 func newSameNameEnv(t *testing.T) *sameNameEnv {
 	t.Helper()
 	t.Setenv("CODEX_HOME", t.TempDir())
 	s := &sameNameEnv{deskEnv: newDeskEnv(t), runs: map[int]namedRun{}, desk: t.TempDir()}
+	s.dir = s.a.Path
 	script := "#!/bin/sh\ncase \"$*\" in\n" +
 		"*list-panes*'#{==:#{@arbor-pid}'*) cat '" + s.desk + "/stamps'; exit ;;\n" +
 		"*list-panes*'#{pane_width}x#{pane_height} #{pane_pid}'*) cat '" + s.desk + "/sizes'; exit ;;\n" +
@@ -77,8 +81,8 @@ func (s *sameNameEnv) shows(t *testing.T, runs ...namedRun) {
 	for _, r := range runs {
 		s.runs[r.pid] = r
 		pid := strconv.Itoa(r.pid)
-		panes += "lyra\t" + r.pane + "\t" + r.k.Process() + "\t" + s.a.Path + "\t1700000000\t/usr/bin/env " + r.k.Program + "\n"
-		owners += pid + " 0 80x24\tlyra\t" + r.pane + "\t" + s.a.Path + "\t\t\t\t\t\n"
+		panes += "lyra\t" + r.pane + "\t" + r.k.Process() + "\t" + s.dir + "\t1700000000\t/usr/bin/env " + r.k.Program + "\n"
+		owners += pid + " 0 80x24\tlyra\t" + r.pane + "\t" + s.dir + "\t\t\t\t\t\n"
 		sizes += r.pane + " 80x24 " + pid + "\n"
 		if r.stamped {
 			stamps += r.pane + "\t" + pid + "\t1\n"
@@ -93,9 +97,9 @@ func (s *sameNameEnv) shows(t *testing.T, runs ...namedRun) {
 	}
 	s.setPanes(strings.TrimSuffix(panes, "\n"))
 	if len(runs) > 0 {
-		s.setSessions("lyra")
+		s.setSessions("base", "lyra")
 	} else {
-		s.setSessions()
+		s.setSessions("base")
 	}
 }
 
@@ -133,7 +137,7 @@ func (s *sameNameEnv) thread(t *testing.T, id string) {
 	if err := os.MkdirAll(day, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	line := "{\"type\":\"session_meta\",\"payload\":{\"id\":\"" + id + "\",\"cwd\":\"" + s.a.Path + "\",\"originator\":\"codex-tui\",\"source\":\"cli\",\"timestamp\":\"2026-12-01T10:00:00.000Z\"}}\n"
+	line := "{\"type\":\"session_meta\",\"payload\":{\"id\":\"" + id + "\",\"cwd\":\"" + s.dir + "\",\"originator\":\"codex-tui\",\"source\":\"cli\",\"timestamp\":\"2026-12-01T10:00:00.000Z\"}}\n"
 	if err := os.WriteFile(filepath.Join(day, "rollout-2026-12-01T10-00-00-"+id+".jsonl"), []byte(line), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -307,6 +311,139 @@ func TestAReportARunningAgentMayWriteToIsKeptWhileItsNamesRecordHasEnded(t *test
 	openModel(t, ws, p, realDir(t))
 	if !reportLeft(ws, unnamed) {
 		t.Error("the report of a start no record names was removed while a record follows a process that is gone")
+	}
+}
+
+func TestAReportOfARunningStartOutlivesTheRecordOfItsNamesEndedOne(t *testing.T) {
+	k := programs.ByID(programs.IDCodex)
+	s := newSameNameEnv(t)
+	first, running, orphan := reportFile(t, s.ws, 3*time.Hour), reportFile(t, s.ws, 3*time.Hour), reportFile(t, s.ws, 3*time.Hour)
+	saveReporting(t, s.ws, s.a, "lyra", first, func(n *tree.Node) {
+		n.ClaudeName, n.Status = "lyra", tree.StatusKilled
+		tracking.WriteProcess(n, tracking.Written{Pane: tracking.Pane{Session: "lyra", ID: "%8", First: tracking.Proc{PID: 71000, Start: listedStart}}, At: time.Now().Add(-time.Hour)})
+	})
+	s.shows(t, namedRun{k: k, pane: "%9", pid: 72000, argv: s.reportArgv(t, running, s.ws.Home(), false)})
+	reopen(t, s.deskEnv)
+	s.polls(t, 2)
+	for name, want := range map[string]bool{first: true, running: true, orphan: false} {
+		if got := reportLeft(s.ws, name); got != want {
+			t.Errorf("report left %v, want %v (first %v, running %v)", got, want, name == first, name == running)
+		}
+	}
+	s.shows(t, namedRun{k: k, pane: "%9", pid: 72000, stamped: true, argv: s.reportArgv(t, running, s.ws.Home(), false)})
+	s.polls(t, 2)
+	if got := s.records(t, 72000); len(got) != 1 || got[0].ReportAs != running {
+		t.Errorf("the running start's records: %+v", got)
+	}
+}
+
+func TestAnotherWindowsStartInAProjectThatIsNotOpenKeepsWhatItsRecordSays(t *testing.T) {
+	k := programs.ByID(programs.IDCodex)
+	for name, underEnded := range map[string]bool{"a restart": false, "a start under an ended name": true} {
+		t.Run(name, func(t *testing.T) {
+			s := newSameNameEnv(t)
+			s.dir = s.b.Path
+			first, _ := s.reported(t)
+			second, _ := s.reported(t)
+			write := func(n *tree.Node, pane string, pid int, report string) {
+				n.ClaudeName, n.AgentRole, n.AgentPermission, n.AgentEffort, n.AgentModel, n.SkipPermissions = "lyra", "Lead", "never", "max", "own-model", true
+				n.AgentFlags, n.MergedNote, n.ReportAs, n.ResumeID = "--search", "a note", report, firstThread
+				tracking.WriteProcess(n, tracking.Written{Pane: tracking.Pane{Session: "lyra", ID: pane, First: tracking.Proc{PID: pid, Start: listedStart}}, At: time.Now().Add(-time.Minute)})
+			}
+			saveReporting(t, s.ws, s.b, "lyra", first, func(n *tree.Node) { write(n, "%8", 71000, first) })
+			s.shows(t, namedRun{k: k, pane: "%8", pid: 71000, stamped: true, argv: s.reportArgv(t, first, s.ws.Home(), false)})
+			s.polls(t, 2)
+
+			tm, err := OpenTree(s.ws.SessionPath(s.b.ID))
+			if err != nil {
+				t.Fatal(err)
+			}
+			n := agentNamed(tm, "lyra")
+			if n == nil {
+				t.Fatal("no record to start again")
+			}
+			if underEnded {
+				n.Status = tree.StatusKilled
+				lead, err := tm.AddAgentNode(tree.RootID, "vega", tree.NodeAgent, "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				lead.ClaudeID, lead.AgentRuntime, lead.Kept, lead.Paused = "vega", k.Runtime, true, true
+				if n, err = tm.AddAgentNode(lead.ID, "lyra", tree.NodeAgent, ""); err != nil {
+					t.Fatal(err)
+				}
+				n.ClaudeID, n.AgentRuntime, n.Kept, n.ClaudeCwd = "lyra", k.Runtime, true, s.b.Path
+			}
+			write(n, "%9", 72000, second)
+			if err := tree.Save(s.ws.SessionPath(s.b.ID), tm.State()); err != nil {
+				t.Fatal(err)
+			}
+			said := func(n *tree.Node) []any {
+				return []any{n.ID, n.ParentID, n.AgentRole, n.AgentPermission, n.AgentEffort, n.AgentModel, n.SkipPermissions, n.AgentFlags, n.MergedNote, n.ReportAs, n.ResumeID, n.Process.TmuxPID}
+			}
+			want := said(n)
+			l := k.Launch()
+			s.shows(t, namedRun{k: k, pane: "%9", pid: 72000, stamped: true, argv: s.reportArgv(t, second, s.ws.Home(), false, l.ModelFlag, "gpt-x", l.EffortFlag, l.EffortPrefix+"low")})
+			for i := 0; i < 4; i++ {
+				s.polls(t, 1)
+				var got []*tree.Node
+				for _, o := range onDisk(t, s.ws, s.b).State().Nodes {
+					if o.Type == tree.NodeAgent && o.Process.TmuxPID == 72000 {
+						got = append(got, o)
+					}
+				}
+				if len(got) != 1 {
+					t.Fatalf("look %d: %d records hold the start", i+1, len(got))
+				}
+				if now := said(got[0]); !slices.Equal(now, want) {
+					t.Fatalf("look %d: the record says %v, the other window wrote %v", i+1, now, want)
+				}
+			}
+		})
+	}
+}
+
+func TestAnEndedAgentResumedByHandUnderItsNameHasItsRecordBack(t *testing.T) {
+	for _, k := range programs.All() {
+		if tracking.ListsByProcess(k.Runtime) {
+			continue
+		}
+		for name, c := range map[string]struct {
+			conv  string
+			shell bool
+			back  bool
+		}{"in its pane": {firstThread, false, true}, "below a shell": {firstThread, true, true}, "another conversation": {secondThread, false, false}} {
+			t.Run(k.Name+" "+name, func(t *testing.T) {
+				s := newSameNameEnv(t)
+				s.begins(t, namedRun{k: k, pane: "%8", pid: 71000, argv: []string{k.Program}}, "high")
+				s.polls(t, 2)
+				agentNamed(s.m.tree, "lyra").ResumeID = firstThread
+				s.m.persist()
+				s.shows(t)
+				s.polls(t, agentsview.MissesToRemove+1)
+				if n := agentNamed(onDisk(t, s.ws, s.a), "lyra"); n == nil || tracking.LiveClaim(n) || n.ResumeID != firstThread {
+					t.Fatalf("the ended record: %+v", n)
+				}
+				clear(s.m.agents.Inner().Started)
+				argv := []string{k.Program, k.Launch().Resume[0], c.conv}
+				s.shows(t, namedRun{k: k, pane: "%9", pid: 72000, argv: argv})
+				if c.shell {
+					s.runs[72000] = namedRun{k: k, pane: "%9", pid: 72000, argv: []string{"-zsh"}}
+					s.runs[73000] = namedRun{k: k, pid: 73000, argv: argv}
+					s.deskEnv.desk.ReadForeground = func(_ context.Context, pids []int) (map[int]int, error) {
+						return map[int]int{72000: 73000}, nil
+					}
+				}
+				s.polls(t, 4)
+				n := agentNamed(s.m.tree, "lyra")
+				if n == nil || tracking.LiveClaim(n) != c.back || n.ResumeID != firstThread {
+					t.Fatalf("its record runs, want %v: %+v", c.back, n)
+				}
+				if c.back && !c.shell && n.Process.TmuxPID != 72000 {
+					t.Errorf("it does not hold the pane it runs in: %+v", n.Process)
+				}
+			})
+		}
 	}
 }
 

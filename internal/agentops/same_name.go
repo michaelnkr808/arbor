@@ -1,10 +1,13 @@
 package agentops
 
 import (
+	"slices"
 	"strconv"
+	"time"
 
 	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/programs"
+	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
 	"github.com/michaelnkr808/arbor/internal/tracking"
 	"github.com/michaelnkr808/arbor/internal/tree"
 )
@@ -27,7 +30,45 @@ func listsOther(n *tree.Node, e AgentEntry) bool {
 	if n.Type != tree.NodeAgent || n.Outside || pid <= 1 || held <= 1 || pid == held {
 		return false
 	}
-	return n.ResumeID == "" || !programs.ByRuntime(n.AgentRuntime).Resumes(e.ListedPaneArgv, n.ResumeID)
+	return n.ResumeID == "" || e.RunsConv != n.ResumeID && !programs.ByRuntime(n.AgentRuntime).Resumes(e.ListedPaneArgv, n.ResumeID)
+}
+
+func (m *State) takeProofs(project string, listed []AgentEntry, polledAt time.Time) (entries []AgentEntry, proven map[string]bool) {
+	entries, proven = slices.Clone(listed), map[string]bool{}
+	for i := range entries {
+		e := &entries[i]
+		p := e.Proven
+		if e.StartedHere || p.Pane.First.PID <= 1 || !m.nameLeft(project, e.Key, p.Pane.First.PID, polledAt) {
+			continue
+		}
+		proven[e.Key] = true
+		e.StartedHere, e.StartedPane, e.StartedPID, e.StartedStart = true, p.Pane.ID, p.Pane.First.PID, p.Pane.First.Start
+		e.StartedModel, e.StartedEffort, e.StartedSkip, e.StartedDir = p.Model, p.Effort, p.Skip, p.Dir
+		e.StartedReport = tmuxdesk.Report{Name: p.Report}
+	}
+	return entries, proven
+}
+
+func (m *State) nameLeft(project, key string, pid int, polledAt time.Time) bool {
+	left := false
+	for _, n := range m.agentNodes() {
+		if n.Type != tree.NodeAgent || !n.Kept || agentKey(n) != key {
+			continue
+		}
+		if n.Paused || n.StoppedByRestart || n.Process.TmuxPID == pid || writtenAfter(n, polledAt) || m.book().stopping[n.ID] || m.startClaimed(n, project) {
+			return false
+		}
+		left = left || n.Process.TmuxPID > 1
+	}
+	return left
+}
+
+func recordsNothing(n *tree.Node) bool {
+	return !n.Kept && !n.Outside && n.Process.TmuxSession == ""
+}
+
+func writtenAfter(n *tree.Node, polledAt time.Time) bool {
+	return n.Process.ProcAt > 0 && !polledAt.IsZero() && time.UnixMilli(n.Process.ProcAt).After(polledAt)
 }
 
 func (m *State) nameTaken(project string, n *tree.Node, r tracking.SyncRecord, e AgentEntry) bool {

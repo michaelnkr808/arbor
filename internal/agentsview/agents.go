@@ -412,7 +412,7 @@ func (m *State) pollNow() tea.Cmd {
 	tokenCache, userHome := a.TokenCache, m.host.UserHome()
 	models := a.ModelCache
 	agyConvOf := m.roles.programConversation
-	codexOf := m.codexRecords()
+	codexOf, leftOf := m.codexRecords(), m.leftRecords()
 	openCodeOf, openCodeHeld := m.openCodeSessions()
 	openCodeLeft := m.openCodeLeft()
 	if a.FailCache == nil {
@@ -471,6 +471,7 @@ func (m *State) pollNow() tea.Cmd {
 		}
 		applyShown(&msg, shown)
 		proveStarts(callCtx, desk, ws, codexOf, &msg.Codex)
+		proveResumed(callCtx, desk, psStart, leftOf, msg.Codex.Panes, msg.OpenCode.Panes, msg.Basic.Panes)
 		allCards := liveCardsAll(cardsDir, psStart) // every card whose process is really alive (agents_outside.go)
 		msg.behind = backgroundRuns(background, allCards, convs, userHome, wentOn)
 		msg.Sessions = followParked(userHome, msg.Sessions, background, allCards, ours, wentOn)

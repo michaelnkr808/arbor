@@ -4,7 +4,6 @@ import (
 	"errors"
 	"maps"
 	"os"
-	"slices"
 	"sort"
 	"strconv"
 	"time"
@@ -196,37 +195,41 @@ const turnReportGrace = time.Hour
 // record is folded or deleted. With any project's records unreadable it
 // removes nothing.
 func (m *Model) pruneTurnReports() {
-	keep, held := map[string]bool{}, map[int]string{}
-	for _, s := range m.stores {
-		if s.bad != nil || s.tree == nil {
-			return
-		}
-		for _, n := range s.tree.State().Nodes {
-			if reportInUse(n) {
-				keep[n.ReportAs] = true
-			}
-			if programs.ByRuntime(n.AgentRuntime).Learns(programs.ConversationReported) && tracking.LiveClaim(n) && n.Process.TmuxPID > 1 {
-				held[n.Process.TmuxPID] = n.Process.ClaudeStart
-			}
-		}
-	}
-	if m.anyEnded(held) {
+	keep, begun, ok := m.reportsInUse()
+	if m.prunesLater = ok && begun; !ok || begun {
 		return
 	}
 	m.ws.PruneTurnReports(keep, time.Now().Add(-turnReportGrace))
 }
 
-func (m *Model) anyEnded(held map[int]string) bool {
-	if len(held) == 0 {
-		return false
+func (m *Model) pruneAfterPoll() {
+	if !m.prunesLater {
+		return
 	}
-	now, asked := m.agents.ProcessReader()(slices.Sorted(maps.Keys(held)))
-	for pid, start := range held {
-		if !asked[pid] || now[pid] == "" || start != "" && now[pid] != start {
-			return true
+	given, known := m.agents.ReportsGiven()
+	keep, _, ok := m.reportsInUse()
+	if !known || !ok {
+		return
+	}
+	m.prunesLater = false
+	maps.Copy(keep, given)
+	m.ws.PruneTurnReports(keep, time.Now().Add(-turnReportGrace))
+}
+
+func (m *Model) reportsInUse() (keep map[string]bool, begun, ok bool) {
+	keep = map[string]bool{}
+	for _, s := range m.stores {
+		if s.bad != nil || s.tree == nil {
+			return nil, false, false
+		}
+		for _, n := range s.tree.State().Nodes {
+			if reportInUse(n) {
+				keep[n.ReportAs] = true
+			}
+			begun = begun || n.Type == tree.NodeAgent && n.Process.TmuxPID > 1 && programs.ByRuntime(n.AgentRuntime).Learns(programs.ConversationReported)
 		}
 	}
-	return false
+	return keep, begun, true
 }
 
 // reportInUse reports whether record n names a report it may still use: one
@@ -646,6 +649,7 @@ func (m *Model) syncOthers() {
 		s.engine.SyncClaudeNodes(m.syncAt)
 		m.unlockOther(s)
 	}
+	m.pruneAfterPoll()
 }
 
 // entriesOf is a project's agents as the Agents view files them: the ones

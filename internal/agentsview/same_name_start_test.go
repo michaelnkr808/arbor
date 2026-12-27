@@ -56,20 +56,17 @@ func TestAWorktreeStartUnderTheNameOfAnEarlierOneGetsARecordOfItsOwn(t *testing.
 	}
 }
 
-func TestAStartIsTakenAsArborsOnlyForANameAnEarlierStartLeft(t *testing.T) {
+func TestAPaneThatProvesItsStartGivesItOnlyWhileNoRecordHoldsIt(t *testing.T) {
 	k := programs.ByID(programs.IDCodex)
-	pane := CodexPane{Name: "lyra", PaneID: "%9", PanePID: 72000, PaneStart: "then", Path: "/p", Runtime: k.Runtime, Found: true, report: "abc", line: []string{k.Program}}
+	pane := CodexPane{Name: "lyra", PaneID: "%9", PanePID: 72000, PaneStart: "then", Path: "/p", Runtime: k.Runtime, Found: true, report: "abc", proven: true, line: []string{k.Program}}
 	for name, c := range map[string]struct {
 		change func(n *tree.Node, p *CodexPane)
 		want   bool
 	}{
 		"left by an ended start":        {func(n *tree.Node, _ *CodexPane) { n.Status = tree.StatusKilled }, true},
 		"its record follows the first":  {func(*tree.Node, *CodexPane) {}, true},
-		"no proof":                      {func(_ *tree.Node, p *CodexPane) { p.report = "" }, false},
+		"no proof":                      {func(_ *tree.Node, p *CodexPane) { p.proven = false }, false},
 		"its record holds this process": {func(n *tree.Node, _ *CodexPane) { n.Process.TmuxPID, n.Process.TmuxPane = 72000, "%9" }, false},
-		"its record is paused":          {func(n *tree.Node, _ *CodexPane) { n.Paused = true }, false},
-		"its record waits for a start":  {func(n *tree.Node, _ *CodexPane) { n.StoppedByRestart = true }, false},
-		"its record has no process":     {func(n *tree.Node, _ *CodexPane) { n.Process.TmuxPID = 0 }, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newBranchRig(t, tree.RuntimeClaude)
@@ -84,11 +81,14 @@ func TestAStartIsTakenAsArborsOnlyForANameAnEarlierStartLeft(t *testing.T) {
 			r.s.agents.CodexPanes = []CodexPane{p}
 			e := TreeEntry{Key: k.RowKey("lyra"), Runtime: k.Runtime, TmuxName: "lyra"}
 			r.s.startedByKey(&e)
-			if e.StartedHere != c.want {
-				t.Fatalf("started here %v, want %v", e.StartedHere, c.want)
+			if e.StartedHere {
+				t.Error("a start this window never made was taken as its own")
 			}
-			if c.want && (e.StartedPID != 72000 || e.StartedPane != "%9" || e.StartedReport.Name != "abc") {
-				t.Errorf("the start: %+v", e)
+			if first := e.Proven.Pane.First.PID; c.want != (first == 72000) || !c.want && first != 0 {
+				t.Fatalf("the proven start: %+v, want one %v", e.Proven, c.want)
+			}
+			if c.want && (e.Proven.Pane.ID != "%9" || e.Proven.Report != "abc") {
+				t.Errorf("the start: %+v", e.Proven)
 			}
 		})
 	}

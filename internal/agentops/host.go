@@ -319,6 +319,8 @@ type AgentEntry struct {
 	ListedPanePID   int
 	ListedPaneStart string
 	ListedPaneArgv  []string
+	RunsConv        string
+	Proven          tracking.ProvenStart
 	LiveModel       string
 	LiveModelAt     time.Time
 	LiveConv        string

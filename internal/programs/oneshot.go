@@ -10,6 +10,7 @@ type invocation struct {
 	jobFlags   []string
 	valueFlags []string
 	plainFlags []string
+	forkFlags  []string
 }
 
 var codexInvocation = invocation{
@@ -60,6 +61,7 @@ var grokInvocation = invocation{
 		"--include-partial-messages", "--memory-flush", "--minimal", "--no-alt-screen", "--no-memory", "--no-plan",
 		"--no-subagents", "--oauth", "--restore-code", "--verbatim", "-r", "--resume", "-w", "--worktree",
 	},
+	forkFlags: []string{"--fork-session"},
 }
 
 var antigravityInvocation = invocation{
