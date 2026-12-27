@@ -142,6 +142,7 @@ type closeState struct {
 	// model, permissions, effort, flags and settings, and its record says so
 	// from then on.
 	outside   *closeOutside
+	far       bool
 	left      tracking.Left
 	role      string
 	picking   *identityPick
@@ -849,7 +850,18 @@ var keepsEsc = boxesAndPanels.without(holdPipeline, holdFoldPane)
 // closeEscFree reports whether Esc has nothing else to close: no panel, key
 // list, picker, palette or other typed line, reply box, question or diff is
 // open (each of those keeps its Esc). :close off always cancels.
-func (m *Model) closeEscFree() bool { return !m.one.record && !m.anyHolds(keepsEsc) }
+func (m *Model) closeEscFree() bool {
+	return !m.one.record && !m.anyHolds(keepsEsc) && !m.closeBehindPage()
+}
+
+func (m *Model) closeBehindPage() bool { return m.closing.far && m.one.overlay != ovNone }
+
+func (m *Model) closeWayOut() string {
+	if m.closeBehindPage() {
+		return ":close off cancels"
+	}
+	return "Esc or :close off cancels"
+}
 
 // closeCancel is Esc and :close off: before the stop nothing is restarted
 // (a /close already typed runs on in the agent); once the stop runs it is
@@ -1203,7 +1215,7 @@ func (m *Model) closeUpdateOne(r *closeState, msg tea.Msg) (tea.Cmd, bool) {
 		r.startBy, r.until, r.lastSeen = now.Add(closeSeenWait), now.Add(closeWait), now
 		r.gen++
 		_ = m.closeLog(r, "Close of "+common.Quoted(r.shown())+": typed "+what)
-		m.notice = "Typed " + what + " into " + name + "; Arbor starts it again as a new conversation once " + what + " is done and it is idle (Esc or :close off cancels)"
+		m.notice = "Typed " + what + " into " + name + "; Arbor starts it again as a new conversation once " + what + " is done and it is idle (" + m.closeWayOut() + ")"
 		r.said = m.notice
 		return closeTimer(closeSeenWait, closeTimeoutMsg{token: r.token, gen: r.gen}), true
 	case closeAllClaimedMsg:

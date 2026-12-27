@@ -769,7 +769,7 @@ func (m *Model) remoteCloseHolds(r remoteCloseRequest) bool {
 }
 
 func (m *Model) remoteHeldWhy() string {
-	h := m.firstHolding(stopsRemote)
+	h := m.remoteStopper()
 	switch h.kind() {
 	case kindText:
 		return "someone at that computer is in the middle of typing something in Arbor (" + h.String() + "); try again in a moment"
@@ -840,6 +840,7 @@ func (m *Model) remoteCloseRun(msg remoteCloseMsg) tea.Cmd {
 		release := m.closeClear(&m.closing)
 		return refuse("Not closed: "+name+" changed since the check ("+why+")", cmd, release)
 	}
+	m.closing.far = true
 	typed := m.closeType(&m.closing)
 	m.notice = "Another computer asked to close " + name + ": it wraps up, then starts again as a new conversation"
 	answer(true, "closing "+name+": it wraps up, then starts again as a new conversation")

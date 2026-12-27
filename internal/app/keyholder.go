@@ -149,6 +149,17 @@ func (m *Model) firstHolding(set keySet) keyHolder {
 	return holdNone
 }
 
+func (m *Model) remoteStopper() keyHolder {
+	if h := m.firstHolding(stopsRemote); h != holdNone {
+		return h
+	}
+	page := m.firstHolding(keysOf(holdSettings, holdIdentities))
+	if page != holdNone && m.keys != nil && m.keys.State != nil && m.keys.CapturesKeys() {
+		return page
+	}
+	return holdNone
+}
+
 func (m *Model) anyHolds(set keySet) bool { return m.firstHolding(set) != holdNone }
 
 func (h keyHolder) kind() keyKind {
@@ -233,9 +244,9 @@ func (h keyHolder) String() string {
 	case holdPipelineSwap:
 		return "a picked-up box of the pipeline"
 	case holdSettings:
-		return "settings"
+		return "a list or form of Settings"
 	case holdIdentities:
-		return "identities"
+		return "a list or form of Identities"
 	case holdUsage:
 		return "usage"
 	case holdBrief:

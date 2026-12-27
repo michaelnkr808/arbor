@@ -216,7 +216,7 @@ func TestACloseFromAnotherComputerGoesOnBehindAPageThatIsOnlyRead(t *testing.T) 
 			if m.closing.phase != closeWaiting || m.closing.key != key {
 				t.Fatalf("no close waits: phase %v, notice %q", m.closing.phase, m.notice)
 			}
-			r.set(t, "spec", "busy")
+			r.set(t, "spec", "working")
 			r.finish(t, "spec")
 			if len(r.starts) != 1 || !strings.HasSuffix(r.starts[0], " spec") || m.closing.phase != closeNone {
 				t.Fatalf("starts %q, phase %v, notice %q", r.starts, m.closing.phase, m.notice)
