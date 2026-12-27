@@ -818,14 +818,21 @@ func (m *State) UnderLead(block []Row, branched map[string]string) map[string]st
 		if !isAgentRow(r) || r.Worker || r.Key == lead || out[r.Key] != "" {
 			continue
 		}
-		up := m.workerParentKey(block, r)
-		for k := up; k != ""; k = out[k] {
-			if k == r.Key {
-				up = ""
-				break
-			}
+		out[r.Key] = firstText(m.workerParentKey(block, r), lead)
+	}
+	for _, r := range block {
+		if out[r.Key] == "" {
+			continue
 		}
-		out[r.Key] = firstText(up, lead)
+		seen := map[string]bool{}
+		k := r.Key
+		for k != "" && k != lead && !seen[k] {
+			seen[k] = true
+			k = out[k]
+		}
+		if k != lead {
+			out[r.Key] = lead
+		}
 	}
 	return out
 }

@@ -44,7 +44,7 @@ func (m *State) LeadOf(projectID string) string {
 // IsLead reports whether the row is the lead of the project it is listed in.
 func (m *State) IsLead(r Row) bool {
 	lead := m.LeadOf(r.ProjectID)
-	if lead == "" || r.Head || r.Header || r.WorkersGroup || r.FinishedGroup || r.Key == "" {
+	if lead == "" || r.Head || r.Header || r.WorkersGroup || r.FinishedGroup || r.Worker || r.Key == "" {
 		return false
 	}
 	return workspace.SameAgentName(lead, leadAgentName(r)) || workspace.SameAgentName(lead, r.Name)
@@ -296,7 +296,11 @@ func (m *State) clearProjectSpecialist() string {
 		return "Could not take the specialist back: " + common.CleanLine(err.Error(), 80)
 	}
 	m.reloadProjectInMemory(r.ProjectID)
-	return common.CleanLine(name, 30) + " is no longer a specialist of " + project + ". It stays under " + common.CleanLine(p.Lead, 30)
+	note := common.CleanLine(name, 30) + " is no longer a specialist of " + project
+	if slices.ContainsFunc(m.agentRowsWith(false), func(l Row) bool { return l.ProjectID == r.ProjectID && m.IsLead(l) }) {
+		note += ". It stays under " + common.CleanLine(p.Lead, 30)
+	}
+	return note
 }
 
 // reloadProjectInMemory reads one project from projects.json again, so the
