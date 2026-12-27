@@ -1,0 +1,72 @@
+package agentops
+
+import (
+	"strconv"
+
+	"github.com/michaelnkr808/arbor/internal/common"
+	"github.com/michaelnkr808/arbor/internal/programs"
+	"github.com/michaelnkr808/arbor/internal/tracking"
+	"github.com/michaelnkr808/arbor/internal/tree"
+)
+
+func listedProcess(e AgentEntry) int {
+	switch {
+	case e.ListedPanePID > 1:
+		return e.ListedPanePID
+	case e.ShownConvPID > 1:
+		return e.ShownConvPID
+	}
+	return e.StartedPID
+}
+
+func listsOther(n *tree.Node, e AgentEntry) bool {
+	if tracking.BindsByProcess(n) {
+		return false
+	}
+	pid, held := listedProcess(e), n.Process.TmuxPID
+	if n.Type != tree.NodeAgent || n.Outside || pid <= 1 || held <= 1 || pid == held {
+		return false
+	}
+	return n.ResumeID == "" || !programs.ByRuntime(n.AgentRuntime).Resumes(e.ListedPaneArgv, n.ResumeID)
+}
+
+func (m *State) nameTaken(project string, n *tree.Node, r tracking.SyncRecord, e AgentEntry) bool {
+	switch {
+	case !listsOther(n, e):
+		return false
+	case !r.Facts.Live:
+		return r.Ended
+	}
+	return e.StartedHere && e.StartedPID == listedProcess(e) && !r.WrittenAfterPoll && !m.book().stopping[n.ID] && !m.startClaimed(n, project)
+}
+
+func (m *State) countMiss(nameTaken map[string]bool) func(id string) int {
+	return func(id string) int {
+		if n := m.host.Tree().Get(id); n != nil && nameTaken[id] {
+			if gone, known := m.host.ProcessGone(n.Process.TmuxPID, n.Process.ClaudeStart); known && gone {
+				return m.host.MissesToRemove()
+			}
+		}
+		return m.host.AddMiss(id)
+	}
+}
+
+func (m *State) followsEnded(n *tree.Node) string {
+	if tracking.BindsByProcess(n) {
+		return ""
+	}
+	if !tracking.LiveClaim(n) || n.Process.TmuxPID <= 1 {
+		return ""
+	}
+	if gone, known := m.host.ProcessGone(n.Process.TmuxPID, n.Process.ClaudeStart); !known || !gone {
+		return ""
+	}
+	for _, e := range m.host.ProjectAgents() {
+		if e.Key == agentKey(n) && listsOther(n, e) {
+			return "Arbor's record of " + common.Quoted(agentName(n)) + " is of an earlier start under that name, whose process (" + strconv.Itoa(n.Process.TmuxPID) +
+				") has ended, and Arbor can't prove it started the one running there now (" + strconv.Itoa(listedProcess(e)) +
+				"), so it can't tell which conversation that one is in: quit it in its own pane, then start it again from Arbor"
+		}
+	}
+	return ""
+}

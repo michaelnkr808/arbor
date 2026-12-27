@@ -470,6 +470,7 @@ func (m *State) pollNow() tea.Cmd {
 			msg.startsLook = lookAtStarts(callCtx, desk, ws, psStart)
 		}
 		applyShown(&msg, shown)
+		proveStarts(callCtx, desk, ws, codexOf, &msg.Codex)
 		allCards := liveCardsAll(cardsDir, psStart) // every card whose process is really alive (agents_outside.go)
 		msg.behind = backgroundRuns(background, allCards, convs, userHome, wentOn)
 		msg.Sessions = followParked(userHome, msg.Sessions, background, allCards, ours, wentOn)

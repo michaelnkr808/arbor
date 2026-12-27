@@ -226,6 +226,7 @@ type CodexPane struct {
 	byHand      bool
 	shown       string
 	shownFrom   string
+	report      string
 }
 
 func (p CodexPane) who() string { return p.PaneID + " " + strconv.Itoa(p.proc) }

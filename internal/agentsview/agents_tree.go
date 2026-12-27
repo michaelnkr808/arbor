@@ -264,6 +264,7 @@ func (m *State) startedByKey(e *TreeEntry) {
 	}
 	st, ok := m.agents.Started[e.TmuxName]
 	if !ok || st.Ended || st.Pane == "" || st.Pane != pane.PaneID || programs.ByProgram(st.Program).ID != k.ID {
+		m.provenByKey(e, k, pane)
 		return
 	}
 	e.StartedHere, e.StartedPane, e.StartedPID = true, st.Pane, st.PID

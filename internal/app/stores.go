@@ -2,7 +2,9 @@ package app
 
 import (
 	"errors"
+	"maps"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"time"
@@ -12,6 +14,7 @@ import (
 	"github.com/michaelnkr808/arbor/internal/agentops"
 	"github.com/michaelnkr808/arbor/internal/agentsview"
 	"github.com/michaelnkr808/arbor/internal/common"
+	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/tracking"
 	"github.com/michaelnkr808/arbor/internal/tree"
 	"github.com/michaelnkr808/arbor/internal/workspace"
@@ -193,7 +196,7 @@ const turnReportGrace = time.Hour
 // record is folded or deleted. With any project's records unreadable it
 // removes nothing.
 func (m *Model) pruneTurnReports() {
-	keep := map[string]bool{}
+	keep, held := map[string]bool{}, map[int]string{}
 	for _, s := range m.stores {
 		if s.bad != nil || s.tree == nil {
 			return
@@ -202,9 +205,28 @@ func (m *Model) pruneTurnReports() {
 			if reportInUse(n) {
 				keep[n.ReportAs] = true
 			}
+			if programs.ByRuntime(n.AgentRuntime).Learns(programs.ConversationReported) && tracking.LiveClaim(n) && n.Process.TmuxPID > 1 {
+				held[n.Process.TmuxPID] = n.Process.ClaudeStart
+			}
 		}
 	}
+	if m.anyEnded(held) {
+		return
+	}
 	m.ws.PruneTurnReports(keep, time.Now().Add(-turnReportGrace))
+}
+
+func (m *Model) anyEnded(held map[int]string) bool {
+	if len(held) == 0 {
+		return false
+	}
+	now, asked := m.agents.ProcessReader()(slices.Sorted(maps.Keys(held)))
+	for pid, start := range held {
+		if !asked[pid] || now[pid] == "" || start != "" && now[pid] != start {
+			return true
+		}
+	}
+	return false
 }
 
 // reportInUse reports whether record n names a report it may still use: one

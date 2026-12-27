@@ -161,6 +161,12 @@ func (m *State) SyncClaudeNodes(polledAt time.Time) {
 
 	project := m.host.Project().ID
 	claudeUnknown := m.claudeListUnknown()
+	allEntries := m.host.ProjectAgents()
+	listed := map[string]AgentEntry{}
+	for _, e := range allEntries {
+		listed[e.Key] = e
+	}
+	nameTaken := map[string]bool{}
 	var records []tracking.SyncRecord
 	for _, n := range m.agentNodes() {
 		if n.Type == tree.NodeReview || n.Status == tree.StatusFolded {
@@ -175,9 +181,12 @@ func (m *State) SyncClaudeNodes(polledAt time.Time) {
 		if tracking.FollowsNothing(n) {
 			continue // a program this build can't see alive: the poll never ends or changes its record (tracking.FollowsNothing)
 		}
-		records = append(records, m.syncRecord(project, n, polledAt))
+		r := m.syncRecord(project, n, polledAt)
+		if m.nameTaken(project, n, r, listed[r.Key]) {
+			r.Key, nameTaken[n.ID] = "", true
+		}
+		records = append(records, r)
 	}
-	allEntries := m.host.ProjectAgents()
 	entries := allEntries
 	if claudeUnknown {
 		entries = nil
@@ -201,7 +210,7 @@ func (m *State) SyncClaudeNodes(polledAt time.Time) {
 	}
 	ix := m.host.TrackIndex()
 	m.forgetReplaced(ix)
-	plan := tracking.Reconcile(ix, project, records, listings, m.host.MissesToRemove(), m.host.AddMiss)
+	plan := tracking.Reconcile(ix, project, records, listings, m.host.MissesToRemove(), m.countMiss(nameTaken))
 
 	folders := sharedFolders(entries)
 	var learners []learner
@@ -387,7 +396,11 @@ func (m *State) SyncClaudeNodes(polledAt time.Time) {
 			}
 			continue
 		}
-		switch plan.Fates[n.ID] {
+		fate := plan.Fates[n.ID]
+		if fate == tracking.StoppedByRestart && nameTaken[n.ID] {
+			fate = tracking.Ended
+		}
+		switch fate {
 		case tracking.Running: // bound to a listing not on this project's list: it still runs
 			m.host.ForgetMiss(n.ID)
 			structural = m.notGone(n) || structural

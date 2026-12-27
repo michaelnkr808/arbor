@@ -1009,9 +1009,16 @@ func (m *State) WaitsToBeRecorded(name string) bool {
 // addWorktreeNodeOnce is addWorktreeNodeIn unless t already has a node for
 // the agent's tmux session.
 func addWorktreeNodeOnce(t *tree.Manager, persist func(), msg AgentStartedMsg) {
-	if tmuxNodeIn(t, msg.Name) == nil {
+	if n := tmuxNodeIn(t, msg.Name); n == nil || anotherStart(n, *msg.Wt) {
 		addWorktreeNodeIn(t, persist, msg)
 	}
+}
+
+func anotherStart(n *tree.Node, w WorktreeMade) bool {
+	if n.Process.TmuxPID > 1 && w.PID > 1 {
+		return n.Process.TmuxPID != w.PID || n.Process.TmuxPane != w.Pane
+	}
+	return !tracking.LiveClaim(n)
 }
 
 // addWorktreeNode makes the tree node of an agent that was just started in a
@@ -1299,10 +1306,11 @@ func realOr(p string) string {
 
 // tmuxNodeIn is the agent node for the tmux session in tree t, or nil.
 func tmuxNodeIn(t *tree.Manager, session string) *tree.Node {
+	var hit *tree.Node
 	for _, n := range ui.AllNodes(t) {
-		if n.Process.TmuxSession == session {
-			return n
+		if n.Process.TmuxSession == session && (hit == nil || tracking.LiveClaim(n)) {
+			hit = n
 		}
 	}
-	return nil
+	return hit
 }
