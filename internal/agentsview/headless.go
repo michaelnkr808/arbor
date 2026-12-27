@@ -270,14 +270,9 @@ func (m *State) paneOf(r Row) string {
 			return ""
 		}
 		return a.TmuxPanes[r.Session.ID]
-	case programs.IsCodexKey(r.Key):
-		for _, p := range a.CodexPanes {
-			if p.Name == r.TmuxName {
-				return p.PaneID
-			}
-		}
 	}
-	return ""
+	k, _, _ := programs.OfKey(r.Key)
+	return m.programPane(k, r.TmuxName)
 }
 
 // headlessHost is the Host of a headless poll: it answers the questions the

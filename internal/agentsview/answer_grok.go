@@ -22,6 +22,31 @@ func refusalFor(k programs.Kind, p tmuxdesk.Prompt) string {
 	return ""
 }
 
+func NoDigits(k programs.Kind) string {
+	if ok, why := k.May(programs.Reply); !ok {
+		return why
+	}
+	if !k.Has(programs.NumberedAnswers) {
+		return k.Lacks(programs.NumberedAnswers)
+	}
+	return ""
+}
+
+func TakesDigit(k programs.Kind, p tmuxdesk.Prompt) bool {
+	return p.Answerable() && promptOfProgram(p, k)
+}
+
+func CardRefusal(k programs.Kind, p tmuxdesk.Prompt) string {
+	if !k.AnswersCardOnly() {
+		return ""
+	}
+	return refusalFor(k, p)
+}
+
+func FitQuestion(above, options []string, subject, width, height int) ([]string, bool) {
+	return fitPrompt(above, append([]string{"", "Options"}, options...), subject, max(1, width), max(1, height))
+}
+
 const tooShortForSubject = "No room to show what the agent wants to do: make this pane taller, or press Enter and answer in its pane"
 
 func promptLimit(p tmuxdesk.Prompt) int {

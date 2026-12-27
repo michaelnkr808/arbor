@@ -54,6 +54,7 @@ type ActRequest struct {
 	Program string `json:"program,omitempty"`
 	Model   string `json:"model,omitempty"`
 	Effort  string `json:"effort,omitempty"`
+	Subject bool   `json:"subject,omitempty"`
 }
 
 type ActOption struct {
@@ -73,6 +74,7 @@ type ActResult struct {
 	// the agent all the same (ActArrivedNo, ActArrivedMaybe). An older Arbor
 	// sends none and leaves it out of what it reads.
 	Arrived string `json:"arrived,omitempty"`
+	Subject int    `json:"subject,omitempty"`
 }
 
 const (
@@ -209,6 +211,9 @@ func (a ActResult) check() error {
 		if err := actText("above", l, MaxString); err != nil {
 			return err
 		}
+	}
+	if a.Subject < 0 || a.Subject > len(a.Above) {
+		return errors.New("the question does not hold all it is about")
 	}
 	if len(a.Options) > MaxActOptions {
 		return errors.New("the question has too many options")

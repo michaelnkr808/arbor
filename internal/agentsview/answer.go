@@ -206,29 +206,13 @@ func (m *State) answerTargetOf(row Row) (answerTarget, string) {
 		return answerTarget{}, "Select an agent in a tmux session first"
 	case !programs.ByRuntime(row.Runtime).Allows(programs.Reply):
 		return answerTarget{}, programs.ByRuntime(row.Runtime).Rule(programs.Reply).Reason
-	case programs.ByRuntime(row.Runtime).IsCodex():
-		for _, p := range a.CodexPanes {
-			if p.Name == row.TmuxName && p.PaneID != "" {
-				return m.checkedTarget(answerTarget{Name: p.Name, Program: tmuxdesk.ProgramCodex, Pane: tmuxdesk.Target{PaneID: p.PaneID, Session: p.Name}})
-			}
-		}
-		return answerTarget{}, "Arbor can't tell which pane that Codex agent is in"
-	case programs.ByRuntime(row.Runtime).IsAntigravity() || programs.ByRuntime(row.Runtime).IsGrok() || programs.ByRuntime(row.Runtime).IsMuse():
+	case !programs.ByRuntime(row.Runtime).IsClaudeCode():
 		k := programs.ByRuntime(row.Runtime)
-		for _, p := range a.BasicPanes {
-			if p.Name == row.TmuxName && p.PaneID != "" && programs.ByRuntime(p.Runtime).ID == k.ID {
-				return m.checkedTarget(answerTarget{Name: p.Name, Program: k.Program, Pane: tmuxdesk.Target{PaneID: p.PaneID, Session: p.Name}})
-			}
+		pane := m.programPane(k, row.TmuxName)
+		if pane == "" {
+			return answerTarget{}, "Arbor can't tell which pane that " + k.Name + " agent is in"
 		}
-		return answerTarget{}, "Arbor can't tell which pane that " + k.Name + " agent is in"
-	case programs.ByRuntime(row.Runtime).IsOpenCode():
-		k := programs.ByRuntime(row.Runtime)
-		for _, p := range a.OpenCodePanes {
-			if p.Name == row.TmuxName && p.PaneID != "" {
-				return m.checkedTarget(answerTarget{Name: p.Name, Program: k.Program, Pane: tmuxdesk.Target{PaneID: p.PaneID, Session: p.Name}})
-			}
-		}
-		return answerTarget{}, "Arbor can't tell which pane that " + k.Name + " agent is in"
+		return m.checkedTarget(answerTarget{Name: row.TmuxName, Program: k.Program, Pane: tmuxdesk.Target{PaneID: pane, Session: row.TmuxName}})
 	case row.Session == nil:
 		// An agent Arbor started that sits on Claude's Code Mode or folder
 		// trust question has no conversation yet; its recorded pane is the one
@@ -403,12 +387,11 @@ type answerMode struct {
 func (m *State) beginAnswerMode() tea.Cmd { return m.openAnswerMode(true, "") }
 
 func (m *State) openAnswerMode(mayWait bool, tag string) tea.Cmd {
-	if row, ok := m.CursorRow(); ok && !rowKind(row).Allows(programs.Reply) {
-		m.host.SetNotice(rowKind(row).Rule(programs.Reply).Reason)
-		return nil
-	} else if ok && !rowKind(row).Has(programs.NumberedAnswers) {
-		m.host.SetNotice(rowKind(row).Lacks(programs.NumberedAnswers))
-		return nil
+	if row, ok := m.CursorRow(); ok {
+		if why := NoDigits(rowKind(row)); why != "" {
+			m.host.SetNotice(why)
+			return nil
+		}
 	}
 	p, t, ok := m.selectedPrompt()
 	if ok && m.shownBeside(t.Pane.PaneID) {
@@ -426,7 +409,7 @@ func (m *State) openAnswerMode(mayWait bool, tag string) tea.Cmd {
 				m.host.SetNotice(why)
 				return nil
 			}
-			if why := refusalFor(rowKind(row), p); ok && rowKind(row).AnswersCardOnly() && why != "" {
+			if why := CardRefusal(rowKind(row), p); ok && why != "" {
 				m.host.SetNotice(why)
 				return nil
 			}
