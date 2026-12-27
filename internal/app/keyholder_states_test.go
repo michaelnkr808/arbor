@@ -361,22 +361,6 @@ var keyWindows = []struct {
 	w, h int
 }{{"wide", 160, 45}, {"narrow", 72, 24}}
 
-func eachKeyState(t *testing.T, check func(t *testing.T, m *Model, state, window string)) {
-	for _, s := range allKeyStates() {
-		for _, w := range keyWindows {
-			t.Run(s.name+" ("+w.name+")", func(t *testing.T) {
-				m, is := s.open(t)
-				m.Update(tea.WindowSizeMsg{Width: w.w, Height: w.h})
-				m.View()
-				if !is() {
-					t.Fatalf("not open: notice %q\n%s", m.notice, oneScreenText(m))
-				}
-				check(t, m, s.name, w.name)
-			})
-		}
-	}
-}
-
 func busyAnswers(m *Model) []string {
 	var out []string
 	for _, a := range []struct {
@@ -597,54 +581,47 @@ func answersNow(before []string, state string) []string {
 	return out
 }
 
-func TestTheAnswersAboutOpenBoxesAreTheOnesOnRecord(t *testing.T) {
+func TestEveryOpenBoxIsNamedAndTheChecksAnswerAsOnRecord(t *testing.T) {
 	before := busyBefore(t)
+	opened := map[keyHolder]bool{}
 	seen := map[string]bool{}
-	eachKeyState(t, func(t *testing.T, m *Model, state, window string) {
-		name := state + " (" + window + ")"
-		seen[name] = true
-		was, ok := before[name]
-		if !ok {
-			t.Fatalf("RECORD %s => %s", name, strings.Join(busyAnswers(m), " "))
-		}
-		got := busyAnswers(m)
-		slices.Sort(got)
-		if want := answersNow(was, state); !slices.Equal(got, want) {
-			t.Errorf("yes from %v, want %v", got, want)
-		}
-	})
+	for _, s := range allKeyStates() {
+		t.Run(s.name, func(t *testing.T) {
+			m, is := s.open(t)
+			for _, w := range keyWindows {
+				name := s.name + " (" + w.name + ")"
+				seen[name] = true
+				m.Update(tea.WindowSizeMsg{Width: w.w, Height: w.h})
+				m.View()
+				if !is() {
+					t.Fatalf("%s is not open: notice %q\n%s", name, m.notice, oneScreenText(m))
+				}
+				was, recorded := before[name]
+				want, named := stateHolders[s.name]
+				got := busyAnswers(m)
+				slices.Sort(got)
+				if !recorded || !named {
+					t.Fatalf("%s needs a line in %s and in stateHolders: %q has the keys, yes from %v", name, busyBeforeFile, m.keyHolder(), got)
+				}
+				if holder := m.keyHolder(); holder != want {
+					t.Errorf("%s: %q has the keys, want %q", name, holder, want)
+				}
+				if now := answersNow(was, s.name); !slices.Equal(got, now) {
+					t.Errorf("%s: yes from %v, want %v", name, got, now)
+				}
+				free := want == holdNone || want == holdInbox || want.kind() == kindShown || want.kind() == kindWait
+				if m.waitBusy() == free {
+					t.Errorf("%s: waitBusy %v with %q open", name, !free, want)
+				}
+				for h := holdNone + 1; h < holdEnd; h++ {
+					opened[h] = opened[h] || m.holds(h)
+				}
+			}
+		})
+	}
 	for name := range before {
 		if !seen[name] {
 			t.Errorf("%s is on record but nothing opens it", name)
-		}
-	}
-}
-
-func TestEveryOpenBoxIsNamedAndBusy(t *testing.T) {
-	opened := map[keyHolder]bool{}
-	seen := map[string]bool{}
-	eachKeyState(t, func(t *testing.T, m *Model, state, window string) {
-		seen[state] = true
-		want, ok := stateHolders[state]
-		if !ok {
-			t.Fatalf("%q has the keys: say in stateHolders which box %s opens", m.keyHolder(), state)
-		}
-		if got := m.keyHolder(); got != want {
-			t.Errorf("%q has the keys, want %q", got, want)
-		}
-		for h := holdNone + 1; h < holdEnd; h++ {
-			if m.holds(h) {
-				opened[h] = true
-			}
-		}
-		free := want == holdNone || want == holdInbox || want.kind() == kindShown || want.kind() == kindWait
-		if got := m.waitBusy(); got == free {
-			t.Errorf("waitBusy %v with %q open", got, want)
-		}
-	})
-	for state := range stateHolders {
-		if !seen[state] {
-			t.Errorf("nothing opens %q", state)
 		}
 	}
 	for h := holdNone + 1; h < holdEnd; h++ {
