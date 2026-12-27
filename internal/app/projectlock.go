@@ -384,14 +384,11 @@ func (m *Model) keysElsewhere(key string) bool {
 	return false
 }
 
+var heldBoxes = openBoxes.with(holdInbox).without(holdDiffKeys)
+
 // heldBusy reports whether something that takes answers is open: a question,
 // a panel, a picker, the reply box, a review, Settings or the inbox.
-func (m *Model) heldBusy() bool {
-	return m.oneOverlayOpen() || m.agentPickerOpen() || m.reviewHasKeys() || m.inboxShowing() ||
-		m.agents.ReplyOpen() || m.claudePromptOpen() || m.agents.AnswerModeOn() || m.agents.ProjectAskOn() ||
-		m.tv.ConfirmOpen() || m.tv.StopPending() || m.tv.RestorePending() ||
-		m.closeAsking() || m.view == common.ViewSettings
-}
+func (m *Model) heldBusy() bool { return m.anyHolds(heldBoxes) }
 
 // heldWords are the palette words that run while the project is held
 // elsewhere (the command choke point, runPalette).
