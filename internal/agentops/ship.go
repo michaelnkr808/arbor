@@ -746,7 +746,7 @@ func (m *State) SettlePause() (name, resumeID string, stopped, ok bool) {
 		return "", "", false, false
 	}
 	out := f.pause.run()
-	return f.Plan.ChildName, f.Plan.ResumeID, out.Err == nil && out.StopErr == nil && strings.HasPrefix(out.Stop, "was stopped"), true
+	return f.Plan.ChildName, f.Plan.ResumeID, out.Err == nil && out.StopErr == nil && stopResultOf(out.Stop) == stopStopped, true
 }
 
 // pauseWork is a pause's commit and stop (pauseRun), off the screen thread.
@@ -806,7 +806,7 @@ func stopOwnAgent(ctx context.Context, host Host, runtime, session, pane string,
 		return "", err
 	}
 	if try.Quit {
-		return "was stopped with its own " + k.Quit().Typed, nil
+		return WasStopped + " with its own " + k.Quit().Typed, nil
 	}
 	return stop, nil
 }
@@ -836,7 +836,7 @@ func (m *State) handlePauseDone(msg pauseDoneMsg) {
 		m.host.LogEvent("Agent " + common.Quoted(p.ChildName) + ": pause refused (" + common.CleanLine(msg.StopErr.Error(), 100) + ")")
 		return
 	}
-	if !strings.HasPrefix(msg.Stop, "was stopped") {
+	if stopResultOf(msg.Stop) != stopStopped {
 		// Arbor's own pane was not the one stopped (it had ended, or another
 		// agent has its name): nothing is saved and nothing is paused.
 		m.host.SetNotice("Not paused: " + p.ChildName + ": the agent Arbor started " + common.CleanLine(msg.Stop, 120) + "." + saved)

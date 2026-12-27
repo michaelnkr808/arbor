@@ -643,19 +643,7 @@ func (m *State) beginRestartAll(leaveByHand bool) tea.Cmd {
 	}
 	run := m.planRestartMany(rows, leaveByHand)
 	if len(run.Items) == 0 {
-		why := "No agent can be restarted right now"
-		if len(run.ByHand) > 0 && run.Workers == 0 && len(run.Skipped) == 0 {
-			why += " (" + run.byHandWords() + ")"
-		} else if run.Workers > 0 && len(run.Skipped) == 0 {
-			why += " (" + common.Plural(run.Workers, "crew worker") + " belong to their leads)"
-		} else if len(run.Skipped) > 0 {
-			ex := run.example()
-			why += " (" + common.Plural(len(run.Skipped), "agent") + " skipped, for example " + ex.Name + ": " + ex.Why + ")"
-		}
-		if len(run.ByHand) > 0 && !strings.Contains(why, "left out") {
-			why += "; " + run.byHandWords()
-		}
-		m.host.SetNotice(why)
+		m.host.SetNotice("No agent can be restarted right now" + run.noneDetail())
 		return nil
 	}
 	m.fold = &agentFold{Phase: foldReady, Mode: modeRestartAll, Restart: run}
@@ -702,6 +690,23 @@ func (r *restartRun) leftWords() string {
 		all = append(all, it.Left)
 	}
 	return tracking.LeftList(all)
+}
+
+func (r *restartRun) noneDetail() string {
+	detail := ""
+	switch {
+	case len(r.Skipped) > 0:
+		ex := r.example()
+		detail = " (" + common.Plural(len(r.Skipped), "agent") + " skipped, for example " + ex.Name + ": " + ex.Why + ")"
+	case r.Workers > 0:
+		detail = " (" + common.Plural(r.Workers, "crew worker") + " belong to their leads)"
+	case len(r.ByHand) > 0:
+		return " (" + r.byHandWords() + ")"
+	}
+	if len(r.ByHand) > 0 {
+		detail += "; " + r.byHandWords()
+	}
+	return detail
 }
 
 func (r *restartRun) byHandWords() string {
@@ -930,7 +935,7 @@ func (m *State) restartStep(i int) tea.Cmd {
 					out.Err = nil
 				}
 			}
-			if out.Err == nil || !strings.Contains(out.Err.Error(), "running right now") ||
+			if out.Err == nil || !errors.Is(out.Err, tmuxdesk.ErrConversationRuns) ||
 				time.Since(start) > restartRetryFor || ctx.Err() != nil {
 				if out.Err == nil && out.Pane.First.PID > 1 {
 					why, unsure := resumeEndedAtOnce(ctx, identify, out.Pane.First.PID, out.Pane.First.Start, startedGone(host))
@@ -966,7 +971,7 @@ func restartStop(ctx context.Context, host Host, it restartItem) error {
 	if err != nil {
 		return err
 	}
-	if !strings.HasPrefix(stop, "was stopped") {
+	if stopResultOf(stop) != stopStopped {
 		return fmt.Errorf("the agent Arbor started %s", common.CleanLine(stop, 100))
 	}
 	return nil

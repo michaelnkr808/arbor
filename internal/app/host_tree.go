@@ -521,7 +521,7 @@ func (h treeHost) StopStartedAgent(ctx context.Context, session, pane string, pi
 	}
 	switch out {
 	case tmuxdesk.Stopped:
-		return "was stopped", nil
+		return agentops.WasStopped, nil
 	case tmuxdesk.NameTaken:
 		return "had already ended (another agent now has its tmux name and was left alone)", nil
 	case tmuxdesk.AlreadyGone:
@@ -548,7 +548,7 @@ func (h treeHost) QuitStartedAgent(ctx context.Context, session, pane string, pi
 	case try.Quit:
 		return "quit with its own " + q.Typed, try, nil
 	case out == tmuxdesk.Stopped:
-		return "was stopped", try, nil
+		return agentops.WasStopped, try, nil
 	case out == tmuxdesk.NameTaken:
 		return "had already ended (another agent now has its tmux name and was left alone)", try, nil
 	}

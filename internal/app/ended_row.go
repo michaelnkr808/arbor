@@ -17,7 +17,7 @@ func (h treeHost) StopEndedAgentPane(ctx context.Context, session, pane string, 
 	}
 	switch out {
 	case tmuxdesk.Stopped:
-		return "was closed", nil
+		return agentops.WasClosed, nil
 	case tmuxdesk.NameTaken:
 		return "had already closed (another agent now has its tmux name and was left alone)", nil
 	case tmuxdesk.AlreadyGone:

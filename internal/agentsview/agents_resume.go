@@ -5,11 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -95,7 +95,7 @@ func (m *State) resumeConversation(runtime, id, dir string, reported bool, found
 		if why := m.runsBehind(pid); why != "" {
 			return "", errors.New(why)
 		}
-		return "", errors.New("that conversation is running right now (process " + strconv.Itoa(pid) + "); resuming it would start a second copy writing the same transcript")
+		return "", fmt.Errorf("that conversation is %w (process %d); resuming it would start a second copy writing the same transcript", tmuxdesk.ErrConversationRuns, pid)
 	}
 	sdirs := claudeSessionDirs(home, dir)
 	if len(sdirs) == 0 {
@@ -107,7 +107,7 @@ func (m *State) resumeConversation(runtime, id, dir string, reported bool, found
 			if why := m.runsBehind(pid); why != "" {
 				return "", errors.New(why)
 			}
-			return "", errors.New("its conversation went on as " + next + ", which is running right now (process " + strconv.Itoa(pid) + "); resuming it would start a second copy")
+			return "", fmt.Errorf("its conversation went on as %s, which is %w (process %d); resuming it would start a second copy", next, tmuxdesk.ErrConversationRuns, pid)
 		}
 		id = next
 		sdir = sessionDirHolding(sdirs, id)
