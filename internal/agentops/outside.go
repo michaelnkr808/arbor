@@ -142,6 +142,7 @@ type outsideResumeMsg struct {
 	Held     string
 	HeldOpen bool
 	Left     tracking.Left
+	Answer   *Answer
 }
 
 // resumable reports whether w resumes this node: an agent that was an adopted
@@ -232,7 +233,7 @@ func (m *State) handleOutsideStop(msg outsideStopMsg) {
 // its own conversation, in the folder it worked in.
 func (m *State) startOutsideResume(n *tree.Node) tea.Cmd {
 	if k := programs.ByRuntime(n.AgentRuntime); !k.Learns(programs.ConversationListed) {
-		m.host.SetNotice(agentName(n) + ": Arbor starts only Claude Code this way, and this is a " + k.Name + " agent, so nothing was started")
+		m.refuse(Outcome{Kind: NotBack, Name: agentName(n), Reason: "Arbor starts only Claude Code this way, and this is a " + k.Name + " agent, so nothing was started"})
 		return nil
 	}
 	id, dir, name, host, nodeID, project := n.ResumeID, n.ClaudeCwd, agentName(n), m.host, n.ID, m.host.Project().ID
@@ -240,20 +241,20 @@ func (m *State) startOutsideResume(n *tree.Node) tea.Cmd {
 	// the answer. This resume opens no pane, so the claim is also what keeps
 	// a second w here from starting it again meanwhile.
 	key := startClaimKey(n, project)
-	if why := m.claimStart(key, name); why != "" {
-		m.host.SetNotice(why)
+	if claim := m.claimStart(key, name); claim.Kind != NoOutcome {
+		m.refuse(claim)
 		return nil
 	}
-	identify, runs, panes, held := m.host.Identifier(), m.host.ConversationCheck(), m.host.PaneReader(), n.Process.TmuxSession
+	identify, runs, panes, held := m.host.Identifier(), m.conversationHeld(), m.host.PaneReader(), n.Process.TmuxSession
 	left := m.leftOutIn(n, name, id, dir)
 	m.host.SetNotice("Resuming " + name + "... (checking that no other Claude has its conversation)" + left.Words())
-	launched := tracking.LaunchedOf(n)
+	launched, answer := tracking.LaunchedOf(n), m.asked
 	job := m.trackStart(key, name, func() tea.Msg {
 		ctx, cancel := context.WithTimeout(tracking.StartAgainContext(tracking.WithLaunched(context.Background(), launched), left.Barred), 3*foldTimeout)
 		defer cancel()
-		out := outsideResumeMsg{NodeID: nodeID, Project: project, ClaimKey: key, Held: held, Left: left}
-		if why := conversationRuns(runs, id, dir); why != "" {
-			out.Err = errors.New(why)
+		out := outsideResumeMsg{NodeID: nodeID, Project: project, ClaimKey: key, Held: held, Left: left, Answer: answer}
+		if err := runs(id, dir); err != nil {
+			out.Err = err
 			return out
 		}
 		out.Pane.Session, out.Pane.ID, out.Pane.First.PID, out.Err = host.ResumeAgent(ctx, tree.RuntimeClaude, id, dir, name, false) // Arbor did not start it: never skip
@@ -305,7 +306,7 @@ func (m *State) handleOutsideResume(msg outsideResumeMsg) {
 	}
 	name := agentName(n)
 	if msg.Err != nil {
-		m.host.SetNotice(startNotice("Not resumed:", name, msg.Err, 400, ". It stays stopped"))
+		m.tell(msg.Answer, startOutcome(notResumedLead, name, msg.Err, 400, "", ". It stays stopped"))
 		return
 	}
 	if n.Status == tree.StatusKilled {
@@ -325,11 +326,12 @@ func (m *State) handleOutsideResume(msg outsideResumeMsg) {
 	_ = t.SetClaudeState(n.ID, "", tree.StatusIdle)
 	m.host.Persist()
 	m.host.LogEvent("Agent " + common.Quoted(name) + " resumed in " + n.ClaudeCwd + lost)
-	note := lost + resumedWhere(msg.Held, msg.Pane.Session, msg.HeldOpen)
+	kind, note := CameBack, lost+resumedWhere(msg.Held, msg.Pane.Session, msg.HeldOpen)
 	if msg.Unsure != "" {
+		kind = CameBackUnsure
 		note += ". " + msg.Unsure
 	}
-	m.host.SetNotice("Resumed " + name + " in " + homeShort(n.ClaudeCwd) + ", continuing its own conversation" + note + msg.Left.WayOut(name))
+	m.tell(msg.Answer, cameBack(kind, name, " in "+homeShort(n.ClaudeCwd)+", continuing its own conversation"+note+msg.Left.WayOut(name)))
 }
 
 // outsideStopKey is the y/n answer of the stronger question; it returns the
