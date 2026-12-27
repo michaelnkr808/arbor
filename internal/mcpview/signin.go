@@ -2,15 +2,15 @@ package mcpview
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"sort"
-	"sync"
-)
 
-var signInMu sync.Mutex
+	"github.com/michaelnkr808/arbor/internal/filelock"
+)
 
 // This file keeps what Arbor has said about signing in to a remote MCP
 // server: which servers the person turned the notice off for, and which
@@ -59,66 +59,49 @@ func (s SignIn) WasTold(program, name string) bool {
 	return slices.Contains(s.Told, SignInKey(program, name))
 }
 
-func saveSignIn(home string, s SignIn) error {
-	sort.Strings(s.Off)
-	sort.Strings(s.Told)
-	if len(s.Told) > maxSignInKeys {
-		s.Told = s.Told[len(s.Told)-maxSignInKeys:]
-	}
-	data, err := json.Marshal(s)
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(home, 0o700); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(home, signInFile+".*.tmp")
-	if err != nil {
-		return err
-	}
-	_, werr := tmp.Write(data)
-	cerr := tmp.Close()
-	if werr != nil || cerr != nil {
-		os.Remove(tmp.Name())
-		if werr != nil {
-			return werr
+var errSignInBusy = errors.New("another Arbor window is saving " + signInFile + ", try again")
+
+func changeSignIn(home string, change func(*SignIn)) error {
+	path := filepath.Join(home, signInFile)
+	return filelock.Update(path, errSignInBusy, func(now []byte) ([]byte, error) {
+		var s SignIn
+		if len(now) > maxSignInRead {
+			return nil, filelock.Unreadable(path, errors.New("it is too large"))
 		}
-		return cerr
-	}
-	if err := os.Chmod(tmp.Name(), 0o600); err != nil {
-		os.Remove(tmp.Name())
-		return err
-	}
-	if err := os.Rename(tmp.Name(), filepath.Join(home, signInFile)); err != nil {
-		os.Remove(tmp.Name())
-		return err
-	}
-	return nil
+		if now != nil {
+			if err := json.Unmarshal(now, &s); err != nil {
+				return nil, filelock.Unreadable(path, err)
+			}
+		}
+		change(&s)
+		sort.Strings(s.Off)
+		sort.Strings(s.Told)
+		if len(s.Told) > maxSignInKeys {
+			s.Told = s.Told[len(s.Told)-maxSignInKeys:]
+		}
+		return json.Marshal(s)
+	})
 }
 
 // SetSignInOff turns the notice off (or on again) for a server, for every
 // program, and saves it.
 func SetSignInOff(home, name string, off bool) error {
-	signInMu.Lock()
-	defer signInMu.Unlock()
-	s := LoadSignIn(home)
-	s.Off = slices.DeleteFunc(s.Off, func(n string) bool { return n == name })
-	if off {
-		s.Off = append(s.Off, name)
-	}
-	return saveSignIn(home, s)
+	return changeSignIn(home, func(s *SignIn) {
+		s.Off = slices.DeleteFunc(s.Off, func(n string) bool { return n == name })
+		if off {
+			s.Off = append(s.Off, name)
+		}
+	})
 }
 
 // MarkSignInTold saves that the notice was said for these servers and
 // program.
 func MarkSignInTold(home, program string, names ...string) error {
-	signInMu.Lock()
-	defer signInMu.Unlock()
-	s := LoadSignIn(home)
-	for _, n := range names {
-		if k := SignInKey(program, n); !slices.Contains(s.Told, k) {
-			s.Told = append(s.Told, k)
+	return changeSignIn(home, func(s *SignIn) {
+		for _, n := range names {
+			if k := SignInKey(program, n); !slices.Contains(s.Told, k) {
+				s.Told = append(s.Told, k)
+			}
 		}
-	}
-	return saveSignIn(home, s)
+	})
 }

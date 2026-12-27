@@ -1190,7 +1190,7 @@ func (m *State) startAgentInWorktree(plan *wherePlan) tea.Cmd {
 		m.host.SetNotice(problem)
 		return nil
 	}
-	m.rememberPick(c)
+	unsaved := m.rememberPick(c)
 	g, err := m.branchGit()
 	if err != nil {
 		m.host.SetNotice(err.Error())
@@ -1203,7 +1203,7 @@ func (m *State) startAgentInWorktree(plan *wherePlan) tea.Cmd {
 	m.agents.StartingAgent = true
 	m.notePick(opts.Name)
 	m.notePickerBack(requested, c)
-	m.host.SetNotice("Starting " + common.CleanLine(name, common.MaxTitleRunes) + " in a new worktree...")
+	m.host.SetNotice("Starting " + common.CleanLine(name, common.MaxTitleRunes) + " in a new worktree..." + unsaved)
 	return func() tea.Msg {
 		cctx, cancel := context.WithTimeout(ctx, timeout+time.Minute)
 		defer cancel()

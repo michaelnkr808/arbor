@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/michaelnkr808/arbor/internal/common"
@@ -49,7 +50,8 @@ type mcpSignInState struct {
 	told map[string]bool
 	// saves counts the writes of what was said that still run: the file is
 	// written off the screen's thread, and read by the poll.
-	saves sync.WaitGroup
+	saves   sync.WaitGroup
+	unsaved atomic.Pointer[string]
 }
 
 var signInOrder = []string{workspace.MCPCodex, workspace.MCPOpenCode, workspace.MCPMuse, workspace.MCPClaude}
@@ -109,6 +111,10 @@ func (m *State) tellMCPSignIn() {
 	if st.plan != nil || (n != "" && n != st.said) {
 		return
 	}
+	if why := st.unsaved.Swap(nil); why != nil {
+		m.host.SetNotice("The sign-in notice could not be saved: " + *why)
+		return
+	}
 	cands := m.signInCandidates()
 	if len(cands) == 0 {
 		return
@@ -155,7 +161,10 @@ func (m *State) endSignInOffer(told bool) {
 	st.saves.Add(1)
 	go func() {
 		defer st.saves.Done()
-		_ = mcpview.MarkSignInTold(home, word, names...)
+		if err := mcpview.MarkSignInTold(home, word, names...); err != nil {
+			why := common.CleanLine(err.Error(), 160)
+			st.unsaved.Store(&why)
+		}
 	}()
 }
 

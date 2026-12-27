@@ -1,13 +1,13 @@
 package keys
 
 import (
-	"context"
+	"bytes"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -468,7 +468,7 @@ func homeInUse(path string) bool {
 		return false
 	}
 	for _, e := range entries {
-		if e.Name() != ".DS_Store" && e.Name() != filepath.Base(settingsLockPath(path)) {
+		if e.Name() != ".DS_Store" && e.Name() != filepath.Base(filelock.LockPath(path)) {
 			return true
 		}
 	}
@@ -479,48 +479,34 @@ func SeedSettings(path string) error {
 	if _, err := os.Stat(path); err == nil || !errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
-	lock, err := lockSettings(path)
-	if err != nil {
-		return err
-	}
-	defer lock.Close()
-	if _, err := os.Stat(path); err == nil || !errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	return SaveSettings(path, DefaultSettings())
+	return filelock.Update(path, ErrSettingsBusy, func(now []byte) ([]byte, error) {
+		if now != nil {
+			return nil, nil
+		}
+		return settingsFile(DefaultSettings(), nil)
+	})
 }
-
-const settingsLockWait = 300 * time.Millisecond
 
 var ErrSettingsBusy = errors.New("another Arbor window is saving the settings, try again")
 
-func settingsLockPath(path string) string { return path + ".lock" }
-
-func lockSettings(path string) (*os.File, error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return nil, err
-	}
-	return filelock.Take(context.Background(), settingsLockPath(path), settingsLockWait, ErrSettingsBusy)
-}
-
 func UpdateSettings(path string, missing Settings, change func(*Settings)) (Settings, error) {
-	lock, err := lockSettings(path)
-	if err != nil {
-		return Settings{}, err
-	}
-	defer lock.Close()
-	next, err := LoadSettings(path)
-	if err != nil {
-		return Settings{}, fmt.Errorf("%s can't be read, so it was left as it is: %w", filepath.Base(path), err)
-	}
-	if !next.FromFile {
+	var next Settings
+	err := filelock.Update(path, ErrSettingsBusy, func(now []byte) ([]byte, error) {
 		next = missing.Clone()
-	}
-	change(&next)
-	if err := SaveSettings(path, next); err != nil {
+		var others map[string]json.RawMessage
+		if now != nil {
+			var err error
+			if next, others, err = parseSettings(now); err != nil {
+				return nil, filelock.Unreadable(path, err)
+			}
+		}
+		change(&next)
+		return settingsFile(next, others)
+	})
+	if err != nil {
 		return Settings{}, err
 	}
-	return next, nil
+	return next.usable(), nil
 }
 
 // LoadSettings reads the settings file. A missing file gives the defaults.
@@ -536,18 +522,27 @@ func LoadSettings(path string) (Settings, error) {
 	if err != nil {
 		return Settings{}, err
 	}
+	s, _, err := parseSettings(data)
+	if err != nil {
+		return Settings{}, err
+	}
+	return s.usable(), nil
+}
+
+func parseSettings(data []byte) (Settings, map[string]json.RawMessage, error) {
 	// Start from the defaults: json.Unmarshal leaves a field alone when the
 	// file does not mention it, so an old file keeps the new settings' defaults.
 	s := DefaultSettings()
 	if err := json.Unmarshal(data, &s); err != nil {
-		return Settings{}, err
+		return Settings{}, nil, err
 	}
 	s.FromFile = true
 	var seen map[string]json.RawMessage
-	if json.Unmarshal(data, &seen) == nil {
-		if _, ok := seen["codex_auto_review_off"]; !ok {
-			s.CodexAutoReviewOff = false
-		}
+	if err := json.Unmarshal(data, &seen); err != nil {
+		return Settings{}, nil, err
+	}
+	if _, ok := seen["codex_auto_review_off"]; !ok {
+		s.CodexAutoReviewOff = false
 	}
 	// The one queue setting the autopilot still uses: an older Arbor saved
 	// the weekly hard stop as queue_hard_ceiling. It is the hard stop until
@@ -566,41 +561,92 @@ func LoadSettings(path string) (Settings, error) {
 	if s.Efforts == nil {
 		s.Efforts = map[string]string{}
 	}
-	switch {
-	case s.Provider == "":
+	if s.Provider == "" {
 		s.Provider = ClaudeCode
-	case !Known(s.Provider):
+	}
+	maps.DeleteFunc(seen, func(key string, _ json.RawMessage) bool { return ownKey(key) })
+	return s, seen, nil
+}
+
+var droppedKeys = []string{"ui", "chosen", "last_api", "queue_hard_ceiling"}
+
+func ownKey(key string) bool {
+	same := func(name string) bool { return strings.EqualFold(name, key) }
+	if slices.ContainsFunc(droppedKeys, same) {
+		return true
+	}
+	for _, f := range reflect.VisibleFields(reflect.TypeFor[Settings]()) {
+		if name, _, _ := strings.Cut(f.Tag.Get("json"), ","); same(name) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s Settings) usable() Settings {
+	s = s.Clone()
+	if !Known(s.Provider) {
 		s.Provider = ClaudeCode // a provider Arbor does not have (a typo): use Claude Code
 	}
-	// Models and efforts of providers Arbor does not have are dropped.
 	maps.DeleteFunc(s.Models, func(id, _ string) bool { return !Known(id) })
 	maps.DeleteFunc(s.Efforts, func(id, _ string) bool { return !Known(id) })
-	return s, nil
+	return s
+}
+
+func (s Settings) withUnknownOf(now Settings) Settings {
+	s = s.Clone()
+	if !Known(now.Provider) && s.Provider == ClaudeCode {
+		s.Provider = now.Provider
+	}
+	for _, m := range []struct{ to, from map[string]string }{{s.Models, now.Models}, {s.Efforts, now.Efforts}} {
+		for id, v := range m.from {
+			if _, has := m.to[id]; !has && !Known(id) {
+				m.to[id] = v
+			}
+		}
+	}
+	return s
+}
+
+func settingsFile(s Settings, others map[string]json.RawMessage) ([]byte, error) {
+	data, err := json.Marshal(s)
+	if err != nil {
+		return nil, err
+	}
+	if len(others) > 0 {
+		more, err := json.Marshal(others)
+		if err != nil {
+			return nil, err
+		}
+		data = append(append(data[:len(data)-1], ','), more[1:]...)
+	}
+	var out bytes.Buffer
+	if err := json.Indent(&out, data, "", "  "); err != nil {
+		return nil, err
+	}
+	return out.Bytes(), nil
 }
 
 // SaveSettings writes the file atomically: it writes a temporary file next to
 // it and renames it into place, so a crash never leaves half a file.
 func SaveSettings(path string, s Settings) error {
-	data, err := json.MarshalIndent(s, "", "  ")
+	var others map[string]json.RawMessage
+	switch now, err := os.ReadFile(path); {
+	case errors.Is(err, os.ErrNotExist):
+	case err != nil:
+		return filelock.Unreadable(path, err)
+	default:
+		was, rest, err := parseSettings(now)
+		if err != nil {
+			return filelock.Unreadable(path, err)
+		}
+		s, others = s.withUnknownOf(was), rest
+	}
+	data, err := settingsFile(s, others)
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), "settings-*.tmp")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name()) // no-op after a successful rename
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
+	return filelock.Replace(path, data)
 }
 
 // DefaultHardCeiling is the weekly usage hard stop in percent when the file

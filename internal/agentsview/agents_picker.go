@@ -1160,9 +1160,9 @@ func (m *State) startAgent(c AgentChoice, name string) tea.Cmd {
 	if problem != "" {
 		return m.refuseBack(c, problem)
 	}
-	m.rememberPick(c)
+	unsaved := m.rememberPick(c)
 	m.agents.StartingAgent = true
-	m.host.SetNotice("Starting " + common.CleanLine(name, common.MaxTitleRunes) + "...")
+	m.host.SetNotice("Starting " + common.CleanLine(name, common.MaxTitleRunes) + "..." + unsaved)
 	m.notePick(opts.Name)
 	m.notePickerBack(opts.Name, c)
 	return m.startAgentAt(opts, m.orOpen(c.Target).Id, first, cut, roleOf(c), startPos{named: c.ModelSet}, nil)

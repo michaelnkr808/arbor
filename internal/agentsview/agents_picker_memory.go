@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"slices"
 
+	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/keys"
 	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
@@ -148,22 +149,27 @@ func (p *agentPicker) loadPick() {
 
 // rememberPick keeps a plain start's program, and the model and effort the
 // person picked for it, for the next picker. A start from an identity keeps
-// nothing.
-func (m *State) rememberPick(c AgentChoice) {
+// nothing. It returns what to add to the start's notice when the pick could
+// not be saved, else "".
+func (m *State) rememberPick(c AgentChoice) string {
 	ws := m.host.Workspace()
 	if c.Kind != ChoicePlain || c.Identity != nil || ws == nil {
-		return
+		return ""
 	}
 	k := pickerKind(c.startProgram)
-	mem := ws.PickerMemory()
-	mem.Program = k.ID
-	if c.ModelSet {
-		mem.Models = withEntry(mem.Models, k.ID, c.Model)
+	err := ws.ChangePickerMemory(func(mem *workspace.PickerMemory) {
+		mem.Program = k.ID
+		if c.ModelSet {
+			mem.Models = withEntry(mem.Models, k.ID, c.Model)
+		}
+		if c.EffortSet {
+			mem.Efforts = withEntry(mem.Efforts, k.ID, c.Effort)
+		}
+	})
+	if err != nil {
+		return " The picker could not save this pick: " + common.CleanLine(err.Error(), 160)
 	}
-	if c.EffortSet {
-		mem.Efforts = withEntry(mem.Efforts, k.ID, c.Effort)
-	}
-	_ = ws.SavePickerMemory(mem)
+	return ""
 }
 
 func withEntry(in map[string]string, key, value string) map[string]string {
