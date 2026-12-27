@@ -9,6 +9,7 @@ import (
 	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/machines"
 	"github.com/michaelnkr808/arbor/internal/programs"
+	"github.com/michaelnkr808/arbor/internal/ui"
 )
 
 type remotePicker struct {
@@ -217,6 +218,10 @@ func (m *Model) remoteStartLines(width int) []string {
 	}
 	where := common.CleanLine(s.machine, 20)
 	x := p.prog()
+	kind := programs.ByID(programs.IDClaudeCode)
+	if x.Word != "" {
+		kind = programs.ByProgram(x.Word)
+	}
 	start := "Start " + common.CleanLine(x.Name, 30) + " · " + p.modelShown()
 	if p.effort != "" {
 		start += " · " + p.effortShown()
@@ -227,8 +232,9 @@ func (m *Model) remoteStartLines(width int) []string {
 	if x.NoAsk {
 		start += " · does not ask"
 	}
-	if x.Perms == "Permissions: skip" || x.Perms == "" && p.choices.Skip {
-		start += " · skip perms"
+	if x.Perms == "Permissions: skip" || x.Perms == "" && p.choices.Skip && kind.Launch().SkipFlag != "" {
+		const words = "skip perms"
+		start = ui.CutBefore(start+" · ", words, width-2) + words
 	}
 	program := "Program: " + common.CleanLine(x.Name, 30)
 	if x.Refusal != "" {
@@ -246,10 +252,6 @@ func (m *Model) remoteStartLines(width int) []string {
 			mark = "▶ "
 		}
 		lines = append(lines, mark+it)
-	}
-	kind := programs.ByID(programs.IDClaudeCode)
-	if x.Word != "" {
-		kind = programs.ByProgram(x.Word)
 	}
 	perms := "Permissions: " + kind.PermissionWord(p.choices.Skip)
 	if x.Perms != "" {
