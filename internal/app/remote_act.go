@@ -797,7 +797,7 @@ func (m *Model) remoteCloseRun(msg remoteCloseMsg) tea.Cmd {
 	switch {
 	case time.Since(r.At) >= RemoteCloseWait:
 		return nil
-	case m.closing.phase != closeNone || m.closeAll != nil:
+	case m.closeUnderWay():
 		answer(false, "a close is already under way there; try again once it is done")
 		return nil
 	case held != "":
