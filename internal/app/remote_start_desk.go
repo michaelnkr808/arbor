@@ -155,7 +155,7 @@ func (m *Model) remoteStartRun(home string, r remoteStartRequest, now time.Time)
 		}
 	case machines.ActStart:
 		switch {
-		case m.waitBusy() || m.remote.open():
+		case m.waitBusy():
 			answer(false, true, "someone at that computer is in the middle of typing something in Arbor; try again in a moment", nil)
 			return nil
 		case m.hold.elsewhere:

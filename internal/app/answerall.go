@@ -2,8 +2,6 @@ package app
 
 import (
 	tea "github.com/charmbracelet/bubbletea"
-
-	"github.com/michaelnkr808/arbor/internal/common"
 )
 
 // This file is the shell's side of "answer them all" (agentsview/answer_all.go):
@@ -43,13 +41,8 @@ func (m *Model) answerAllGuard() tea.Cmd {
 	return cmd
 }
 
+var dropsAnswerAll = boxesAndPanels.with(holdDiffGone).without(holdAnswerAll, holdLine)
+
 // answerAllFree reports whether nothing but the offer has the keys: the list
 // shows, with no panel, list, question or line of its own open.
-func (m *Model) answerAllFree() bool {
-	return m.view == common.ViewAgents && !m.oneOverlayOpen() && !m.reviewPaneShowing() && !m.reviewHasKeys() &&
-		!m.tv.AgentFoldOpen() && !m.tv.ConfirmOpen() && !m.tv.StopPending() && !m.tv.RestorePending() &&
-		!m.agents.PromptOpen() && !m.agents.ReplyOpen() && !m.agents.AnswerModeOn() && !m.agents.DiffShown() &&
-		!m.agents.NotesTakeKeys() && // a diff that has the keys, or keys held after it went (agentsview/diff_notes.go)
-		!m.oneRecordOpen() && !m.switcherOpen() && !m.helpOpen &&
-		!m.agentPickerOpen() && !m.reviewPickerOpen() && m.closing.phase != closeConfirm
-}
+func (m *Model) answerAllFree() bool { return !m.anyHolds(dropsAnswerAll) }

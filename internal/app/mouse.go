@@ -51,15 +51,10 @@ func (m *Model) mouseClick(x, y int) tea.Cmd {
 	return nil
 }
 
-func (m *Model) mouseCalm() bool {
-	return !m.questionOpen() && !m.line.open() && m.statusPrompt() == "" && m.agentsPromptView() == "" &&
-		!m.quitAsk && m.closing.phase != closeConfirm && !m.remote.open() &&
-		!m.agents.AnswerAllOn() && !m.agents.AnswerModeOn() && !m.agents.ProjectAskOn() && !m.agents.ProjectReplyOpen() &&
-		!m.agents.ReplyOpen() && !m.agents.PromptOpen() && !m.agents.NotesTakeKeys() && m.agents.NotesHoldNotice() == "" &&
-		m.agents.LabelWaiting() == "" && !m.agents.FoldPrefixPending() &&
-		!m.agentPickerOpen() && !m.reviewPickerOpen() && !m.reviewHasKeys() && !m.reviewPaneShowing() &&
-		!m.tv.AgentFoldOpen() && !m.tv.ConfirmOpen() && !m.tv.StopPending() && !m.tv.RestorePending()
-}
+var stopsMouse = keysOfKind(kindAsk).plus(ofRemote).plus(ofPicker).plus(ofReview).plus(ofPrompt).
+	with(holdLabel, holdFoldKey, holdDiffGone, holdLine, holdReply, holdNoteBox, holdDiffKeys, holdFoldPane)
+
+func (m *Model) mouseCalm() bool { return !m.anyHolds(stopsMouse) }
 
 func (m *Model) listClickable() bool {
 	return m.view == common.ViewAgents && !m.oneOverlayOpen() && !m.helpOpen && !m.switcherOpen() &&
