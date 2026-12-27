@@ -1,6 +1,9 @@
 package app
 
 import (
+	"fmt"
+	"os"
+	"os/exec"
 	"strings"
 	"syscall"
 	"testing"
@@ -35,8 +38,32 @@ func (r *foundRig) freshInShell(not int) int {
 	r.t.Helper()
 	r.tmux("send-keys", "-t", r.pane, "-l", r.bin)
 	r.tmux("send-keys", "-t", r.pane, "Enter")
-	r.until("a fresh program in its shell", func() bool { return r.front() == r.k.Process() && r.job() != not })
+	for deadline := time.Now().Add(20 * time.Second); r.front() != r.k.Process() || r.job() == not; time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			r.t.Fatalf("waited for a fresh program in its shell; notice %q, panes:\n%s\n%s", r.m.notice, r.panes(), r.terminal())
+		}
+	}
 	return r.job()
+}
+
+func (r *foundRig) tty() *os.File {
+	r.t.Helper()
+	tty, err := os.OpenFile(r.tmux("display-message", "-p", "-t", r.pane, "#{pane_tty}"), os.O_RDWR|syscall.O_NOCTTY, 0)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return tty
+}
+
+func (r *foundRig) terminal() string {
+	r.t.Helper()
+	tty := r.tty()
+	defer tty.Close()
+	stty := exec.Command("stty", "-a")
+	stty.Stdin = tty
+	modes, _ := stty.CombinedOutput()
+	ps, _ := exec.Command("ps", "-t", strings.TrimPrefix(tty.Name(), "/dev/"), "-o", "pid,ppid,pgid,tpgid,stat,comm").CombinedOutput()
+	return fmt.Sprintf("its screen:\n%s\nits modes:\n%s\nits processes:\n%s", r.tmux("capture-pane", "-p", "-t", r.pane), modes, ps)
 }
 
 func (r *foundRig) heldBelow() (*tree.Node, int) {

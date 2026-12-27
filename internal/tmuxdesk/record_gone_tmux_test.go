@@ -16,8 +16,17 @@ func TestAReplyReachesTheProgramStartedAgainByHandOnceTheOneOnRecordIsGone(t *te
 			eachFrontRig(t, func(t *testing.T, r *frontRig) {
 				ctx := context.Background()
 				first, _ := r.begin(0)
-				if err := syscall.Kill(first.PID, syscall.SIGKILL); err != nil {
+				group, err := syscall.Getpgid(first.PID)
+				if err != nil || group == r.pid {
+					t.Fatalf("group %d of %d: %v", group, first.PID, err)
+				}
+				if err := syscall.Kill(-group, syscall.SIGKILL); err != nil {
 					t.Fatal(err)
+				}
+				for deadline := time.Now().Add(10 * time.Second); !errors.Is(syscall.Kill(-group, 0), syscall.ESRCH); time.Sleep(50 * time.Millisecond) {
+					if time.Now().After(deadline) {
+						t.Fatal("its children still run")
+					}
 				}
 				r.find(r.k, "no "+r.k.Name+" process runs in its pane now")
 				r.run("send-keys", "-R", "-t", r.pane)
@@ -27,7 +36,7 @@ func TestAReplyReachesTheProgramStartedAgainByHandOnceTheOneOnRecordIsGone(t *te
 				if reused {
 					target.RecordPID, target.RecordStart = second.PID, "Tue Dec  1 10:00:00 2020"
 				}
-				_, err := r.d.Reply(ctx, target, r.k.Program, text)
+				_, err = r.d.Reply(ctx, target, r.k.Program, text)
 				for deadline := time.Now().Add(5 * time.Second); !strings.Contains(took(t, dir), text); time.Sleep(50 * time.Millisecond) {
 					if time.Now().After(deadline) {
 						t.Fatalf("it took %q: %v", took(t, dir), err)
