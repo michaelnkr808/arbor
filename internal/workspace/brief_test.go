@@ -157,7 +157,7 @@ func TestComposeBriefPromptLeadReaderPlainAndRole(t *testing.T) {
 		t.Fatal(err)
 	}
 	inHome(rpath)
-	wantReader := "You are the planner.\n\nThis project has a shared brief at " + brief + ", kept by the project lead (plan). Read it before you start and when you pick up new work. Send anything the lead should add to the lead; don't edit the brief yourself.\n"
+	wantReader := "You are the planner.\n\nThis project has a shared brief at " + brief + ", kept by the project lead (plan). Read it before you start and when you pick up new work. Send anything the lead should add to the lead; don't edit the brief yourself. Your lead is plan: report your results to it in a short fixed shape: DONE or BLOCKED, what changed, the check output, where the files are; at most about ten lines.\n"
 	if got := read(rpath); got != wantReader {
 		t.Errorf("reader file:\n%q\nwant\n%q", got, wantReader)
 	}

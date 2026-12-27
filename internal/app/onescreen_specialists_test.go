@@ -91,8 +91,8 @@ func lineWith(lines []string, text string) string {
 	return ""
 }
 
-// Under the lead the specialists are drawn one level in with the tree tee and
-// corner, their workers one further, and the plain agent stays at the top.
+// Under the lead the specialists, then the plain agent, are drawn one level in
+// with the tree tee and corner, their workers one further.
 func TestOneScreenSpecialistsHangUnderTheLead(t *testing.T) {
 	e := specialistScene(t, true)
 	screen := oneScreenText(e.m)
@@ -102,11 +102,11 @@ func TestOneScreenSpecialistsHangUnderTheLead(t *testing.T) {
 	if !strings.Contains(boss, "◆") {
 		t.Errorf("the lead lost its diamond: %q", boss)
 	}
-	if !strings.Contains(lit, "├") || !strings.Contains(rev, "└") {
+	if !strings.Contains(lit, "├") || !strings.Contains(rev, "├") {
 		t.Errorf("specialists lack tree marks:\n%s\n%s", lit, rev)
 	}
-	if strings.Contains(solo, "├") || strings.Contains(solo, "└") {
-		t.Errorf("the plain agent is nested: %q", solo)
+	if !strings.Contains(solo, "└") {
+		t.Errorf("the plain agent is not under the lead: %q", solo)
 	}
 	order := func(name string) int {
 		for i, l := range lines {

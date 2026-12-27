@@ -779,33 +779,76 @@ func (m *State) sortDesk(rows []Row) {
 	}
 }
 
-// specialistIndent is what a specialist's row, and everything folded under
-// it, is drawn one step further in by: the specialists sit under the lead.
-const specialistIndent = "  "
+const underLeadIndent = "  "
 
-// indentSpecialists draws each specialist one step in under the lead, with
-// its own workers' lines (nestCrews put them right after it) one step further
-// in too. It runs after nestCrews. When the lead's row is not on the list (it
-// is stopped, say) there is nothing to sit under, and nothing is indented.
-func (m *State) indentSpecialists(rows []Row) []Row {
-	if !slices.ContainsFunc(rows, m.IsLead) {
+func (m *State) indentUnderLead(rows []Row) []Row {
+	lead := slices.IndexFunc(rows, m.IsLead)
+	if lead < 0 {
 		return rows
 	}
-	under := "" // the key of the specialist whose crew rows follow, "" for none
+	under := false
 	for i := range rows {
 		r := &rows[i]
-		switch {
-		case r.Key != "" && !r.Worker && !r.WorkersGroup && !r.FinishedGroup:
-			under = ""
-			if m.IsSpecialist(*r) {
-				r.Indent = specialistIndent + r.Indent
-				under = r.Key
-			}
-		case under != "" && (r.LeadKey == under || r.LeadKey == "" && r.Header && !r.Head):
-			r.Indent = specialistIndent + r.Indent // a worker, a workers or finished line, or the crew's error note
+		if isAgentRow(*r) && r.Indent == "" {
+			under = i != lead
+		}
+		if under {
+			r.Indent = underLeadIndent + r.Indent
 		}
 	}
 	return rows
+}
+
+func (m *State) UnderLead(block []Row, branched map[string]string) map[string]string {
+	at := slices.IndexFunc(block, m.IsLead)
+	if at < 0 {
+		return branched
+	}
+	lead := block[at].Key
+	here := map[string]bool{}
+	for _, r := range block {
+		here[r.Key] = isAgentRow(r)
+	}
+	out := map[string]string{}
+	for key, up := range branched {
+		if key != lead && here[up] {
+			out[key] = up
+		}
+	}
+	for _, r := range block {
+		if !isAgentRow(r) || r.Worker || r.Key == lead || out[r.Key] != "" {
+			continue
+		}
+		out[r.Key] = firstText(m.workerParentKey(block, r), lead)
+	}
+	for _, r := range block {
+		if out[r.Key] == "" {
+			continue
+		}
+		seen := map[string]bool{}
+		k := r.Key
+		for k != "" && k != lead && !seen[k] {
+			seen[k] = true
+			k = out[k]
+		}
+		if k != lead {
+			out[r.Key] = lead
+		}
+	}
+	return out
+}
+
+func (m *State) workerParentKey(block []Row, r Row) string {
+	parent, ok := m.workerParentOf(r)
+	if !ok {
+		return ""
+	}
+	for _, s := range block {
+		if _, worker := m.workerParentOf(s); !worker && m.rowCalled(s, parent) {
+			return s.Key
+		}
+	}
+	return ""
 }
 
 // ---- showing an agent ----

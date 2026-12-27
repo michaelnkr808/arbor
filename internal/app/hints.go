@@ -54,7 +54,7 @@ func (m *Model) helpFor() ui.HelpView {
 			v.Keys = slices.Insert(v.Keys, i+1, back)
 		}
 		if m.one.overlay == ovNone && !m.inboxShowing() {
-			v.Legend = programLegend()
+			v.Legend = programLegend() + "\n" + ui.PositionLegend()
 		}
 		if m.one.overlay != ovNone { // the overlay panels: Esc, and the keys that work everywhere
 			v.Title = m.one.overlay.name()

@@ -355,33 +355,6 @@ func oneOrder(items []agentsview.Row, parent map[string]string) (out []agentsvie
 	return out, depth
 }
 
-// oneSpecialistsUnderLead is parent with each specialist of the block hung
-// under the project's lead, so oneOrder draws it one level in, with its own
-// workers one more. Without the lead's row in the block nothing is added, and
-// a specialist already nested under another agent stays where it is.
-func (m *Model) oneSpecialistsUnderLead(block []agentsview.Row, parent map[string]string) map[string]string {
-	lead := ""
-	for _, r := range block {
-		if m.agents.IsLead(r) {
-			lead = r.Key
-			break
-		}
-	}
-	if lead == "" {
-		return parent
-	}
-	out := make(map[string]string, len(parent)+2)
-	for k, v := range parent {
-		out[k] = v
-	}
-	for _, r := range block {
-		if _, has := out[r.Key]; !has && m.agents.IsSpecialist(r) {
-			out[r.Key] = lead
-		}
-	}
-	return out
-}
-
 // projectLabel is the name a project heading is drawn with: its own name. An
 // older Arbor on another machine still sends "This project: " in front of
 // one heading; that is dropped.
@@ -504,7 +477,7 @@ func (m *Model) oneLines() []oneLine {
 				Kind: ui.OneAgent, Letter: m.oneLetter(r), Name: r.Name, Where: where[r.ProjectID],
 				State: word, Class: class, Under: under(r),
 				Context: r.Context, ContextTone: m.contextTone(r.Key),
-				Catch: c1, CatchAge: c2, Lead: r.Remote == nil && m.agents.IsLead(r),
+				Catch: c1, CatchAge: c2, Lead: r.Remote == nil && m.agents.IsLead(r), Specialist: m.agents.IsSpecialist(r),
 				Program: oneProgramOf(r),
 			}})
 			lines[len(lines)-1].row = oneTrueState(r, lines[len(lines)-1].row)
@@ -540,7 +513,7 @@ func (m *Model) oneLines() []oneLine {
 			h.row.Level = head.Level // a child project sits one step in under its parent
 			add(h)
 		}
-		items, depth := oneOrder(block, m.oneSpecialistsUnderLead(block, parent))
+		items, depth := oneOrder(block, m.agents.UnderLead(block, parent))
 		blockStart := len(lines)
 		for _, r := range items {
 			d := depth[r.Key]
@@ -557,7 +530,7 @@ func (m *Model) oneLines() []oneLine {
 					Kind: ui.OneAgent, Letter: m.oneLetter(r), Name: r.Name, Where: r.RecentProject,
 					State: word, Class: class, Depth: d, Under: under(r),
 					Context: r.Context, ContextTone: m.contextTone(r.Key),
-					Catch: c1, CatchAge: c2, Lost: tracking.LostMarks(r.Lost), Lead: m.agents.IsLead(r),
+					Catch: c1, CatchAge: c2, Lost: tracking.LostMarks(r.Lost), Lead: m.agents.IsLead(r), Specialist: m.agents.IsSpecialist(r),
 					Mark:    recordMarkOf(r), // a record of a program Arbor does not know (agentsview.recordMark)
 					Program: oneProgramOf(r),
 				}})
@@ -668,6 +641,7 @@ func (m *Model) oneMachineLines(head agentsview.Row, block []agentsview.Row, und
 		h.Fold = "▸"
 	}
 	lines := []oneLine{{row: h, key: head.Key, selectable: true}}
+	above := 1
 	for _, r := range block {
 		ref := r.Remote
 		switch {
@@ -685,11 +659,12 @@ func (m *Model) oneMachineLines(head agentsview.Row, block []agentsview.Row, und
 			lines = append(lines, oneLine{row: ui.OneRow{Kind: ui.OneNote, Name: strings.TrimSpace(r.Name), Depth: 2}})
 		case ref.CrewWorker && oneIsFoldLine(r.Name): // a lead's workers or finished line
 			fold, text := oneWorkersText(r.Name)
-			lines = append(lines, oneLine{key: r.Key, selectable: true, row: ui.OneRow{Kind: ui.OneNote, Fold: fold, Name: text, Depth: 2}})
+			lines = append(lines, oneLine{key: r.Key, selectable: true, row: ui.OneRow{Kind: ui.OneNote, Fold: fold, Name: text, Depth: above + 1}})
 		default:
-			depth := 1
-			if r.Indent != "" || ref.CrewWorker {
-				depth = 2
+			depth := above + 1
+			if !ref.CrewWorker {
+				depth = 1 + (len(r.Indent)-len(strings.TrimLeft(r.Indent, " ")))/2
+				above = depth
 			}
 			look := r
 			look.Dim = ref.Terminal // faint for staleness is drawn by Faint, not by the state word
