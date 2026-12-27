@@ -420,7 +420,7 @@ func findProcess(ctx context.Context, d agentDelete, finder AgentFinder, readPS 
 		}
 	}
 	if d.Resumed && (found.PID != d.Below.pid || d.Below.start != "" && !claudecode.SameProcess(found.PID, d.Below.start, claudecode.FromTable(starts))) {
-		return cant("the process below the shell now is not the one Arbor has on record")
+		return foundProcess{}, "The program below its shell now is not the one Arbor has on record, so nothing was ended: quit it in its own pane, then press d again"
 	}
 	return foundProcess{FoundAgent: found, PaneStart: starts[found.PanePID], Start: starts[found.PID]}, ""
 }

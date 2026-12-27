@@ -1735,22 +1735,27 @@ func isClaudeArgs(line string) bool { return ClaudeAt(strings.Fields(line)) >= 0
 // terminal's foreground group (the shell's is), so keys typed into the pane go
 // to the shell and it is refused.
 func (d *Desk) foregroundIn(ctx context.Context, pid int, pane string) bool {
+	front, err := d.frontIn(ctx, pid, pane)
+	return err == nil && front
+}
+
+func (d *Desk) frontIn(ctx context.Context, pid int, pane string) (bool, error) {
 	if d.ReadJob == nil {
-		return false
+		return false, ErrProcessUnread
 	}
 	out, err := d.tmux(ctx, d.Timeout, "display-message", "-p", "-t", pane, "#{pane_id}\t#{pane_tty}")
 	if err != nil {
-		return false
+		return false, err
 	}
 	id, tty, _ := strings.Cut(strings.TrimRight(out, "\n"), "\t")
 	if id != pane || !strings.HasPrefix(tty, "/dev/") {
-		return false
+		return false, ErrProcessUnread
 	}
 	job, err := d.ReadJob(ctx, pid)
 	if err != nil {
-		return false
+		return false, err
 	}
-	return job.PGID > 1 && job.PGID == job.TPGID && job.TTY != "" && "/dev/"+strings.TrimPrefix(job.TTY, "/dev/") == tty
+	return job.PGID > 1 && job.PGID == job.TPGID && job.TTY != "" && "/dev/"+strings.TrimPrefix(job.TTY, "/dev/") == tty, nil
 }
 
 // Job is how a process stands on its terminal: its process group, the

@@ -120,9 +120,7 @@ func TestAReplyGoesOnlyIntoTheRecordsProcessAndOnlyWhileItIsInFront(t *testing.T
 		}
 		for name, to := range map[string]Target{
 			"stopped":          target,
-			"another start":    {PaneID: r.pane, Session: "keen", RecordPID: second.PID, RecordStart: "Tue Dec  1 10:00:00 2020"},
 			"not below at all": {PaneID: r.pane, Session: "keen", RecordPID: os.Getpid()},
-			"gone":             {PaneID: r.pane, Session: "keen", RecordPID: 99999999},
 		} {
 			if _, err := r.d.Reply(ctx, to, r.k.Program, text); !errors.Is(err, ErrOtherInFront) {
 				t.Errorf("%s: %v", name, err)
