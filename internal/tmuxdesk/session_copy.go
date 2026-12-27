@@ -50,7 +50,7 @@ func (d *Desk) copyForFork(ctx context.Context, program string, o StartOptions) 
 
 func copyUnavailable(ctx context.Context, program string, k programs.Kind) string {
 	flag := k.Launch().ForkFlag
-	help, err := readHelp(ctx, program)
+	help, err := readHelpOf(ctx, k, program)
 	switch {
 	case err != nil:
 		return fmt.Sprintf("Arbor could not read %s's help to see whether it can copy a session, so nothing was started: %s", k.Name, cutLine(err.Error(), 120))

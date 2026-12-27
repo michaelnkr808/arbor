@@ -17,6 +17,8 @@ import (
 	"github.com/michaelnkr808/arbor/internal/tree"
 )
 
+const notInTmux = "Arbor didn't start this agent in tmux, so it can't "
+
 type SessionShower interface {
 	ShownSession(ctx context.Context, n *tree.Node, dir string, taken, past []string) (id, why string)
 }
@@ -127,8 +129,11 @@ func (m *State) shownLook(n *tree.Node, own string) func() (id, why string) {
 
 func (m *State) SessionToCopy(n *tree.Node, was string) (id, why string, still func() string) {
 	k := programs.ByRuntime(n.AgentRuntime)
-	if !runsNow(n) || n.Process.TmuxPane == "" {
-		return "", cantTell(k, "Arbor has not seen it running in a tmux pane of its own (try again in a moment)"), nil
+	switch {
+	case n.Paused || n.StoppedByRestart:
+		return "", "it is not running; bring it back first", nil
+	case n.Process.TmuxPane == "" || n.Process.TmuxPID <= 1:
+		return "", notInTmux + "tell which session is on its screen; start a new agent with c and branch that one", nil
 	}
 	if id, why = m.conversationNow(n); why == "" {
 		why = movedOn(k, was, id)

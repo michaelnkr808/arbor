@@ -220,7 +220,7 @@ func (m *State) planFolder(n *tree.Node) (foldPlan, string) {
 		// Said before the folder: an agent Arbor has no start record of (a
 		// claude --resume of an agent's conversation in another terminal, say)
 		// is not Arbor's to stop, whatever its folder.
-		return foldPlan{}, "Arbor didn't start this agent in tmux, so it can't stop it to pause it"
+		return foldPlan{}, notInTmux + "stop it to pause it"
 	case dir == "" || !filepath.IsAbs(dir):
 		return foldPlan{}, "Arbor doesn't know which folder this agent works in, so it can't pause it"
 	}
@@ -510,7 +510,7 @@ func (m *State) startPause(n *tree.Node) tea.Cmd {
 		return nil
 	}
 	if plan.Session == "" || plan.Pane == "" || plan.PID <= 0 {
-		m.host.SetNotice("Arbor didn't start this agent in tmux, so it can't stop it to pause it")
+		m.host.SetNotice(notInTmux + "stop it to pause it")
 		return nil
 	}
 	if why := m.pauseBackgroundWhy(plan.ChildName, pauseProcessPID(n)); why != "" {

@@ -98,7 +98,12 @@ question:
    shows, found the way `w` finds it, not merely the one on its record. It looks
    at `b`, at Enter and right before the copy. When it can't tell which session
    is shown, or the agent moved to another one after `b` (with `/new`, say),
-   nothing is branched and Arbor says why.
+   nothing is branched and Arbor says why. So `b` refuses an OpenCode agent
+   wherever `w` does: with OpenCode's terminal titles off, in a used session
+   that has no title, or with two sessions of one name in the folder. Right
+   after `/new` in Grok Build, before any message, its list still names only the
+   old session, and that is the one copied: send a message first to branch the
+   new one.
    Antigravity and Muse Code can copy a conversation too, but Arbor hasn't built
    branching them yet, so `b` on one says so.
 

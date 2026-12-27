@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/michaelnkr808/arbor/internal/common"
+	"github.com/michaelnkr808/arbor/internal/programs"
 )
 
 // Whether the installed Claude Code knows --session-id, asked once per run.
@@ -41,13 +42,22 @@ const helpWaitDelay = 2 * time.Second
 // wrapper that exited cleanly but left a child holding its output is read
 // as it is after helpWaitDelay (exec.ErrWaitDelay is not a failure then).
 func readHelp(ctx context.Context, bin string) ([]byte, error) {
+	return readHelpOf(ctx, startKind(ProgramClaude), bin)
+}
+
+func readHelpOf(ctx context.Context, k programs.Kind, bin string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, "--help")
+	cmd.Env = keyEnv(k.Launch())
 	cmd.WaitDelay = helpWaitDelay
 	out, err := cmd.Output()
 	if errors.Is(err, exec.ErrWaitDelay) && cmd.ProcessState != nil && cmd.ProcessState.Success() {
 		err = nil
+	}
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		err = withSaid(err, string(exit.Stderr))
 	}
 	return out, err
 }

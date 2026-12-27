@@ -30,14 +30,17 @@ func runProgramWith(env []string) programRun {
 		var out, errOut bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &out, &errOut
 		if err := cmd.Run(); err != nil {
-			said := strings.TrimSpace(errOut.String() + " " + out.String())
-			if said == "" {
-				return out.String(), err
-			}
-			return out.String(), fmt.Errorf("%w: %s", err, cutLine(said, 200))
+			return out.String(), withSaid(err, errOut.String()+" "+out.String())
 		}
 		return out.String(), nil
 	}
+}
+
+func withSaid(err error, said string) error {
+	if said = cutLine(said, 200); said == "" {
+		return err
+	}
+	return fmt.Errorf("%w: %s", err, said)
 }
 
 func cutLine(s string, n int) string {
