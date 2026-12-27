@@ -29,8 +29,6 @@ type settingsFields struct {
 	keys *keySetup // the settings and the Settings page
 
 	theme themeState // the kitty theme follower (kittytheme.go)
-
-	listWidth int
 }
 
 // keySetup is the Settings state as the rest of the shell sees it. It is the
@@ -211,37 +209,13 @@ func (h settingsHost) ClaudeAgentFolders() []claudeagents.Folder {
 func (m *Model) openSettings(settings keys.Settings, settingsPath string) {
 	m.keys = newKeySetup(settingsview.New(m.settingsHost(), settings, settingsPath))
 	// Arbor starts on the one screen (onescreen.go).
-	m.useListWidth(settings)
+	m.one.pct = settings.ListWidthPercent()
+	m.one.chosen = settings.ListWidth > 0
 	m.showView(common.ViewAgents)
 	m.homeAtStart() // every launch opens Home (home.go)
 }
 
-func (m *Model) useListWidth(settings keys.Settings) {
-	m.listWidth = settings.ListWidth
-	m.one.pct = settings.ListWidthPercent()
-	m.one.chosen = settings.ListWidth > 0
-}
-
-func (m *Model) takeSettings() {
-	m.keys.TakeSaved(m.settingsHost())
-	m.followListWidth()
-}
-
-func (m *Model) followListWidth() {
-	if m.keys.Settings.ListWidth == m.listWidth {
-		return
-	}
-	was := m.oneShare()
-	m.useListWidth(m.keys.Settings)
-	if m.oneShare() == was {
-		return
-	}
-	if m.one.widenFor != "" {
-		m.agents.RestorePane()
-		m.one.widenFor = ""
-	}
-	m.one.sizedFor = ""
-}
+func (m *Model) takeSettings() { m.keys.TakeSaved(m.settingsHost()) }
 
 // CheckRoles reads the roles once at startup and says in the status line if
 // some files can't be used.
@@ -260,7 +234,6 @@ func (m *Model) Vim() bool { return m.keys.Settings.Vim }
 
 // saveSetting saves one change to the settings (the list's s and < > use it).
 func (m *Model) saveSetting(what string, change func(*keys.Settings)) bool {
-	defer m.followListWidth()
 	return m.keys.SaveSetting(m.settingsHost(), what, change)
 }
 
@@ -323,7 +296,6 @@ func (m *Model) settingsOnShow(arriving bool) {
 
 // settingsKey gives a key to the Settings page. The bool is true when it used it.
 func (m *Model) settingsKey(msg tea.KeyMsg) (tea.Cmd, bool) {
-	defer m.followListWidth()
 	return m.keys.HandleKey(m.settingsHost(), msg)
 }
 
