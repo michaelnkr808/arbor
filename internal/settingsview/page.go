@@ -1246,8 +1246,9 @@ func (s *State) cycleAgentModel(h Host) {
 		}
 		next = agentModelChoices[0]
 	}
-	s.page.otherSkipped = false
-	s.SaveSetting(h, "Claude model", func(st *keys.Settings) { st.AgentModel = next })
+	if s.SaveSetting(h, "Claude model", func(st *keys.Settings) { st.AgentModel = next }) {
+		s.page.otherSkipped = false
+	}
 }
 
 // cycleAccent moves the accent to the next choice. The last stop, "custom…",
@@ -1270,14 +1271,15 @@ func (s *State) cycleAccent(h Host) {
 		}
 		next = accentTheme
 	}
-	s.page.accentSkipped = false
-	s.SaveSetting(h, "Accent", func(st *keys.Settings) {
+	if s.SaveSetting(h, "Accent", func(st *keys.Settings) {
 		if next == accentTheme {
 			st.Accent = ""
 		} else {
 			st.Accent = next
 		}
-	})
+	}) {
+		s.page.accentSkipped = false
+	}
 }
 
 // saveAccent saves a #rrggbb colour typed into the Accent row. It returns
@@ -1292,8 +1294,11 @@ func (s *State) saveAccent(h Host, text string) bool {
 		h.Notice(LowContrastNotice)
 		return false
 	}
+	if !s.SaveSetting(h, "Accent", func(st *keys.Settings) { st.Accent = strings.ToLower(text) }) {
+		return false
+	}
 	s.page.accentSkipped = false
-	return s.SaveSetting(h, "Accent", func(st *keys.Settings) { st.Accent = strings.ToLower(text) })
+	return true
 }
 
 // cycleAgentEffort moves the new-agent effort to the next choice.

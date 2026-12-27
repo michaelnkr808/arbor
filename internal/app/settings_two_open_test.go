@@ -1,9 +1,11 @@
 package app
 
 import (
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -150,5 +152,58 @@ func TestAWindowKeepsItsOwnListWidth(t *testing.T) {
 	next := homeEnvAt(t, settingsOnDisk(t, path), 120, 40)
 	if next.m.oneShare() != 38 {
 		t.Errorf("a new window starts at %d%%, want the last saved 38%%", next.m.oneShare())
+	}
+}
+
+func TestARefusedSaveLeavesTheListWidthAndSaysWhy(t *testing.T) {
+	for _, c := range []struct {
+		name, says string
+		block      func(t *testing.T, path string)
+	}{
+		{"a damaged file", "can't be read", func(t *testing.T, path string) { writeFile(t, path, "{") }},
+		{"a held lock", "another Arbor window", func(t *testing.T, path string) {
+			f, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { f.Close() })
+			if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newDiffEnv(t)
+			oneOnAt(e.m, 160, 45)
+			path := filepath.Join(t.TempDir(), "settings.json")
+			if err := keys.SaveSettings(path, keys.DefaultSettings()); err != nil {
+				t.Fatal(err)
+			}
+			e.m.openSettings(settingsOnDisk(t, path), path)
+			e.m.closeOverlay()
+			shown := &fakeShown{origins: map[string]string{"%400": "arbor-live-one"}}
+			e.m.agents.UseLiveSidebar(shown)
+			e.pick(t, "arbor-live-one")
+			send(e.m, agentsview.ClaudeTickMsg{})
+			shown.sizes = nil
+			c.block(t, path)
+			before, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, key := range []string{"<", ">"} {
+				e.m.notice = ""
+				e.key(key)
+				if !strings.Contains(e.m.notice, "Could not save List width") || !strings.Contains(e.m.notice, c.says) {
+					t.Errorf("%s: notice %q", key, e.m.notice)
+				}
+				if e.m.oneShare() != 35 || len(shown.sizes) != 0 {
+					t.Errorf("%s: the list went to %d%%, the pane was sized %v", key, e.m.oneShare(), shown.sizes)
+				}
+			}
+			if after, err := os.ReadFile(path); err != nil || string(after) != string(before) {
+				t.Errorf("the file changed to %q, %v", after, err)
+			}
+		})
 	}
 }

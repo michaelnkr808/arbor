@@ -324,3 +324,31 @@ func TestAMissingSettingsFileIsWrittenWithWhatTheWindowShows(t *testing.T) {
 		t.Errorf("editor %q, skip %v (%q)", back.Editor, back.SkipByDefault(), h.notice)
 	}
 }
+
+func TestARefusedSaveDoesNotBringASkippedBoxBack(t *testing.T) {
+	h, one, _ := twoWindows(t, func(s *keys.Settings) {
+		s.AgentModel, s.Accent = keys.AgentModelDefault, keys.AccentPresetNames[len(keys.AccentPresetNames)-1]
+	})
+	good, err := os.ReadFile(one.SettingsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range []SettingRow{RowAgentModel, RowAccent} {
+		before := one.SettingValue(r)
+		one.page.otherSkipped, one.page.accentSkipped = true, true
+		if err := os.WriteFile(one.SettingsPath, []byte("{"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		one.changeSetting(h, r, false)
+		if !strings.Contains(h.notice, "Could not save") || one.SettingValue(r) != before {
+			t.Fatalf("%s: notice %q, value %q", r.Title(), h.notice, one.SettingValue(r))
+		}
+		if err := os.WriteFile(one.SettingsPath, good, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		one.changeSetting(h, r, false)
+		if one.page.editing || h.notice != "Saved" || one.SettingValue(r) == before {
+			t.Errorf("%s: the next press opened the box %v, notice %q", r.Title(), one.page.editing, h.notice)
+		}
+	}
+}

@@ -490,7 +490,7 @@ func SeedSettings(path string) error {
 	return SaveSettings(path, DefaultSettings())
 }
 
-const settingsLockWait = time.Second
+const settingsLockWait = 300 * time.Millisecond
 
 var ErrSettingsBusy = errors.New("another Arbor window is saving the settings, try again")
 
