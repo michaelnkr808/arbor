@@ -368,6 +368,9 @@ func (m *State) planDeleteFound(n *tree.Node, d agentDelete) (agentDelete, bool,
 	d.Kind, d.Session, d.Pane, d.Unrecorded, d.Quit, d.Runtime = deleteStarted, e.TmuxName, src.ListedPane, true, k.Quit(), n.AgentRuntime
 	if d.Resumed {
 		d.Below = recordedProc{pid: e.Below.First.PID, start: e.Below.First.Start}
+		if n.Process.TmuxPID == d.Below.pid && n.Process.ClaudeStart != "" && e.RunsConv != n.ResumeID {
+			d.Below.start = n.Process.ClaudeStart
+		}
 	}
 	return d, true, ""
 }

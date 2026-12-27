@@ -186,3 +186,27 @@ func TestEveryActionLeavesTheProgramInFrontOfAStoppedOneAlone(t *testing.T) {
 		r.shellStays()
 	})
 }
+
+func TestDNeverEndsAFreshProgramThatGotTheOldOnesProcessNumber(t *testing.T) {
+	eachRealProgram(t, func(t *testing.T, r *foundRig) {
+		n, agent := r.heldBelow()
+		r.quits(agent)
+		fresh := r.freshInShell(agent)
+		const before = "Tue Dec  1 10:00:00 2020"
+		p := &r.m.tree.Get(n.ID).Process
+		p.TmuxPID, p.AgentPID, p.PaneStart, p.AgentStart, p.ClaudeStart = fresh, fresh, before, before, before
+		r.m.persist()
+		r.polled(2)
+		r.point()
+		r.pressD()
+		if q := r.m.tv.StopPrompt(); q != "" {
+			t.Errorf("d asks %q", q)
+			r.press("y")
+		}
+		r.shellStays()
+		r.keeps(n, firstThread)
+		if !r.runs(fresh) || !strings.Contains(r.m.notice, "nothing was ended") {
+			t.Errorf("fresh runs %v, notice %q", r.runs(fresh), r.m.notice)
+		}
+	})
+}
