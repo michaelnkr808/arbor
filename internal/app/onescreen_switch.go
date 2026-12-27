@@ -4,7 +4,6 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/michaelnkr808/arbor/internal/agentsview"
-	"github.com/michaelnkr808/arbor/internal/common"
 )
 
 // This file is the second switching helper: after an answer, go to the next
@@ -36,12 +35,9 @@ func (m *Model) afterAnswer(msg tea.Msg) {
 	}
 }
 
+var boxesAndPanels = openBoxes.plus(keysOfKind(kindShown))
+
 // ownerBusy reports whether the owner is in the middle of something the
 // cursor must not jump away from: typing (a reply box, the palette, a search,
 // a question, a picker), or any panel, list or other view that is open.
-func (m *Model) ownerBusy() bool {
-	return m.view != common.ViewAgents || m.onePanelKind() != panelNone ||
-		m.line.open() || m.switcherOpen() || m.helpOpen ||
-		m.agents.ReplyOpen() || m.agents.PromptOpen() || m.agents.AnswerModeOn() ||
-		m.agentPickerOpen() || m.reviewPickerOpen()
-}
+func (m *Model) ownerBusy() bool { return m.anyHolds(boxesAndPanels) }

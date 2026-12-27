@@ -840,18 +840,12 @@ func (m *Model) closeKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 	return nil, false
 }
 
+var keepsEsc = boxesAndPanels.without(holdPipeline, holdFoldPane)
+
 // closeEscFree reports whether Esc has nothing else to close: no panel, key
 // list, picker, palette or other typed line, reply box, question or diff is
 // open (each of those keeps its Esc). :close off always cancels.
-func (m *Model) closeEscFree() bool {
-	switch {
-	case m.helpOpen, m.switcherOpen(), m.agentPickerOpen(), m.reviewPickerOpen(),
-		m.oneOverlayOpen() && (m.one.overlay != ovPipeline || m.pipe.doneOpen), m.line.open(), m.agents.ReplyOpen(), m.claudePromptOpen(),
-		m.tv.StopPending(), m.tv.ConfirmOpen(), m.tv.RestorePending(), m.agents.DiffShown(), m.one.record:
-		return false
-	}
-	return true
-}
+func (m *Model) closeEscFree() bool { return !m.one.record && !m.anyHolds(keepsEsc) }
 
 // closeCancel is Esc and :close off: before the stop nothing is restarted
 // (a /close already typed runs on in the agent); once the stop runs it is

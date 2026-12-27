@@ -103,10 +103,10 @@ func (m *Model) pipelineYields() bool {
 	return m.one.overlay == ovPipeline && m.pipe.over && (m.listSideOpen() || m.agents.AnswerWaiting() || m.remote.busy)
 }
 
-func (m *Model) listSideOpen() bool {
-	return m.listPanelKind() != panelNone || m.listQuestionOpen() || m.agents.ProjectAskOn() || m.closing.phase == closeConfirm || m.agentPickerOpen() || m.reviewPickerOpen() ||
-		m.claudePromptOpen() || m.agents.PromptOpen() || m.agents.NoteBoxOpen()
-}
+var onListSide = ofRemote.plus(ofReview).plus(ofPicker).plus(ofFlow).plus(ofPrompt).plus(keysOfKind(kindShown)).
+	with(holdReply, holdChoices, holdAnswerAll, holdProjectAsk, holdCloseAsk, holdNoteBox)
+
+func (m *Model) listSideOpen() bool { return m.anyHolds(onListSide) }
 
 // oneOverlayView reports whether the open overlay is an old view drawn in the
 // panel (Settings, Identities): m.view is that view.
