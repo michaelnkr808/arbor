@@ -129,7 +129,7 @@ func (m *Model) updateLooked(msg updateLookedMsg) {
 	u := &m.home.update
 	u.looking = false
 	if msg.off {
-		m.keys.Settings.UpdateLookOff = true
+		m.takeSettings()
 	}
 	u.next = msg.found.Next
 	if soonest := m.waitClock().Add(updateRetry); u.next.Before(soonest) {

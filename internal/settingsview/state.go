@@ -29,12 +29,13 @@ type State struct {
 	page        settingsPage // the Settings page's cursor and text box (page.go)
 	rules       workspace.Rules
 	onPath      map[string]bool
+	inFile      string
 }
 
 // New makes the Settings state from the settings already loaded from
 // settingsPath.
 func New(h Host, settings keys.Settings, settingsPath string) *State {
-	s := &State{Settings: settings, SettingsPath: settingsPath}
+	s := &State{Settings: settings, SettingsPath: settingsPath, inFile: fileForm(settings)}
 	s.RefreshReady()
 	s.refreshRules()
 	// Codex is judged when its check answers (HandleCodexStatus), not here.
@@ -141,14 +142,12 @@ func (s *State) ToggleProvider(h Host) {
 		h.Notice(ShortName(target) + " is not ready (" + s.NotReady[target] + "), so I can't switch")
 		return
 	}
-	previous := s.Settings
-	s.Settings.Provider = target
-	s.keepUpdateLook(&s.Settings)
-	if err := keys.SaveSettings(s.SettingsPath, s.Settings); err != nil {
-		s.Settings = previous // keep what is on disk and on screen in step
+	next, err := keys.UpdateSettings(s.SettingsPath, s.Settings, func(st *keys.Settings) { st.Provider = target })
+	if err != nil {
 		h.Notice("Could not save the settings, so the provider stays: " + err.Error())
 		return
 	}
+	s.take(h, next)
 	h.Notice("Now using " + keys.DisplayName(target)) // the name already says "your subscription"
 }
 

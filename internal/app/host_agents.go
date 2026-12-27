@@ -253,6 +253,10 @@ func (m *Model) agentsUpdate(msg tea.Msg) (tea.Cmd, bool) {
 	case agentsview.ProjectReplyScanMsg, agentsview.ProjectReplyStepMsg:
 		return m.agents.HandleProjectReply(msg), true
 	}
+	switch msg.(type) {
+	case agentsview.ClaudeTickMsg, agentsview.ClaudePollMsg:
+		m.takeSettings()
+	}
 	if _, isPoll := msg.(agentsview.ClaudePollMsg); isPoll {
 		m.pipe.look = m.one.overlay == ovPipeline
 		m.pipelineLook()

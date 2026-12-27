@@ -1,6 +1,7 @@
 package settingsview
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"regexp"
@@ -190,6 +191,7 @@ type settingsPage struct {
 	cursors [tabSlots]int   // the cursor of each tab (and of the Identities page), kept when you leave it
 	editing bool            // true while a one-line setting is being typed
 	input   textinput.Model // the text box, used while editing
+	modelOf string
 	// otherSkipped is true after Esc closed the Agent model row's "other..."
 	// text box, so the next press goes past that stop to the first choice.
 	otherSkipped bool
@@ -1039,6 +1041,7 @@ func (s *State) Cursor() *int { return s.page.cursor() }
 // the text rows and switches the provider; both keys change the rows that
 // cycle through a few choices.
 func (s *State) changeSetting(h Host, r SettingRow, viaEnter bool) {
+	seen := s.Settings
 	switch r {
 	case RowProvider:
 		if viaEnter {
@@ -1050,7 +1053,7 @@ func (s *State) changeSetting(h Host, r SettingRow, viaEnter bool) {
 		s.cycleEffort(h)
 	case RowTheme:
 		s.SaveSetting(h, "Theme", func(st *keys.Settings) {
-			if st.UsesKittyTheme() {
+			if seen.UsesKittyTheme() {
 				st.Theme = keys.ThemeArbor
 			} else {
 				st.Theme = keys.ThemeKitty // saved as before; shown as "terminal"
@@ -1061,33 +1064,32 @@ func (s *State) changeSetting(h Host, r SettingRow, viaEnter bool) {
 	case RowProgramMarks:
 		s.SaveSetting(h, "Program marks", func(st *keys.Settings) {
 			switch ready := ui.LogosReady(); {
-			case st.ProgramLetters() && ready:
+			case seen.ProgramLetters() && ready:
 				st.ProgramMarks = keys.ProgramMarksLogos
-			case st.ProgramLetters():
+			case seen.ProgramLetters():
 				st.ProgramMarks = keys.ProgramMarksSymbols
-			case st.ProgramLogos() && ready:
+			case seen.ProgramLogos() && ready:
 				st.ProgramMarks = keys.ProgramMarksSymbols
 			default:
 				st.ProgramMarks = keys.ProgramMarksLetters
 			}
 		})
 	case RowVim:
-		s.SaveSetting(h, "Vim keys", func(st *keys.Settings) { st.Vim = !st.Vim })
-		h.ResetMotion() // nothing half-typed survives a change of mode
+		s.SaveSetting(h, "Vim keys", func(st *keys.Settings) { st.Vim = !seen.Vim })
 	case RowSummaries:
-		s.SaveSetting(h, "Summaries", func(st *keys.Settings) { st.HideSummaries = !st.HideSummaries })
+		s.SaveSetting(h, "Summaries", func(st *keys.Settings) { st.HideSummaries = !seen.HideSummaries })
 	case RowMovingLights:
-		s.SaveSetting(h, "Moving lights", func(st *keys.Settings) { st.StillLights = !st.StillLights })
+		s.SaveSetting(h, "Moving lights", func(st *keys.Settings) { st.StillLights = !seen.StillLights })
 	case RowNextAfterAnswer:
-		s.SaveSetting(h, "Next after answer", func(st *keys.Settings) { st.NextAfterAnswer = !st.NextAfterAnswer })
+		s.SaveSetting(h, "Next after answer", func(st *keys.Settings) { st.NextAfterAnswer = !seen.NextAfterAnswer })
 	case RowPoll:
 		s.cyclePoll(h)
 	case RowQuiet:
 		s.cycleQuiet(h)
 	case RowContextWrap:
-		s.SaveSetting(h, "Context: wrap up", func(st *keys.Settings) { st.ContextWrap = nextChoice(contextChoices, st.ContextWrapAt()) })
+		s.SaveSetting(h, "Context: wrap up", func(st *keys.Settings) { st.ContextWrap = nextChoice(contextChoices, seen.ContextWrapAt()) })
 	case RowContextClose:
-		s.SaveSetting(h, "Context: close", func(st *keys.Settings) { st.ContextClose = nextChoice(contextChoices, st.ContextCloseAt()) })
+		s.SaveSetting(h, "Context: close", func(st *keys.Settings) { st.ContextClose = nextChoice(contextChoices, seen.ContextCloseAt()) })
 	case RowSummaryModel:
 		s.cycleSummaryModel(h)
 	case RowAgentModel:
@@ -1095,39 +1097,38 @@ func (s *State) changeSetting(h Host, r SettingRow, viaEnter bool) {
 	case RowAgentEffort:
 		s.cycleAgentEffort(h)
 	case RowHardStop:
-		s.SaveSetting(h, "Weekly usage cap", func(st *keys.Settings) { st.HardCeiling = nextChoice(hardStopChoices, st.HardStop()) })
+		s.SaveSetting(h, "Weekly usage cap", func(st *keys.Settings) { st.HardCeiling = nextChoice(hardStopChoices, seen.HardStop()) })
 	case RowOpenCodeCap:
 		s.SaveSetting(h, "OpenCode spend", func(st *keys.Settings) {
-			st.OpenCodeCapDollars = nextChoice(openCodeCapChoices, int(st.OpenCodeCap()))
+			st.OpenCodeCapDollars = nextChoice(openCodeCapChoices, int(seen.OpenCodeCap()))
 		})
 	case RowUsageAuto:
-		s.SaveSetting(h, "Refresh usage by itself", func(st *keys.Settings) { st.UsageAutoOff = !st.UsageAutoOff })
+		s.SaveSetting(h, "Refresh usage by itself", func(st *keys.Settings) { st.UsageAutoOff = !seen.UsageAutoOff })
 	case RowTeam:
-		s.SaveSetting(h, "Team file", func(st *keys.Settings) { st.TeamOff = !st.TeamOff })
+		s.SaveSetting(h, "Team file", func(st *keys.Settings) { st.TeamOff = !seen.TeamOff })
 	case RowSweep:
-		s.SaveSetting(h, "Tmux sweep", func(st *keys.Settings) { st.SweepOff = !st.SweepOff })
+		s.SaveSetting(h, "Tmux sweep", func(st *keys.Settings) { st.SweepOff = !seen.SweepOff })
 	case RowUpdates:
-		off := s.Settings.UpdateLook()
-		s.SaveSetting(h, "New versions", func(st *keys.Settings) { st.UpdateLookOff = off })
+		s.SaveSetting(h, "New versions", func(st *keys.Settings) { st.UpdateLookOff = !seen.UpdateLookOff })
 	case RowArborTools:
-		s.SaveSetting(h, "Arbor's tools", func(st *keys.Settings) { st.ArborToolsOff = !st.ArborToolsOff })
+		s.SaveSetting(h, "Arbor's tools", func(st *keys.Settings) { st.ArborToolsOff = !seen.ArborToolsOff })
 	case RowRetire:
-		s.SaveSetting(h, "Retire idle after", func(st *keys.Settings) { st.RetireIdleDays = nextRetire(st.RetireIdleAfter()) })
+		s.SaveSetting(h, "Retire idle after", func(st *keys.Settings) { st.RetireIdleDays = nextRetire(seen.RetireIdleAfter()) })
 	case RowCodexChecks:
-		s.SaveSetting(h, "Checks per day", func(st *keys.Settings) { st.CodexChecks = nextCodexChecks(st.CodexChecksPerDay()) })
+		s.SaveSetting(h, "Checks per day", func(st *keys.Settings) { st.CodexChecks = nextCodexChecks(seen.CodexChecksPerDay()) })
 	case RowCodexAuto:
-		s.SaveSetting(h, "Review autopilot PRs", func(st *keys.Settings) { st.CodexAutoReviewOff = !st.CodexAutoReviewOff })
+		s.SaveSetting(h, "Review autopilot PRs", func(st *keys.Settings) { st.CodexAutoReviewOff = !seen.CodexAutoReviewOff })
 	case RowCodexRead:
-		s.SaveSetting(h, "Read decisions logs", func(st *keys.Settings) { st.CodexReadOff = !st.CodexReadOff })
+		s.SaveSetting(h, "Read decisions logs", func(st *keys.Settings) { st.CodexReadOff = !seen.CodexReadOff })
 	case RowChecker:
 		s.cycleChecker(h)
 	case RowLeadWorkers:
-		s.SaveSetting(h, "Workers without asking", func(st *keys.Settings) { st.LeadsStartWorkers = !st.LeadsStartWorkers })
+		s.SaveSetting(h, "Workers without asking", func(st *keys.Settings) { st.LeadsStartWorkers = !seen.LeadsStartWorkers })
 	case RowLeadNudge:
-		s.SaveSetting(h, "Nudge stale brief", func(st *keys.Settings) { st.LeadBriefStaleDays = nextRetire(st.LeadBriefStaleAfter()) })
+		s.SaveSetting(h, "Nudge stale brief", func(st *keys.Settings) { st.LeadBriefStaleDays = nextRetire(seen.LeadBriefStaleAfter()) })
 	case RowPermissions:
 		s.SaveSetting(h, "Permissions", func(st *keys.Settings) {
-			if st.SkipByDefault() {
+			if seen.SkipByDefault() {
 				st.DefaultPermissions = ""
 			} else {
 				st.DefaultPermissions = keys.PermissionsSkip
@@ -1154,7 +1155,7 @@ func (s *State) cycleEffort(h Host) {
 	// slices.Index is -1 for a value that is not in the list, so the cycle
 	// then starts at the first choice.
 	next := EffortChoices[(slices.Index(EffortChoices, s.Settings.Effort(provider))+1)%len(EffortChoices)]
-	s.SaveSetting(h, "Effort", func(st *keys.Settings) {
+	s.saveForProvider(h, "Effort", provider, func(st *keys.Settings) {
 		if next == "" {
 			delete(st.Efforts, provider)
 		} else {
@@ -1355,6 +1356,7 @@ func (s *State) beginSettingEdit(h Host, r SettingRow) {
 	in.CursorEnd()
 	in.Focus()
 	s.page.input = in
+	s.page.modelOf = st.Provider
 	s.page.editing = true
 }
 
@@ -1441,7 +1443,10 @@ func (s *State) saveModel(h Host, text string) bool {
 		return false
 	}
 	provider := s.Settings.Provider
-	return s.SaveSetting(h, "Model", func(st *keys.Settings) {
+	if s.page.editing {
+		provider = s.page.modelOf
+	}
+	return s.saveForProvider(h, "Model", provider, func(st *keys.Settings) {
 		if text == "" {
 			delete(st.Models, provider)
 		} else {
@@ -1473,24 +1478,65 @@ func (s *State) saveLeadPrompt(h Host, text string) bool {
 
 // ---- saving ----
 
-// SaveSetting applies a change to a copy of the settings, writes the copy to
-// settings.json and only then makes it the live settings. If the write fails
-// nothing changes and the notice says why. what names the setting for that
-// message. It returns whether the change was saved. The shell uses it too, for
-// the list's own settings keys.
+// SaveSetting makes one change in settings.json as the file is now, so what
+// another window saved stays, and then takes the whole result as the live
+// settings. change sets the value the person was shown, never one worked out
+// from the file's, which may have moved on. If it can't be saved nothing
+// changes and the notice says why. what names the setting for that message. It
+// returns whether the change was saved. The shell uses it too, for the list's
+// own settings keys.
 func (s *State) SaveSetting(h Host, what string, change func(*keys.Settings)) bool {
-	next := s.Settings.Clone()
-	s.keepUpdateLook(&next)
-	change(&next)
-	if err := keys.SaveSettings(s.SettingsPath, next); err != nil {
+	seen, asked := s.Settings, s.Settings.Clone()
+	change(&asked)
+	var was keys.Settings
+	next, err := keys.UpdateSettings(s.SettingsPath, s.Settings, func(st *keys.Settings) {
+		was = *st
+		change(st)
+	})
+	if err != nil {
 		h.Notice("Could not save " + what + ": " + err.Error())
 		return false
 	}
-	prev := s.Settings
-	s.Settings = next
+	s.take(h, next)
 	h.Notice("Saved")
-	forgetClaudePick(h, prev, next)
+	forgetClaudePick(h,
+		seen.AgentModel != asked.AgentModel || was.AgentModel != next.AgentModel,
+		seen.AgentEffort != asked.AgentEffort || was.AgentEffort != next.AgentEffort)
 	return true
+}
+
+func (s *State) saveForProvider(h Host, what, provider string, change func(*keys.Settings)) bool {
+	if !s.SaveSetting(h, what, change) {
+		return false
+	}
+	if provider != s.Settings.Provider {
+		h.Notice("Saved for " + ShortName(provider))
+	}
+	return true
+}
+
+func (s *State) take(h Host, next keys.Settings) {
+	prev := s.Settings
+	s.Settings, s.inFile = next, fileForm(next)
+	if next.Vim != prev.Vim {
+		h.ResetMotion() // nothing half-typed survives a change of mode
+	}
+	if next.Provider == keys.Codex && prev.Provider != keys.Codex && !s.CodexKnown {
+		s.CodexWanted = true
+	}
+}
+
+func (s *State) TakeSaved(h Host) {
+	saved, err := keys.LoadSettings(s.SettingsPath)
+	if err != nil || !saved.FromFile || fileForm(saved) == s.inFile {
+		return
+	}
+	s.take(h, saved)
+}
+
+func fileForm(st keys.Settings) string {
+	data, _ := json.Marshal(st)
+	return string(data)
 }
 
 func (s *State) keepUpdateLook(next *keys.Settings) {
@@ -1508,8 +1554,7 @@ type pickerMemory interface {
 // forgetClaudePick makes a change of the New agent model or effort setting
 // the newest choice: the c picker forgets the Claude Code model or effort
 // picked there before, and starts from the setting until another pick.
-func forgetClaudePick(h Host, prev, next keys.Settings) {
-	model, effort := prev.AgentModel != next.AgentModel, prev.AgentEffort != next.AgentEffort
+func forgetClaudePick(h Host, model, effort bool) {
 	mem, ok := h.Workspace().(pickerMemory)
 	if !ok || !model && !effort {
 		return
