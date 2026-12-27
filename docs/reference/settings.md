@@ -24,6 +24,9 @@ Every open Arbor window shares `settings.json`. A save keeps what the other wind
 take it in at their next refresh, without a restart. Only the list's width stays each window's own; a new window starts with the last saved one. A `settings.json` that is damaged or can't be read is never written over:
 the save is refused and says so, and the same when another window holds the file for more than about a third of a second.
 A setting, provider or model this Arbor does not know, such as one a newer Arbor saved, stays in the file as it was.
+An Arbor older than 0.1.6 that is still open knows none of this: it takes no lock and can write its own copy over what the
+other windows saved, in `settings.json` and in `picker.json`, `machines.json`, `mcp-signin.json` and `mcp-values.json` too.
+After an update, close the older windows and open them again.
 Arbor takes no API keys (see [Providers](providers.md)).
 
 ## Agents
