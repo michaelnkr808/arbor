@@ -874,15 +874,16 @@ func (m *Model) updateKeyOnce(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return model, cmd
 }
 
+var keepsR = keysOfKind(kindText, kindList, kindPage).with(holdReplyComing, holdDiffGone, holdChoices, holdRemoteAnswer, holdPromptAsk).
+	without(holdPipeline, holdInbox)
+
 // listTakesR reports whether k is r pressed where the Agents list has the
 // keys, or the Pipeline's status, which hands r to the list (no text box,
 // question, picker or other page over it): r there means "reply to this
 // agent", so what is typed behind it is the reply.
 func (m *Model) listTakesR(k tea.KeyMsg) bool {
 	return k.Type == tea.KeyRunes && !k.Paste && !k.Alt && len(k.Runes) == 1 && k.Runes[0] == 'r' &&
-		m.view == common.ViewAgents && (m.one.overlay == ovNone || m.one.overlay == ovPipeline && m.pipelineTakesR()) && !m.inboxOnRemote() && !m.takesText() && !m.replyWait.on &&
-		!m.agents.ReplyOpen() && !m.agents.AnswerModeOn() && !m.agents.PromptOpen() && !m.agents.PickerOpen() &&
-		!m.agents.NotesTakeKeys() // a diff that has the keys (agentsview/diff_notes.go): r there is not the list's
+		m.view == common.ViewAgents && (m.one.overlay == ovNone || m.one.overlay == ovPipeline && m.pipelineTakesR()) && !m.inboxOnRemote() && !m.anyHolds(keepsR)
 }
 
 // replyHeldState is the "r did nothing" state: an r on the list or in the
@@ -1179,31 +1180,14 @@ func (m *Model) settingsPageShowing() bool {
 	return m.view == common.ViewSettings || m.one.overlay == ovSettings || m.one.overlay == ovIdentities
 }
 
+var textBoxes = keysOfKind(kindText)
+
 // takesText reports whether a text box has the keys: the "/" and ":" lines
 // (the palette), the reply box, a typed name or instruction, the project
 // list's folder or name, the start picker's model name
 // or a Settings value. A burst into a box it misses is checked like a burst
 // on the list, so its letters are refused.
-func (m *Model) takesText() bool {
-	p := m.agents.Prompt()
-	switch {
-	case m.line.open() && m.line.ask == nil, m.agents.ReplyOpen(), m.agents.NoteBoxOpen(), m.remote.mode == remoteReply:
-		return true
-	case m.agents.PromptOpen() && !p.Stage.IsQuestion():
-		return true
-	case m.switcher != nil && (m.switcher.mode == ui.SwitchAdd || m.switcher.mode == ui.SwitchRename):
-		return true
-	case m.agents.PickerOpen() && m.agents.PickerView().Menu != nil && m.agents.PickerView().Menu.Typing: // a full model name
-		return true
-	case m.settingsPageShowing() && m.keys != nil && m.keys.State != nil && m.keys.TypesText(): // a Settings value, an identity's name or text
-		return true
-	case m.one.overlay == ovSearch && m.search.typing && !m.line.open():
-		return true
-	case m.requestTyping():
-		return true
-	}
-	return false
-}
+func (m *Model) takesText() bool { return m.anyHolds(textBoxes) }
 
 // askWaitState is Enter's read of a request's details: keys typed while it
 // runs are held, never run on the row (y there approves at once), and

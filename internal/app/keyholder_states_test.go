@@ -1,7 +1,6 @@
 package app
 
 import (
-	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -338,18 +337,17 @@ var keyWindows = []struct {
 	w, h int
 }{{"wide", 160, 45}, {"narrow", 72, 24}}
 
-func eachKeyState(t *testing.T, check func(t *testing.T, m *Model, name string)) {
+func eachKeyState(t *testing.T, check func(t *testing.T, m *Model, state, window string)) {
 	for _, s := range allKeyStates() {
 		for _, w := range keyWindows {
-			name := s.name + " (" + w.name + ")"
-			t.Run(name, func(t *testing.T) {
+			t.Run(s.name+" ("+w.name+")", func(t *testing.T) {
 				m, is := s.open(t)
 				m.Update(tea.WindowSizeMsg{Width: w.w, Height: w.h})
 				m.View()
 				if !is() {
 					t.Fatalf("not open: notice %q\n%s", m.notice, oneScreenText(m))
 				}
-				check(t, m, name)
+				check(t, m, s.name, w.name)
 			})
 		}
 	}
@@ -391,19 +389,160 @@ func busyBefore(t *testing.T) map[string][]string {
 	return out
 }
 
+var changedAnswers = map[string][]string{
+	"+heldBusy": {
+		"a reply to another computer",
+		"the choices of another computer's agent",
+		"a start on another computer",
+		"a diff's note box",
+		"the : line",
+		"the / line",
+		"the key list",
+		"the Projects page",
+		"a folder on the Projects page",
+		"a new name on the Projects page",
+		"asks: the person's own command",
+		"asks: remove a project",
+		"asks: answer all",
+		"asks: :close on another computer's agent",
+		"asks: the notes' drop question",
+	},
+	"+ownerBusy": {
+		"the identity of a close",
+		"a close's question over the pipeline",
+		"asks: delete the agent",
+		"asks: :close one agent",
+		"asks: message to a project's agents",
+		"asks: Restore",
+	},
+	"+waitBusy": {
+		"a reply to another computer",
+		"the choices of another computer's agent",
+		"a start on another computer",
+		"the choices of A",
+		"a diff's notes",
+		"a diff's note box",
+		"the identity of a close",
+		"the choices of A over the pipeline",
+		"a close's question over the pipeline",
+		"asks: :close one agent",
+		"asks: message to a project's agents",
+		"asks: answer all",
+		"asks: :close on another computer's agent",
+		"asks: the notes' drop question",
+		"asks: quit with diff notes not sent",
+	},
+	"-answerAllFree": {
+		"a reply to another computer",
+		"the choices of another computer's agent",
+		"a start on another computer",
+		"asks: message to a project's agents",
+		"asks: the person's own command",
+		"asks: :close on another computer's agent",
+	},
+	"-closeEscFree": {
+		"a reply to another computer",
+		"the choices of another computer's agent",
+		"a start on another computer",
+		"the choices of A",
+		"a running review",
+		"a review's findings",
+		"the identity of a close",
+		"a box picked up on the pipeline",
+		"the choices of A over the pipeline",
+		"a close's question over the pipeline",
+		"asks: :close one agent",
+		"asks: message to a project's agents",
+		"asks: post a review",
+		"asks: answer all",
+		"asks: :close on another computer's agent",
+	},
+	"-listTakesR": {
+		"the choices of another computer's agent",
+		"a start on another computer",
+		"the key list",
+		"the Projects page",
+		"the project list of m",
+		"the review picker",
+		"a running review",
+		"a review's findings",
+		"asks: remove a project",
+		"asks: post a review",
+	},
+}
+
+var stateHolders = map[string]keyHolder{}
+
+func answersNow(before []string, state string) []string {
+	out := slices.Clone(before)
+	for change, states := range changedAnswers {
+		if !slices.Contains(states, state) {
+			continue
+		}
+		check := change[1:]
+		if change[0] == '-' {
+			out = slices.DeleteFunc(out, func(a string) bool { return a == check })
+		} else {
+			out = append(out, check)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
 func TestTheAnswersAboutOpenBoxesAreTheOnesOnRecord(t *testing.T) {
 	before := busyBefore(t)
 	seen := map[string]bool{}
-	eachKeyState(t, func(t *testing.T, m *Model, name string) {
+	eachKeyState(t, func(t *testing.T, m *Model, state, window string) {
+		name := state + " (" + window + ")"
 		seen[name] = true
+		was, ok := before[name]
+		if !ok {
+			t.Fatalf("%s is not on record", name)
+		}
 		got := busyAnswers(m)
-		if want, ok := before[name]; !ok || !slices.Equal(got, want) {
-			t.Errorf("RECORD %s => %s\nwas %s", name, strings.Join(got, " "), fmt.Sprint(want))
+		slices.Sort(got)
+		if want := answersNow(was, state); !slices.Equal(got, want) {
+			t.Errorf("yes from %v, want %v", got, want)
 		}
 	})
 	for name := range before {
 		if !seen[name] {
 			t.Errorf("%s is on record but nothing opens it", name)
+		}
+	}
+}
+
+func TestEveryOpenBoxIsNamedAndBusy(t *testing.T) {
+	opened := map[keyHolder]bool{}
+	seen := map[string]bool{}
+	eachKeyState(t, func(t *testing.T, m *Model, state, window string) {
+		seen[state] = true
+		want, ok := stateHolders[state]
+		if !ok {
+			t.Fatalf("HOLDER %s => %d %s", state, m.keyHolder(), m.keyHolder())
+		}
+		if got := m.keyHolder(); got != want {
+			t.Errorf("%q has the keys, want %q", got, want)
+		}
+		for h := holdNone + 1; h < holdEnd; h++ {
+			if m.holds(h) {
+				opened[h] = true
+			}
+		}
+		free := want == holdNone || want == holdInbox || want.kind() == kindShown || want.kind() == kindWait
+		if got := m.waitBusy(); got == free {
+			t.Errorf("waitBusy %v with %q open", got, want)
+		}
+	})
+	for state := range stateHolders {
+		if !seen[state] {
+			t.Errorf("nothing opens %q", state)
+		}
+	}
+	for h := holdNone + 1; h < holdEnd; h++ {
+		if !opened[h] {
+			t.Errorf("no state opens %q: add one to otherKeyStates", h)
 		}
 	}
 }
