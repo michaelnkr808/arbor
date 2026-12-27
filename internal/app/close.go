@@ -136,6 +136,7 @@ type closeState struct {
 	// the start and the record use. They differ when the agent runs under
 	// name-2 but its conversation is named after it.
 	label              string
+	stop               *agentops.Answer
 	dir, oldID, listID string // its folder, its conversation, its listing id
 	// outside is how an agent Arbor did not start was launched (nil for
 	// one Arbor started): its new conversation is started with the same
@@ -1662,11 +1663,12 @@ func (m *Model) closeStopNow(r *closeState) tea.Cmd {
 	}
 	r.phase = closeStopping
 	var cmd tea.Cmd
-	if why := m.keysIn(r.projectID, func() { cmd = closeStop(m, r.key) }); why != "" { // in the agent's own project
-		m.notice = "Not paused: " + r.shown() + ": " + why
-	}
+	locked := m.keysIn(r.projectID, func() { r.stop = m.tv.Answering(func() { cmd = closeStop(m, r.key) }) }) // in the agent's own project
 	if cmd == nil {
-		why := strings.TrimPrefix(m.notice, "Not paused: ")
+		why := m.closeStopWhy(r)
+		if locked != "" {
+			why = r.shown() + ": " + locked
+		}
 		_ = m.closeLog(r, "Close of "+common.Quoted(r.shown())+" refused ("+common.CleanLine(why, 100)+"); nothing was restarted")
 		release := m.closeClear(r)
 		m.notice = "Not closed: " + why
@@ -1678,6 +1680,13 @@ func (m *Model) closeStopNow(r *closeState) tea.Cmd {
 		_ = ws.StageCloseJournal(key, token, workspace.CloseStopping, "")
 		return closeStoppedMsg{token: token, project: project, inner: cmd()}
 	}
+}
+
+func (m *Model) closeStopWhy(r *closeState) string {
+	if o := r.stop.Outcome(); o.Kind != agentops.NoOutcome {
+		return o.WhyFor("")
+	}
+	return m.notice
 }
 
 // closeStopped runs once the stop's answer was taken in by the Tree, in the
@@ -1694,7 +1703,7 @@ func (m *Model) closeStopped(r *closeState) tea.Cmd {
 	// by a restart.
 	stopped := n != nil && (n.StoppedByRestart || (r.outside != nil && !n.Outside && n.Paused))
 	if !stopped {
-		why := strings.TrimPrefix(m.notice, "Not paused: ")
+		why := m.closeStopWhy(r)
 		release := m.closeClear(r)
 		m.notice = "Not closed: " + why
 		return release
