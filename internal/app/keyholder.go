@@ -359,7 +359,7 @@ func (m *Model) holds(h keyHolder) bool {
 	case holdRequestText:
 		return m.requestTyping()
 	case holdSearchText:
-		return m.one.overlay == ovSearch && m.search.typing
+		return m.one.overlay == ovSearch && m.search.typing && !m.line.open()
 	case holdPipelineDone:
 		return m.one.overlay == ovPipeline && m.oneOverlayOpen() && m.pipe.doneOpen
 	case holdPipelineSwap:
