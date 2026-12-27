@@ -215,6 +215,8 @@ func (m *Model) openSettings(settings keys.Settings, settingsPath string) {
 	m.homeAtStart() // every launch opens Home (home.go)
 }
 
+func (m *Model) takeSettings() { m.keys.TakeSaved(m.settingsHost()) }
+
 // CheckRoles reads the roles once at startup and says in the status line if
 // some files can't be used.
 func (m *Model) CheckRoles() { settingsview.CheckRoles(m.settingsHost()) }
