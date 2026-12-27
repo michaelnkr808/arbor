@@ -1,0 +1,17 @@
+Promise: Arbor never loses mail in silence
+Tests: ./internal/agentsview TestTheSenderOfMailThatCanNeverArriveIsToldOnce/deleted/claudecode TestTheSenderOfMailThatCanNeverArriveIsToldOnce/deleted/codex TestTheSenderOfMailThatCanNeverArriveIsToldOnce/deleted/opencode TestTheSenderOfMailThatCanNeverArriveIsToldOnce/deleted/grok TestTheSenderOfMailThatCanNeverArriveIsToldOnce/deleted/antigravity TestTheSenderOfMailThatCanNeverArriveIsToldOnce/deleted/muse TestTheSenderOfMailThatCanNeverArriveIsToldOnce/ended/claudecode TestTheSenderOfMailThatCanNeverArriveIsToldOnce/ended/codex TestTheSenderOfMailThatCanNeverArriveIsToldOnce/ended/opencode TestTheSenderOfMailThatCanNeverArriveIsToldOnce/ended/grok TestTheSenderOfMailThatCanNeverArriveIsToldOnce/ended/antigravity TestTheSenderOfMailThatCanNeverArriveIsToldOnce/ended/muse TestTheSenderOfMailThatCanNeverArriveIsToldOnce/too_old/claudecode TestTheSenderOfMailThatCanNeverArriveIsToldOnce/too_old/codex TestTheSenderOfMailThatCanNeverArriveIsToldOnce/too_old/opencode TestTheSenderOfMailThatCanNeverArriveIsToldOnce/too_old/grok TestTheSenderOfMailThatCanNeverArriveIsToldOnce/too_old/antigravity TestTheSenderOfMailThatCanNeverArriveIsToldOnce/too_old/muse TestHeldMailOfAnEndedAgentGoesAndItsSenderIsTold/claudecode TestHeldMailOfAnEndedAgentGoesAndItsSenderIsTold/codex TestHeldMailOfAnEndedAgentGoesAndItsSenderIsTold/opencode TestHeldMailOfAnEndedAgentGoesAndItsSenderIsTold/grok TestHeldMailOfAnEndedAgentGoesAndItsSenderIsTold/antigravity TestHeldMailOfAnEndedAgentGoesAndItsSenderIsTold/muse
+
+diff --git a/internal/agentsview/mail.go b/internal/agentsview/mail.go
+index f7a1b35..14f282c 100644
+--- a/internal/agentsview/mail.go
++++ b/internal/agentsview/mail.go
+@@ -205,6 +205,9 @@ func (m *State) fileMail(key string, e workspace.MailMessage, why string) tea.Cm
+ // message at the time at still runs, that the agent to did not get it. What it
+ // returns is said to the person: "" unless the sender could not be told.
+ func (m *State) mailSender(project, from, to string, at time.Time) func(why, path string) string {
++	if true {
++		return func(string, string) string { return "" }
++	}
+ 	t, row, gone, missing, live := m.heldAgent(workspace.HeldMessage{Project: project, Agent: from})
+ 	began := row.Since
+ 	if row.Session != nil {

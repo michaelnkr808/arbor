@@ -1,0 +1,30 @@
+Promise: Arbor never removes unsaved work without asking
+Tests: ./internal/gitwork TestWorktreeLifecycle
+Tests: ./internal/agentops TestFinishRefusesAFolderWithUncommittedWork
+
+diff --git a/internal/agentops/foldfinish.go b/internal/agentops/foldfinish.go
+index e9b5b08..c78a0bd 100644
+--- a/internal/agentops/foldfinish.go
++++ b/internal/agentops/foldfinish.go
+@@ -293,7 +293,7 @@ func finishCheck(ctx context.Context, g foldGit, p foldPlan) error {
+ 	if err != nil {
+ 		return err
+ 	}
+-	if len(changes) > 0 {
++	if false && len(changes) > 0 {
+ 		return errors.New("the folder has uncommitted changes that removing it would lose")
+ 	}
+ 	return nil
+diff --git a/internal/gitwork/worktree.go b/internal/gitwork/worktree.go
+index 3f5f045..ad35bb8 100644
+--- a/internal/gitwork/worktree.go
++++ b/internal/gitwork/worktree.go
+@@ -209,7 +209,7 @@ func (g *Git) RemoveWorktree(ctx context.Context, repoDir, worktree string, why
+ 	if err != nil {
+ 		return err
+ 	}
+-	_, err = s.must(ctx, nil, "worktree", "remove", worktree)
++	_, err = s.must(ctx, nil, "worktree", "remove", "--force", worktree)
+ 	return err
+ }
+ 
