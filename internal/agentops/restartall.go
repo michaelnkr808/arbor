@@ -236,6 +236,8 @@ func (m *State) planRestart(rows []RestartRow, withoutCommands ...bool) *restart
 		switch k := programs.ByRuntime(r.Runtime); {
 		case r.Worker:
 			run.Workers++
+		case !r.NodeRow && m.belowShellWhy(m.nodeOfRow(r)) != "":
+			skip(r, m.belowShellWhy(m.nodeOfRow(r)))
 		case !k.Allows(programs.Restart) && !k.Allows(programs.Pause):
 			skip(r, k.Rule(programs.Restart).Reason) // a program Arbor can neither restart nor resume
 		case !r.NodeRow && !k.Allows(programs.Restart):
@@ -321,23 +323,13 @@ func (m *State) planRestart(rows []RestartRow, withoutCommands ...bool) *restart
 
 // nodeOfRow is the record of a listed agent: the one the tracking rule binds
 // to its listing (Claude Code), or the one record of the project known by
-// its row key (a program tracked by its row key). nil when none, or more
-// than one, is.
+// its row key (a program tracked by its row key), the running one when paused
+// ones share the key (tracking.RowRecord). nil when none, or more than one, is.
 func (m *State) nodeOfRow(r RestartRow) *tree.Node {
 	if tracking.ListsByProcess(r.Runtime) {
 		return m.ClaudeNodeFor(r.ListID)
 	}
-	var hit *tree.Node
-	for _, n := range m.agentNodes() {
-		if n.Type != tree.NodeAgent || n.Status == tree.StatusKilled || n.Status == tree.StatusFolded || r.Key == "" || tracking.RecordKey(n) != r.Key {
-			continue
-		}
-		if hit != nil {
-			return nil
-		}
-		hit = n
-	}
-	return hit
+	return tracking.RowRecord(m.agentNodes(), r.Key)
 }
 
 // restartConversation fills in the conversation of a listed agent whose

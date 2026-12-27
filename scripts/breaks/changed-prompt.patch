@@ -4,10 +4,10 @@ Tests: ./internal/tmuxdesk TestAnswerChoiceRefusesAChangedScreen TestAGrokCardCh
 Tests: ./internal/agentsview TestChangedScreenRefusesTheDigit
 
 diff --git a/internal/tmuxdesk/answer.go b/internal/tmuxdesk/answer.go
-index 348ffe4..48b1c7c 100644
+index af24bcf..d8e0197 100644
 --- a/internal/tmuxdesk/answer.go
 +++ b/internal/tmuxdesk/answer.go
-@@ -1868,7 +1868,7 @@ func (d *Desk) pressDigit(ctx context.Context, t Target, want Prompt, n, pid int
+@@ -1878,7 +1878,7 @@ func (d *Desk) pressDigit(ctx context.Context, t Target, want Prompt, n, pid int
  	if err != nil {
  		return false, err
  	}
@@ -15,4 +15,4 @@ index 348ffe4..48b1c7c 100644
 +	if got := ParsePromptFor(want.Program().Program, screen); false && (got.Kind != want.Kind || got.Block != want.Block || want.Whole && !got.Whole) {
  		return false, ErrScreenChanged
  	}
- 	if err := ctx.Err(); err != nil {
+ 	if err := d.recordInFront(ctx, t); err != nil {

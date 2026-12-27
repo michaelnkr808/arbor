@@ -121,12 +121,13 @@ func (w *Workspace) MailMembers() ([]MailMember, error) {
 		if err != nil {
 			return nil, &TreeUnreadableError{Path: w.SessionPath(p.ID), Err: err}
 		}
-		seen := map[string]bool{}
+		holders := map[string]*tree.Node{}
 		for _, n := range st.Nodes {
-			if !tree.RecordHoldsName(n) || seen[n.Process.TmuxSession] {
-				continue
+			if had := holders[n.Process.TmuxSession]; tree.RecordHoldsName(n) && (had == nil || had.Paused || had.StoppedByRestart) {
+				holders[n.Process.TmuxSession] = n
 			}
-			seen[n.Process.TmuxSession] = true
+		}
+		for _, n := range holders {
 			out = append(out, MailMember{Project: p, Name: n.Process.TmuxSession, Program: programs.ByRuntime(n.AgentRuntime).Program, Pane: n.Process.TmuxPane, PanePID: n.Process.TmuxPID})
 		}
 	}

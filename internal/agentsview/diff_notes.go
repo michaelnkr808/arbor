@@ -111,11 +111,9 @@ func (m *State) notesOwner(key string) string {
 		return ""
 	}
 	for _, p := range m.host.ProjectTrees() {
-		for _, n := range ui.AllNodes(p.Tree) {
-			if n.Type.IsAgent() && nodeKey(n) == key {
-				if o := ownerOf(p.ID, n); o != "" {
-					return o
-				}
+		for _, n := range nodesOfKey(p.Tree, key) {
+			if o := ownerOf(p.ID, n); o != "" {
+				return o
 			}
 		}
 	}

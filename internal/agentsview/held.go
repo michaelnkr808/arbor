@@ -673,7 +673,7 @@ func (m *State) carryHeld(key string, e workspace.HeldMessage, t answerTarget, r
 	}
 	return func() tea.Msg {
 		wait := heldMsg{kind: heldTried, key: key, name: e.Shown, agent: e.Agent, wait: newStartWait}
-		if now, err := desk.PanePID(ctx, next.Pane); err != nil || now != pid {
+		if holds, err := desk.PaneHolds(ctx, next.Pane, pid); err != nil || !holds {
 			return wait
 		}
 		if heldByProcess(next.Program) {
@@ -1064,6 +1064,8 @@ func (m *State) sendHeld(key string, e workspace.HeldMessage, t answerTarget, ag
 			back := func(cur *workspace.HeldMessage) {}
 			var stampErr heldStampError
 			switch {
+			case errors.Is(err, tmuxdesk.ErrOtherInFront):
+				res.wait = "waiting: the program in front in " + name + "'s pane is not the agent Arbor has on record"
 			case errors.Is(err, tmuxdesk.ErrNotAgent) && again != nil:
 				res.wait = "waiting: " + name + "'s pane isn't running the agent now"
 			case errors.Is(err, tmuxdesk.ErrNotAgent):

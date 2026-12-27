@@ -145,7 +145,7 @@ prompt, and starting it is refused until you edit that.
 The picker's red `skip` tag is worked out from what would really start: an identity
 with `skip_permissions: true` shows the tag.
 
-In the `c` picker the order is: the default row ("<Identity or program> · <model> · <where>"), then the "Identity:", "Model:", "Effort:" and "Permissions:" lines. The default row is the only line that starts an agent; the lines below it decide how. Every agent identity is in the Identity pop-up (picking one makes it the identity: the lines fill in "from <identity>" and Enter on the default row starts it), and last "New identity…" to make a new identity (see [Agents](agents.md)).
+In the `c` picker the order is: the default row ("<Identity or program> · <model> · <where>"), then the "Identity:", "Program:", "Model:", "Effort:", "Permissions:" and "Command" lines. The default row is the only line that starts an agent; the lines below it decide how. Every agent identity is in the Identity pop-up (picking one makes it the identity: the lines fill in "from <identity>" and Enter on the default row starts it), and last "New identity…" to make a new identity (see [Agents](agents.md)).
 
 **Codex identities.** An agent identity with `backend: codex` starts Codex in its own
 tmux session, like a Claude one: `model` and `effort` go to Codex

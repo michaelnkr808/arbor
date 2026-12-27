@@ -228,6 +228,11 @@ type CodexPane struct {
 	shown       string
 	shownFrom   string
 	copyDue     bool
+	report      string
+	proven      bool
+	runsConv    string
+	runs        int
+	below       tracking.Pane
 }
 
 func (p CodexPane) who() string { return p.PaneID + " " + strconv.Itoa(p.proc) }

@@ -768,6 +768,20 @@ func (m *Model) remoteCloseHolds(r remoteCloseRequest) bool {
 	return false
 }
 
+func (m *Model) remoteHeldWhy() string {
+	h := m.remoteStopper()
+	switch h.kind() {
+	case kindText:
+		return "someone at that computer is in the middle of typing something in Arbor (" + h.String() + "); try again in a moment"
+	case kindAsk:
+		return "Arbor there has a question open that waits for an answer (" + h.String() + "); try again once it is answered"
+	case kindList, kindPage, kindShown, kindWait:
+		return "Arbor there has " + h.String() + " open; try again once it is closed"
+	case kindNone:
+	}
+	return ""
+}
+
 func (m *Model) remoteCloseRun(msg remoteCloseMsg) tea.Cmd {
 	r := msg.req
 	answer := func(done bool, said string) {
@@ -779,42 +793,36 @@ func (m *Model) remoteCloseRun(msg remoteCloseMsg) tea.Cmd {
 			name = common.CleanLine(x.Name, 40)
 		}
 	}
+	held := m.remoteHeldWhy()
 	switch {
 	case time.Since(r.At) >= RemoteCloseWait:
+		return nil
+	case m.closeUnderWay():
+		answer(false, "a close is already under way there; try again once it is done")
+		return nil
+	case held != "":
+		answer(false, held)
 		return nil
 	case name == "" && !m.remoteCloseHolds(r):
 		answer(false, "that agent is not on the list there any more")
 		return nil
-	case m.closing.phase != closeNone || m.closeAll != nil:
-		answer(false, "a close is already under way there; try again once it is done")
-		return nil
-	case m.waitBusy():
-		answer(false, "someone at that computer is in the middle of typing something in Arbor; try again in a moment")
-		return nil
-	case m.hold.elsewhere && !heldWords["close"] && !m.closeElsewhere("close"):
-		answer(false, "the project is held by another Arbor window there; try again once it is free")
-		return nil
-	}
-	prev := ""
-	if row, ok := m.agents.CursorRow(); ok {
-		prev = row.Key
 	}
 	refuse := func(why string, cmds ...tea.Cmd) tea.Cmd {
-		if prev != "" && m.closing.phase == closeNone {
-			m.agents.PointAgentsAt(prev)
-		}
 		answer(false, why)
 		return tea.Batch(cmds...)
 	}
-	if !m.agents.PointAtAgent(r.ID) || !m.cursorOn(r.ID) {
+	rows := m.agents.InboxRows()
+	at := slices.IndexFunc(rows, func(x agentsview.Row) bool { return x.Key == r.ID && oneIsAgent(x) })
+	switch {
+	case at < 0:
 		return refuse(name + "'s row can't be shown on the list there")
-	}
-	said := m.notice
-	if m.refuseOnUnknownClaude(":close", "") {
-		m.notice = said
+	case m.hold.elsewhere && !m.rowElsewhere(rows[at]):
+		return refuse("the project is held by another Arbor window there; try again once it is free")
+	case m.agents.ClaudeListUnknown() && claudeRow(rows[at]):
 		return refuse("Claude Code wasn't found on PATH there, so its Arbor can't act on Claude agents until it is back")
 	}
-	cmd := m.closeCommand("")
+	said := m.notice
+	cmd := m.closeRowAsk(rows[at])
 	if m.closing.phase != closeConfirm || m.closing.key != r.ID {
 		why := m.notice
 		if why == "" || why == said {
@@ -832,6 +840,7 @@ func (m *Model) remoteCloseRun(msg remoteCloseMsg) tea.Cmd {
 		release := m.closeClear(&m.closing)
 		return refuse("Not closed: "+name+" changed since the check ("+why+")", cmd, release)
 	}
+	m.closing.far = true
 	typed := m.closeType(&m.closing)
 	m.notice = "Another computer asked to close " + name + ": it wraps up, then starts again as a new conversation"
 	answer(true, "closing "+name+": it wraps up, then starts again as a new conversation")

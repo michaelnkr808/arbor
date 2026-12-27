@@ -31,6 +31,9 @@ import (
 // learnConversations), or in any folder from the lock that names the agent's
 // own process (Muse Code, heldConversation). It is never guessed.
 func (m *State) conversationOf(n *tree.Node) (id, why string) {
+	if why := m.followsEnded(n); why != "" {
+		return "", why
+	}
 	if reports(n) {
 		if id := m.reportedConversation(n); id != "" {
 			return id, ""
@@ -167,6 +170,9 @@ func (m *State) conversationToEnd(n *tree.Node) (id, why string) {
 }
 
 func (m *State) conversationKept(n *tree.Node) (id, why string) {
+	if why := m.followsEnded(n); why != "" {
+		return "", why
+	}
 	k := programs.ByRuntime(n.AgentRuntime)
 	if sharesFolder(n) {
 		return m.heldConversation(n)

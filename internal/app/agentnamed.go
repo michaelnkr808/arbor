@@ -1,6 +1,7 @@
 package app
 
 import (
+	"slices"
 	"sort"
 	"strings"
 
@@ -15,7 +16,8 @@ func (m *Model) agentNamed(name, word string) (key, why string) {
 }
 
 // pickNamed is the one listed agent with a typed name (ignoring case), in
-// any project. "PROJECT/NAME" picks it in that project only, for when two
+// any project; a paused one gives way to a running one of its name there.
+// "PROJECT/NAME" picks it in that project only, for when two
 // projects have an agent of the same name (an agent's name never has a "/").
 // why says, in one line, why none was picked: no agent has that name, it is
 // a crew worker (it belongs to its lead), or several have it, with the
@@ -27,7 +29,7 @@ func pickNamed(rows []agentsview.RestartRow, name, word string) (key, why string
 	}
 	shown := common.CleanLine(want, 40)
 	var found []agentsview.RestartRow
-	worker := false
+	worker, running := false, map[string]bool{}
 	for _, r := range rows {
 		if !strings.EqualFold(strings.TrimSpace(r.Name), want) || project != "" && !strings.EqualFold(strings.TrimSpace(r.Project), project) {
 			continue
@@ -37,7 +39,9 @@ func pickNamed(rows []agentsview.RestartRow, name, word string) (key, why string
 			continue
 		}
 		found = append(found, r)
+		running[r.ProjectID] = running[r.ProjectID] || !r.NodeRow
 	}
+	found = slices.DeleteFunc(found, func(r agentsview.RestartRow) bool { return r.NodeRow && running[r.ProjectID] })
 	switch {
 	case len(found) == 1:
 		return found[0].Key, ""
