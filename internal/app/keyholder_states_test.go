@@ -1,0 +1,409 @@
+package app
+
+import (
+	"fmt"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+
+	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/michaelnkr808/arbor/internal/agentsview"
+	"github.com/michaelnkr808/arbor/internal/common"
+	"github.com/michaelnkr808/arbor/internal/machines"
+	"github.com/michaelnkr808/arbor/internal/settingsview"
+	"github.com/michaelnkr808/arbor/internal/ui"
+)
+
+type keyState struct {
+	name string
+	open func(t *testing.T) (*Model, func() bool)
+}
+
+func overlayState(ov oneOverlayKind) keyState {
+	return keyState{"the page " + ov.name(), func(t *testing.T) (*Model, func() bool) {
+		m := oneScene(t, 120, 40).m
+		m.openOverlay(ov)
+		return m, func() bool { return m.one.overlay == ov }
+	}}
+}
+
+func remoteState(mode remoteMode, key string) func(t *testing.T) (*Model, func() bool) {
+	return func(t *testing.T) (*Model, func() bool) {
+		g := newGuardScene(t, false)
+		stubAct(t, func(req machines.ActRequest) (machines.ActResult, error) {
+			res := machines.ActResult{Version: machines.ActVersion, Done: true, Said: "alpha asks"}
+			switch req.Act {
+			case machines.ActPrompt:
+				res.Block, res.Above = "Run it?\n1. Yes\n2. No", []string{"Bash command", "make test"}
+				res.Options = []machines.ActOption{{Number: 1, Label: "Yes"}, {Number: 2, Label: "No"}}
+			case machines.ActChoices:
+				res.Start = studioChoices()
+			}
+			return res, nil
+		})
+		g.pressOn(t, alphaRow, key)
+		return g.m, func() bool { return g.m.remote.mode == mode }
+	}
+}
+
+func replyState(t *testing.T) *previewEnv {
+	e := newPreviewEnv(t)
+	e.answerable(t)
+	e.setScreen(projIdle)
+	oneOnAt(e.m, 120, 40)
+	e.pick(t, "arbor-live-one")
+	return e
+}
+
+func answerState(t *testing.T) *previewEnv {
+	e := newPreviewEnv(t)
+	e.answerable(t)
+	e.setScreen(treePermScreen)
+	oneOnAt(e.m, 120, 40)
+	e.pick(t, "arbor-live-one")
+	e.m.View()
+	return e
+}
+
+func pipelineAgent(t *testing.T, screen string) *previewEnv {
+	e := newInboxPreviewEnv(t, screen)
+	command(e.m, "pipeline")
+	e.m.View()
+	diaChoose(t, e.m, "arbor-live-one")
+	feed(e.m, e.m.agentsAfterKey())
+	return e
+}
+
+func diffState(t *testing.T, keys ...string) *diffEnv {
+	e := newDiffEnv(t)
+	oneOnAt(e.m, 120, 40)
+	e.pick(t, "arbor-live-one")
+	e.D()
+	e.m.View()
+	e.pressDrawn(keys...)
+	return e
+}
+
+func switcherState(mode ui.SwitcherMode, keys ...string) func(t *testing.T) (*Model, func() bool) {
+	return func(t *testing.T) (*Model, func() bool) {
+		sc := oneScene(t, 120, 40)
+		openSwitcherOn(t, sc.m, sc.a.ID)
+		pressAll(sc.m, keys...)
+		return sc.m, func() bool { return sc.m.switcher != nil && sc.m.switcher.mode == mode }
+	}
+}
+
+func settingsState(is func(m *Model) bool, tab settingsview.Tab, keys ...string) func(t *testing.T) (*Model, func() bool) {
+	return func(t *testing.T) (*Model, func() bool) {
+		m := settingsEnv(t).m
+		goTab(t, m, tab)
+		pressK(m, keys...)
+		return m, func() bool { return is(m) }
+	}
+}
+
+func typesInSettings(m *Model) bool { return m.keys.TypesText() }
+
+var otherKeyStates = []keyState{
+	{"nothing", func(t *testing.T) (*Model, func() bool) {
+		m := oneScene(t, 120, 40).m
+		return m, func() bool { return true }
+	}},
+	{"the reply box", func(t *testing.T) (*Model, func() bool) {
+		e := replyState(t)
+		e.key("r")
+		return e.m, func() bool { return e.m.agents.ReplyOpen() }
+	}},
+	{"the reply box of a project", func(t *testing.T) (*Model, func() bool) {
+		e := newProjectReplyEnv(t)
+		e.key("r")
+		return e.m, func() bool { return e.m.agents.ProjectReplyOpen() }
+	}},
+	{"a reply to another computer", remoteState(remoteReply, "r")},
+	{"the choices of another computer's agent", remoteState(remoteAnswer, "A")},
+	{"a start on another computer", remoteState(remoteStart, "c")},
+	{"the choices of A", func(t *testing.T) (*Model, func() bool) {
+		e := answerState(t)
+		e.key("A")
+		return e.m, func() bool { return e.m.agents.AnswerModeOn() }
+	}},
+	{"A reading the screen", func(t *testing.T) (*Model, func() bool) {
+		e, _ := waitOnAnUnreadRow(t)
+		return e.m, func() bool { return e.m.agents.AnswerWaiting() }
+	}},
+	{"a diff", func(t *testing.T) (*Model, func() bool) {
+		e := diffState(t)
+		return e.m, func() bool { return e.m.agents.DiffShown() && !e.m.agents.NotesTakeKeys() }
+	}},
+	{"a diff's notes", func(t *testing.T) (*Model, func() bool) {
+		e := diffState(t, "tab")
+		return e.m, func() bool { return e.m.agents.NotesTakeKeys() && !e.m.agents.NoteBoxOpen() }
+	}},
+	{"a diff's note box", func(t *testing.T) (*Model, func() bool) {
+		e := diffState(t, "tab", "enter")
+		return e.m, func() bool { return e.m.agents.NoteBoxOpen() }
+	}},
+	{"keys held after a diff", func(t *testing.T) (*Model, func() bool) {
+		e, _ := heldScene(t)
+		return e.m, func() bool { return e.m.agents.NotesHoldNotice() != "" }
+	}},
+	{"a record", func(t *testing.T) (*Model, func() bool) {
+		sc := oneScene(t, 120, 40)
+		recent := func(r agentsview.Row) bool { return r.ProjectID == agentsview.RecentKey }
+		sc.pointAgents(t, "Recent heading", func(r agentsview.Row) bool { return r.Head && recent(r) })
+		sc.m.agents.Fold("o")
+		sc.pointAgents(t, "record", func(r agentsview.Row) bool { return !r.Head && recent(r) })
+		press(sc.m, "enter")
+		return sc.m, func() bool { return sc.m.oneRecordOpen() }
+	}},
+	{"the : line", func(t *testing.T) (*Model, func() bool) {
+		m := oneScene(t, 120, 40).m
+		press(m, ":")
+		return m, func() bool { return m.line.open() && m.line.kind == common.LineCommand }
+	}},
+	{"the / line", func(t *testing.T) (*Model, func() bool) {
+		m := oneScene(t, 120, 40).m
+		press(m, "/")
+		return m, func() bool { return m.line.open() && m.line.kind == common.LineSearch }
+	}},
+	{"the key list", func(t *testing.T) (*Model, func() bool) {
+		m := oneScene(t, 120, 40).m
+		press(m, "?")
+		return m, func() bool { return m.helpOpen }
+	}},
+	{"the Projects page", switcherState(ui.SwitchList)},
+	{"a folder on the Projects page", switcherState(ui.SwitchAdd, "a")},
+	{"a new name on the Projects page", switcherState(ui.SwitchRename, "r")},
+	{"the start picker", func(t *testing.T) (*Model, func() bool) {
+		m := oneScene(t, 120, 40).m
+		press(m, "c")
+		return m, func() bool { return m.agents.PickerOpen() }
+	}},
+	{"a model name in the start picker", func(t *testing.T) (*Model, func() bool) {
+		m := oneScene(t, 120, 40).m
+		press(m, "c")
+		openMore(m)
+		pickerLine(t, m, "Model")
+		press(m, "enter")
+		for menuView(m).Cursor < len(menuView(m).Choices)-1 {
+			press(m, "j")
+		}
+		press(m, "enter")
+		return m, func() bool { return menuView(m) != nil && menuView(m).Typing }
+	}},
+	{"a new agent's name", func(t *testing.T) (*Model, func() bool) {
+		e, _ := ocNameQuestion(t, 120, 40)
+		return e.m, func() bool { return e.m.agents.PromptOpen() }
+	}},
+	{"the project list of m", func(t *testing.T) (*Model, func() bool) {
+		sc := oneScene(t, 120, 40)
+		sc.pointAgents(t, "far agent", func(r agentsview.Row) bool { return r.Name == "far-one" })
+		press(sc.m, "m")
+		return sc.m, func() bool { return sc.m.agents.FilingOpen() }
+	}},
+	{"the review picker", func(t *testing.T) (*Model, func() bool) {
+		e := newReviewEnv(t)
+		e.openPicker(t)
+		return e.m, func() bool { return e.m.reviewPickerOpen() }
+	}},
+	{"a running review", func(t *testing.T) (*Model, func() bool) {
+		e, _, _ := runningReviewEnv(t)
+		return e.m, func() bool { return e.m.reviewPaneShowing() }
+	}},
+	{"a review's findings", func(t *testing.T) (*Model, func() bool) {
+		e := newReviewEnv(t)
+		e.openPicker(t)
+		e.runReview(t, "Quick")
+		return e.m, func() bool { return e.m.reviewPaneShowing() }
+	}},
+	{"a value on Settings", func(t *testing.T) (*Model, func() bool) {
+		m := settingsEnv(t).m
+		onRow(m, settingsview.RowEditor)
+		press(m, "enter")
+		return m, func() bool { return typesInSettings(m) }
+	}},
+	{"the search of Settings", settingsState(typesInSettings, settingsview.TabMCP, "/")},
+	{"a server to add on Settings", settingsState(typesInSettings, settingsview.TabMCP, "a")},
+	{"the kind of a new identity", func(t *testing.T) (*Model, func() bool) {
+		m := rolesEnv(t).m
+		press(m, "n")
+		return m, func() bool { return m.keys.RoleMode() == settingsview.RoleKind }
+	}},
+	{"the name of a new identity", func(t *testing.T) (*Model, func() bool) {
+		m := rolesEnv(t).m
+		pressAll(m, "n", "3")
+		return m, func() bool { return m.keys.RoleMode() == settingsview.RoleName }
+	}},
+	{"search results", func(t *testing.T) (*Model, func() bool) {
+		m := newSearchScene(t, 120, 40).m
+		openSearch(t, m)
+		typeWords(m, "lantern")
+		settleSearch(t, m, pressCmd(m, "enter"))
+		return m, func() bool { return m.one.overlay == ovSearch && !m.search.typing }
+	}},
+	{"the program of a request", func(t *testing.T) (*Model, func() bool) {
+		m := pickScene(t, anyoneAsks).m
+		settlePick(m, pressCmd(m, "y"))
+		return m, func() bool { return m.reqPanel.pick != nil }
+	}},
+	{"the model name of a request", func(t *testing.T) (*Model, func() bool) {
+		sc := pickScene(t, anyoneAsks)
+		openNameBox(t, sc)
+		return sc.m, func() bool { return sc.m.requestTyping() }
+	}},
+	{"the inbox", func(t *testing.T) (*Model, func() bool) {
+		m := oneScene(t, 120, 40).m
+		tabFeed(m)
+		return m, func() bool { return m.inboxShowing() }
+	}},
+	{"the identity of a close", func(t *testing.T) (*Model, func() bool) {
+		r := newCloseEnv(t)
+		r.writeRole(t, "aa.md", "---\nname: aa\nkind: agent\nbackend: any\n---\nYou are aa.\n")
+		selectAgent(t, r.m, "spec")
+		colon(r.m, "close")
+		pressCmd(r.m, "i")
+		return r.m, func() bool { return r.m.closing.picking != nil }
+	}},
+	{"a close that waits", func(t *testing.T) (*Model, func() bool) {
+		r := newCloseEnv(t)
+		selectAgent(t, r.m, "spec")
+		colon(r.m, "close")
+		closeStep(r.m, pressCmd(r.m, "y"))
+		return r.m, func() bool { return r.m.closing.phase == closeWaiting }
+	}},
+	{"the second letter of a label", func(t *testing.T) (*Model, func() bool) {
+		g, _ := labelScene(t, false)
+		g.m.agents.SetCursorKey(localAgentKey(t, g.m))
+		g.pressKeys(t, "O")
+		return g.m, func() bool { return g.m.agents.LabelWaiting() != "" }
+	}},
+	{"the second key of z", func(t *testing.T) (*Model, func() bool) {
+		g := newGuardScene(t, false)
+		press(g.m, "z")
+		return g.m, func() bool { return g.m.agents.FoldPrefixPending() }
+	}},
+	{"everything done on the pipeline", func(t *testing.T) (*Model, func() bool) {
+		m := flowTeamScene(t).m
+		press(m, "d")
+		return m, func() bool { return m.pipe.doneOpen }
+	}},
+	{"a box picked up on the pipeline", func(t *testing.T) (*Model, func() bool) {
+		m := swapScene(t).m
+		press(m, "s")
+		return m, func() bool { return m.pipe.pick != "" }
+	}},
+	{"a reply over the pipeline", func(t *testing.T) (*Model, func() bool) {
+		m := pipelineAgent(t, treeIdleScreen).m
+		feed(m, pressCmd(m, "r"))
+		return m, func() bool { return m.one.overlay == ovPipeline && m.agents.ReplyOpen() }
+	}},
+	{"the choices of A over the pipeline", func(t *testing.T) (*Model, func() bool) {
+		m := pipelineAgent(t, treePermScreen).m
+		feed(m, pressCmd(m, "A"))
+		return m, func() bool { return m.one.overlay == ovPipeline && m.agents.AnswerModeOn() }
+	}},
+	{"a close's question over the pipeline", func(t *testing.T) (*Model, func() bool) {
+		m := newCloseEnv(t).m
+		feed(m, command(m, "pipeline"))
+		m.View()
+		diaChoose(t, m, "solo")
+		feed(m, pressCmd(m, "r"))
+		command(m, "close")
+		return m, func() bool { return m.one.overlay == ovPipeline && m.closing.phase == closeConfirm }
+	}},
+	{"the page machines", func(t *testing.T) (*Model, func() bool) {
+		m := oneScene(t, 120, 40).m
+		fleet := machines.NewFleet(machines.Config{SSH: "/usr/bin/false"})
+		t.Cleanup(fleet.Stop)
+		m.EnableMachines(fleet)
+		m.openOverlay(ovMachines)
+		return m, func() bool { return m.one.overlay == ovMachines }
+	}},
+	overlayState(ovSettings), overlayState(ovIdentities), overlayState(ovUsage), overlayState(ovBrief), overlayState(ovTeam),
+	overlayState(ovHome), overlayState(ovGuide), overlayState(ovPipeline), overlayState(ovSearch),
+}
+
+func allKeyStates() []keyState {
+	out := slices.Clone(otherKeyStates)
+	for _, q := range openQuestions {
+		out = append(out, keyState{"asks: " + q.name, q.open})
+	}
+	return out
+}
+
+var keyWindows = []struct {
+	name string
+	w, h int
+}{{"wide", 160, 45}, {"narrow", 72, 24}}
+
+func eachKeyState(t *testing.T, check func(t *testing.T, m *Model, name string)) {
+	for _, s := range allKeyStates() {
+		for _, w := range keyWindows {
+			name := s.name + " (" + w.name + ")"
+			t.Run(name, func(t *testing.T) {
+				m, is := s.open(t)
+				m.Update(tea.WindowSizeMsg{Width: w.w, Height: w.h})
+				m.View()
+				if !is() {
+					t.Fatalf("not open: notice %q\n%s", m.notice, oneScreenText(m))
+				}
+				check(t, m, name)
+			})
+		}
+	}
+}
+
+func busyAnswers(m *Model) []string {
+	var out []string
+	for _, a := range []struct {
+		name string
+		yes  bool
+	}{
+		{"waitBusy", m.waitBusy()}, {"heldBusy", m.heldBusy()}, {"ownerBusy", m.ownerBusy()}, {"closeEscFree", m.closeEscFree()},
+		{"answerAllFree", m.answerAllFree()}, {"mouseCalm", m.mouseCalm()}, {"oneLabelsReach", m.oneLabelsReach()},
+		{"notesHoldFirst", m.notesHoldFirst()}, {"listSideOpen", m.listSideOpen()}, {"takesText", m.takesText()}, {"listTakesR", m.listTakesR(keyMsg("r"))},
+	} {
+		if a.yes {
+			out = append(out, a.name)
+		}
+	}
+	return out
+}
+
+const busyBeforeFile = "testdata/key_answers_before.txt"
+
+func busyBefore(t *testing.T) map[string][]string {
+	t.Helper()
+	data, err := os.ReadFile(busyBeforeFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string][]string{}
+	for _, l := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		name, answers, ok := strings.Cut(l, " => ")
+		if !ok {
+			t.Fatalf("a line without an answer: %q", l)
+		}
+		out[name] = strings.Fields(answers)
+	}
+	return out
+}
+
+func TestTheAnswersAboutOpenBoxesAreTheOnesOnRecord(t *testing.T) {
+	before := busyBefore(t)
+	seen := map[string]bool{}
+	eachKeyState(t, func(t *testing.T, m *Model, name string) {
+		seen[name] = true
+		got := busyAnswers(m)
+		if want, ok := before[name]; !ok || !slices.Equal(got, want) {
+			t.Errorf("RECORD %s => %s\nwas %s", name, strings.Join(got, " "), fmt.Sprint(want))
+		}
+	})
+	for name := range before {
+		if !seen[name] {
+			t.Errorf("%s is on record but nothing opens it", name)
+		}
+	}
+}
