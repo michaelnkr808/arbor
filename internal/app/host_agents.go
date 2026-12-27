@@ -256,6 +256,7 @@ func (m *Model) agentsUpdate(msg tea.Msg) (tea.Cmd, bool) {
 	switch msg.(type) {
 	case agentsview.ClaudeTickMsg, agentsview.ClaudePollMsg:
 		m.takeSettings()
+		m.takeMachines()
 	}
 	if _, isPoll := msg.(agentsview.ClaudePollMsg); isPoll {
 		m.pipe.look = m.one.overlay == ovPipeline

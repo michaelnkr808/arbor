@@ -9,7 +9,7 @@ You need push access to both repositories and a signed-in `gh`. Below, VERSION i
 Steps 3, 4 and 6 are public the moment you do them.
 
 1. Make sure main is green: every check on its newest commit passed, the macOS ones too, which run only on main. Then get that commit: `git switch main` and `git pull --ff-only`.
-2. Run `scripts/release-check.sh VERSION --out FOLDER`. It must end with READY. If it doesn't, stop and fix that first. It builds from a clean copy of the commit, checks the programs, puts five files in FOLDER (four archives, for macOS and Linux on ARM and Intel/AMD, and `SHA256SUMS`), and prints the Homebrew recipe and the next commands with the commit filled in.
+2. Run `scripts/break-check.sh`. It breaks Arbor on purpose in a scratch copy, one promise at a time, and must end with "every break was caught". Then run `scripts/release-check.sh VERSION --out FOLDER`. It must end with READY. If one of them doesn't, stop and fix that first. The second builds from a clean copy of the commit, checks the programs, puts five files in FOLDER (four archives, for macOS and Linux on ARM and Intel/AMD, and `SHA256SUMS`), and prints the Homebrew recipe and the next commands with the commit filled in.
 3. Tag the commit the script names after READY, and push the tag:
 
    ```

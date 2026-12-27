@@ -5,10 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/michaelnkr808/arbor/internal/filelock"
 )
 
 // This file is the saved machines: machines.json in Arbor's home.
@@ -122,6 +123,10 @@ func Load(path string) ([]Machine, error) {
 	if err != nil {
 		return nil, err
 	}
+	return parseList(data)
+}
+
+func parseList(data []byte) ([]Machine, error) {
 	var f savedFile
 	if err := json.Unmarshal(data, &f); err != nil {
 		return nil, fmt.Errorf("%s is not readable: %w", FileName, err)
@@ -139,33 +144,49 @@ func Load(path string) ([]Machine, error) {
 	return f.Machines, nil
 }
 
+var ErrBusy = errors.New("another Arbor window is saving the machines, try again")
+
+func Change(path string, change func([]Machine) ([]Machine, error)) ([]Machine, error) {
+	var next []Machine
+	err := filelock.Update(path, ErrBusy, func(now []byte) ([]byte, error) {
+		var list []Machine
+		if now != nil {
+			var err error
+			if list, err = parseList(now); err != nil {
+				return nil, filelock.Unreadable(path, err)
+			}
+		}
+		var err error
+		if next, err = change(list); err != nil {
+			return nil, err
+		}
+		return listFile(next)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return next, nil
+}
+
 // Save writes the list, readable by the owner only (0600). It writes a temp
 // file next to it and renames it over, so a crash never leaves half a file.
 func Save(path string, list []Machine) error {
+	data, err := listFile(list)
+	if err != nil {
+		return err
+	}
+	return filelock.Replace(path, data)
+}
+
+func listFile(list []Machine) ([]byte, error) {
 	if list == nil {
 		list = []Machine{}
 	}
 	data, err := json.MarshalIndent(savedFile{Machines: list}, "", "  ")
 	if err != nil {
-		return err
+		return nil, err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), "."+FileName+".*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name()) // gone after the rename; cleans up after a failure
-	if err := tmp.Chmod(0o600); err != nil {
-		tmp.Close()
-		return err
-	}
-	if _, err := tmp.Write(append(data, '\n')); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
+	return append(data, '\n'), nil
 }
 
 // Added is the list with m added at the end, or why it can't be.

@@ -239,16 +239,21 @@ func (s *State) loadArborList(h Host) {
 	tab.ws = ws
 	tab.cfg = ws.LoadMCP()
 	tab.stamp = mcpStamp(tab.cfg.Path)
-	tab.signIn = mcpview.SignIn{}
-	if tab.cfg.Path != "" {
-		tab.signIn = mcpview.LoadSignIn(s.mcpDir())
-	}
+	s.readSignIn()
 	tab.projects, _ = ws.ListProjects()
 	tab.names = map[string]string{}
 	for _, p := range tab.projects {
 		tab.names[p.ID] = p.Name
 	}
 	s.refreshMCPOld(h, true) // the list may have changed: work out again what the agents would get
+}
+
+func (s *State) readSignIn() {
+	tab := &s.page.mcp
+	tab.signIn = mcpview.SignIn{}
+	if tab.cfg.Path != "" {
+		tab.signIn = mcpview.LoadSignIn(s.mcpDir())
+	}
 }
 
 // MCPMsg carries an answer of the MCP tab's background work to Update: the
@@ -1119,10 +1124,13 @@ func (s *State) mcpAnswerYes(h Host) tea.Cmd {
 			}
 			return doc.Put(o.name, o.target)
 		})
+		said := "Took over " + mcpview.Visible(o.name) + o.importedFrom() + " into Arbor's list, saved off. " + strings.Join(o.warn, " ")
 		if err == nil && o.imp != nil {
-			err = s.mcpRememberImport(o)
+			if err := s.mcpRememberImport(o); err != nil {
+				said += " Which values are still to be typed could not be saved: " + mcpview.Visible(err.Error())
+			}
 		}
-		s.mcpDone(h, err, "Took over "+mcpview.Visible(o.name)+o.importedFrom()+" into Arbor's list, saved off. "+strings.Join(o.warn, " "))
+		s.mcpDone(h, err, said)
 	}
 	return nil
 }

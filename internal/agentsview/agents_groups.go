@@ -1,6 +1,7 @@
 package agentsview
 
 import (
+	"slices"
 	"sort"
 	"strings"
 
@@ -45,6 +46,15 @@ func (m *State) ancestorsOf(id string) []string {
 		out = append(out, p)
 	}
 	return out
+}
+
+func (m *State) InFoldedProject(key string) bool {
+	for _, r := range m.agentRowsWith(false) {
+		if r.Key == key {
+			return m.isFolded(r.ProjectID) || slices.ContainsFunc(m.ancestorsOf(r.ProjectID), m.isFolded)
+		}
+	}
+	return false
 }
 
 // projectWithin reports whether project id is ancestor itself or inside it, at any depth.

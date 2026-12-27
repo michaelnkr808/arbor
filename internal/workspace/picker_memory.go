@@ -1,6 +1,11 @@
 package workspace
 
-import "path/filepath"
+import (
+	"errors"
+	"path/filepath"
+
+	"github.com/michaelnkr808/arbor/internal/filelock"
+)
 
 // PickerMemory is what the c picker keeps between runs of Arbor: the program
 // the person last started a plain agent of, and the model and effort they
@@ -35,16 +40,25 @@ func (w *Workspace) ForgetPickerChoice(programID string, model, effort bool) err
 	if !(model && hasModel || effort && hasEffort) {
 		return nil
 	}
-	if model {
-		delete(mem.Models, programID)
-	}
-	if effort {
-		delete(mem.Efforts, programID)
-	}
-	return w.SavePickerMemory(mem)
+	return w.ChangePickerMemory(func(mem *PickerMemory) {
+		if model {
+			delete(mem.Models, programID)
+		}
+		if effort {
+			delete(mem.Efforts, programID)
+		}
+	})
 }
+
+var errPickerBusy = errors.New("another Arbor window is saving picker.json, try again")
+
+func (w *Workspace) ChangePickerMemory(change func(*PickerMemory)) error {
+	return filelock.UpdateMemory(w.pickerMemoryPath(), errPickerBusy, change)
+}
+
+func (w *Workspace) TakePickerSetAside() string { return filelock.TakeSetAside(w.pickerMemoryPath()) }
 
 // SavePickerMemory writes the picker's memory.
 func (w *Workspace) SavePickerMemory(mem PickerMemory) error {
-	return writeJSON(w.pickerMemoryPath(), mem)
+	return w.ChangePickerMemory(func(now *PickerMemory) { *now = mem })
 }

@@ -347,7 +347,7 @@ Arbor can show, in your tmux status line, how many agents and requests need you,
 Two commands do it:
 
 - `arbor waiting` prints one short line: `2 need you`, `2 need you · 1 asked` or `1 asked` (an agent that only looks like it asked a question, the guess `W` also visits), and nothing at all when none of them waits or Arbor is not running (its note is missing or older than about 20 seconds). `arbor waiting --always` prints `0 need you` or `arbor off` instead of nothing. It prints plain text only, so tmux never reads it as a format, and it makes no tmux call.
-- `arbor next` does what `W` does inside Arbor (so it visits guessed questions too) and switches your own tmux client to Arbor's session and window. It types nothing into any pane. If a reply box, a prompt or the Settings page is open in Arbor, Arbor only comes to the front and says in its bottom line that someone is waiting; what you typed stays. If Arbor is not running, or `W` would find nobody, it says so in one line (in tmux's own line when called from tmux, on stderr otherwise) and changes nothing.
+- `arbor next` does what `W` does inside Arbor (so it visits guessed questions too) and switches your own tmux client to Arbor's session and window. It types nothing into any pane. If a text box, a question, a picker or any page but the Inbox is open in Arbor, Arbor only comes to the front and says in its bottom line that someone is waiting; what you typed stays. If Arbor is not running, or `W` would find nobody, it says so in one line (in tmux's own line when called from tmux, on stderr otherwise) and changes nothing.
 
 To try it, paste these two lines into your own `~/.tmux.conf` and reload it (`tmux source-file ~/.tmux.conf`):
 
