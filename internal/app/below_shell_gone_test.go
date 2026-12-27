@@ -57,6 +57,20 @@ func eachDrawnProgram(t *testing.T, run func(t *testing.T, r *foundRig, took fun
 	})
 }
 
+func (r *foundRig) shellReadsLines() {
+	r.t.Helper()
+	tty, err := os.OpenFile(r.tmux("display-message", "-p", "-t", r.pane, "#{pane_tty}"), os.O_RDWR|syscall.O_NOCTTY, 0)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	defer tty.Close()
+	sane := exec.Command("stty", "sane")
+	sane.Stdin = tty
+	if out, err := sane.CombinedOutput(); err != nil {
+		r.t.Fatalf("stty sane: %v %s", err, out)
+	}
+}
+
 func (r *foundRig) replies() {
 	r.t.Helper()
 	r.until("its reply box", func() bool {
@@ -89,7 +103,7 @@ func TestRReachesAProgramStartedAgainByHandOnceTheOneOnRecordIsGone(t *testing.T
 					}
 					r.until("the shell's prompt", func() bool { return !r.runs(agent) && r.front() != r.k.Process() })
 					r.tmux("send-keys", "-R", "-t", r.pane)
-					r.tmux("send-keys", "-t", r.pane, "stty sane", "Enter")
+					r.shellReadsLines()
 					r.freshInShell(agent)
 				}
 				r.replies()
@@ -112,6 +126,7 @@ func TestRNeverTypesIntoTheProgramInFrontOfAStoppedOne(t *testing.T) {
 		}
 		t.Cleanup(func() { _ = syscall.Kill(-agent, syscall.SIGKILL) })
 		r.until("the shell's prompt", func() bool { return r.front() != r.k.Process() })
+		r.shellReadsLines()
 		r.freshInShell(agent)
 		r.replies()
 		if !strings.Contains(r.m.notice, "not the agent Arbor has on record") {
