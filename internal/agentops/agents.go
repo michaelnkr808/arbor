@@ -1273,8 +1273,12 @@ func (m *State) runsAgain(n *tree.Node, e AgentEntry) bool {
 }
 
 func (m *State) paneResumes(n *tree.Node, e AgentEntry) (tracking.Pane, bool) {
-	if n.ResumeID == "" || e.TmuxName == "" ||
-		e.ListedPane == "" || e.ListedPanePID <= 1 || e.ListedPaneStart == "" || !programs.ByRuntime(n.AgentRuntime).Resumes(e.ListedPaneArgv, n.ResumeID) {
+	pane := tracking.Pane{Session: e.TmuxName, ID: e.ListedPane, First: tracking.Proc{PID: e.ListedPanePID, Start: e.ListedPaneStart}}
+	resumes := programs.ByRuntime(n.AgentRuntime).Resumes(e.ListedPaneArgv, n.ResumeID)
+	if e.Below.First.PID > 1 {
+		pane, resumes = e.Below, e.RunsConv == n.ResumeID
+	}
+	if n.ResumeID == "" || !resumes || pane.Session == "" || pane.ID == "" || pane.First.PID <= 1 || pane.First.Start == "" {
 		return tracking.Pane{}, false
 	}
 	server, known := m.host.TmuxServer()
@@ -1282,11 +1286,12 @@ func (m *State) paneResumes(n *tree.Node, e AgentEntry) (tracking.Pane, bool) {
 		return tracking.Pane{}, false
 	}
 	for _, o := range m.agentNodes() {
-		if o.ID != n.ID && o.Process.TmuxPane == e.ListedPane && o.Process.TmuxPID == e.ListedPanePID {
+		if o.ID != n.ID && o.Process.TmuxPane == pane.ID && o.Process.TmuxPID == pane.First.PID {
 			return tracking.Pane{}, false
 		}
 	}
-	return tracking.Pane{Server: server, Session: e.TmuxName, ID: e.ListedPane, First: tracking.Proc{PID: e.ListedPanePID, Start: e.ListedPaneStart}}, true
+	pane.Server = server
+	return pane, true
 }
 
 func (m *State) pauseLeftPane(n *tree.Node, e AgentEntry) bool {

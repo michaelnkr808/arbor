@@ -66,7 +66,7 @@ func listedPanePIDs(ctx context.Context, desk *tmuxdesk.Desk, ps claudecode.Proc
 		}
 		runs[i] = c
 		pids = append(pids, c.pid)
-		p.line = c.argv
+		p.line, p.runs = c.argv, c.pid
 		p.resumed, p.resumes = codexKind().ResumeLine(c.argv)
 		if p.resumed = strings.Trim(p.resumed, "\"';"); !codexcli.ThreadIDShaped(p.resumed) {
 			p.resumed = ""

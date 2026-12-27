@@ -555,6 +555,9 @@ func (m *Model) closeCheck(key, project, name string, lead bool, token string, w
 	if !k.Allows(programs.Close) {
 		return closeState{}, "Not closed: " + name + ": " + k.Rule(programs.Close).Reason
 	}
+	if why := m.tv.BelowShellWhy(rr.Key); why != "" {
+		return closeState{}, "Not closed: " + name + ": " + why
+	}
 	if k.IsCodex() && m.agents.OnStartupPrompt(rr.TmuxName) {
 		return closeState{}, "Not closed: " + name + ": waiting on a startup question"
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -960,18 +961,11 @@ func (m *Model) runningRecordOf(r agentsview.RestartRow) *tree.Node {
 	if r.Key == "" || r.Pane == "" {
 		return nil
 	}
-	var hit *tree.Node
+	var nodes []*tree.Node
 	for _, p := range m.projectTrees() {
-		for _, n := range p.Tree.State().Nodes {
-			if n.Type != tree.NodeAgent || n.Status == tree.StatusKilled || n.Status == tree.StatusFolded || tracking.RecordKey(n) != r.Key {
-				continue
-			}
-			if hit != nil {
-				return nil
-			}
-			hit = n
-		}
+		nodes = slices.AppendSeq(nodes, maps.Values(p.Tree.State().Nodes))
 	}
+	hit := tracking.RowRecord(nodes, r.Key)
 	if hit == nil || hit.Outside || hit.Paused || hit.EndedByYou || hit.StoppedByRestart || hit.Process.TmuxPane != r.Pane || hit.Process.TmuxPID <= 1 {
 		return nil
 	}

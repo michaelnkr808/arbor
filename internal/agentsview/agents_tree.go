@@ -103,6 +103,7 @@ type TreeEntry struct {
 	ListedPaneStart string
 	ListedPaneArgv  []string
 	RunsConv        string
+	Below           tracking.Pane
 	Proven          tracking.ProvenStart
 	LiveModel       string
 	LiveModelAt     time.Time
@@ -260,7 +261,7 @@ func (m *State) startedByKey(e *TreeEntry) {
 			pane = p
 		}
 	}
-	e.SessionBegan, e.ByHand, e.RunsConv = pane.Created, pane.byHand, pane.runsConv
+	e.SessionBegan, e.ByHand, e.RunsConv, e.Below = pane.Created, pane.byHand, pane.runsConv, pane.below
 	e.ShownConv, e.ShownConvFrom, e.ShownConvPID = pane.shown, pane.shownFrom, pane.proc
 	if pane.PaneID != "" && pane.PanePID > 1 {
 		e.ListedPane, e.ListedPanePID, e.ListedPaneStart, e.ListedPaneArgv = pane.PaneID, pane.PanePID, pane.PaneStart, pane.PaneArgv

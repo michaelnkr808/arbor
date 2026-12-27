@@ -27,7 +27,7 @@ func listsOther(n *tree.Node, e AgentEntry) bool {
 		return false
 	}
 	pid, held := listedProcess(e), n.Process.TmuxPID
-	if n.Type != tree.NodeAgent || n.Outside || pid <= 1 || held <= 1 || pid == held {
+	if n.Type != tree.NodeAgent || n.Outside || pid <= 1 || held <= 1 || pid == held || held == e.Below.First.PID {
 		return false
 	}
 	return n.ResumeID == "" || e.RunsConv != n.ResumeID && !programs.ByRuntime(n.AgentRuntime).Resumes(e.ListedPaneArgv, n.ResumeID)
@@ -110,4 +110,35 @@ func (m *State) followsEnded(n *tree.Node) string {
 		}
 	}
 	return ""
+}
+
+func (m *State) belowShellWhy(n *tree.Node) string {
+	if n == nil || tracking.BindsByProcess(n) || n.Outside || !tracking.LiveClaim(n) {
+		return ""
+	}
+	for _, e := range m.host.ProjectAgents() {
+		if e.Key != agentKey(n) || e.Below.ID == "" {
+			continue
+		}
+		if gone, known := m.host.ProcessGone(n.Process.TmuxPID, n.Process.ClaudeStart); n.Process.TmuxPID == e.Below.First.PID || !known || gone {
+			return "it was resumed by hand below a shell in its tmux pane, and Arbor starts an agent again only in a pane of its own: quit it in its own pane, then start it again from Arbor"
+		}
+	}
+	return ""
+}
+
+func (m *State) refusedBelowShell(n *tree.Node) bool {
+	why := m.belowShellWhy(n)
+	if why != "" {
+		m.host.SetNotice("Not paused: " + common.CleanLine(agentName(n), common.MaxTitleRunes) + ": " + why)
+	}
+	return why != ""
+}
+
+func (m *State) BelowShellWhy(key string) string {
+	r, ok := m.restartRowWith(key)
+	if !ok || r.NodeRow || r.Worker {
+		return ""
+	}
+	return m.belowShellWhy(m.nodeOfRow(r))
 }

@@ -67,6 +67,7 @@ type agentDelete struct {
 	// was lost). The process is found from the listing and proved the same way
 	// an adopted one is; the question is the stronger one.
 	Unrecorded bool
+	Resumed    bool
 	Quit       programs.Quit
 	Runtime    string
 	Found      foundProcess
@@ -163,7 +164,7 @@ func (m *State) planDelete(n *tree.Node) (agentDelete, string) {
 		return m.planDeleteOutside(n, d)
 	case tracking.IdentityUnknown(n): // written while ps could not read its process: a poll reads it first
 		return d, tracking.UnknownIdentityWords
-	case n.Process.TmuxSession != "" && n.Process.TmuxPane != "" && n.Process.TmuxPID > 0:
+	case n.Process.TmuxSession != "" && n.Process.TmuxPane != "" && n.Process.TmuxPID > 0 && m.belowShellWhy(n) == "":
 		return m.planDeleteStarted(n, d)
 	}
 	if d, ok, why := m.planDeleteUnrecorded(n, d); ok || why != "" {
@@ -335,7 +336,7 @@ func (m *State) planDeleteFound(n *tree.Node, d agentDelete) (agentDelete, bool,
 		return d, false, ""
 	}
 	k := programs.ByRuntime(n.AgentRuntime)
-	if n.Outside || n.Process.TmuxPane != "" {
+	if d.Resumed = m.belowShellWhy(n) != ""; n.Outside || n.Process.TmuxPane != "" && !d.Resumed {
 		return d, false, ""
 	}
 	key := agentKey(n)
@@ -467,7 +468,9 @@ func (m *State) planDeleteStarted(n *tree.Node, d agentDelete) (agentDelete, str
 func (m *State) agentDeletePrompt() string {
 	d := m.agentDel
 	q := "Delete " + d.Name + "? y/n"
-	if d.Found.Shell {
+	if d.Resumed {
+		q = d.Name + " was resumed by hand below a shell in its tmux pane. Delete it? y/n"
+	} else if d.Found.Shell {
 		q = "Arbor has no record of starting " + d.Name + "; it found its process below a shell in its tmux pane. Delete it? y/n"
 	} else if d.foundByPane() {
 		q = "Arbor has no record of starting " + d.Name + "; it found its process in its own tmux pane. Delete it? y/n"

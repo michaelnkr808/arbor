@@ -77,7 +77,7 @@ func proveResumed(ctx context.Context, desk *tmuxdesk.Desk, ps claudecode.ProcSt
 	if desk == nil || desk.ReadArgv == nil || len(records) == 0 {
 		return
 	}
-	var own []*CodexPane
+	var own, below []*CodexPane
 	for _, panes := range lists {
 		for i := range panes {
 			p := &panes[i]
@@ -86,7 +86,7 @@ func proveResumed(ctx context.Context, desk *tmuxdesk.Desk, ps claudecode.ProcSt
 			if p.proc <= 1 || len(left) == 0 || slices.ContainsFunc(left, func(r leftRecord) bool { return r.pid == p.proc }) {
 				continue
 			}
-			runs := codexProcess{argv: p.line}
+			runs := codexProcess{pid: p.runs, argv: p.line}
 			if len(runs.argv) == 0 {
 				runs = runningIn(ctx, desk, k, p.proc)
 			}
@@ -99,18 +99,37 @@ func proveResumed(ctx context.Context, desk *tmuxdesk.Desk, ps claudecode.ProcSt
 				p.PanePID, p.PaneArgv = p.proc, runs.argv
 				own = append(own, p)
 			}
+			if runs.pid <= 1 || runs.pid == p.proc {
+				continue
+			}
+			found, _, err := desk.FindAgent(ctx, p.Name, p.PaneID, k)
+			known := err == nil && found.Shell && found.PanePID == p.proc
+			if p.runsConv == "" && !(known && slices.ContainsFunc(left, func(r leftRecord) bool { return r.pid == found.PID })) {
+				continue
+			}
+			p.below = tracking.Pane{Session: p.Name, ID: p.PaneID}
+			if known {
+				p.below.First.PID = found.PID
+				below = append(below, p)
+			}
 		}
 	}
-	if len(own) == 0 {
+	if len(own)+len(below) == 0 {
 		return
 	}
-	pids := make([]int, len(own))
-	for i, p := range own {
-		pids[i] = p.proc
+	var pids []int
+	for _, p := range own {
+		pids = append(pids, p.proc)
+	}
+	for _, p := range below {
+		pids = append(pids, p.below.First.PID)
 	}
 	starts, _ := processStarts(ps, pids)
 	for _, p := range own {
 		p.PaneStart = starts[p.proc]
+	}
+	for _, p := range below {
+		p.below.First.Start = starts[p.below.First.PID]
 	}
 }
 

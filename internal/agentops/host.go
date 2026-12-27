@@ -320,6 +320,7 @@ type AgentEntry struct {
 	ListedPaneStart string
 	ListedPaneArgv  []string
 	RunsConv        string
+	Below           tracking.Pane
 	Proven          tracking.ProvenStart
 	LiveModel       string
 	LiveModelAt     time.Time

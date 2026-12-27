@@ -22,6 +22,9 @@ func (m *State) RowConversation(key string) (n *tree.Node, id, why string) {
 	if n == nil || n.Outside {
 		return nil, "", "Arbor has no record of this " + programs.ByRuntime(r.Runtime).Name + " agent in " + common.CleanLine(m.host.Project().Name, 30)
 	}
+	if why := m.belowShellWhy(n); why != "" {
+		return n, "", why
+	}
 	id, why = m.conversationToEnd(n)
 	return n, id, why
 }
