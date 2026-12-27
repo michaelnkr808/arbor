@@ -23,7 +23,7 @@ func TestAPausedUnknownRecordShowsItsWord(t *testing.T) {
 	p.pauseOf(t, "solo", "spec")
 	p.m.showViewRaw(common.ViewAgents)
 
-	p.m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
+	p.m.Update(tea.WindowSizeMsg{Width: 160, Height: 30})
 	wide := oneScreenText(p.m)
 	var solo, spec, boss string
 	for _, l := range strings.Split(wide, "\n") {
@@ -78,7 +78,7 @@ func TestAnOtherProgramsRecordShowsNoClaudeHint(t *testing.T) {
 				p.pauseOf(t, "solo")
 			}
 			p.m.showViewRaw(common.ViewAgents)
-			p.m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
+			p.m.Update(tea.WindowSizeMsg{Width: 160, Height: 30})
 			screen := oneScreenText(p.m)
 			line := ""
 			for _, l := range strings.Split(screen, "\n") {

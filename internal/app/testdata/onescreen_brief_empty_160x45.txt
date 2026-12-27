@@ -5,12 +5,12 @@
 │▎proj-NNN                                             ││ needy is the lead but hasn't written the brief yet. It will fill in the goal, what is decided, what  │
 │ J ◐ needy ◆ ✻                                   asks ││ is in flight and the open questions. Press e to write it yourself.                                   │
 │     recap: Waiting on your OK for the migratio… · 9m ││                                                                                                      │
-│ F ● bg-one ✻                                    work ││                                                                                                      │
-│     → to lab-b-experiment: Run the three seed … · 2m ││                                                                                                      │
-│   ▸ 2 workers · none need you                        ││                                                                                                      │
-│ K ● arbor-live-one ✻                            work ││                                                                                                      │
-│     ← from lab-a-planning: Plan for the encode… · 5m ││                                                                                                      │
-│   ● term ✻                                      work ││                                                                                                      │
+│   ├ F ● bg-one ✻                                work ││                                                                                                      │
+│       → to lab-b-experiment: Run the three see… · 2m ││                                                                                                      │
+│     ▸ 2 workers · none need you                      ││                                                                                                      │
+│   ├ K ● arbor-live-one ✻                        work ││                                                                                                      │
+│       ← from lab-a-planning: Plan for the enco… · 5m ││                                                                                                      │
+│   └   ● term ✻                                  work ││                                                                                                      │
 │                                                      ││                                                                                                      │
 │ proj-NNN                                             ││                                                                                                      │
 │                                                      ││                                                                                                      │

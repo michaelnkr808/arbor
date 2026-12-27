@@ -125,7 +125,7 @@ var paletteCmds = []paletteCmd{
 		}
 		return nil
 	}},
-	{name: "specialist", views: agentsOnly, help: "mark the agent under the cursor a specialist of its project (on a specialist: take it back): it sits under the lead, runs its own workers for its identity and reports to the lead (the project needs a lead first)", run: func(m *Model, _ string) tea.Cmd {
+	{name: "specialist", views: agentsOnly, help: "mark the agent under the cursor a specialist of its project (on a specialist: take it back, and it stays under the lead): its row gets a ◇, it runs its own workers for its identity and reports to the lead (the project needs a lead first)", run: func(m *Model, _ string) tea.Cmd {
 		m.notice = m.agents.SetProjectSpecialist()
 		return nil
 	}},
