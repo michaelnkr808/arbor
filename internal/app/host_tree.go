@@ -336,19 +336,29 @@ func (m *Model) releaseStartClaims() {
 // (setupscan.ConversationHolder: the setup moves' own process rules, so a
 // headless claude -p or one started inside another claude counts too).
 func (h treeHost) ConversationCheck() func(id, dir string) string {
-	userHome, home := h.m.userHome, h.m.ws.Home()
+	ask := h.AskConversation()
 	return func(id, dir string) string {
-		why, held := conversationHolder(userHome, home, id, dir)
-		if why == "" {
-			return ""
-		}
-		return conversationRefusal(why, held)
+		why, _ := ask(id, dir)
+		return why
 	}
 }
 
-// The words of a refusal that resumeRetryable (resume_project.go) reads: a
-// process that can't be ruled out yet (not one that holds the conversation)
-// is worth another look.
+func (h treeHost) AskConversation() func(id, dir string) (string, agentops.Refusal) {
+	userHome, home := h.m.userHome, h.m.ws.Home()
+	return func(id, dir string) (string, agentops.Refusal) {
+		why, held := conversationHolder(userHome, home, id, dir)
+		switch {
+		case why == "":
+			return "", agentops.NoRefusal
+		case held:
+			return conversationRefusal(why, held), agentops.ConversationRuns
+		}
+		return conversationRefusal(why, held), agentops.ConversationUnclear
+	}
+}
+
+var _ agentops.ConversationAsker = treeHost{}
+
 const (
 	conversationCantRuleOut = "can't be ruled out"
 	conversationAskAgain    = "Press w again in a moment" // a claude just starting has its session file within seconds
@@ -521,7 +531,7 @@ func (h treeHost) StopStartedAgent(ctx context.Context, session, pane string, pi
 	}
 	switch out {
 	case tmuxdesk.Stopped:
-		return "was stopped", nil
+		return agentops.WasStopped, nil
 	case tmuxdesk.NameTaken:
 		return "had already ended (another agent now has its tmux name and was left alone)", nil
 	case tmuxdesk.AlreadyGone:
@@ -548,7 +558,7 @@ func (h treeHost) QuitStartedAgent(ctx context.Context, session, pane string, pi
 	case try.Quit:
 		return "quit with its own " + q.Typed, try, nil
 	case out == tmuxdesk.Stopped:
-		return "was stopped", try, nil
+		return agentops.WasStopped, try, nil
 	case out == tmuxdesk.NameTaken:
 		return "had already ended (another agent now has its tmux name and was left alone)", try, nil
 	}

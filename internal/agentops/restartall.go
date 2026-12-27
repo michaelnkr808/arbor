@@ -643,19 +643,7 @@ func (m *State) beginRestartAll(leaveByHand bool) tea.Cmd {
 	}
 	run := m.planRestartMany(rows, leaveByHand)
 	if len(run.Items) == 0 {
-		why := "No agent can be restarted right now"
-		if len(run.ByHand) > 0 && run.Workers == 0 && len(run.Skipped) == 0 {
-			why += " (" + run.byHandWords() + ")"
-		} else if run.Workers > 0 && len(run.Skipped) == 0 {
-			why += " (" + common.Plural(run.Workers, "crew worker") + " belong to their leads)"
-		} else if len(run.Skipped) > 0 {
-			ex := run.example()
-			why += " (" + common.Plural(len(run.Skipped), "agent") + " skipped, for example " + ex.Name + ": " + ex.Why + ")"
-		}
-		if len(run.ByHand) > 0 && !strings.Contains(why, "left out") {
-			why += "; " + run.byHandWords()
-		}
-		m.host.SetNotice(why)
+		m.host.SetNotice("No agent can be restarted right now" + run.noneDetail())
 		return nil
 	}
 	m.fold = &agentFold{Phase: foldReady, Mode: modeRestartAll, Restart: run}
@@ -702,6 +690,23 @@ func (r *restartRun) leftWords() string {
 		all = append(all, it.Left)
 	}
 	return tracking.LeftList(all)
+}
+
+func (r *restartRun) noneDetail() string {
+	detail := ""
+	switch {
+	case len(r.Skipped) > 0:
+		ex := r.example()
+		detail = " (" + common.Plural(len(r.Skipped), "agent") + " skipped, for example " + ex.Name + ": " + ex.Why + ")"
+	case r.Workers > 0:
+		detail = " (" + common.Plural(r.Workers, "crew worker") + " belong to their leads)"
+	case len(r.ByHand) > 0:
+		return " (" + r.byHandWords() + ")"
+	}
+	if len(r.ByHand) > 0 {
+		detail += "; " + r.byHandWords()
+	}
+	return detail
 }
 
 func (r *restartRun) byHandWords() string {
@@ -930,7 +935,7 @@ func (m *State) restartStep(i int) tea.Cmd {
 					out.Err = nil
 				}
 			}
-			if out.Err == nil || !strings.Contains(out.Err.Error(), "running right now") ||
+			if out.Err == nil || !errors.Is(out.Err, tmuxdesk.ErrConversationRuns) ||
 				time.Since(start) > restartRetryFor || ctx.Err() != nil {
 				if out.Err == nil && out.Pane.First.PID > 1 {
 					why, unsure := resumeEndedAtOnce(ctx, identify, out.Pane.First.PID, out.Pane.First.Start, startedGone(host))
@@ -966,7 +971,7 @@ func restartStop(ctx context.Context, host Host, it restartItem) error {
 	if err != nil {
 		return err
 	}
-	if !strings.HasPrefix(stop, "was stopped") {
+	if stopResultOf(stop) != stopStopped {
 		return fmt.Errorf("the agent Arbor started %s", common.CleanLine(stop, 100))
 	}
 	return nil
@@ -990,6 +995,7 @@ type stopOneMsg struct {
 	WasStatus tree.NodeStatus
 	Noted     string
 	Note      stopNote
+	Answer    *Answer
 }
 
 // StopLikeRestart stops the listed agent with this row key the way :restart
@@ -1009,35 +1015,36 @@ func (m *State) stopLikeRestart(key string, again bool) tea.Cmd {
 		asked = []RestartRow{found}
 	}
 	if m.listNotReadFor(asked) {
-		m.host.SetNotice(agentListNotRead)
+		m.refuse(notPaused(agentListNotRead))
 		return nil
 	}
 	row := &found
 	if !ok {
-		m.host.SetNotice("That agent is not on the list any more")
+		m.refuse(notPaused("That agent is not on the list any more"))
 		return nil
 	}
 	row.Ends = again
+	name := common.CleanLine(row.Name, common.MaxTitleRunes)
 	run := m.planRestart([]RestartRow{*row})
 	switch {
 	case run.Workers > 0:
-		m.host.SetNotice("Not paused: " + common.CleanLine(row.Name, common.MaxTitleRunes) + " is a crew worker, which belongs to its lead")
+		m.refuse(notPausedNamed("", name+" is a crew worker, which belongs to its lead"))
 		return nil
 	case len(run.Skipped) > 0:
-		m.host.SetNotice("Not paused: " + common.CleanLine(row.Name, common.MaxTitleRunes) + ": " + run.Skipped[0].Why)
+		m.refuse(notPausedNamed(name, run.Skipped[0].Why))
 		return nil
 	case len(run.Items) != 1:
-		m.host.SetNotice("Not paused: Arbor can't stop " + common.CleanLine(row.Name, common.MaxTitleRunes) + " right now")
+		m.refuse(notPausedNamed("", "Arbor can't stop "+name+" right now"))
 		return nil
 	}
 	it := run.Items[0]
 	n := m.host.Tree().Get(it.NodeID)
 	if n == nil {
-		m.host.SetNotice("Not paused: Arbor has no record of " + common.CleanLine(row.Name, common.MaxTitleRunes) + " in " + common.CleanLine(m.host.Project().Name, 30))
+		m.refuse(notPausedNamed("", "Arbor has no record of "+name+" in "+common.CleanLine(m.host.Project().Name, 30)))
 		return nil
 	}
 	if why := m.paneOn(n.ID); why != "" {
-		m.host.SetNotice("Not paused: " + common.CleanLine(row.Name, common.MaxTitleRunes) + ": " + why)
+		m.refuse(notPausedNamed(name, why))
 		return nil
 	}
 	if m.book().stopping == nil {
@@ -1057,7 +1064,7 @@ func (m *State) stopLikeRestart(key string, again bool) tea.Cmd {
 	}
 	noted, err := m.noteStop(n, note)
 	if err != nil {
-		out := stopOneMsg{NodeID: n.ID, Name: row.Name, Project: m.host.Project().ID, Err: err, WasState: wasState, WasStatus: wasStatus}
+		out := stopOneMsg{NodeID: n.ID, Name: row.Name, Project: m.host.Project().ID, Err: err, WasState: wasState, WasStatus: wasStatus, Answer: m.asked}
 		return func() tea.Msg { return out }
 	}
 	n.Paused = true
@@ -1065,8 +1072,8 @@ func (m *State) stopLikeRestart(key string, again bool) tea.Cmd {
 	tracking.Stopped(n) // its listing is the paused row's while the stop is on its way (tracking Index.Stopped)
 	_ = m.host.Tree().SetClaudeState(n.ID, "paused", tree.StatusIdle)
 	m.host.Persist()
-	m.host.SetNotice("Pausing " + common.CleanLine(row.Name, common.MaxTitleRunes) + "...")
-	host, id, name, project := m.host, n.ID, row.Name, m.host.Project().ID
+	m.host.SetNotice("Pausing " + name + "...")
+	host, id, listed, project, answer := m.host, n.ID, row.Name, m.host.Project().ID, m.asked
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 4*foldTimeout)
 		defer cancel()
@@ -1077,7 +1084,7 @@ func (m *State) stopLikeRestart(key string, again bool) tea.Cmd {
 		if err == nil {
 			err = restartStop(ctx, host, it)
 		}
-		return stopOneMsg{NodeID: id, Name: name, Project: project, Err: err, WasState: wasState, WasStatus: wasStatus, Noted: noted, Note: note}
+		return stopOneMsg{NodeID: id, Name: listed, Project: project, Err: err, WasState: wasState, WasStatus: wasStatus, Noted: noted, Note: note, Answer: answer}
 	}
 }
 
@@ -1120,7 +1127,7 @@ func (m *State) handleStopOne(msg stopOneMsg) {
 			_ = t.SetClaudeState(n.ID, msg.WasState, msg.WasStatus)
 			m.host.Persist()
 		}
-		m.host.SetNotice("Not paused: " + common.CleanLine(msg.Name, common.MaxTitleRunes) + ": " + common.CleanLine(msg.Err.Error(), 100))
+		m.tell(msg.Answer, notPausedNamed(common.CleanLine(msg.Name, common.MaxTitleRunes), common.CleanLine(msg.Err.Error(), 100)))
 		m.host.LogEvent("Agent " + common.Quoted(msg.Name) + ": pause refused (" + common.CleanLine(msg.Err.Error(), 100) + ")")
 		return
 	}
@@ -1136,7 +1143,7 @@ func (m *State) handleStopOne(msg stopOneMsg) {
 		m.host.Persist()
 	}
 	startsAgain = n != nil && msg.Note.For == stopToClose && m.stopStandsUntilStart(msg.Noted)
-	m.host.SetNotice("Paused " + common.CleanLine(msg.Name, common.MaxTitleRunes) + "; its conversation is kept, w brings it back")
+	m.tell(msg.Answer, Outcome{Kind: WasPaused, Reason: "Paused " + common.CleanLine(msg.Name, common.MaxTitleRunes) + "; its conversation is kept, w brings it back"})
 	m.host.LogEvent("Agent " + common.Quoted(msg.Name) + " paused (stopped as a restart would; w restores it)")
 }
 

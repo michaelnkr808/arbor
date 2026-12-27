@@ -475,6 +475,8 @@ func (u *startUncertain) Error() string { return u.err.Error() }
 
 func (u *startUncertain) Unwrap() error { return u.err }
 
+var ErrConversationRuns = errors.New("running right now")
+
 func StartMayHaveRun(err error) bool {
 	var u *startUncertain
 	return errors.As(err, &u) || StartUnsure(err)

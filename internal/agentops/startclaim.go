@@ -35,8 +35,6 @@ import (
 // A record with no conversation id (a Codex agent's thread is found from its
 // folder) is claimed by its record instead, so no start goes unclaimed.
 
-// The words of the two refusals the heading's bring-back run counts as skips
-// (internal/app resume_project.go), never as failures.
 const (
 	BeingBroughtBackElsewhere = "is being brought back in another window"
 	ConversationAlreadyRuns   = "its conversation is already running"
@@ -49,24 +47,24 @@ func startClaimKey(n *tree.Node, project string) string {
 }
 
 // claimStart takes the start claim of key for the agent name; it says why
-// not ("" when it is held now). The project's Book keeps what gives it back.
-func (m *State) claimStart(key, name string) string {
+// not (NoOutcome when it is held now). The project's Book keeps what gives it back.
+func (m *State) claimStart(key, name string) Outcome {
 	b := m.book()
 	if b.startClaims[key] != nil {
-		return name + " is being brought back"
+		return Outcome{Kind: NotBack, Refusal: ClaimedHere, Name: name, Reason: "is being brought back"}
 	}
 	release, err := m.host.ClaimRestore(key)
 	switch {
 	case errors.Is(err, ErrRestoringElsewhere):
-		return name + " " + BeingBroughtBackElsewhere
+		return Outcome{Kind: NotBack, Refusal: ClaimedElsewhere, Name: name, Reason: BeingBroughtBackElsewhere}
 	case err != nil:
-		return name + ": " + err.Error()
+		return Outcome{Kind: NotBack, Name: name, Reason: err.Error()}
 	}
 	if b.startClaims == nil {
 		b.startClaims = map[string]func(){}
 	}
 	b.startClaims[key] = release
-	return ""
+	return Outcome{}
 }
 
 // startClaimed reports whether a start again of record n is under way in

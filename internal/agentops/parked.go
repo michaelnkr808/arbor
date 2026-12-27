@@ -38,6 +38,6 @@ func (m *State) refusedInBackground(n *tree.Node) bool {
 	if why == "" || !n.Paused && !n.StoppedByRestart {
 		return false
 	}
-	m.host.SetNotice(common.CleanLine(agentName(n), common.MaxTitleRunes) + ": " + why)
+	m.refuse(Outcome{Kind: NotBack, Name: common.CleanLine(agentName(n), common.MaxTitleRunes), Reason: why})
 	return true
 }

@@ -150,7 +150,7 @@ func (m *State) handleEndedStop(msg deleteDoneMsg) tea.Cmd {
 		m.host.LogEvent("Agent " + common.Quoted(name) + ": its ended pane was not closed (" + common.CleanLine(msg.Err.Error(), 100) + ")")
 		return nil
 	}
-	if !strings.HasPrefix(msg.Stop, "was closed") {
+	if stopResultOf(msg.Stop) != stopClosed {
 		m.host.SetNotice("Not started again: " + name + "'s ended pane " + common.CleanLine(msg.Stop, 120) + ", so Arbor started nothing")
 		return nil
 	}
@@ -226,7 +226,7 @@ func (m *State) endedDeleteRun(d agentDelete) (tea.Cmd, string) {
 func (m *State) handleEndedForget(n *tree.Node, msg deleteDoneMsg) string {
 	name, s := agentName(n), msg.Ended
 	if p := n.Process; p.TmuxSession != s.Session || p.TmuxPane != s.Pane || p.TmuxPID != s.PID || EndedRecord(m.host.Tree().State().Nodes, s.Session) != n {
-		if msg.Err == nil && msg.Stop == "was closed" {
+		if msg.Err == nil && stopResultOf(msg.Stop) == stopClosed {
 			m.host.SetNotice("Closed " + name + "'s ended pane, but its record changed meanwhile, so it was not deleted")
 			return "its ended pane was closed, but its record changed meanwhile"
 		}
@@ -243,7 +243,7 @@ func (m *State) handleEndedForget(n *tree.Node, msg deleteDoneMsg) string {
 		why := strings.TrimPrefix(msg.Err.Error(), tmuxdesk.ErrNotStartedHere.Error()+": ")
 		extra = " Its ended pane was not closed: " + common.CleanLine(why, 240)
 		m.host.LogEvent("Agent " + common.Quoted(name) + ": its ended pane " + s.Pane + " was not closed (" + common.CleanLine(why, 100) + ")")
-	case msg.Stop == "was closed":
+	case stopResultOf(msg.Stop) == stopClosed:
 		extra = " Its ended pane was closed."
 	default:
 		extra = " Its pane " + common.CleanLine(msg.Stop, 120) + "."
