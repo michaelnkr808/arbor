@@ -1,0 +1,58 @@
+Promise: Arbor never types while the agent works or asks something else
+Tests: ./internal/app TestAReplyNeverGoesInWhileTheAgentWorksOrAsks/claudecode/works TestAReplyNeverGoesInWhileTheAgentWorksOrAsks/codex/works TestAReplyNeverGoesInWhileTheAgentWorksOrAsks/opencode/works TestAReplyNeverGoesInWhileTheAgentWorksOrAsks/grok/works TestAReplyNeverGoesInWhileTheAgentWorksOrAsks/antigravity/works TestAReplyNeverGoesInWhileTheAgentWorksOrAsks/muse/works TestAReplyNeverGoesInWhileTheAgentWorksOrAsks/claudecode/asks TestAReplyNeverGoesInWhileTheAgentWorksOrAsks/codex/asks TestAReplyNeverGoesInWhileTheAgentWorksOrAsks/opencode/asks TestAReplyNeverGoesInWhileTheAgentWorksOrAsks/grok/asks TestAReplyNeverGoesInWhileTheAgentWorksOrAsks/antigravity/asks TestAReplyNeverGoesInWhileTheAgentWorksOrAsks/muse/asks
+Tests: ./internal/tmuxdesk TestReplyRefusesAChangedOrBusyScreen
+
+diff --git a/internal/tmuxdesk/answer.go b/internal/tmuxdesk/answer.go
+index 348ffe4..483a9a9 100644
+--- a/internal/tmuxdesk/answer.go
++++ b/internal/tmuxdesk/answer.go
+@@ -1975,7 +1975,7 @@ func (d *Desk) pasteReply(ctx context.Context, t Target, program, text string, m
+ 	if err != nil {
+ 		return err
+ 	}
+-	if ok, _ := ReplyReady(screen, program); !ok {
++	if ok, _ := ReplyReady(screen, program); false && !ok {
+ 		return ErrScreenChanged
+ 	}
+ 	// Claude's box before the paste must be empty: a paste would join text
+@@ -1996,7 +1996,7 @@ func (d *Desk) pasteReply(ctx context.Context, t Target, program, text string, m
+ 		emptyBefore = found
+ 	}
+ 	if k.IsAntigravity() {
+-		if typed, found := AntigravityInputText(styled); !found {
++		if typed, found := AntigravityInputText(styled); false && !found {
+ 			return ErrScreenChanged
+ 		} else if typed != "" {
+ 			return ErrBoxNotEmpty
+@@ -2015,26 +2015,26 @@ func (d *Desk) pasteReply(ctx context.Context, t Target, program, text string, m
+ 		}
+ 	}
+ 	if k.IsMuse() {
+-		if typed, found := MuseInputText(screen); !found {
++		if typed, found := MuseInputText(screen); false && !found {
+ 			return ErrScreenChanged
+ 		} else if typed != "" {
+ 			return ErrBoxNotEmpty
+ 		}
+ 	}
+ 	if k.IsOpenCode() {
+-		if box, r, _ := look.atBox(); r != Ready {
++		if box, r, _ := look.atBox(); false && r != Ready {
+ 			return ErrScreenChanged
+-		} else if typed, found := look.typed(box); !found {
++		} else if typed, found := look.typed(box); false && !found {
+ 			return ErrScreenChanged
+ 		} else if typed != "" {
+ 			return ErrBoxNotEmpty
+ 		}
+-		if r, _ := openCodeReady(look); r != Ready {
++		if r, _ := openCodeReady(look); false && r != Ready {
+ 			return ErrScreenChanged
+ 		}
+ 	}
+ 	if k.IsGrok() {
+-		if box, r, _ := grokAtBox(cleanLines(screen)); r != Ready {
++		if box, r, _ := grokAtBox(cleanLines(screen)); false && r != Ready {
+ 			return ErrScreenChanged
+ 		} else if box.typed() != "" {
+ 			return ErrBoxNotEmpty

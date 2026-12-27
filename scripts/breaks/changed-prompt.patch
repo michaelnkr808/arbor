@@ -1,0 +1,18 @@
+Promise: Arbor never answers a prompt that changed on screen
+Tests: ./internal/app TestADigitNeverAnswersAPromptThatChanged/claudecode/gone TestADigitNeverAnswersAPromptThatChanged/claudecode/changed TestADigitNeverAnswersAPromptThatChanged/codex/gone TestADigitNeverAnswersAPromptThatChanged/codex/changed TestADigitNeverAnswersAPromptThatChanged/grok/gone TestADigitNeverAnswersAPromptThatChanged/grok/changed
+Tests: ./internal/tmuxdesk TestAnswerChoiceRefusesAChangedScreen TestAGrokCardChangedToOneThatIsNotWholeTakesNoDigit
+Tests: ./internal/agentsview TestChangedScreenRefusesTheDigit
+
+diff --git a/internal/tmuxdesk/answer.go b/internal/tmuxdesk/answer.go
+index 348ffe4..48b1c7c 100644
+--- a/internal/tmuxdesk/answer.go
++++ b/internal/tmuxdesk/answer.go
+@@ -1868,7 +1868,7 @@ func (d *Desk) pressDigit(ctx context.Context, t Target, want Prompt, n, pid int
+ 	if err != nil {
+ 		return false, err
+ 	}
+-	if got := ParsePromptFor(want.Program().Program, screen); got.Kind != want.Kind || got.Block != want.Block || want.Whole && !got.Whole {
++	if got := ParsePromptFor(want.Program().Program, screen); false && (got.Kind != want.Kind || got.Block != want.Block || want.Whole && !got.Whole) {
+ 		return false, ErrScreenChanged
+ 	}
+ 	if err := ctx.Err(); err != nil {
