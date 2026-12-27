@@ -621,6 +621,7 @@ func (m *Model) afterReload(gone, continued map[string]bool, cursorKey string, c
 		}
 		if closed != "" {
 			m.notice = "Another Arbor window changed that agent, so " + closed + " closed"
+			m.runPaneClosed()
 		}
 	}
 	m.agents.RefreshNameClaims()

@@ -9,6 +9,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/michaelnkr808/arbor/internal/agentops"
 	"github.com/michaelnkr808/arbor/internal/agentsview"
 	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/programs"
@@ -65,6 +66,7 @@ type pauseBatch struct {
 	// retryUntil ends the bring-back's second look at its skips
 	// (resumeAllRetry), set when the queue first ran out.
 	retryUntil time.Time
+	answer     *agentops.Answer
 }
 
 // pauseItem is one agent a project's pause pauses, in the order they go.
@@ -97,7 +99,9 @@ type pauseItem struct {
 	// folded: its resume opened w's pane (agentops startResume), so the pane
 	// closing says the resume ended; an adopted agent's resume opens none
 	// (resumeAllSettled).
-	folded bool
+	folded  bool
+	refusal agentops.Refusal
+	answer  *agentops.Answer
 }
 
 // pauseSkip is an agent a project's pause leaves alone, with the reason.
@@ -556,13 +560,11 @@ func (m *Model) pauseAllNext() tea.Cmd {
 				return nil // its record can't be read now (another window holds the lock): the next tick looks again
 			}
 			it.paused = back
-			if !back {
-				it.why = resumeNotBackWhy(m.notice, it.name)
-				it.skip = resumeSkipWhy(it.why)
-				it.again, it.lastTry = resumeRetryable(m.notice), now
-			} else if strings.Contains(m.notice, "started fresh") {
+			if answer := m.runAnswer(it); !back {
+				it.notBack(answer, now)
+			} else if answer.Kind == agentops.CameBackFresh {
 				it.note, it.noteAs = it.name+" started fresh: its saved conversation is gone", freshLabel
-			} else if strings.Contains(m.notice, "can't tell yet whether it kept running") {
+			} else if answer.Kind == agentops.CameBackUnsure {
 				it.note, it.noteAs = it.name+": Arbor can't tell yet whether it kept running (the process list did not answer)", unsureLabel
 			}
 		case !b.resume && pauseAllSettled(m):
@@ -572,7 +574,7 @@ func (m *Model) pauseAllNext() tea.Cmd {
 			}
 			it.paused = paused
 			if !it.paused {
-				it.why = pauseNotPausedWhy(m.notice, it.name)
+				it.why = pauseWhy(m.runAnswer(it), it.name)
 			}
 		case b.resume && now.Sub(b.since) > resumeStepLimit:
 			it.why = "its resume did not finish in " + resumeStepLimit.String()
@@ -607,23 +609,28 @@ func (m *Model) pauseAllNext() tea.Cmd {
 		b.waitSince = time.Time{}
 		rr, ok := m.pauseListed(it.key)
 		if !ok {
-			it.done, it.why = true, m.pauseGoneWhy(it)
-			it.skip = b.resume && resumeSkipWhy(it.why) // its paused row went: brought back meanwhile is a skip
+			gone := m.pauseGone(it)
+			it.done, it.why, it.refusal = true, gone.Reason, gone.Refusal
+			it.skip = b.resume && resumeSkips(it.refusal) // its paused row went: brought back meanwhile is a skip
 			resumeBackElsewhere(b, it)
 			continue
 		}
 		row := m.pauseRowOf(rr)
 		var why, id, project string
+		var refused agentops.Outcome
 		if b.resume {
-			why, id, project = m.resumeLook(row)
+			refused, id, project = m.resumeLookNow(row)
+			why = refused.Reason
 		} else {
 			why, _, id, project = m.pauseLook(row)
 		}
 		if why != "" {
 			it.done, it.why = true, why
 			if b.resume {
-				it.why = resumeMeanwhile(why)
-				it.skip = resumeSkipWhy(it.why) // brought back meanwhile (another window): a skip, not "not back"
+				if it.refusal = refused.Refusal; it.refusal == agentops.RunsAgain {
+					it.why = runsAgainWords
+				}
+				it.skip = resumeSkips(it.refusal) // brought back meanwhile (another window): a skip, not "not back"
 				resumeBackElsewhere(b, it)
 			}
 			continue
@@ -632,18 +639,18 @@ func (m *Model) pauseAllNext() tea.Cmd {
 		m.notice = ""
 		pauseAllBeforeOne(m, row)
 		var cmd tea.Cmd
+		b.answer = nil
 		if b.resume {
 			cmd, why = resumeAllOne(m, row)
 			it.folded = m.tv.AgentFoldOpen()
 		} else {
 			cmd, why = pauseAllOne(m, row)
 		}
+		it.answer = b.answer
 		if why != "" {
 			it.done, it.why = true, why
 			if b.resume {
-				it.why = resumeNotBackWhy(resumeMeanwhile(why), it.name)
-				it.skip = resumeSkipWhy(it.why)
-				it.again, it.lastTry = resumeRetryable(why), now
+				it.notBack(m.runRefused(it, why), now)
 				resumeBackElsewhere(b, it)
 			}
 			continue
@@ -672,14 +679,24 @@ func (m *Model) pauseAllNext() tea.Cmd {
 func (m *Model) pauseAllOneReal(row agentsview.Row) (tea.Cmd, string) {
 	var cmd tea.Cmd
 	started := false
-	m.oneOnAgent(row, "w", func() { cmd, started = m.tv.PauseRunning() })
-	if started {
-		return cmd, ""
+	answer := &agentops.Answer{}
+	m.oneOnAgent(row, "w", func() {
+		answer = m.tv.Answering(func() { cmd, started = m.tv.PauseRunning() })
+	})
+	return m.runStarted(answer, cmd, started, agentops.NotPaused, "its pause did not start")
+}
+
+func (m *Model) runPaneClosed() {
+	b := m.pauseAll
+	if b == nil || b.cur == nil || m.tv.AgentFoldOpen() {
+		return
 	}
-	if why := m.notice; why != "" {
-		return nil, why
+	switch {
+	case !b.resume:
+		b.cur.answer.Give(agentops.Outcome{Kind: agentops.NotPaused, Reason: m.notice})
+	case b.cur.folded:
+		b.cur.answer.Give(agentops.Outcome{Kind: agentops.NotBack, Reason: m.notice})
 	}
-	return nil, "its pause did not start"
 }
 
 // pauseListed is the listed row of the agent with this key, if it is still
@@ -693,28 +710,28 @@ func (m *Model) pauseListed(key string) (agentsview.RestartRow, bool) {
 	return agentsview.RestartRow{}, false
 }
 
-// pauseGoneWhy is why an agent planned for a pause is no longer listed
+// pauseGone is why an agent planned for a pause is no longer listed
 // under its key: its record says it was paused or stopped meanwhile, or it
 // is gone.
-func (m *Model) pauseGoneWhy(it *pauseItem) string {
-	why := "it is not on the list any more"
+func (m *Model) pauseGone(it *pauseItem) agentops.Outcome {
+	gone := notResumed("it is not on the list any more")
 	resume := m.pauseAll != nil && m.pauseAll.resume
 	m.keysIn(it.project, func() {
 		switch n := m.keyStore().tree.Get(it.node); {
 		case n == nil:
 		case resume && n.StoppedByRestart:
-			why = "a restart stopped it (R or w on its row brings it back)"
+			gone = notResumed("a restart stopped it (R or w on its row brings it back)")
 		case resume && recordRunsAgain(n):
-			why = runsAgainWords + " (brought back meanwhile, maybe in another window)"
+			gone = runsAgain()
 		case resume && !n.Paused:
-			why = recordEndedWhy(n) // closed, killed or folded: never counted as back
+			gone = notResumed(recordEndedWhy(n)) // closed, killed or folded: never counted as back
 		case n.Paused:
-			why = "paused already"
+			gone = notResumed("paused already")
 		case n.StoppedByRestart:
-			why = "a restart stopped it (w on its row brings it back)"
+			gone = notResumed("a restart stopped it (w on its row brings it back)")
 		}
 	})
-	return why
+	return gone
 }
 
 // pauseAllIsPaused reports whether the agent's pause ended with it paused:
@@ -728,6 +745,17 @@ func (m *Model) pauseAllIsPaused(it *pauseItem) (paused, known bool) {
 		paused = n != nil && n.Paused
 	})
 	return paused, why == ""
+}
+
+func pauseWhy(o agentops.Outcome, name string) string {
+	switch o.Kind {
+	case agentops.NotPaused:
+		return common.CleanLine(o.WhyFor(name), 200)
+	case agentops.WasPaused:
+		return common.CleanLine(o.Sentence(), 200)
+	case agentops.NoOutcome, agentops.CameBack, agentops.CameBackFresh, agentops.CameBackUnsure, agentops.StartUnclear, agentops.NotBack:
+	}
+	return "it was not paused"
 }
 
 // pauseNotPausedWhy is the reason a single w gave, without the words the
@@ -1091,7 +1119,7 @@ func (m *Model) ghostRow(rr agentsview.RestartRow, rows []agentsview.RestartRow)
 // (another window brought it back, before its turn or before its second
 // look) as back: it is back, whoever brought it, never "not back".
 func resumeBackElsewhere(b *pauseBatch, it *pauseItem) {
-	if b.resume && strings.Contains(it.why, runsAgainWords) {
+	if b.resume && it.refusal == agentops.RunsAgain {
 		it.paused, it.other, it.skip, it.again, it.why = true, true, false, false, ""
 	}
 }
