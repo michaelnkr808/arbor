@@ -1160,12 +1160,12 @@ func (m *State) startAgent(c AgentChoice, name string) tea.Cmd {
 	if problem != "" {
 		return m.refuseBack(c, problem)
 	}
-	unsaved := m.rememberPick(c)
+	note := m.rememberPick(c)
 	m.agents.StartingAgent = true
-	m.host.SetNotice("Starting " + common.CleanLine(name, common.MaxTitleRunes) + "..." + unsaved)
+	m.host.SetNotice("Starting " + common.CleanLine(name, common.MaxTitleRunes) + "...")
 	m.notePick(opts.Name)
 	m.notePickerBack(opts.Name, c)
-	return m.startAgentAt(opts, m.orOpen(c.Target).Id, first, cut, roleOf(c), startPos{named: c.ModelSet}, nil)
+	return withPickNote(m.startAgentAt(opts, m.orOpen(c.Target).Id, first, cut, roleOf(c), startPos{named: c.ModelSet}, nil), note)
 }
 
 // roleOf is the identity a choice starts, "" for a plain start.
@@ -1280,7 +1280,7 @@ func (m *State) startAgentAt(opts tmuxdesk.StartOptions, projectID, first string
 func (m *State) HandleAgentStarted(msg AgentStartedMsg) tea.Cmd {
 	m.agents.StartingAgent, m.agents.startFailed = false, msg.Err != nil
 	if strings.Contains(m.host.Notice(), agentStarting) {
-		defer func() { m.host.SetNotice(strings.TrimRight(m.host.Notice(), ". ") + ". " + keyMissedNote) }()
+		defer func() { m.addToNotice(keyMissedNote) }()
 	}
 	var finish tea.Cmd // an approved specialist's outcome, written off the UI thread (agents_specialists.go)
 	switch {
@@ -1292,6 +1292,7 @@ func (m *State) HandleAgentStarted(msg AgentStartedMsg) tea.Cmd {
 	if msg.Err != nil {
 		m.host.SetNotice(m.host.StartFailure("agent", msg.Err))
 		back := m.backToPicker(msg)
+		m.addToNotice(msg.PickNote)
 		m.remoteStarted(msg)
 		return tea.Batch(finish, back)
 	}
@@ -1315,6 +1316,7 @@ func (m *State) HandleAgentStarted(msg AgentStartedMsg) tea.Cmd {
 		notice = workspace.WithRulesLeft(notice, common.CleanLine(msg.Name, common.MaxTitleRunes), msg.RulesLeft)
 	}
 	m.host.SetNotice(notice)
+	m.addToNotice(msg.PickNote)
 	if p, ok := m.agents.picks[msg.Requested]; ok {
 		delete(m.agents.picks, msg.Requested)
 		if msg.SpecialistRequest == "" && p.inputs == m.agents.inputs && p.key == m.agents.CursorKey {
@@ -1327,7 +1329,8 @@ func (m *State) HandleAgentStarted(msg AgentStartedMsg) tea.Cmd {
 			m.agents.typingFirst = map[string]bool{}
 		}
 		m.agents.typingFirst[msg.Name] = true
-		return tea.Batch(m.pollNow(), m.sendFirstMessageCmd(msg.Name, msg.FirstMessage, msg.PromptCut, msg.LinesCut, msg.Worker != nil, msg.plain, msg.first), finish)
+		send := m.sendFirstMessageCmd(msg.Name, msg.FirstMessage, msg.PromptCut, msg.LinesCut, msg.Worker != nil, msg.plain, msg.first)
+		return tea.Batch(m.pollNow(), withPickNote(send, msg.PickNote), finish)
 	}
 	return tea.Batch(m.pollNow(), finish)
 }

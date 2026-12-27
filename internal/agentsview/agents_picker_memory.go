@@ -3,6 +3,9 @@ package agentsview
 import (
 	"regexp"
 	"slices"
+	"strings"
+
+	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/keys"
@@ -149,7 +152,7 @@ func (p *agentPicker) loadPick() {
 
 // rememberPick keeps a plain start's program, and the model and effort the
 // person picked for it, for the next picker. A start from an identity keeps
-// nothing. It returns what to add to the start's notice when the pick could
+// nothing. It returns what the start's answer adds to its notice when the pick could
 // not be saved, or picker.json was damaged and a fresh one started, else "".
 func (m *State) rememberPick(c AgentChoice) string {
 	ws := m.host.Workspace()
@@ -167,12 +170,33 @@ func (m *State) rememberPick(c AgentChoice) string {
 		}
 	})
 	if err != nil {
-		return " The picker could not save this pick: " + common.CleanLine(err.Error(), 160)
+		return "The picker could not save this pick: " + common.CleanLine(err.Error(), 160)
 	}
-	if said := ws.TakePickerSetAside(); said != "" {
-		return " " + said
+	return ws.TakePickerSetAside()
+}
+
+func withPickNote(cmd tea.Cmd, note string) tea.Cmd {
+	if cmd == nil || note == "" {
+		return cmd
 	}
-	return ""
+	return func() tea.Msg {
+		switch msg := cmd().(type) {
+		case AgentStartedMsg:
+			msg.PickNote = note
+			return msg
+		case PromptSentMsg:
+			msg.PickNote = note
+			return msg
+		default:
+			return msg
+		}
+	}
+}
+
+func (m *State) addToNotice(note string) {
+	if note != "" {
+		m.host.SetNotice(strings.TrimRight(m.host.Notice(), ". ") + ". " + note)
+	}
 }
 
 func withEntry(in map[string]string, key, value string) map[string]string {

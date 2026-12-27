@@ -1190,10 +1190,11 @@ func (m *State) startAgentInWorktree(plan *wherePlan) tea.Cmd {
 		m.host.SetNotice(problem)
 		return nil
 	}
-	unsaved := m.rememberPick(c)
+	note := m.rememberPick(c)
 	g, err := m.branchGit()
 	if err != nil {
 		m.host.SetNotice(err.Error())
+		m.addToNotice(note)
 		return nil
 	}
 	target := m.orOpen(c.Target)
@@ -1203,8 +1204,8 @@ func (m *State) startAgentInWorktree(plan *wherePlan) tea.Cmd {
 	m.agents.StartingAgent = true
 	m.notePick(opts.Name)
 	m.notePickerBack(requested, c)
-	m.host.SetNotice("Starting " + common.CleanLine(name, common.MaxTitleRunes) + " in a new worktree..." + unsaved)
-	return func() tea.Msg {
+	m.host.SetNotice("Starting " + common.CleanLine(name, common.MaxTitleRunes) + " in a new worktree...")
+	return withPickNote(func() tea.Msg {
 		cctx, cancel := context.WithTimeout(ctx, timeout+time.Minute)
 		defer cancel()
 		opts, err := listedEffortModel(cctx, opts)
@@ -1243,7 +1244,7 @@ func (m *State) startAgentInWorktree(plan *wherePlan) tea.Cmd {
 			msg.Runtime = tree.RuntimeClaude
 		}
 		return msg
-	}
+	}, note)
 }
 
 // startInWorktree makes the worktree <home>/worktrees/<projectID>/<slug> and
