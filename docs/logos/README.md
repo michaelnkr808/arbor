@@ -18,5 +18,5 @@ The logos belong to their companies and are not under this repository's licence.
 | codex-light.png | Codex, on a light background | codex.png with its white ink turned black, the same shape and transparency |
 | antigravity.png | Antigravity | https://antigravity.google/press/ (antigravity-icon__full-color.png) |
 | opencode.png | OpenCode | https://github.com/anomalyco/opencode (packages/desktop/apps/desktop/assets/icon-prod/128x128@2x.png) |
-| grok.png | Grok Build | https://github.com/xai-org (organization avatar; the same mark as https://x.ai/favicon.ico) |
+| grok.png | Grok Build | https://github.com/xai-org (xAI's company mark, the xai-org avatar; the same mark as https://x.ai/favicon.ico) |
 | muse.png | Muse Code | https://muse.ai/favicon.ico (Meta's Muse mark; Muse Code has no mark of its own) |

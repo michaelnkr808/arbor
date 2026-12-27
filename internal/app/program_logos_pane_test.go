@@ -324,7 +324,7 @@ func TestATmuxWithoutTheOptionIsNeverAsked(t *testing.T) {
 	p := &logoPane{unknown: true, clients: []string{kittyOnArbor}}
 	m, _ := logoPaneModel(t, p)
 	logoLookOnce(t, m)
-	if len(p.calls) != 0 || ui.LogoNote() != logoPassthroughNote {
+	if len(p.calls) != 0 || ui.LogoNote() != logoOldTmuxNote {
 		t.Errorf("calls %q, note %q", p.calls, ui.LogoNote())
 	}
 }
