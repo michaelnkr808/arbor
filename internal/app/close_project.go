@@ -702,7 +702,7 @@ func (m *Model) closeAllLine() string {
 	case turns != "":
 		waits += "; " + turns
 	}
-	return fmt.Sprintf("Closing %d of %d agents of %s: %s%s · Esc or :close off %s", started, len(b.items), b.project, names, waits, esc)
+	return fmt.Sprintf("Closing %d of %d agents of %s: %s%s · %s", started, len(b.items), b.project, names, waits, m.closeWayOut(esc))
 }
 
 // closeAllWaitsForYou is "; NAME waits for you" for the agents of a

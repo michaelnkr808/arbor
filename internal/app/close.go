@@ -142,6 +142,7 @@ type closeState struct {
 	// model, permissions, effort, flags and settings, and its record says so
 	// from then on.
 	outside   *closeOutside
+	far       bool
 	left      tracking.Left
 	role      string
 	picking   *identityPick
@@ -451,15 +452,15 @@ func CloseFirstText(briefPath, decisions, transcript string) string {
 // closeCommand is ":close" (on the agent under the cursor) and ":close off".
 func (m *Model) closeCommand(arg string) tea.Cmd {
 	r := &m.closing
-	if strings.EqualFold(strings.TrimSpace(arg), "off") {
+	if closeOff(arg) {
 		return m.closeCancel()
 	}
 	if b := m.closeAll; b != nil {
-		m.notice = "The close of " + common.CleanLine(b.project, 30) + "'s agents is under way (Esc or :close off stops starting more)"
+		m.notice = "The close of " + common.CleanLine(b.project, 30) + "'s agents is under way (" + m.closeWayOut("stops starting more") + ")"
 		return nil
 	}
 	if r.phase != closeNone {
-		m.notice = "A close of " + r.shown() + " is under way (Esc or :close off cancels it while it waits)"
+		m.notice = "A close of " + r.shown() + " is under way (" + m.closeWayOut("cancels it while it waits") + ")"
 		return nil
 	}
 	if arg = strings.TrimSpace(arg); arg == "" {
@@ -492,6 +493,14 @@ func (m *Model) closeCommand(arg string) tea.Cmd {
 		m.notice = "Put the cursor on an agent first (:close works on an agent Arbor started), or type its name: :close NAME"
 		return nil
 	}
+	if why := m.agents.CursorJumped(":close"); why != "" { // the start row was picked again a moment ago
+		m.notice = why
+		return nil
+	}
+	return m.closeRowAsk(row)
+}
+
+func (m *Model) closeRowAsk(row agentsview.Row) tea.Cmd {
 	name := common.CleanLine(row.Name, common.MaxTitleRunes)
 	switch {
 	case row.Remote != nil:
@@ -504,10 +513,6 @@ func (m *Model) closeCommand(arg string) tea.Cmd {
 	}
 	if row.ProjectID == "" {
 		m.notice = "Not closed: " + name + " is in no project. Press a on it to add its folder as a project, then :close"
-		return nil
-	}
-	if why := m.agents.CursorJumped(":close"); why != "" { // the start row was picked again a moment ago
-		m.notice = why
 		return nil
 	}
 	if why := m.agents.StartingWhy(row, ":close"); why != "" { // Arbor started it and no poll has listed it yet
@@ -779,12 +784,12 @@ func (m *Model) closeLine() string {
 		return "Closing " + name + ": typing " + what + "..."
 	case closeWaiting:
 		if !r.ownerSince.IsZero() {
-			return "Closing " + name + ": " + what + " waits for you in " + name + "; Arbor waits too (the deadline does not run meanwhile) · Esc or :close off cancels"
+			return "Closing " + name + ": " + what + " waits for you in " + name + "; Arbor waits too (the deadline does not run meanwhile) · " + m.closeWayOut("cancels")
 		}
 		if !r.seen {
-			return "Closing " + name + ": waiting for " + what + " to start, until " + r.startBy.Local().Format("15:04") + " · Esc or :close off cancels"
+			return "Closing " + name + ": waiting for " + what + " to start, until " + r.startBy.Local().Format("15:04") + " · " + m.closeWayOut("cancels")
 		}
-		return "Closing " + name + ": waiting for " + what + " to finish and " + name + " to be idle again, until " + r.until.Local().Format("15:04") + " · Esc or :close off cancels"
+		return "Closing " + name + ": waiting for " + what + " to finish and " + name + " to be idle again, until " + r.until.Local().Format("15:04") + " · " + m.closeWayOut("cancels")
 	case closeStopping, closeStarting:
 		return "Closing " + name + ": starting it again as a new conversation..."
 	case closeGreeting:
@@ -852,7 +857,25 @@ var keepsEsc = boxesAndPanels.without(holdPipeline, holdFoldPane)
 // closeEscFree reports whether Esc has nothing else to close: no panel, key
 // list, picker, palette or other typed line, reply box, question or diff is
 // open (each of those keeps its Esc). :close off always cancels.
-func (m *Model) closeEscFree() bool { return !m.one.record && !m.anyHolds(keepsEsc) }
+func (m *Model) closeEscFree() bool {
+	return !m.one.record && !m.anyHolds(keepsEsc) && !m.closeBehindPage()
+}
+
+func (m *Model) closeBehindPage() bool { return m.closing.far && m.one.overlay != ovNone }
+
+func (m *Model) closeUnderWay() bool { return m.closing.phase != closeNone || m.closeAll != nil }
+
+func closeOff(arg string) bool { return strings.EqualFold(strings.TrimSpace(arg), "off") }
+
+func (m *Model) closeWayOut(does string) string {
+	switch {
+	case m.helpOpen:
+		return "once the key list is closed, :close off " + does
+	case m.closeEscFree():
+		return "Esc or :close off " + does
+	}
+	return ":close off " + does
+}
 
 // closeCancel is Esc and :close off: before the stop nothing is restarted
 // (a /close already typed runs on in the agent); once the stop runs it is
@@ -1206,7 +1229,7 @@ func (m *Model) closeUpdateOne(r *closeState, msg tea.Msg) (tea.Cmd, bool) {
 		r.startBy, r.until, r.lastSeen = now.Add(closeSeenWait), now.Add(closeWait), now
 		r.gen++
 		_ = m.closeLog(r, "Close of "+common.Quoted(r.shown())+": typed "+what)
-		m.notice = "Typed " + what + " into " + name + "; Arbor starts it again as a new conversation once " + what + " is done and it is idle (Esc or :close off cancels)"
+		m.notice = "Typed " + what + " into " + name + "; Arbor starts it again as a new conversation once " + what + " is done and it is idle (" + m.closeWayOut("cancels") + ")"
 		r.said = m.notice
 		return closeTimer(closeSeenWait, closeTimeoutMsg{token: r.token, gen: r.gen}), true
 	case closeAllClaimedMsg:

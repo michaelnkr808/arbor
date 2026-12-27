@@ -383,9 +383,13 @@ func (m *Model) keysElsewhere(key string) bool {
 		return false
 	case key == "d", key == "b", key == "u", key == "P", key == "w":
 		row, ok := m.agents.CursorRow()
-		return ok && oneIsAgent(row) && m.rowProject(row) != m.project.ID
+		return ok && m.rowElsewhere(row)
 	}
 	return false
+}
+
+func (m *Model) rowElsewhere(row agentsview.Row) bool {
+	return oneIsAgent(row) && m.rowProject(row) != m.project.ID
 }
 
 var heldBoxes = openBoxes.with(holdInbox).without(holdDiffKeys)
@@ -403,7 +407,7 @@ var heldWords = map[string]bool{"project": true, "quit": true, "home": true, "gu
 // so the open project being held elsewhere is no reason to refuse it.
 func (m *Model) closeElsewhere(word string) bool {
 	row, ok := m.agents.CursorRow()
-	return word == "close" && ok && oneIsAgent(row) && m.rowProject(row) != m.project.ID
+	return word == "close" && ok && m.rowElsewhere(row)
 }
 
 // refreshTree takes in what another window saved since this window last read

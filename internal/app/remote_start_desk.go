@@ -154,9 +154,10 @@ func (m *Model) remoteStartRun(home string, r remoteStartRequest, now time.Time)
 			return nil
 		}
 	case machines.ActStart:
+		held := m.remoteHeldWhy()
 		switch {
-		case m.waitBusy():
-			answer(false, true, "someone at that computer is in the middle of typing something in Arbor; try again in a moment", nil)
+		case held != "":
+			answer(false, true, held, nil)
 			return nil
 		case m.hold.elsewhere:
 			answer(false, true, "the project is held by another Arbor window there; try again once it is free", nil)

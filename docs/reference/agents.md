@@ -715,8 +715,8 @@ answers are recorded there even when you move on meanwhile. Two actions on the s
 once are still refused in plain words (a `:close` under way on it, a pane
 about it already open).
 `Enter` on a heading moves the cursor to the agent in that project that needs you first,
-then one that is working, then idle (it does not open it); on a folded project it opens the project
-first.
+then one that is working, then idle, and shows that agent beside Arbor as `Enter` on its own row
+would; on a folded project it opens the project first.
 
 - **Recent.** The list ends with a group called Recent, folded until you open
   it (`Enter` on its heading, or `zo`/`za`; `zc` closes it). When an agent
