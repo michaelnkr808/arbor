@@ -595,7 +595,7 @@ func (s Settings) usable() Settings {
 
 func (s Settings) withUnknownOf(now Settings) Settings {
 	s = s.Clone()
-	if !Known(now.Provider) && s.Provider == ClaudeCode {
+	if !Known(now.Provider) && s.Provider == now.usable().Provider {
 		s.Provider = now.Provider
 	}
 	for _, m := range []struct{ to, from map[string]string }{{s.Models, now.Models}, {s.Efforts, now.Efforts}} {
