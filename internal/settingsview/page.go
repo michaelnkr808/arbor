@@ -1532,6 +1532,9 @@ func (s *State) take(h Host, next keys.Settings) {
 }
 
 func (s *State) TakeSaved(h Host) {
+	if s.page.tab == TabMCP {
+		s.readSignIn()
+	}
 	saved, err := keys.LoadSettings(s.SettingsPath)
 	if err != nil || !saved.FromFile || fileForm(saved) == s.inFile {
 		return

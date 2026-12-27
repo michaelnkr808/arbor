@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/michaelnkr808/arbor/internal/filelock"
 	"github.com/michaelnkr808/arbor/internal/flagwords"
 )
 
@@ -351,8 +352,8 @@ func (w *Workspace) setAsideStartJournal() error {
 	if json.Unmarshal(data, &f) == nil {
 		return nil
 	}
-	aside := path + ".damaged-" + time.Now().Format("20060102-150405.000")
-	if err := os.Rename(path, aside); err != nil {
+	aside, err := filelock.SetAside(path)
+	if err != nil {
 		return err
 	}
 	w.mu.Lock()
