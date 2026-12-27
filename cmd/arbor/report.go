@@ -169,6 +169,8 @@ func snapshot(host string, rows []agentsview.HeadlessRow) machines.Snapshot {
 		Host:    machines.Clean(host, machines.MaxHost),
 		Time:    time.Now().UTC(),
 		Rows:    make([]machines.Row, 0, min(len(rows), machines.MaxRows)),
+
+		AllPanes: true,
 	}
 	seen := map[string]int{}
 	for _, r := range rows {

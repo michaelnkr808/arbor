@@ -134,7 +134,7 @@ func (m *Model) onePanelText(width, height int) string {
 		return indentPanel(pane)
 	case panelReply: // the box wraps its text at the panel's width (it grows to ui.ReplyBoxRows rows, then scrolls)
 		if m.remote.open() {
-			return indentPanel(strings.Join(m.remoteLines(max(1, width-1)), "\n"))
+			return indentPanel(strings.Join(m.remotePanelLines(max(1, width-1), height), "\n"))
 		}
 		if m.agents.ProjectReplyOpen() {
 			return indentPanel(strings.Join(m.agents.ProjectReplyLines(max(1, width-1)), "\n"))

@@ -75,7 +75,8 @@ type State struct {
 
 	// fold is the fold of an agent branch that is open (agentfold.go), nil
 	// when none.
-	fold *agentFold
+	fold  *agentFold
+	asked *Answer
 	// The fold and confirm panes scroll (Shift+Up and Shift+Down): the offset,
 	// the largest offset the last draw allowed, and the pane it belongs to (a
 	// new pane starts at the top).

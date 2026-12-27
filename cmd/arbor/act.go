@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"slices"
 	"strconv"
 	"syscall"
 	"time"
@@ -166,14 +167,25 @@ func doAct(ctx context.Context, ops actOps, req machines.ActRequest) machines.Ac
 		}
 		return machines.ActResult{Done: true, Said: said}
 	case machines.ActPrompt:
-		p, err := readPrompt(ctx, ops, a.Target.PaneID)
+		kind := programs.ByProgram(a.Program)
+		if why := agentsview.NoDigits(kind); why != "" {
+			return refused(why)
+		}
+		p, err := readPrompt(ctx, ops, a)
 		if err != nil {
 			return refused("could not read " + name + "'s screen: " + err.Error())
 		}
-		if !p.Answerable() {
+		if !agentsview.TakesDigit(kind, p) {
+			if why := agentsview.CardRefusal(kind, p); why != "" {
+				return refused(why)
+			}
 			return refused(name + " is not asking a numbered question")
 		}
-		r := machines.ActResult{Done: true, Said: name + " asks", Block: p.Block, Above: p.Above()}
+		above, subject, why := wholeQuestion(req, p)
+		if why != "" {
+			return refused(why)
+		}
+		r := machines.ActResult{Done: true, Said: name + " asks", Block: p.Block, Above: above, Subject: subject}
 		for _, o := range p.Options {
 			if len(r.Options) < machines.MaxActOptions && o.Number >= 1 && o.Number <= 9 {
 				r.Options = append(r.Options, machines.ActOption{Number: o.Number, Label: o.Label})
@@ -181,17 +193,24 @@ func doAct(ctx context.Context, ops actOps, req machines.ActRequest) machines.Ac
 		}
 		return r
 	case machines.ActAnswer:
+		kind := programs.ByProgram(a.Program)
+		if why := agentsview.NoDigits(kind); why != "" {
+			return refused(why)
+		}
 		release, err := ops.Lock(ctx)
 		if err != nil {
 			return refused(lockFailure(err))
 		}
 		defer release()
-		p, err := readPrompt(ctx, ops, a.Target.PaneID)
+		p, err := readPrompt(ctx, ops, a)
 		if err != nil {
 			return refused("could not read " + name + "'s screen: " + err.Error())
 		}
-		if !p.Answerable() || p.Block != req.Block {
+		if !agentsview.TakesDigit(kind, p) || p.Block != req.Block {
 			return refused("the question on " + name + "'s screen changed; look again")
+		}
+		if _, _, why := wholeQuestion(req, p); why != "" {
+			return refused(why)
 		}
 		if p.Label(req.Choice) == "" {
 			return refused("the question has no option " + strconv.Itoa(req.Choice))
@@ -208,13 +227,29 @@ func doAct(ctx context.Context, ops actOps, req machines.ActRequest) machines.Ac
 	return refused("that is not an action")
 }
 
-func readPrompt(ctx context.Context, ops actOps, pane string) (tmuxdesk.Prompt, error) {
-	screen, err := ops.Screen(ctx, pane)
+func wholeQuestion(req machines.ActRequest, p tmuxdesk.Prompt) (above []string, subject int, why string) {
+	above, whole := p.WholeAbove()
+	if subject = p.Subject(); subject == 0 {
+		subject = len(above)
+	}
+	changed := func(l string) bool { return machines.Clean(l, machines.MaxString) != l }
+	if !whole || len(above) == 0 || len(above) > machines.MaxActAbove || slices.ContainsFunc(above, changed) ||
+		slices.ContainsFunc(p.Options, func(o tmuxdesk.Option) bool { return changed(o.Label) }) {
+		return nil, 0, "what " + p.Program().Name + " wants to do can't be shown whole on another computer; press Enter on it and answer in its pane"
+	}
+	if !req.Subject && p.Subject() > 0 {
+		return nil, 0, "update Arbor on the computer you ask from: its version can't show all of what " + p.Program().Name + " wants to do"
+	}
+	return above, subject, ""
+}
+
+func readPrompt(ctx context.Context, ops actOps, a *actAgent) (tmuxdesk.Prompt, error) {
+	screen, err := ops.Screen(ctx, a.Target.PaneID)
 	if err != nil {
 		return tmuxdesk.Prompt{}, err
 	}
-	p := tmuxdesk.ParsePrompt(screen)
-	p.PaneID = pane
+	p := tmuxdesk.ParsePromptFor(a.Program, screen)
+	p.PaneID = a.Target.PaneID
 	return p, nil
 }
 
@@ -241,10 +276,8 @@ func actTarget(r agentsview.HeadlessRow, pane string) (tmuxdesk.Target, string, 
 		return tmuxdesk.Target{}, "", kind.Rule(programs.Reply).Reason
 	case !machines.ValidPane(pane) || r.TmuxName == "":
 		return tmuxdesk.Target{}, "", "Arbor can't tell which pane that agent is in"
-	case kind.IsCodex():
-		return tmuxdesk.Target{PaneID: pane, Session: r.TmuxName, RecordPID: r.RecordPID, RecordStart: r.RecordStart}, kind.Program, ""
 	case !kind.IsClaudeCode():
-		return tmuxdesk.Target{}, "", "Arbor can't type into that " + kind.Name + " agent from another computer yet"
+		return tmuxdesk.Target{PaneID: pane, Session: r.TmuxName, RecordPID: r.RecordPID, RecordStart: r.RecordStart}, kind.Program, ""
 	case r.Session == nil || r.Session.PID <= 1:
 		return tmuxdesk.Target{}, "", "that's one of the terminals there; Arbor only answers agents it found in tmux"
 	}

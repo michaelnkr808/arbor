@@ -38,6 +38,9 @@ Branching an agent (`b`) works on Claude Code, Codex, OpenCode and Grok Build: e
 | your own /close command | Claude Code | Arbor hasn't built typing a /close command of yours into Codex, OpenCode, Grok Build, Antigravity or Muse Code yet: it types its own wrap-up message. |
 | leftover worktrees | Claude Code | Arbor hasn't built listing the leftover worktrees of Codex, OpenCode, Grok Build, Antigravity or Muse Code yet. |
 | your workers as its own subagents | Claude Code, Codex, OpenCode and Muse Code | Arbor hasn't built handing your workers to Grok Build or Antigravity as its own subagents yet; asking Arbor for the worker (arbor worker request) works there. |
+
+On an agent of [another computer](machines.md#replying-answering-and-closing-from-the-laptop), opening it with `Enter`, replying with `r` and closing it with `:close` work for all six programs, and `A` works for the programs in the "numbered answers with A" line above, with the same conditions.
+
 Where a program is under "Works on" with a condition:
 
 - project lines again on :restart and resume, on Codex: once, in a message Arbor types while it is idle, and again only when its position changed.

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -54,6 +55,7 @@ type ActRequest struct {
 	Program string `json:"program,omitempty"`
 	Model   string `json:"model,omitempty"`
 	Effort  string `json:"effort,omitempty"`
+	Subject bool   `json:"subject,omitempty"`
 }
 
 type ActOption struct {
@@ -73,6 +75,7 @@ type ActResult struct {
 	// the agent all the same (ActArrivedNo, ActArrivedMaybe). An older Arbor
 	// sends none and leaves it out of what it reads.
 	Arrived string `json:"arrived,omitempty"`
+	Subject int    `json:"subject,omitempty"`
 }
 
 const (
@@ -189,6 +192,15 @@ func checkMessage(s string) error {
 	return nil
 }
 
+func (a ActResult) MayBeCut() bool {
+	const nearly = MaxString - utf8.UTFMax + 1
+	long := func(l string) bool { return len(l) >= nearly }
+	altered := func(l string) bool { return Clean(l, MaxString) != l }
+	return a.Subject == 0 && (len(a.Above) >= MaxActAbove || slices.ContainsFunc(a.Above, long) ||
+		slices.ContainsFunc(strings.Split(a.Block, "\n"), altered) ||
+		slices.ContainsFunc(a.Options, func(o ActOption) bool { return long(o.Label) }))
+}
+
 func (a ActResult) check() error {
 	if a.Version != ActVersion {
 		return &ActVersionError{Got: a.Version}
@@ -209,6 +221,9 @@ func (a ActResult) check() error {
 		if err := actText("above", l, MaxString); err != nil {
 			return err
 		}
+	}
+	if a.Subject < 0 || a.Subject > len(a.Above) {
+		return errors.New("the question does not hold all it is about")
 	}
 	if len(a.Options) > MaxActOptions {
 		return errors.New("the question has too many options")

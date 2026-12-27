@@ -602,7 +602,7 @@ func (m *State) deleteStartedRun(d agentDelete) tea.Cmd {
 			out.Warn = common.CleanLine(err.Error(), 100)
 		}
 		if d.foundByPane() {
-			out.Stop = "was stopped"
+			out.Stop = WasStopped
 			out.Try, out.Err = finder.EndFoundAgent(ctx, d.Session, d.Pane, d.Runtime, d.Found.FoundAgent)
 			return out
 		}
@@ -663,7 +663,7 @@ func (m *State) handleDeleteDone(msg deleteDoneMsg) tea.Cmd {
 	if msg.Kind == deleteOutside || msg.Shell {
 		extra += " Only its agent process ended, your terminal is as it was."
 	}
-	if msg.Stop == "was stopped" && !msg.Try.Quit && !msg.Shell {
+	if stopResultOf(msg.Stop) == stopStopped && !msg.Try.Quit && !msg.Shell {
 		switch {
 		case msg.Try.Entered:
 			extra += " It did not quit with its own " + msg.Quit.Typed + ", so Arbor ended its pane."

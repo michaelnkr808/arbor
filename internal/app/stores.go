@@ -599,6 +599,7 @@ func (m *Model) forgetGone(s *projectStore, gone map[string]bool) {
 	}
 	if closed != "" {
 		m.notice = "Another Arbor window changed an agent of " + s.proj.Name + ", so " + closed + " closed"
+		m.runPaneClosed()
 	}
 }
 

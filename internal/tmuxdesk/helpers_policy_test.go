@@ -190,7 +190,7 @@ func TestAWatchArborLeftBehindIsFinishedLater(t *testing.T) {
 	options := func(p string) string { return tmux("show-options", "-p", "-t", p) }
 	past := time.Now().Add(-time.Hour)
 	alive := left("alive", past, "sleep", "60")
-	young := left("young", time.Now().Add(1500*time.Millisecond), "sleep", "60")
+	young := left("young", time.Now().Add(6*time.Second), "sleep", "60")
 	ended := left("ended", past, "sh", "-c", "sleep 1; echo '--plugin-dir is disabled (disableSideloadFlags)'; exit 1")
 	own := pane("own", "sh", "-c", "sleep 1; exit 1")
 	tmux("set-option", "-p", "-t", own, "remain-on-exit", "failed")

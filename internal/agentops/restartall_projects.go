@@ -2,7 +2,6 @@ package agentops
 
 import (
 	"slices"
-	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -149,20 +148,9 @@ func (m *State) beginRestartProject(projectID, name string, leaveByHand bool) te
 	run := m.planRestartMany(rows, leaveByHand)
 	run.Scope = name
 	if len(run.Items) == 0 {
-		why := "No agent" + run.of() + " can be restarted right now"
-		switch {
-		case len(rows) == 0:
+		why := "No agent" + run.of() + " can be restarted right now" + run.noneDetail()
+		if len(rows) == 0 {
 			why = common.CleanLine(name, 30) + " has no running agent to restart"
-		case len(run.ByHand) > 0 && run.Workers == 0 && len(run.Skipped) == 0:
-			why += " (" + run.byHandWords() + ")"
-		case run.Workers > 0 && len(run.Skipped) == 0:
-			why += " (" + common.Plural(run.Workers, "crew worker") + " belong to their leads)"
-		case len(run.Skipped) > 0:
-			ex := run.example()
-			why += " (" + common.Plural(len(run.Skipped), "agent") + " skipped, for example " + ex.Name + ": " + ex.Why + ")"
-		}
-		if len(run.ByHand) > 0 && !strings.Contains(why, "left out") {
-			why += "; " + run.byHandWords()
 		}
 		m.host.SetNotice(why)
 		return nil
@@ -216,8 +204,7 @@ func (m *State) restartFrom(i int) tea.Cmd {
 			// The start claim on its conversation (startclaim.go), until
 			// handleRestartStep has written the answer: a w or R in another
 			// window can't start it meanwhile, nor this restart one of theirs.
-			why = m.claimStart(it.Row.SessionID, it.Row.Name)
-			why = strings.TrimPrefix(why, it.Row.Name+" ")
+			why = m.claimStart(it.Row.SessionID, it.Row.Name).Claim()
 		}
 		if why != "" {
 			run.Failed = append(run.Failed, restartFail{it.Row.Name, why})
