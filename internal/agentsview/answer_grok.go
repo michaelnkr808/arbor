@@ -37,14 +37,17 @@ func TakesDigit(k programs.Kind, p tmuxdesk.Prompt) bool {
 }
 
 func CardRefusal(k programs.Kind, p tmuxdesk.Prompt) string {
-	if !k.AnswersCardOnly() {
-		return ""
+	switch {
+	case k.AnswersCardOnly():
+		return refusalFor(k, p)
+	case p.Refusal == tmuxdesk.RefusalUnread:
+		return p.Refusal
 	}
-	return refusalFor(k, p)
+	return ""
 }
 
-func FitQuestion(above, options []string, subject, width, height int) ([]string, bool) {
-	return fitPrompt(above, append([]string{"", "Options"}, options...), max(1, subject), max(1, width), max(1, height))
+func FitQuestion(above, options []string, width, height int) ([]string, bool) {
+	return fitPrompt(above, append([]string{"", "Options"}, options...), max(1, len(above)), max(1, width), max(1, height))
 }
 
 const tooShortForSubject = "No room to show what the agent wants to do: make this pane taller, or press Enter and answer in its pane"

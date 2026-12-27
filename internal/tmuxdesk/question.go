@@ -41,28 +41,13 @@ func (p Prompt) Question() Question {
 }
 
 func (p Prompt) wholeBlock() bool {
-	first, _, _ := strings.Cut(p.Block, "\n")
 	lists := 0
 	for _, l := range strings.Split(p.Block, "\n") {
 		if optionNumber(l) == 1 {
 			lists++
 		}
 	}
-	if lists > 1 {
-		return false
-	}
-	switch p.Kind {
-	case PromptClaudePermission:
-		return plainRule(first)
-	case PromptClaudeChoice:
-		return p.Whole
-	case PromptClaudeTrust:
-		return strings.HasPrefix(first, "Accessing workspace") || strings.HasPrefix(first, trustAddHeader)
-	case PromptClaudeStartup:
-		return true
-	case PromptNone, PromptCodexApproval, PromptRefused, PromptGrokApproval:
-	}
-	return false
+	return lists <= 1 && p.allRead()
 }
 
 func (p Prompt) shownOptions() []Option {
@@ -108,12 +93,7 @@ func CodexQuestion(screen string) Question {
 			footer = i
 		}
 	}
-	first := -1
-	for i := footer - 1; i >= 0 && first < 0; i-- {
-		if optionNumber(lines[i]) == 1 {
-			first = i
-		}
-	}
+	first := lastFirstOption(lines[:max(0, footer)])
 	if first < 0 {
 		return Question{}
 	}

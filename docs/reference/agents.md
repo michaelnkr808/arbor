@@ -1308,6 +1308,10 @@ no other key of any kind (a refused digit or a refused paste included) arrived
 between the `A` and that digit. Any later digit, and any digit after another
 key, is held back for a moment after the draw with "this just came up".
 
+When Codex asks for approval and Arbor can't read all of the question (a line of
+the command that looks like a numbered option, for example), `A` says "Arbor can't
+read all of that question; Enter shows its pane, answer it there".
+
 The digit alone is sent, with no Enter, which is what all three programs
 expect, after the same re-capture and compare as everything else. Only these
 shapes are recognised, exactly as seen on real screens: these three, and

@@ -16,6 +16,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/charmbracelet/x/ansi"
+
 	"github.com/michaelnkr808/arbor/internal/agentsview"
 	"github.com/michaelnkr808/arbor/internal/app"
 	"github.com/michaelnkr808/arbor/internal/machines"
@@ -228,13 +230,8 @@ func doAct(ctx context.Context, ops actOps, req machines.ActRequest) machines.Ac
 }
 
 func wholeQuestion(req machines.ActRequest, p tmuxdesk.Prompt) (above []string, subject int, why string) {
-	above, subject = p.Above(), p.Subject()
-	if subject > 0 && !req.Subject {
-		return nil, 0, "update Arbor on the computer you ask from: its version can't show all of what " + p.Program().Name + " wants to do"
-	}
-	whole := true
-	if subject == 0 {
-		above, whole = tmuxdesk.WholeQuestion(p.Block, above)
+	above, whole := p.WholeAbove()
+	if subject = p.Subject(); subject == 0 {
 		subject = len(above)
 	}
 	changed := func(l string) bool { return machines.Clean(l, machines.MaxString) != l }
@@ -242,7 +239,23 @@ func wholeQuestion(req machines.ActRequest, p tmuxdesk.Prompt) (above []string, 
 		slices.ContainsFunc(p.Options, func(o tmuxdesk.Option) bool { return changed(o.Label) }) {
 		return nil, 0, "what " + p.Program().Name + " wants to do can't be shown whole on another computer; press Enter on it and answer in its pane"
 	}
+	if !req.Subject && (p.Subject() > 0 || cutByOlder(above, p.Options)) {
+		return nil, 0, "update Arbor on the computer you ask from: its version can't show all of what " + p.Program().Name + " wants to do"
+	}
 	return above, subject, ""
+}
+
+const (
+	olderColumns = 78
+	olderRows    = 20
+)
+
+func cutByOlder(above []string, options []tmuxdesk.Option) bool {
+	rows := slices.Clone(above)
+	for _, o := range options {
+		rows = append(rows, "  "+strconv.Itoa(o.Number)+". "+o.Label)
+	}
+	return len(rows) > olderRows || slices.ContainsFunc(rows, func(l string) bool { return ansi.StringWidth(l) > olderColumns })
 }
 
 func readPrompt(ctx context.Context, ops actOps, a *actAgent) (tmuxdesk.Prompt, error) {

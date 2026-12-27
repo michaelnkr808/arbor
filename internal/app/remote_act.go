@@ -646,7 +646,7 @@ func (m *Model) remotePanelLines(width, height int) []string {
 	}
 	asks := common.CleanLine(s.name, max(8, min(40, width-30))) + " on " + common.CleanLine(s.machine, 20) + " asks"
 	head := ui.WrapText(asks+" (a digit answers, Esc cancels):", width)
-	lines, whole := agentsview.FitQuestion(s.prompt.Above, s.optionLines(), s.prompt.Subject, width, height-len(head))
+	lines, whole := agentsview.FitQuestion(s.prompt.Above, s.optionLines(), width, height-len(head))
 	s.whole = whole && !s.cut && len(head)+len(lines) <= height
 	if !s.whole {
 		return append(ui.WrapText(asks+":", width), ui.WrapText(s.notWhole(), width)...)

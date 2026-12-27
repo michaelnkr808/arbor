@@ -195,7 +195,9 @@ func checkMessage(s string) error {
 func (a ActResult) MayBeCut() bool {
 	const nearly = MaxString - utf8.UTFMax + 1
 	long := func(l string) bool { return len(l) >= nearly }
+	altered := func(l string) bool { return Clean(l, MaxString) != l }
 	return a.Subject == 0 && (len(a.Above) >= MaxActAbove || slices.ContainsFunc(a.Above, long) ||
+		slices.ContainsFunc(strings.Split(a.Block, "\n"), altered) ||
 		slices.ContainsFunc(a.Options, func(o ActOption) bool { return long(o.Label) }))
 }
 
