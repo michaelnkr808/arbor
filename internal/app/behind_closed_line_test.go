@@ -1,6 +1,7 @@
 package app
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/michaelnkr808/arbor/internal/agentsview"
@@ -116,6 +117,12 @@ func TestEveryJumpReachesAWorkerBehindAClosedLine(t *testing.T) {
 					}
 					r := rowBehind(t, m, name)
 					jump(t, m, r)
+					if word == ":close NAME" && folded {
+						if on, _ := m.agents.CursorRow(); on.Key != "head:"+e.a.ID || m.closing.phase != closeNone || listed(m, name) || !strings.Contains(m.notice, "its project is folded") {
+							t.Errorf("%s to %s, %d wide, in a folded project: on %q, phase %v, notice %q", word, name, width, on.Key, m.closing.phase, m.notice)
+						}
+						continue
+					}
 					if on, ok := m.agents.CursorRow(); !ok || on.Key != r.Key {
 						t.Errorf("%s to %s, %d wide, folded %v: the cursor is on %q (%v), notice %q", word, name, width, folded, on.Key, ok, m.notice)
 						continue
