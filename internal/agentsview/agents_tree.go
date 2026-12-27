@@ -8,6 +8,7 @@ import (
 	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
+	"github.com/michaelnkr808/arbor/internal/tracking"
 	"github.com/michaelnkr808/arbor/internal/tree"
 	"github.com/michaelnkr808/arbor/internal/workspace"
 )
@@ -101,6 +102,9 @@ type TreeEntry struct {
 	ListedPanePID   int
 	ListedPaneStart string
 	ListedPaneArgv  []string
+	RunsConv        string
+	Below           tracking.Pane
+	Proven          tracking.ProvenStart
 	LiveModel       string
 	LiveModelAt     time.Time
 	LiveConv        string
@@ -269,13 +273,14 @@ func (m *State) startedByKey(e *TreeEntry) {
 			pane = p
 		}
 	}
-	e.SessionBegan, e.ByHand = pane.Created, pane.byHand
+	e.SessionBegan, e.ByHand, e.RunsConv, e.Below = pane.Created, pane.byHand, pane.runsConv, pane.below
 	e.ShownConv, e.ShownConvFrom, e.ShownConvPID = pane.shown, pane.shownFrom, pane.proc
 	if pane.PaneID != "" && pane.PanePID > 1 {
 		e.ListedPane, e.ListedPanePID, e.ListedPaneStart, e.ListedPaneArgv = pane.PaneID, pane.PanePID, pane.PaneStart, pane.PaneArgv
 	}
 	st, ok := m.agents.Started[e.TmuxName]
 	if !ok || st.Ended || st.Pane == "" || st.Pane != pane.PaneID || programs.ByProgram(st.Program).ID != k.ID {
+		m.provenByKey(e, k, pane)
 		return
 	}
 	e.StartedHere, e.StartedPane, e.StartedPID = true, st.Pane, st.PID

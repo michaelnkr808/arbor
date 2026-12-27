@@ -2,6 +2,7 @@ package app
 
 import (
 	"errors"
+	"maps"
 	"os"
 	"sort"
 	"strconv"
@@ -12,6 +13,7 @@ import (
 	"github.com/michaelnkr808/arbor/internal/agentops"
 	"github.com/michaelnkr808/arbor/internal/agentsview"
 	"github.com/michaelnkr808/arbor/internal/common"
+	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/tracking"
 	"github.com/michaelnkr808/arbor/internal/tree"
 	"github.com/michaelnkr808/arbor/internal/workspace"
@@ -193,18 +195,41 @@ const turnReportGrace = time.Hour
 // record is folded or deleted. With any project's records unreadable it
 // removes nothing.
 func (m *Model) pruneTurnReports() {
-	keep := map[string]bool{}
+	keep, begun, ok := m.reportsInUse()
+	if m.prunesLater = ok && begun; !ok || begun {
+		return
+	}
+	m.ws.PruneTurnReports(keep, time.Now().Add(-turnReportGrace))
+}
+
+func (m *Model) pruneAfterPoll() {
+	if !m.prunesLater {
+		return
+	}
+	given, known := m.agents.ReportsGiven()
+	keep, _, ok := m.reportsInUse()
+	if !known || !ok {
+		return
+	}
+	m.prunesLater = false
+	maps.Copy(keep, given)
+	m.ws.PruneTurnReports(keep, time.Now().Add(-turnReportGrace))
+}
+
+func (m *Model) reportsInUse() (keep map[string]bool, begun, ok bool) {
+	keep = map[string]bool{}
 	for _, s := range m.stores {
 		if s.bad != nil || s.tree == nil {
-			return
+			return nil, false, false
 		}
 		for _, n := range s.tree.State().Nodes {
 			if reportInUse(n) {
 				keep[n.ReportAs] = true
 			}
+			begun = begun || n.Type == tree.NodeAgent && n.Process.TmuxPID > 1 && programs.ByRuntime(n.AgentRuntime).Learns(programs.ConversationReported)
 		}
 	}
-	m.ws.PruneTurnReports(keep, time.Now().Add(-turnReportGrace))
+	return keep, begun, true
 }
 
 // reportInUse reports whether record n names a report it may still use: one
@@ -624,6 +649,7 @@ func (m *Model) syncOthers() {
 		s.engine.SyncClaudeNodes(m.syncAt)
 		m.unlockOther(s)
 	}
+	m.pruneAfterPoll()
 }
 
 // entriesOf is a project's agents as the Agents view files them: the ones

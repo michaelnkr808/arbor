@@ -16,6 +16,7 @@ import (
 	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
+	"github.com/michaelnkr808/arbor/internal/tracking"
 	"github.com/michaelnkr808/arbor/internal/ui"
 	"github.com/michaelnkr808/arbor/internal/workspace"
 )
@@ -226,6 +227,11 @@ type CodexPane struct {
 	byHand      bool
 	shown       string
 	shownFrom   string
+	report      string
+	proven      bool
+	runsConv    string
+	runs        int
+	below       tracking.Pane
 }
 
 func (p CodexPane) who() string { return p.PaneID + " " + strconv.Itoa(p.proc) }

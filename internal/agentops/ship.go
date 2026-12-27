@@ -394,6 +394,9 @@ func (m *State) PauseOrResume() tea.Cmd {
 		m.host.SetNotice(m.paneRefusal())
 		return nil
 	}
+	if m.refusedBelowShell(n) {
+		return nil
+	}
 	if why := pauseKindRefusal(n); why != "" { // before every path below: none of them is for this program
 		m.host.SetNotice(why)
 		return nil
@@ -496,6 +499,9 @@ func (m *State) PauseRunning() (cmd tea.Cmd, started bool) {
 
 // startPause opens the question.
 func (m *State) startPause(n *tree.Node) tea.Cmd {
+	if m.refusedBelowShell(n) {
+		return nil
+	}
 	if tracking.IdentityUnknown(n) { // written while ps could not read its process: a poll reads it first
 		m.host.SetNotice(tracking.UnknownIdentityWords)
 		return nil
@@ -588,6 +594,9 @@ func pauseProcessPID(n *tree.Node) int {
 }
 
 func (m *State) PauseBackgroundWhy(n *tree.Node) string {
+	if why := m.belowShellWhy(n); why != "" {
+		return why
+	}
 	pid := pauseProcessPID(n)
 	if pid <= 1 {
 		return ""

@@ -67,6 +67,8 @@ type agentDelete struct {
 	// was lost). The process is found from the listing and proved the same way
 	// an adopted one is; the question is the stronger one.
 	Unrecorded bool
+	Resumed    bool
+	Below      recordedProc
 	Quit       programs.Quit
 	Runtime    string
 	Found      foundProcess
@@ -163,7 +165,10 @@ func (m *State) planDelete(n *tree.Node) (agentDelete, string) {
 		return m.planDeleteOutside(n, d)
 	case tracking.IdentityUnknown(n): // written while ps could not read its process: a poll reads it first
 		return d, tracking.UnknownIdentityWords
-	case n.Process.TmuxSession != "" && n.Process.TmuxPane != "" && n.Process.TmuxPID > 0:
+	case n.Process.TmuxSession != "" && n.Process.TmuxPane != "" && n.Process.TmuxPID > 0 && m.belowShellWhy(n) == "":
+		if why := m.followsEnded(n); why != "" {
+			return d, why
+		}
 		return m.planDeleteStarted(n, d)
 	}
 	if d, ok, why := m.planDeleteUnrecorded(n, d); ok || why != "" {
@@ -335,7 +340,7 @@ func (m *State) planDeleteFound(n *tree.Node, d agentDelete) (agentDelete, bool,
 		return d, false, ""
 	}
 	k := programs.ByRuntime(n.AgentRuntime)
-	if n.Outside || n.Process.TmuxPane != "" {
+	if d.Resumed = m.belowShellWhy(n) != ""; n.Outside || n.Process.TmuxPane != "" && !d.Resumed {
 		return d, false, ""
 	}
 	key := agentKey(n)
@@ -361,6 +366,12 @@ func (m *State) planDeleteFound(n *tree.Node, d agentDelete) (agentDelete, bool,
 		return d, false, "Arbor can't confirm which running agent this is (its folder doesn't match what Arbor recorded), so nothing was ended"
 	}
 	d.Kind, d.Session, d.Pane, d.Unrecorded, d.Quit, d.Runtime = deleteStarted, e.TmuxName, src.ListedPane, true, k.Quit(), n.AgentRuntime
+	if d.Resumed {
+		d.Below = recordedProc{pid: e.Below.First.PID, start: e.Below.First.Start}
+		if n.Process.TmuxPID == d.Below.pid && n.Process.ClaudeStart != "" && e.RunsConv != n.ResumeID {
+			d.Below.start = n.Process.ClaudeStart
+		}
+	}
 	return d, true, ""
 }
 
@@ -407,6 +418,9 @@ func findProcess(ctx context.Context, d agentDelete, finder AgentFinder, readPS 
 		case starts[pid] == "":
 			return cant("the process in its pane has ended")
 		}
+	}
+	if d.Resumed && (found.PID != d.Below.pid || d.Below.start != "" && !claudecode.SameProcess(found.PID, d.Below.start, claudecode.FromTable(starts))) {
+		return foundProcess{}, "The program below its shell now is not the one Arbor has on record, so nothing was ended: quit it in its own pane, then press d again"
 	}
 	return foundProcess{FoundAgent: found, PaneStart: starts[found.PanePID], Start: starts[found.PID]}, ""
 }
@@ -467,7 +481,9 @@ func (m *State) planDeleteStarted(n *tree.Node, d agentDelete) (agentDelete, str
 func (m *State) agentDeletePrompt() string {
 	d := m.agentDel
 	q := "Delete " + d.Name + "? y/n"
-	if d.Found.Shell {
+	if d.Resumed {
+		q = d.Name + " was resumed by hand below a shell in its tmux pane. Delete it? y/n"
+	} else if d.Found.Shell {
 		q = "Arbor has no record of starting " + d.Name + "; it found its process below a shell in its tmux pane. Delete it? y/n"
 	} else if d.foundByPane() {
 		q = "Arbor has no record of starting " + d.Name + "; it found its process in its own tmux pane. Delete it? y/n"

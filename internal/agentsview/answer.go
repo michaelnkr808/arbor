@@ -3,6 +3,7 @@ package agentsview
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -19,6 +20,7 @@ import (
 	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
 	"github.com/michaelnkr808/arbor/internal/tokens"
+	"github.com/michaelnkr808/arbor/internal/tracking"
 	"github.com/michaelnkr808/arbor/internal/ui"
 	"github.com/michaelnkr808/arbor/internal/workspace"
 )
@@ -183,10 +185,33 @@ func (t answerTarget) shownName() string {
 // cannot be, the second result says why, in words for a notice.
 func (m *State) answerTargetFor(row Row) (answerTarget, string) {
 	t, why := m.answerTargetOf(row)
+	if why == "" {
+		t.Pane.RecordPID, t.Pane.RecordStart = m.recordProcess(row)
+	}
 	if why == "" && row.Name != "" {
 		t.Shown = row.Name
 	}
 	return t, why
+}
+
+func (m *State) recordProcess(row Row) (pid int, start string) {
+	if tracking.ListsByProcess(row.Runtime) {
+		return 0, ""
+	}
+	key := row.Key
+	if key == "" {
+		key = programs.ByRuntime(row.Runtime).RowKey(row.TmuxName)
+	}
+	for _, p := range m.host.ProjectTrees() {
+		if row.ProjectID != "" && p.ID != row.ProjectID || p.Tree == nil {
+			continue
+		}
+		n := tracking.RowRecord(slices.Collect(maps.Values(p.Tree.State().Nodes)), key)
+		if n != nil && !n.Outside && tracking.LiveClaim(n) {
+			return n.Process.TmuxPID, n.Process.PaneStart
+		}
+	}
+	return 0, ""
 }
 
 func rowKind(row Row) programs.Kind {
@@ -1395,6 +1420,8 @@ func answerFailure(what string, err error) string {
 		return "Nothing was typed: the agent's input box already holds text; open the agent and send or clear it"
 	case errors.Is(err, errReplyBusy):
 		return "Another Arbor window is typing into an agent; nothing was typed, try again in a moment"
+	case errors.Is(err, tmuxdesk.ErrOtherInFront):
+		return "The program in front in that pane is not the agent Arbor has on record; nothing was typed"
 	case errors.Is(err, tmuxdesk.ErrNotAgent):
 		return "That pane isn't running the agent any more; nothing was typed"
 	case errors.Is(err, tmuxdesk.ErrProcessUnread):
