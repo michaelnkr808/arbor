@@ -171,6 +171,7 @@ type ForkOptions struct {
 	// Instruction is the child's first message.
 	Instruction string
 	Pane        string
+	Still       func() string
 }
 
 // maxInstruction is the longest instruction a fork accepts.

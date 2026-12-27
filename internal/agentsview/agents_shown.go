@@ -11,6 +11,7 @@ import (
 	"github.com/michaelnkr808/arbor/internal/sqlread"
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
 	"github.com/michaelnkr808/arbor/internal/tokens"
+	"github.com/michaelnkr808/arbor/internal/tree"
 )
 
 const shownTimeout = 5 * time.Second
@@ -45,6 +46,17 @@ func (m *State) ShownSession(ctx context.Context, a ShownAsk) (id, why string) {
 		return "", "tmux did not give its pane's title"
 	}
 	return tokens.OpenCodeShown(tokens.OpenCodeDB(m.host.UserHome()), tokens.OpenCodeScreen{Dir: a.Dir, Own: a.Own, Title: titles[a.Pane], Since: a.Since, Taken: a.Taken, Past: a.Past})
+}
+
+type copyHost interface {
+	SessionToCopy(projectID string, n *tree.Node, was string) (id, why string, still func() string)
+}
+
+func (m *State) sessionToCopy(projectID string, n *tree.Node, was string) (id, why string, still func() string) {
+	if h, ok := m.host.(copyHost); ok {
+		return h.SessionToCopy(projectID, n, was)
+	}
+	return n.ResumeID, "", nil
 }
 
 func grokLook(ctx context.Context, desk *tmuxdesk.Desk, pane string) func() (tokens.GrokLook, bool) {

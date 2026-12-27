@@ -4,15 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/michaelnkr808/arbor/internal/programs"
 )
 
-const (
-	parentLookLines  = 20
-	copyCheckTimeout = 15 * time.Second
-)
+const parentLookLines = 20
 
 func NamesOwnCopy(program string) bool { return startKind(program).Launch().ForkFlag != "" }
 
@@ -29,12 +25,17 @@ func (d *Desk) copyForFork(ctx context.Context, program string, o StartOptions) 
 		return false, errors.New("Arbor's folder for OpenCode settings is not known, so the session can't be copied")
 	}
 	if !copiesFirst(o) {
-		if why := d.copyUnavailable(ctx, program, k, o); why != "" {
+		if why := copyUnavailable(ctx, program, k); why != "" {
 			return false, errors.New(why)
 		}
 	}
 	if why := d.parentBusy(ctx, k, o.Fork.Pane); why != "" {
 		return false, errors.New(why)
+	}
+	if o.Fork.Still != nil {
+		if why := o.Fork.Still(); why != "" {
+			return false, errors.New(why)
+		}
 	}
 	if !copiesFirst(o) {
 		return false, nil
@@ -47,15 +48,13 @@ func (d *Desk) copyForFork(ctx context.Context, program string, o StartOptions) 
 	return true, nil
 }
 
-func (d *Desk) copyUnavailable(ctx context.Context, program string, k programs.Kind, o StartOptions) string {
+func copyUnavailable(ctx context.Context, program string, k programs.Kind) string {
 	flag := k.Launch().ForkFlag
-	cctx, cancel := context.WithTimeout(ctx, copyCheckTimeout)
-	defer cancel()
-	help, err := d.programRunner(o)(cctx, o.Dir, program, "--help")
+	help, err := readHelp(ctx, program)
 	switch {
 	case err != nil:
 		return fmt.Sprintf("Arbor could not read %s's help to see whether it can copy a session, so nothing was started: %s", k.Name, cutLine(err.Error(), 120))
-	case !flagLine(flag).MatchString(help):
+	case !flagLine(flag).Match(help):
 		return fmt.Sprintf("this %s can't copy a session: its help does not list %s, so nothing was started; update %s, then branch again", k.Name, flag, k.Name)
 	}
 	return ""
@@ -67,11 +66,12 @@ var notIdleReaders = map[string]func(screen string) string{
 	programs.IDGrok:     GrokNotIdle,
 }
 
-func NotIdle(k programs.Kind, screen string) string {
-	if read := notIdleReaders[k.ID]; read != nil {
-		return read(screen)
+func NotIdle(k programs.Kind, screen string) (why string, readable bool) {
+	read := notIdleReaders[k.ID]
+	if read == nil {
+		return "", false
 	}
-	return ""
+	return read(screen), true
 }
 
 func CopyWaits(notIdle string) (working, waits bool) {
@@ -92,7 +92,10 @@ func (d *Desk) parentBusy(ctx context.Context, k programs.Kind, pane string) str
 	if err != nil {
 		return "Arbor can't read the screen of the " + k.Name + " agent it branches from, so its session is not copied: " + cutLine(err.Error(), 120)
 	}
-	why := NotIdle(k, screen)
+	why, readable := NotIdle(k, screen)
+	if !readable {
+		return "Arbor can't tell from " + k.Name + "'s screen whether it is idle, so its session is not copied"
+	}
 	switch working, waits := CopyWaits(why); {
 	case working:
 		return "The " + k.Name + " agent it branches from is working right now, so its session is not copied; branch it once it is idle"

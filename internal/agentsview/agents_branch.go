@@ -212,6 +212,7 @@ type branchPlan struct {
 	ModelFrom  string
 	Effort     string
 	ParentPane string
+	still      func() string
 	BaseHint   string // the parent's own base branch when it is a worktree agent
 	Project    workspace.Project
 	RepoDir    string // the project folder
@@ -521,11 +522,16 @@ func (m *State) BeginAgentBranch(project workspace.Project, parent *tree.Node) t
 			m.host.SetNotice(tracking.NamedUnknown(parent))
 			return nil
 		}
-		src.Fork = parent.ResumeID
 		if why := m.branchBusy(key); why != "" {
 			m.host.SetNotice(why)
 			return nil
 		}
+		id, why, _ := m.sessionToCopy(project.ID, parent, "")
+		if why != "" {
+			m.host.SetNotice("Not branched: " + why)
+			return nil
+		}
+		src.Fork = id
 	}
 	if why := m.tmuxRefusalFor(programOf(src.Runtime)); why != "" {
 		m.host.SetNotice(why)
@@ -661,7 +667,7 @@ func (m *State) AcceptBranchInstruction(text string) tea.Cmd {
 		m.host.SetNotice("Branch not started: " + why)
 		return nil
 	}
-	if why := m.recheckOutside(plan); why != "" {
+	if why := m.recheckParent(plan); why != "" {
 		m.host.CloseClaudePrompt()
 		m.host.SetNotice("Branch not started: " + why)
 		return nil
@@ -686,17 +692,28 @@ func (m *State) AcceptBranchInstruction(text string) tea.Cmd {
 	}
 }
 
-// recheckOutside is the check of an agent Arbor did not start, made again at
-// each step a branch takes: it must still be the live process Arbor adopted and
-// idle, and the conversation to fork is the one its card names now (it changes
-// on /clear). It returns a one-line refusal, "" when the branch may go on.
-func (m *State) recheckOutside(plan *branchPlan) string {
-	if !plan.Outside {
+// recheckParent is made again at each step a branch takes. An agent Arbor did
+// not start must still be the live process Arbor adopted and idle, and the
+// conversation to fork is the one its card names now (it changes on /clear).
+// An agent whose session Arbor names must still show the session b found. It
+// returns a one-line refusal, "" when the branch may go on.
+func (m *State) recheckParent(plan *branchPlan) string {
+	named := programs.ByRuntime(plan.Runtime).Learns(programs.ConversationNamed)
+	if !plan.Outside && !named {
 		return ""
 	}
 	t := m.treeOf(plan.Project.ID)
 	if t == nil {
 		return "Arbor can't read the records of " + common.CleanLine(plan.Project.Name, 30) + " now"
+	}
+	if named {
+		parent := t.Get(plan.ParentID)
+		if parent == nil {
+			return "Arbor no longer has the record of the agent it branches from"
+		}
+		_, why, still := m.sessionToCopy(plan.Project.ID, parent, plan.ForkID)
+		plan.still = still
+		return why
 	}
 	card, why := m.outsideFresh(t.Get(plan.ParentID))
 	if why != "" {
@@ -806,7 +823,7 @@ func (m *State) handleBranchSnapshot(msg branchSnapshotMsg) tea.Cmd {
 		m.host.SetNotice("Branch not started: " + common.CleanLine(msg.Err.Error(), 160))
 		return nil
 	}
-	if why := m.recheckOutside(msg.Plan); why != "" { // right before the start: still the same live, idle process
+	if why := m.recheckParent(msg.Plan); why != "" { // right before the start: still the same live, idle process
 		m.host.SetNotice("Branch not started: " + why + " (the snapshot is only objects, nothing was left behind)")
 		return nil
 	}
@@ -876,7 +893,7 @@ func (m *State) startBranch(plan *branchPlan) tea.Cmd {
 		opts := tmuxdesk.StartOptions{
 			Program: programOf(plan.Runtime), Name: free(asked, false), Asked: asked, Dir: wt, Model: plan.Model, Effort: plan.Effort, Taken: taken,
 			ProjectID: plan.Project.ID, // its session's tag, as startInWorktree gives it
-			Fork:      &tmuxdesk.ForkOptions{From: plan.ForkID, Instruction: plan.Instr, Pane: plan.ParentPane},
+			Fork:      &tmuxdesk.ForkOptions{From: plan.ForkID, Instruction: plan.Instr, Pane: plan.ParentPane, Still: plan.still},
 			// The forked conversation would carry its parent's name ("q2" twice
 			// in the list, in :restart and in the log): it is named after its
 			// own tmux session, as every start again is (nameAsAgent).

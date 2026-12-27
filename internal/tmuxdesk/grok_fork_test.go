@@ -83,7 +83,7 @@ func TestAGrokBuildBranchThatCannotCopyStartsNothing(t *testing.T) {
 		help, screen, want string
 	}{
 		"an older Grok Build": {gkOldHelp, "turn-finished", "this Grok Build can't copy a session: its help does not list --fork-session, so nothing was started; update Grok Build, then branch again"},
-		"no help":             {"", "turn-finished", "Arbor could not read Grok Build's help to see whether it can copy a session, so nothing was started: exit status 2: no such option"},
+		"no help":             {"", "turn-finished", "Arbor could not read Grok Build's help to see whether it can copy a session, so nothing was started: exit status 2"},
 		"a working parent":    {gkForkHelp, "turn-thinking", "The Grok Build agent it branches from is working right now, so its session is not copied; branch it once it is idle"},
 	} {
 		t.Run(name, func(t *testing.T) {

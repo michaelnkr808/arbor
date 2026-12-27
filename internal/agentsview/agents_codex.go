@@ -365,7 +365,7 @@ func unreadNotIdle(program string) string {
 
 func screenNotIdle(program, text string) string {
 	k := programs.ByProgram(program)
-	why := tmuxdesk.NotIdle(k, text)
+	why, _ := tmuxdesk.NotIdle(k, text)
 	if why != "" && k.IsMuse() {
 		return museNotIdleWords + why
 	}

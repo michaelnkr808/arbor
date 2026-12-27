@@ -94,6 +94,11 @@ question:
    another agent's record has or had, the parent's above all. When the branch
    ends before that, Arbor says Grok Build may have refused the copy; its
    worktree and branch are kept.
+   For OpenCode and Grok Build, Arbor copies the session the agent's screen
+   shows, found the way `w` finds it, not merely the one on its record. It looks
+   at `b`, at Enter and right before the copy. When it can't tell which session
+   is shown, or the agent moved to another one after `b` (with `/new`, say),
+   nothing is branched and Arbor says why.
    Antigravity and Muse Code can copy a conversation too, but Arbor hasn't built
    branching them yet, so `b` on one says so.
 

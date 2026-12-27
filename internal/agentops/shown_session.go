@@ -97,25 +97,60 @@ func agyElsewhere(n *tree.Node, own string) string {
 }
 
 func (m *State) shownSession(n *tree.Node, own string) (id, why string) {
+	return m.shownLook(n, own)()
+}
+
+func (m *State) shownLook(n *tree.Node, own string) func() (id, why string) {
 	h, ok := m.host.(SessionShower)
 	if !ok || n.Process.TmuxPane == "" {
-		return own, ""
+		return func() (string, string) { return own, "" }
 	}
+	at := *n
+	k, dir := programs.ByRuntime(n.AgentRuntime), agentFolder(n)
+	others, past := m.conversationsOfOthers(n), m.pastConversations(n)
+	return func() (id, why string) {
+		id, why = h.ShownSession(context.Background(), &at, dir, others, past)
+		switch {
+		case why != "":
+		case id == own:
+			return own, ""
+		case !tmuxdesk.NamedSessionID(k, id):
+			why = "its screen shows session " + common.CleanLine(id, 60) + ", whose id Arbor can't start it again with"
+		case slices.Contains(others, id):
+			why = "its screen shows session " + id + ", which another agent's record has too"
+		default:
+			return id, ""
+		}
+		return "", cantTell(k, why)
+	}
+}
+
+func (m *State) SessionToCopy(n *tree.Node, was string) (id, why string, still func() string) {
 	k := programs.ByRuntime(n.AgentRuntime)
-	others := m.conversationsOfOthers(n)
-	id, why = h.ShownSession(context.Background(), n, agentFolder(n), others, m.pastConversations(n))
-	switch {
-	case why != "":
-	case id == own:
-		return own, ""
-	case !tmuxdesk.NamedSessionID(k, id):
-		why = "its screen shows session " + common.CleanLine(id, 60) + ", whose id Arbor can't start it again with"
-	case slices.Contains(others, id):
-		why = "its screen shows session " + id + ", which another agent's record has too"
-	default:
-		return id, ""
+	if !runsNow(n) || n.Process.TmuxPane == "" {
+		return "", cantTell(k, "Arbor has not seen it running in a tmux pane of its own (try again in a moment)"), nil
 	}
-	return "", cantTell(k, why)
+	if id, why = m.conversationNow(n); why == "" {
+		why = movedOn(k, was, id)
+	}
+	if why != "" {
+		return "", why, nil
+	}
+	look := m.shownLook(n, n.ResumeID)
+	return id, "", func() string {
+		now, why := look()
+		if why != "" {
+			return why
+		}
+		return movedOn(k, id, now)
+	}
+}
+
+func movedOn(k programs.Kind, was, now string) string {
+	if was == "" || was == now {
+		return ""
+	}
+	return cantTell(k, "its screen showed session "+was+" when you pressed b and shows "+now+" now (press b again to branch that one)")
 }
 
 func (m *State) pastConversations(n *tree.Node) []string {
