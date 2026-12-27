@@ -204,20 +204,21 @@ func (m *Model) oneResize(by int) {
 		return
 	}
 	was := m.oneShare()
-	m.one.pct = min(max(was+by, keys.MinListWidth), keys.MaxListWidth)
-	m.one.chosen = true
-	if m.one.pct == was {
+	pct := min(max(was+by, keys.MinListWidth), keys.MaxListWidth)
+	if pct != was && !m.saveSetting("List width", func(s *keys.Settings) { s.ListWidth = pct }) {
+		return
+	}
+	m.one.pct, m.one.chosen = pct, true
+	if pct == was {
 		m.notice = "The list can't go " + map[bool]string{true: "wider", false: "narrower"}[by > 0] + " than that"
 		return
 	}
 	if m.agents.IsShown() {
-		if err := m.agents.SizePane(m.one.pct, ui.OneMinListWidth); err != nil {
+		if err := m.agents.SizePane(pct, ui.OneMinListWidth); err != nil {
 			m.notice = "Couldn't resize Arbor's pane: " + common.CleanLine(err.Error(), 80)
 			return
 		}
 	}
-	pct := m.one.pct
-	m.saveSetting("List width", func(s *keys.Settings) { s.ListWidth = pct })
 	m.notice = "List width " + strconv.Itoa(pct) + "% (saved)"
 }
 

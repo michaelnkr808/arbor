@@ -1,8 +1,10 @@
 package keys
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -11,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/michaelnkr808/arbor/internal/filelock"
 	"github.com/michaelnkr808/arbor/internal/programs"
 )
 
@@ -459,13 +462,13 @@ func (s Settings) Model(provider string) string {
 // Effort returns the effort chosen for a provider ("" means its default).
 func (s Settings) Effort(provider string) string { return s.Efforts[provider] }
 
-func homeInUse(dir string) bool {
-	entries, err := os.ReadDir(dir)
+func homeInUse(path string) bool {
+	entries, err := os.ReadDir(filepath.Dir(path))
 	if err != nil {
 		return false
 	}
 	for _, e := range entries {
-		if e.Name() != ".DS_Store" {
+		if e.Name() != ".DS_Store" && e.Name() != filepath.Base(settingsLockPath(path)) {
 			return true
 		}
 	}
@@ -476,7 +479,48 @@ func SeedSettings(path string) error {
 	if _, err := os.Stat(path); err == nil || !errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
+	lock, err := lockSettings(path)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if _, err := os.Stat(path); err == nil || !errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
 	return SaveSettings(path, DefaultSettings())
+}
+
+const settingsLockWait = 300 * time.Millisecond
+
+var ErrSettingsBusy = errors.New("another Arbor window is saving the settings, try again")
+
+func settingsLockPath(path string) string { return path + ".lock" }
+
+func lockSettings(path string) (*os.File, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, err
+	}
+	return filelock.Take(context.Background(), settingsLockPath(path), settingsLockWait, ErrSettingsBusy)
+}
+
+func UpdateSettings(path string, missing Settings, change func(*Settings)) (Settings, error) {
+	lock, err := lockSettings(path)
+	if err != nil {
+		return Settings{}, err
+	}
+	defer lock.Close()
+	next, err := LoadSettings(path)
+	if err != nil {
+		return Settings{}, fmt.Errorf("%s can't be read, so it was left as it is: %w", filepath.Base(path), err)
+	}
+	if !next.FromFile {
+		next = missing.Clone()
+	}
+	change(&next)
+	if err := SaveSettings(path, next); err != nil {
+		return Settings{}, err
+	}
+	return next, nil
 }
 
 // LoadSettings reads the settings file. A missing file gives the defaults.
@@ -484,7 +528,7 @@ func LoadSettings(path string) (Settings, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		s := DefaultSettings()
-		if homeInUse(filepath.Dir(path)) {
+		if homeInUse(path) {
 			s.CodexAutoReviewOff = false
 		}
 		return s, nil
