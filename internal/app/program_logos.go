@@ -82,6 +82,7 @@ type logoState struct {
 	door    *logoDoor
 	refused bool
 	back    bool
+	page    bool
 }
 
 type logoDoor struct {
@@ -189,12 +190,34 @@ func (m *Model) logoStart() tea.Cmd {
 		l.sending = true
 		return m.logoSend([]string{"terminal"})
 	}
-	return m.logoResume()
+	return tea.Batch(m.logoResume(), m.logoPeek())
+}
+
+func (m *Model) logoInTmux() bool {
+	l := &m.theme.logos
+	return l.out != nil && l.inTmux && l.pane != ""
 }
 
 func (m *Model) logoWatching() bool {
+	return m.logoInTmux() && m.keys.Settings.ProgramLogos()
+}
+
+func (m *Model) logoPeek() tea.Cmd {
 	l := &m.theme.logos
-	return l.out != nil && l.inTmux && l.pane != "" && m.keys.Settings.ProgramLogos()
+	if !m.logoInTmux() || m.logoWatching() {
+		return nil
+	}
+	l.lookGen++
+	return logoLookCmd(l.pane, 0, l.lookGen)
+}
+
+func (m *Model) logoPage() tea.Cmd {
+	l := &m.theme.logos
+	if !l.page {
+		return nil
+	}
+	l.page = false
+	return m.logoPeek()
 }
 
 func (m *Model) logoKick() tea.Cmd {
@@ -208,9 +231,9 @@ func (m *Model) logoKick() tea.Cmd {
 }
 
 func (m *Model) logoResume() tea.Cmd {
-	back := m.logoGiveBack()
-	if back != nil || m.theme.logos.looking {
-		return back
+	first := tea.Batch(m.logoGiveBack(), m.logoPage())
+	if first != nil || m.theme.logos.looking {
+		return first
 	}
 	return m.logoKick()
 }
@@ -232,7 +255,7 @@ func (m *Model) logoSizeKick(msg tea.Msg) tea.Cmd {
 	if _, ok := msg.(tea.WindowSizeMsg); !ok {
 		return nil
 	}
-	return m.logoKick()
+	return tea.Batch(m.logoKick(), m.logoPeek())
 }
 
 func logoLookCmd(pane string, after time.Duration, gen int) tea.Cmd {
@@ -365,6 +388,9 @@ func (m *Model) logoQuiet(msg logoLookMsg) bool {
 	if msg.gen != l.lookGen || !msg.ok {
 		return true
 	}
+	if !m.logoWatching() {
+		return false
+	}
 	p, note := m.logoPlanned(msg.look)
 	return !p.open && p.show == l.ready && len(p.send) == 0 && note == ui.LogoNote() && (!p.note || l.noted)
 }
@@ -383,6 +409,7 @@ func (m *Model) logoLooked(msg logoLookMsg) tea.Cmd {
 		return nil
 	}
 	if !m.logoWatching() {
+		m.logoOffer(msg)
 		return m.logoNext()
 	}
 	if p, _ := m.logoPlanned(msg.look); msg.ok && p.open && !msg.asked {
@@ -390,6 +417,18 @@ func (m *Model) logoLooked(msg logoLookMsg) tea.Cmd {
 	}
 	send := m.logoApply(msg)
 	return tea.Batch(m.logoNext(), send)
+}
+
+func (m *Model) logoOffer(msg logoLookMsg) {
+	if !msg.ok {
+		return
+	}
+	p, note := m.logoPlanned(msg.look)
+	ui.SetLogoNote(note)
+	m.setLogosReady(false)
+	if p.show || p.open {
+		ui.OfferLogos()
+	}
 }
 
 func logoOpenCmd(door *logoDoor, gen int) tea.Cmd {

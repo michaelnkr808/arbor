@@ -69,17 +69,26 @@ func (p *logoPane) run(_ context.Context, args ...string) (string, error) {
 	return "", nil
 }
 
-func logoPaneModel(t *testing.T, p *logoPane) (*Model, *logoTerm) {
+func logoPaneTmux(t *testing.T, p *logoPane) {
 	t.Helper()
 	ensureLogos(t)
 	was := logoTmux
 	logoTmux = p.run
 	t.Cleanup(func() { logoTmux = was })
+}
+
+func logoPaneModel(t *testing.T, p *logoPane) (*Model, *logoTerm) {
+	t.Helper()
+	logoPaneTmux(t, p)
 	m := oneScene(t, 120, 30).m
+	return m, logoPaneShown(m)
+}
+
+func logoPaneShown(m *Model) *logoTerm {
 	term := &logoTerm{}
 	m.showLogos(term, true, "%7", "tmux-256color")
 	m.themeSync()
-	return m, term
+	return term
 }
 
 func logoLookOnce(t *testing.T, m *Model) (tea.Cmd, logoLookMsg) {
@@ -171,8 +180,8 @@ func TestPassthroughIsTakenBackWhenTheMarksAreNoLongerLogos(t *testing.T) {
 			t.Errorf("%s: taken back twice", marks)
 		}
 		logoLookOnce(t, m)
-		if !ui.LogosReady() || len(p.calls) != 2 {
-			t.Errorf("%s: a late look took the logos choice away (ready %v) or set the pane again: %q", marks, ui.LogosReady(), p.calls)
+		if !ui.LogosCanShow() || len(p.calls) != 2 {
+			t.Errorf("%s: a late look took the logos choice away (offered %v) or set the pane again: %q", marks, ui.LogosCanShow(), p.calls)
 		}
 		m.keys.Settings.ProgramMarks = keys.ProgramMarksLogos
 		m.themeSync()

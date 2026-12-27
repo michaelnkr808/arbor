@@ -25,14 +25,20 @@ const (
 	logoLightSuffix = "-light"
 )
 
+const (
+	logosAway int32 = iota
+	logosOffered
+	logosReady
+)
+
 var logoDiacritics = [2]rune{0x0305, 0x030D}
 
 var (
-	logoMu     sync.RWMutex
-	logoFiles  = map[string][]byte{}
-	logosReady atomic.Bool
-	logosOn    atomic.Bool
-	logoNote   atomic.Value
+	logoMu    sync.RWMutex
+	logoFiles = map[string][]byte{}
+	logosHere atomic.Int32
+	logosOn   atomic.Bool
+	logoNote  atomic.Value
 )
 
 func AddProgramLogo(id string, png []byte) {
@@ -57,9 +63,19 @@ func hasLogo(id string) bool {
 	return ok
 }
 
-func SetLogosReady(on bool) { logosReady.Store(on) }
+func SetLogosReady(on bool) {
+	if on {
+		logosHere.Store(logosReady)
+		return
+	}
+	logosHere.Store(logosAway)
+}
 
-func LogosReady() bool { return logosReady.Load() && HasProgramLogos() }
+func OfferLogos() { logosHere.Store(logosOffered) }
+
+func LogosReady() bool { return logosHere.Load() == logosReady && HasProgramLogos() }
+
+func LogosCanShow() bool { return logosHere.Load() != logosAway && HasProgramLogos() }
 
 func SetProgramLogos(on bool) { logosOn.Store(on && HasProgramLogos()) }
 
