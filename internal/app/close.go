@@ -478,8 +478,8 @@ func (m *Model) closeCommand(arg string) tea.Cmd {
 			m.notice = why
 			return nil
 		}
-		if m.agents.PointAgentsAt(key); !m.cursorOn(key) {
-			m.notice = "Not closed: " + common.CleanLine(arg, 40) + "'s row is hidden (its project is folded): open the project on the list, then :close " + common.CleanLine(arg, 40)
+		if !m.agents.PointAtAgent(key) {
+			m.notice = "Not closed: " + common.CleanLine(arg, 40) + " is not on the list any more"
 			return nil
 		}
 	}
