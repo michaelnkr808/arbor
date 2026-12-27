@@ -23,7 +23,7 @@ it gives up `: more`, then "none need you", before it drops a key. `/` opens a s
 Every open Arbor window shares `settings.json`. A save keeps what the other windows changed, and they
 take it in at their next refresh, without a restart. Only the list's width stays each window's own; a new window starts with the last saved one. A `settings.json` that is damaged or can't be read is never written over:
 the save is refused and says so, and the same when another window holds the file for more than about a third of a second.
-A setting this Arbor does not know, such as one a newer Arbor saved, is not kept by a save.
+A setting, provider or model this Arbor does not know, such as one a newer Arbor saved, stays in the file as it was.
 Arbor takes no API keys (see [Providers](providers.md)).
 
 ## Agents
@@ -184,6 +184,6 @@ working) and puts Claude Code's agents under a **From Claude Code
 
 ## Upgrading from a pre-release build
 
-A `settings.json` from a pre-release build loads fine. A `ui` line, the old `anthropic`, `openai` or `gemini` provider with its models and the old `chosen` and `last_api` lines, and any key this Arbor does not know are ignored. Arbor then uses Claude Code and says so in the status line, until the file is next saved (changing any setting saves it) and the old lines are dropped. See [Providers](providers.md#upgrading-from-a-pre-release-build).
+A `settings.json` from a pre-release build loads fine. A `ui` line, the old `anthropic`, `openai` or `gemini` provider with its models and the old `chosen` and `last_api` lines, and any key this Arbor does not know are ignored, and Arbor uses Claude Code until you choose a provider. The next save (changing any setting saves it) drops the `ui`, `chosen` and `last_api` lines and leaves the rest as it was. See [Providers](providers.md#upgrading-from-a-pre-release-build).
 
 **Identities** is not a tab: it is a page of its own (`:identities`, or its row on Home) that lists your identities and Claude Code's own agents. See [Identities](roles.md#identities).

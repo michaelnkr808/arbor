@@ -94,6 +94,7 @@ type AgentStartedMsg struct {
 	late, plain       bool
 	SpecialistAttempt string
 	RulesLeft         string
+	PickNote          string
 	Worker            *WorkerStarted
 }
 
