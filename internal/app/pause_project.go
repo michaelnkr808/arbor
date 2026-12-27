@@ -95,7 +95,7 @@ type pauseItem struct {
 	// (resumeAllRetry).
 	retries int
 	lastTry time.Time
-	again   bool // its skip is worth a second look (resumeRetryable, on the full reason)
+	again   bool // its skip is worth a second look (resumeLooksAgain)
 	// folded: its resume opened w's pane (agentops startResume), so the pane
 	// closing says the resume ended; an adopted agent's resume opens none
 	// (resumeAllSettled).
@@ -756,17 +756,6 @@ func pauseWhy(o agentops.Outcome, name string) string {
 	case agentops.NoOutcome, agentops.CameBack, agentops.CameBackFresh, agentops.CameBackUnsure, agentops.StartUnclear, agentops.NotBack:
 	}
 	return "it was not paused"
-}
-
-// pauseNotPausedWhy is the reason a single w gave, without the words the
-// summary already says ("Not paused: NAME: ").
-func pauseNotPausedWhy(notice, name string) string {
-	why := strings.TrimPrefix(notice, "Not paused: ")
-	why = strings.TrimPrefix(why, name+": ")
-	if why == "" || strings.HasPrefix(why, "Pausing ") {
-		return "it was not paused"
-	}
-	return common.CleanLine(why, 200)
 }
 
 // pauseAllIndex is the place of the item in the run.

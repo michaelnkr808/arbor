@@ -366,44 +366,8 @@ func (m *Model) runRefused(it *pauseItem, why string) agentops.Outcome {
 	return outcomeFromText(m, it, why)
 }
 
-var outcomeFromText = func(m *Model, it *pauseItem, refused string) agentops.Outcome {
-	resume := m.pauseAll == nil || m.pauseAll.resume
-	said := refused
-	if said == "" {
-		said = m.notice
-	}
-	if !resume {
-		return agentops.Outcome{Kind: agentops.NotPaused, Reason: pauseNotPausedWhy(said, it.name)}
-	}
-	switch {
-	case refused == "" && strings.HasPrefix(m.notice, "Resumed "+it.name+" ") && strings.Contains(m.notice, "started fresh"):
-		return agentops.Outcome{Kind: agentops.CameBackFresh}
-	case refused == "" && !strings.HasPrefix(m.notice, "Not resumed: "+it.name+": "):
-		return agentops.Outcome{}
-	}
-	o := agentops.Outcome{Kind: agentops.NotBack, Reason: resumeNotBackWhy(said, it.name)}
-	switch {
-	case strings.Contains(said, agentops.BeingBroughtBackElsewhere):
-		o.Refusal, o.Reason = agentops.ClaimedElsewhere, agentops.BeingBroughtBackElsewhere
-	case resumeRetryable(said):
-		o.Refusal = agentops.ConversationUnclear
-	case strings.Contains(said, agentops.ConversationAlreadyRuns):
-		o.Refusal = agentops.ConversationRuns
-	}
-	return o
-}
-
-// resumeRetryable reports whether an agent the run skipped is looked at
-// again before the run ends (resumeAllRetry): another window was bringing
-// it back, or a Claude process that could not be ruled out yet (one just
-// starting, with no session file) stood in the way. A process that has the
-// conversation is not: it holds it.
-func resumeRetryable(why string) bool {
-	return strings.Contains(why, agentops.BeingBroughtBackElsewhere) || strings.Contains(why, conversationCantRuleOut) && strings.Contains(why, conversationAskAgain)
-}
-
 // The heading run's second look at the agents it skipped for a reason that
-// passes (resumeRetryable): for up to resumeRetryFor after its queue ran
+// passes (resumeLooksAgain): for up to resumeRetryFor after its queue ran
 // out, each such agent is looked at again (one another window was bringing
 // back, each time that window let it go; one a process stood in the way of,
 // once more). So two windows never both end with an agent neither brought
@@ -467,31 +431,6 @@ func resumeWaitWords(b *pauseBatch, waiting []*pauseItem) string {
 		}
 	}
 	return "Bringing back the agents of " + b.project + ": looking again in a moment at " + strings.Join(parts, ", ") + " · Esc stops"
-}
-
-// resumeNotBackWhy is the reason a single w gave for not bringing the agent
-// back, without the words the summary already says ("Not resumed: NAME: "
-// and "It stays paused").
-func resumeNotBackWhy(notice, name string) string {
-	why, failed := strings.CutPrefix(notice, "Not resumed: ")
-	if cut, ok := strings.CutPrefix(why, name+": "); ok {
-		why = cut
-	} else if i := strings.Index(why, ": "); failed && i > 0 && !strings.ContainsAny(why[:i], " ") {
-		why = why[i+2:] // w names the agent as its record does, which may differ from the list
-	}
-	for _, tail := range []string{" It stays paused", " It stays stopped", agentops.ResumeMayHaveStarted} {
-		if i := strings.LastIndex(why, tail); i >= 0 {
-			why = why[:i]
-		}
-	}
-	why = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(why), "."))
-	if strings.Contains(why, agentops.BeingBroughtBackElsewhere) {
-		return "it " + agentops.BeingBroughtBackElsewhere // "NAME is being ...": the summary names it already
-	}
-	if why == "" || strings.HasPrefix(why, "Resum") || strings.HasPrefix(why, "Bringing back") {
-		return "it did not come back"
-	}
-	return common.CleanLine(why, 200)
 }
 
 // recordRunsAgain reports whether a record the bring-back planned as paused

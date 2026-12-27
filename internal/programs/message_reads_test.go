@@ -19,34 +19,60 @@ var messageReadsPerFile = map[string]int{
 	"internal/agentops/restore.go":         2,
 	"internal/agentops/ship.go":            1,
 	"internal/agentsview/agents_picker.go": 1,
-	"internal/agentsview/answer.go":        1,
+	"internal/agentsview/answer.go":        2,
+	"internal/agentsview/mcp.go":           3,
+	"internal/agentsview/mcp_old.go":       1,
 	"internal/agentsview/parked.go":        1,
 	"internal/agentsview/start_first.go":   1,
+	"internal/app/close.go":                1,
+	"internal/app/close_project.go":        1,
 	"internal/app/close_turns.go":          1,
-	"internal/app/keyburst.go":             2,
-	"internal/app/keys_where.go":           2,
+	"internal/app/keyburst.go":             4,
+	"internal/app/keys_where.go":           3,
+	"internal/app/model.go":                1,
 	"internal/app/onescreen_panel.go":      2,
+	"internal/app/onescreen_switch.go":     1,
 	"internal/app/palette.go":              1,
 	"internal/app/pipeline.go":             2,
 	"internal/app/remote_act.go":           2,
-	"internal/app/resume_project.go":       3,
+	"internal/app/restore_wait.go":         1,
+	"internal/app/resume_text.go":          3,
+	"internal/app/update_offer.go":         1,
+}
+
+func isAMessage(e ast.Expr) bool {
+	switch e := e.(type) {
+	case *ast.ParenExpr:
+		return isAMessage(e.X)
+	case *ast.SelectorExpr:
+		return e.Sel.Name == "notice"
+	case *ast.CallExpr:
+		sel, ok := e.Fun.(*ast.SelectorExpr)
+		return ok && len(e.Args) == 0 && (sel.Sel.Name == "Notice" || sel.Sel.Name == "Error")
+	}
+	return false
 }
 
 func holdsAMessage(e ast.Expr) bool {
 	found := false
 	ast.Inspect(e, func(n ast.Node) bool {
-		switch n := n.(type) {
-		case *ast.FuncLit:
+		if _, inner := n.(*ast.FuncLit); inner {
 			return false
-		case *ast.SelectorExpr:
-			found = found || n.Sel.Name == "notice"
-		case *ast.CallExpr:
-			sel, ok := n.Fun.(*ast.SelectorExpr)
-			found = found || ok && len(n.Args) == 0 && (sel.Sel.Name == "Notice" || sel.Sel.Name == "Error")
 		}
+		x, ok := n.(ast.Expr)
+		found = found || ok && isAMessage(x)
 		return true
 	})
 	return found
+}
+
+func isEmptyText(e ast.Expr) bool {
+	lit, ok := e.(*ast.BasicLit)
+	return ok && (lit.Value == `""` || lit.Value == "``")
+}
+
+func readsAMessage(e, against ast.Expr) bool {
+	return isAMessage(e) && !isEmptyText(against) || holdsAMessage(e) && isText(against)
 }
 
 func isText(e ast.Expr) bool {
@@ -72,12 +98,12 @@ func messageReadsIn(fset *token.FileSet, file *ast.File) []string {
 				found = named && pkg.Name == "strings" && slices.ContainsFunc(n.Args, holdsAMessage)
 			}
 		case *ast.BinaryExpr:
-			found = (n.Op == token.EQL || n.Op == token.NEQ) &&
-				(holdsAMessage(n.X) && isText(n.Y) || holdsAMessage(n.Y) && isText(n.X))
+			found = (n.Op == token.EQL || n.Op == token.NEQ) && (readsAMessage(n.X, n.Y) || readsAMessage(n.Y, n.X))
 		case *ast.SwitchStmt:
 			if n.Tag == nil || !holdsAMessage(n.Tag) {
 				break
 			}
+			found = isAMessage(n.Tag)
 			for _, s := range n.Body.List {
 				if c, ok := s.(*ast.CaseClause); ok && slices.ContainsFunc(c.List, isText) {
 					found = true
@@ -137,6 +163,12 @@ func f(m *M, h H, err error) bool {
 	switch m.notice {
 	case "f", "":
 	}
+	if m.notice == was || errGone.Error() != (err.Error()) || m.notice[:3] == "Not" {
+		return true
+	}
+	switch h.Notice() {
+	case saved:
+	}
 	return ok && why == "g" && m.notice != "" && strings.Contains(why, "h") && strings.Join(parts, m.notice) == why
 }`
 	fset := token.NewFileSet()
@@ -144,7 +176,7 @@ func f(m *M, h H, err error) bool {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := messageReadsIn(fset, file); len(got) != 6 {
+	if got := messageReadsIn(fset, file); len(got) != 10 {
 		t.Errorf("found %d reads: %q", len(got), got)
 	}
 }
