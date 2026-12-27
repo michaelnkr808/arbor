@@ -338,6 +338,9 @@ func (c AgentChoice) Detail() string {
 		return ""
 	case choicePerms:
 		k := c.runKind()
+		if stays := c.modeStays(); stays != "" {
+			return stays
+		}
 		if c.programStart() && !k.AsksByDefault || c.startsKind().IsOpenCode() {
 			return "fixed"
 		}
@@ -484,6 +487,13 @@ func (c AgentChoice) identityMode() string {
 		return ""
 	}
 	return common.CleanLine(mode, 20) + " mode"
+}
+
+func (c AgentChoice) modeStays() string {
+	if c.Identity == nil || c.unpicked() || c.PickSkip {
+		return ""
+	}
+	return c.Identity.Role.ModeStays(c.runKind().ID)
 }
 
 func (c AgentChoice) permissionSwitch() string {
@@ -824,6 +834,10 @@ func (m *State) pickerView() ui.AgentPicker {
 	view.Note = joinNotes(view.Note, m.programNote(p))
 	if why := p.listFailure(); why != "" && p.Cursor < len(p.Choices) && p.Choices[p.Cursor].Kind == choiceModel {
 		view.Note = joinNotes(view.Note, why)
+	}
+	if p.Cursor < len(p.Choices) && p.Choices[p.Cursor].Kind == choicePerms && p.Choices[p.Cursor].modeStays() != "" {
+		c := p.Choices[p.Cursor]
+		view.Note = joinNotes(view.Note, c.Identity.Role.ModeElsewhere(c.runKind().ID)+".")
 	}
 	view.Warning = p.warning()
 	return view

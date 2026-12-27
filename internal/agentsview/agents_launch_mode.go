@@ -109,7 +109,7 @@ func ModeFlags(mode string, skip bool, permission string) (bool, string) {
 	case launchPermission[mode]:
 		return false, mode
 	}
-	return skip, permission
+	return skip && permission == "", permission
 }
 
 func (l RestartLaunch) WithoutStraySkip(skipSetting bool) RestartLaunch {
@@ -137,7 +137,7 @@ func (m *State) RecordedMode(id, dir string) string {
 }
 
 func (m *State) keepRecordedMode(o *tmuxdesk.StartOptions, id, dir string) {
-	if !programs.ByProgram(o.Program).IsClaudeCode() || id == "" {
+	if !programs.ByProgram(o.Program).IsClaudeCode() {
 		return
 	}
 	o.SkipPermissions, o.Permission = ModeFlags(m.RecordedMode(id, dir), o.SkipPermissions, o.Permission)
@@ -166,7 +166,8 @@ func WithKeptMode(ctx context.Context, mode string) context.Context {
 }
 
 func keepModeOf(ctx context.Context, o *tmuxdesk.StartOptions) {
-	if mode, ok := ctx.Value(keptModeKey{}).(string); ok && programs.ByProgram(o.Program).IsClaudeCode() {
+	if programs.ByProgram(o.Program).IsClaudeCode() {
+		mode, _ := ctx.Value(keptModeKey{}).(string)
 		o.SkipPermissions, o.Permission = ModeFlags(mode, o.SkipPermissions, o.Permission)
 	}
 }
