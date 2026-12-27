@@ -11,18 +11,32 @@ import (
 	"github.com/michaelnkr808/arbor/internal/workspace"
 )
 
-func realRun(t *testing.T) *pauseEnv {
+func readsNoLine(t *testing.T) {
 	t.Helper()
-	p := newPauseEnv(t)
-	p.T = t
 	was := outcomeFromText
 	outcomeFromText = func(_ *Model, it *pauseItem, refused string) agentops.Outcome {
 		t.Errorf("a line was read to learn about %s (%q)", it.name, refused)
 		return agentops.Outcome{}
 	}
 	t.Cleanup(func() { outcomeFromText = was })
+}
+
+func realRun(t *testing.T) *pauseEnv {
+	t.Helper()
+	p := newPauseEnv(t)
+	p.T = t
+	readsNoLine(t)
 	p.pauseOf(t, "boss", "spec", "solo")
 	return p
+}
+
+func realPause(t *testing.T) *pauseEnv {
+	t.Helper()
+	readsNoLine(t)
+	was := pauseTickCmd
+	pauseTickCmd = func(*pauseBatch) tea.Cmd { return nil }
+	t.Cleanup(func() { pauseTickCmd = was })
+	return &pauseEnv{closeEnv: newCloseEnv(t), T: t}
 }
 
 func TestARealRunNeverReadsALine(t *testing.T) {
@@ -71,14 +85,7 @@ func TestTheSecondLookBringsBackWhatAnotherWindowLetGo(t *testing.T) {
 }
 
 func TestARealPauseRunNeverReadsALine(t *testing.T) {
-	was, wasTick := outcomeFromText, pauseTickCmd
-	outcomeFromText = func(_ *Model, it *pauseItem, refused string) agentops.Outcome {
-		t.Errorf("a line was read to learn about %s (%q)", it.name, refused)
-		return agentops.Outcome{}
-	}
-	pauseTickCmd = func(*pauseBatch) tea.Cmd { return nil }
-	t.Cleanup(func() { outcomeFromText, pauseTickCmd = was, wasTick })
-	p := &pauseEnv{closeEnv: newCloseEnv(t), T: t}
+	p := realPause(t)
 	p.onHeading()
 	pauseFlow(p.m, pressCmd(p.m, "y"))
 	endRun(t, p, func() {})
