@@ -18,11 +18,14 @@ fi
 
 scratch="$(mktemp -d /tmp/arbor-breaks.XXXXXX)"
 cleanup() {
+	find "$scratch" -type s 2>/dev/null | while read -r s; do
+		tmux -S "$s" kill-server </dev/null 2>/dev/null || true
+	done
 	chmod -R u+w "$scratch" 2>/dev/null || true
 	rm -rf "$scratch"
 }
 trap cleanup EXIT
-trap 'exit 130' INT TERM
+trap 'exit 130' HUP INT TERM
 
 mkdir "$scratch/src" "$scratch/home" "$scratch/tmp"
 git archive HEAD | tar -x -C "$scratch/src"

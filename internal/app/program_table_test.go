@@ -101,11 +101,8 @@ func roleRefused(kind workspace.RoleKind) func(*testing.T, programs.Kind, string
 	}
 }
 
-func needsYouOnlyWhenItAsks(t *testing.T, k programs.Kind, _ string) {
+func idleNeedsNobody(t *testing.T, k programs.Kind, _ string) {
 	t.Helper()
-	if row := stateRigOf(t, k.ID).show(t, "needs you"); !row.NeedsYou() {
-		t.Errorf("a question leaves the row at %q", row.State)
-	}
 	if row := stateRigOf(t, k.ID).show(t, "idle"); row.NeedsYou() {
 		t.Errorf("an idle agent needs you: %q", row.State)
 	}
@@ -127,10 +124,16 @@ func planLimitsSaid(t *testing.T, k programs.Kind, why string) {
 
 func actionCells() map[programs.Action]ability {
 	return map[programs.Action]ability{
-		programs.StartPicker:   {name: "start from the picker", yes: shown(byTest("internal/app.TestEveryProgramThePickerStartsRunsInItsOwnPane"))},
-		programs.StartIdentity: {name: "start from an identity", yes: shown(byTest("internal/agentsview.TestAnAnyProgramIdentityStartsOnTheProgramPickedWithItsModelLinePreselected"))},
-		programs.Reply:         {name: "reply", yes: shown(byTest("internal/agentsview.TestMailSentRightBeforeArborRestartsTheAgentIsTypedOnce"), byTest("internal/app.TestTheLeadSenderTypesIntoEveryProgramOnlyAtItsOwnEmptyBox"))},
-		programs.Notify:        {name: "needs you", yes: cell{try: needsYouOnlyWhenItAsks}},
+		programs.StartPicker: {name: "start from the picker", yes: shown(byTest("internal/app.TestEveryProgramThePickerStartsRunsInItsOwnPane"))},
+		programs.StartIdentity: {name: "start from an identity", yes: shown(
+			byTest("internal/app.TestStartingARoleThroughThePickerPassesItsPromptAndEffort", claudeID),
+			byTest("internal/app.TestPickerStartsACodexRoleWithItsFlagsAndTypesThePromptAfterStart", codexID),
+			byTest("internal/agentsview.TestAnOpenCodeIdentityStartsOpenCodeWithItsPromptFileAndModel", openCodeID),
+			byTest("internal/agentsview.TestAGrokIdentityStartsGrokBuildWithOnlyItsPromptAsTheArgument", grokID),
+			byTest("internal/agentsview.TestAnAntigravityIdentityGivesItsPromptToPromptInteractive", antigravityID),
+			byTest("internal/agentsview.TestAMuseCodeIdentityGivesItsPromptAsTheLaunchArgument", museID))},
+		programs.Reply:  {name: "reply", yes: shown(byTest("internal/agentsview.TestMailSentRightBeforeArborRestartsTheAgentIsTypedOnce"), byTest("internal/app.TestTheLeadSenderTypesIntoEveryProgramOnlyAtItsOwnEmptyBox"))},
+		programs.Notify: {name: "needs you", yes: cell{try: idleNeedsNobody, shown: []proof{byTest("internal/app.TestThePipelineShowsTheQuestionOfAnAgentOfEveryProgram", claudeID, codexID, openCodeID, grokID, antigravityID, museID)}}},
 		programs.Usage: {name: "usage",
 			yes: shown(byTest("internal/agentsview.TestEveryProgramKeepsItsFiguresWhenStartedAgain")),
 			no:  shown(byTest("internal/app.TestTheUsagePageSaysWhyMuseCodeIsNotShown", museID))},
@@ -152,10 +155,12 @@ func actionCells() map[programs.Action]ability {
 				byTest("internal/agentops.TestAgentFoldCommitsSummarizesAndShowsThePane", claudeID),
 				byTest("internal/agentops.TestFoldAndShipReadACopyOfTheAgentsOwnConversation", codexID, openCodeID)),
 			no: cell{try: pressed("u", "idle", nil)}},
-		programs.Close:     {name: "close", yes: cell{try: pressed(":close", "idle", asks("Close ")), shown: []proof{byTest("internal/app.TestACloseCutOffAfterItsNewStartLeavesOneProcessAndItsRecord")}}},
-		programs.Restart:   {name: "restart", yes: cell{try: pressed(":restart", "idle", asks("Restart ")), shown: []proof{byTest("internal/agentops.TestALeadAndThreeHelpersInOneFolderAreAllRestartedAndClosed")}}},
+		programs.Close: {name: "close", yes: cell{try: pressed(":close", "idle", asks("Close ")), shown: []proof{byTest("internal/app.TestACloseCutOffAfterItsNewStartLeavesOneProcessAndItsRecord")}}},
+		programs.Restart: {name: "restart", yes: cell{try: pressed(":restart", "idle", asks("Restart ")), shown: []proof{
+			byTest("internal/agentops.TestALeadAndThreeHelpersInOneFolderAreAllRestartedAndClosed", claudeID, codexID, openCodeID, grokID, museID),
+			byTest("internal/agentops.TestRestartRestartsAnAntigravityAgentInItsOwnConversation", antigravityID)}}},
 		programs.BringBack: {name: "bring back", yes: shown(byTest("internal/app.TestRAndYBringBackThirteenAgentsOfEachProgram"))},
-		programs.Delete:    {name: "delete", yes: cell{try: pressed("d", "idle", asks("Delete "))}},
+		programs.Delete:    {name: "delete", yes: cell{try: pressed("d", "idle", asks("Delete ")), shown: []proof{byTest("internal/agentops.TestYAfterDEndsTheAgentAndItsRecordOnEveryProgram")}}},
 		programs.ReviewManual: {name: "a review a person asks for",
 			yes: shown(
 				byTest("internal/app.TestHeadlessReviewSendsTheDiffAsOneShotWithTheRolePromptAsSystem", claudeID),
@@ -184,6 +189,9 @@ func featureCells() map[programs.Feature]ability {
 	const (
 		settings = "internal/settingsview.TestSettingsLinesTakeTheirGapsFromTheProgramsTable"
 		handed   = "internal/tmuxdesk.TestTheTableSaysWhichProgramsAreHandedServersAndTools"
+		codexMCP = "internal/tmuxdesk.TestACodexAgentIsHandedArborsServersAndRecordsTheList"
+		openMCP  = "internal/tmuxdesk.TestAnOpenCodeAgentIsHandedArborsServersInItsSettingsFile"
+		museMCP  = "internal/tmuxdesk.TestAMuseAgentIsHandedArborsServersBeforeItsPrompt"
 		listed   = "cmd/arbor.TestListJSONHasEachAgentWithItsFacts"
 	)
 	return map[programs.Feature]ability{
@@ -204,8 +212,8 @@ func featureCells() map[programs.Feature]ability {
 		programs.PlainStart:    {yes: shown(byTest("internal/agentsview.TestAPlainStartKnowsItsTeamWithNoLead")), no: shown(byTest(settings))},
 		programs.AgainOnResume: {yes: shown(byTest("internal/agentsview.TestAResumedAgentIsToldItsPositionOnceAndAgainOnlyWhenItChanges")), no: shown(byTest(settings))},
 		programs.LeadPrompt:    {yes: shown(byTest("internal/agentsview.TestALeadOfEveryProgramGetsItsPositionAndTheLeadPromptOnce")), no: shown(byTest(settings))},
-		programs.MCPServers:    {yes: shown(byTest(handed)), no: shown(byTest(handed), byTest("internal/agentsview.TestGrokAndAntigravityKeepTheirOwnMCPList", grokID, antigravityID))},
-		programs.ArborTools:    {yes: shown(byTest(handed)), no: shown(byTest(handed), byTest(settings))},
+		programs.MCPServers:    {yes: shown(byTest("internal/scenario.TestMCPServersReachStartResumeAndRestart", claudeID), byTest(codexMCP, codexID), byTest(openMCP, openCodeID), byTest(museMCP, museID)), no: shown(byTest(handed), byTest("internal/agentsview.TestGrokAndAntigravityKeepTheirOwnMCPList", grokID, antigravityID))},
+		programs.ArborTools:    {yes: shown(byTest("internal/tmuxdesk.TestAClaudeStartIsHandedAFileWithArborsOwnTools", claudeID), byTest(codexMCP, codexID), byTest(openMCP, openCodeID), byTest(museMCP, museID)), no: shown(byTest(handed), byTest(settings))},
 		programs.LeadAsksSpecialist: {
 			yes: shown(byTest("internal/agentsview.TestALeadGetsASpecialistOnEveryProgramTheTableAllows")),
 			no:  cell{shown: []proof{byTest("internal/agentsview.TestALeadsRequestForAnOpenCodeIdentityIsRefused", openCodeID)}, open: []gap{left(otherWords)}}},
@@ -232,8 +240,13 @@ func featureCells() map[programs.Feature]ability {
 				open: []gap{left("A on its trust question gives another sentence, and no test compares it with the table", codexID, antigravityID, museID)}}},
 		programs.LastMessage: {yes: shown(byTest("internal/app.TestTheSummaryWorksForAnAgentOfEveryProgram")), no: shown(byTest("internal/app.TestTheSummaryWorksForAnAgentOfEveryProgram"), byTest(settings))},
 		programs.Recap:       {yes: shown(byTest("internal/agentsview.TestCatchLineIsTheNewestOfRecapAndHandoff", claudeID)), no: shown(byTest(settings))},
-		programs.Asked:       {yes: shown(byTest("internal/app.TestALeadThatAskedSomethingIsNotNudgedUntilItIsAnswered"), byTest("internal/app.TestThePipelineSaysTheListsWordsForQuietAndAskedOnEveryProgram"))},
-		programs.Quiet:       {yes: shown(byTest("internal/app.TestThePipelineSaysTheListsWordsForQuietAndAskedOnEveryProgram"))},
+		programs.Asked: {yes: shown(
+			byTest("internal/scenario.TestAQuestionInWordsInTheBackgroundIsNoRequestForYou", claudeID),
+			byTest("internal/agentsview.TestAnIdleCodexAgentThatAskedSaysSoUntilSomethingIsSaid", codexID),
+			byTest("internal/tokens.TestOpenCodesLastAnswerAsksOnlyWhileNothingCameAfterIt", openCodeID),
+			byTest("internal/agentsview.TestAnIdleOpenCodeAgentThatAskedSaysSoAndWStopsThere", openCodeID),
+			byTest("internal/agentsview.TestAnIdleAgentWhoseAnswerOnScreenAsksSaysSoAndWStopsThere", grokID, antigravityID, museID))},
+		programs.Quiet: {yes: shown(byTest("internal/agentsview.TestTheQuietCheckReachesEveryoneOfSixty"), byTest("internal/app.TestThePipelineSaysTheListsWordsForQuietAndAskedOnEveryProgram"))},
 		programs.Failed: {
 			yes: shown(byTest("internal/agentsview.TestAFailureRunsTheFailedHook", claudeID), byTest("internal/agentsview.TestAFailedOpenCodeTurnIsAnnouncedAsFailed", openCodeID)),
 			no:  notShown(onlyDocs)},
@@ -299,10 +312,11 @@ func checkCell(t *testing.T, index *testkit.TestIndex, k programs.Kind, c cell, 
 			t.Error(err)
 			continue
 		}
-		if len(p.ids) == 0 && !strings.Contains(text, "programs.All()") && !strings.Contains(text, "programs.Without(") {
+		walks := strings.Contains(text, "programs.All()") || strings.Contains(text, "programs.Without(")
+		if len(p.ids) == 0 && !walks {
 			t.Errorf("%s does not walk the programs table", p.test)
 		}
-		if len(p.ids) > 1 && !strings.Contains(text, k.Name) && !strings.Contains(text, k.ID) && !strings.Contains(text, "\""+k.Runtime+"\"") && !strings.Contains(strings.ToLower(text), "id"+k.ID) {
+		if len(p.ids) > 1 && !walks && !strings.Contains(text, k.Name) && !strings.Contains(text, k.ID) && !strings.Contains(text, "\""+k.Runtime+"\"") && !strings.Contains(strings.ToLower(text), "id"+k.ID) {
 			t.Errorf("%s never names %s", p.test, k.Name)
 		}
 	}
