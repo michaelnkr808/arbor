@@ -611,7 +611,7 @@ func TestEveryOpenBoxIsNamedAndTheChecksAnswerAsOnRecord(t *testing.T) {
 				}
 				free := want == holdNone || want == holdInbox || want.kind() == kindShown || want.kind() == kindWait
 				if m.waitBusy() == free {
-					t.Errorf("%s: waitBusy %v with %q open", name, !free, want)
+					t.Errorf("%s: waitBusy %v with %q open", name, free, want)
 				}
 				for h := holdNone + 1; h < holdEnd; h++ {
 					opened[h] = opened[h] || m.holds(h)
