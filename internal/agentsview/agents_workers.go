@@ -248,7 +248,7 @@ func (m *State) workerParentOf(r Row) (string, bool) {
 	return "", false
 }
 
-func (m *State) openWorkersLineOf(r Row) {
+func (m *State) openWorkersLineOf(r Row) (under string) {
 	rows := m.agentRowsWith(false)
 	if r.LeadKey != "" {
 		if i := slices.IndexFunc(rows, func(l Row) bool { return l.Key == r.LeadKey }); i >= 0 {
@@ -257,7 +257,7 @@ func (m *State) openWorkersLineOf(r Row) {
 	}
 	parent, ok := m.workerParentOf(r)
 	if !ok {
-		return
+		return ""
 	}
 	for _, l := range rows {
 		if _, worker := m.workerParentOf(l); worker || l.ProjectID != r.ProjectID || !m.rowCalled(l, parent) {
@@ -267,8 +267,9 @@ func (m *State) openWorkersLineOf(r Row) {
 			m.agents.CrewOpen = map[string]bool{}
 		}
 		m.agents.CrewOpen[l.Key] = true
-		return
+		return parent
 	}
+	return ""
 }
 
 func (m *State) rowCalled(r Row, name string) bool {

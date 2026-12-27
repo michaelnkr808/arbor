@@ -169,15 +169,8 @@ func (m *Model) oneLabelsReach() bool { return m.oneShowing() && !m.anyHolds(sto
 // label (its row under its project, not the pinned copy). It does nothing when
 // no agent holds the label (or label is "").
 func (m *Model) oneCursorToLetter(label string) {
-	key := m.agents.KeyOfLabel(label)
-	if key == "" {
-		return
-	}
-	for _, l := range m.oneLines() {
-		if l.selectable && !l.pinned && l.key == key {
-			m.oneGo(l)
-			return
-		}
+	if m.agents.PointAtAgent(m.agents.KeyOfLabel(label)) {
+		m.one.record, m.one.onPinned = false, false
 	}
 }
 
