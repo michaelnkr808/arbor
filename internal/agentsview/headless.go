@@ -81,7 +81,9 @@ type HeadlessRow struct {
 	ProjectName string
 	// Pane is the tmux pane to open for the row ("%12"): the agent's own pane,
 	// its lead's pane for a crew worker row, "" when it is not in tmux.
-	Pane string
+	Pane        string
+	RecordPID   int
+	RecordStart string
 	// The dim lines the list draws under an agent: its catch-up line (recap
 	// or latest handoff) and how old it is, and the first line of the last
 	// thing it said. "" when there is none.

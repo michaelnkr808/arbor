@@ -242,7 +242,7 @@ func actTarget(r agentsview.HeadlessRow, pane string) (tmuxdesk.Target, string, 
 	case !machines.ValidPane(pane) || r.TmuxName == "":
 		return tmuxdesk.Target{}, "", "Arbor can't tell which pane that agent is in"
 	case kind.IsCodex():
-		return tmuxdesk.Target{PaneID: pane, Session: r.TmuxName}, kind.Program, ""
+		return tmuxdesk.Target{PaneID: pane, Session: r.TmuxName, RecordPID: r.RecordPID, RecordStart: r.RecordStart}, kind.Program, ""
 	case !kind.IsClaudeCode():
 		return tmuxdesk.Target{}, "", "Arbor can't type into that " + kind.Name + " agent from another computer yet"
 	case r.Session == nil || r.Session.PID <= 1:

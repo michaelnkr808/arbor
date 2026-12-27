@@ -1465,6 +1465,8 @@ type Target struct {
 	Start        string
 	Cards        string
 	Conversation string
+	RecordPID    int
+	RecordStart  string
 }
 
 func (t Target) SameAgent(o Target) bool {
@@ -1836,6 +1838,9 @@ func (d *Desk) AnswerChoice(ctx context.Context, t Target, want Prompt, n int) (
 		return d.answerTrust(ctx, t, want, n, label)
 	}
 	pid, name, err := d.checkedAgent(ctx, t, want.Kind.program())
+	if err == nil {
+		err = d.recordInFront(ctx, t)
+	}
 	if err != nil {
 		return "", err
 	}
@@ -1870,6 +1875,9 @@ func (d *Desk) pressDigit(ctx context.Context, t Target, want Prompt, n, pid int
 	}
 	if got := ParsePromptFor(want.Program().Program, screen); got.Kind != want.Kind || got.Block != want.Block || want.Whole && !got.Whole {
 		return false, ErrScreenChanged
+	}
+	if err := d.recordInFront(ctx, t); err != nil {
+		return false, err
 	}
 	if err := ctx.Err(); err != nil {
 		return false, err
@@ -1946,6 +1954,9 @@ func (d *Desk) pasteReply(ctx context.Context, t Target, program, text string, m
 		return errors.New("the reply " + why)
 	}
 	pid, name, err := d.checkedAgent(ctx, t, k)
+	if err == nil {
+		err = d.recordInFront(ctx, t)
+	}
 	if err != nil {
 		return err
 	}
@@ -2039,6 +2050,9 @@ func (d *Desk) pasteReply(ctx context.Context, t Target, program, text string, m
 		} else if box.typed() != "" {
 			return ErrBoxNotEmpty
 		}
+	}
+	if err := d.recordInFront(ctx, t); err != nil {
+		return err
 	}
 	if f, ok := ctx.Value(beforePasteKey{}).(func() error); ok && f != nil {
 		if err := f(); err != nil {

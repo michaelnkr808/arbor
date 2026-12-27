@@ -78,6 +78,7 @@ func proveResumed(ctx context.Context, desk *tmuxdesk.Desk, ps claudecode.ProcSt
 		return
 	}
 	var own, below []*CodexPane
+	var parents map[int]int
 	for _, panes := range lists {
 		for i := range panes {
 			p := &panes[i]
@@ -104,7 +105,18 @@ func proveResumed(ctx context.Context, desk *tmuxdesk.Desk, ps claudecode.ProcSt
 			}
 			found, _, err := desk.FindAgent(ctx, p.Name, p.PaneID, k)
 			known := err == nil && found.Shell && found.PanePID == p.proc
-			if p.runsConv == "" && !(known && slices.ContainsFunc(left, func(r leftRecord) bool { return r.pid == found.PID })) {
+			held := known && slices.ContainsFunc(left, func(r leftRecord) bool { return r.pid == found.PID })
+			if !held {
+				if parents == nil {
+					parents, _ = desk.ParentTable(ctx)
+				}
+				for _, r := range left {
+					if tmuxdesk.HasAncestor(parents, r.pid, map[int]bool{p.proc: true}) {
+						p.runsConv, held, known, found.PID = "", true, true, r.pid
+					}
+				}
+			}
+			if p.runsConv == "" && !held {
 				continue
 			}
 			p.below = tracking.Pane{Session: p.Name, ID: p.PaneID}

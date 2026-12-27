@@ -120,7 +120,9 @@ func (m *State) belowShellWhy(n *tree.Node) string {
 		if e.Key != agentKey(n) || e.Below.ID == "" {
 			continue
 		}
-		if gone, known := m.host.ProcessGone(n.Process.TmuxPID, n.Process.ClaudeStart); n.Process.TmuxPID == e.Below.First.PID || !known || gone {
+		gone, known := m.host.ProcessGone(n.Process.TmuxPID, n.Process.ClaudeStart)
+		resumed := n.ResumeID != "" && e.RunsConv == n.ResumeID && (gone || !known)
+		if resumed || n.Process.TmuxPID > 1 && n.Process.TmuxPID == e.Below.First.PID {
 			return "it was resumed by hand below a shell in its tmux pane, and Arbor starts an agent again only in a pane of its own: quit it in its own pane, then start it again from Arbor"
 		}
 	}

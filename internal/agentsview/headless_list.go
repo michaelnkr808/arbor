@@ -170,7 +170,9 @@ func (l liveRecords) nodeIn(projectID, nodeID string) *tree.Node {
 // of it (the project heading it sits under, its pane, its Listing). names is
 // projectNames of the rows it came from.
 func (m *State) listedRow(rec recordReader, f whoFacts, names map[string]string, r Row) HeadlessRow {
-	return HeadlessRow{Row: r, ProjectName: names[r.ProjectID], Pane: m.paneOf(r), Listing: m.listingOf(rec, f, r)}
+	h := HeadlessRow{Row: r, ProjectName: names[r.ProjectID], Pane: m.paneOf(r), Listing: m.listingOf(rec, f, r)}
+	h.RecordPID, h.RecordStart = m.recordProcess(r)
+	return h
 }
 
 // projectNames is each project's heading name among rows, by project id.

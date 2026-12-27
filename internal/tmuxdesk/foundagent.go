@@ -17,6 +17,7 @@ type FoundAgent struct {
 	PanePID int
 	PID     int
 	Shell   bool
+	Start   string
 }
 
 func (d *Desk) FindAgent(ctx context.Context, name, pane string, k programs.Kind) (found FoundAgent, why string, err error) {
@@ -53,13 +54,25 @@ func (d *Desk) FindAgent(ctx context.Context, name, pane string, k programs.Kind
 		return FoundAgent{}, "Arbor can't read what runs in its pane", nil
 	}
 	if runs, _ := k.RunBy(argv); runs {
-		return FoundAgent{PanePID: panePID, PID: panePID}, "", nil
+		return d.startOf(FoundAgent{PanePID: panePID, PID: panePID})
 	}
 	pid, why, err := d.agentBelow(ctx, pane, panePID, k)
 	if why != "" || err != nil {
 		return FoundAgent{}, why, err
 	}
-	return FoundAgent{PanePID: panePID, PID: pid, Shell: true}, "", nil
+	return d.startOf(FoundAgent{PanePID: panePID, PID: pid, Shell: true})
+}
+
+func (d *Desk) startOf(found FoundAgent) (FoundAgent, string, error) {
+	if d.ReadStart == nil {
+		return found, "", nil
+	}
+	start, err := d.ReadStart(found.PID)
+	if err != nil || start == "" {
+		return FoundAgent{}, "Arbor can't read when the process in its pane started", nil
+	}
+	found.Start = start
+	return found, "", nil
 }
 
 func (d *Desk) agentBelow(ctx context.Context, pane string, panePID int, k programs.Kind) (int, string, error) {

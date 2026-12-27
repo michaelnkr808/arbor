@@ -309,6 +309,9 @@ func (d *Desk) TypeFirstMessage(ctx context.Context, t Target, text string) erro
 	case typed != "":
 		return ErrBoxNotEmpty
 	}
+	if err := d.recordInFront(ctx, t); err != nil {
+		return err
+	}
 	if err := beforePaste(ctx); err != nil {
 		return err
 	}
