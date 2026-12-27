@@ -125,10 +125,13 @@ func (s *State) mcpToggleSignIn(h Host, sv workspace.MCPServer) {
 		h.Notice("The sign-in notice could not be saved: " + mcpview.Visible(err.Error()))
 		return
 	}
-	s.page.mcp.signIn = mcpview.LoadSignIn(s.mcpDir())
+	s.readSignIn()
+	said := "The sign-in notice for " + mcpview.Visible(sv.Name) + " is on"
 	if off {
-		h.Notice("The sign-in notice for " + mcpview.Visible(sv.Name) + " is off")
-		return
+		said = "The sign-in notice for " + mcpview.Visible(sv.Name) + " is off"
 	}
-	h.Notice("The sign-in notice for " + mcpview.Visible(sv.Name) + " is on")
+	if aside := mcpview.TakeSignInSetAside(s.mcpDir()); aside != "" {
+		said += ". " + aside
+	}
+	h.Notice(said)
 }
