@@ -673,7 +673,7 @@ func (m *State) carryHeld(key string, e workspace.HeldMessage, t answerTarget, r
 	}
 	return func() tea.Msg {
 		wait := heldMsg{kind: heldTried, key: key, name: e.Shown, agent: e.Agent, wait: newStartWait}
-		if now, err := desk.PanePID(ctx, next.Pane); err != nil || now != pid {
+		if holds, err := desk.PaneHolds(ctx, next.Pane, pid); err != nil || !holds {
 			return wait
 		}
 		if heldByProcess(next.Program) {
