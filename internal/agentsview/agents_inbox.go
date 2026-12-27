@@ -25,8 +25,8 @@ func (m *State) PointIfListed(key string) bool {
 }
 
 // PointAtAgent puts the Agents cursor on the row with this key the way W
-// does: the row's project is unfolded first, so the cursor can rest on it. It
-// reports whether the cursor is on that row now (false when no row has the
+// does: the row's project, every project it sits in and the workers line it is
+// behind are opened first, so the cursor can rest on it. It reports whether the cursor is on that row now (false when no row has the
 // key).
 func (m *State) PointAtAgent(key string) bool {
 	if key == "" {

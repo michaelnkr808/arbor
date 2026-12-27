@@ -113,7 +113,7 @@ func (c AgentChoice) programLabel() string {
 	if c.Where != "" {
 		label += " · " + c.Where
 	}
-	if k.Limited() && c.PickSkip {
+	if c.pickSkips() {
 		label += " · " + skipPermsWord
 	}
 	return label
@@ -313,7 +313,7 @@ func (m *State) programLine(c AgentChoice, pc *ui.PickerChoice) {
 			pc.Warn = cantStartWord
 		case !k.AsksByDefault:
 			pc.Warn = noAskWord
-		case c.PickSkip:
+		case c.pickSkips():
 			pc.Warn = skipPermsWord
 		}
 	case choicePerms:

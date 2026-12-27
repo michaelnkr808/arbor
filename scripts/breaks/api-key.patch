@@ -1,0 +1,16 @@
+Promise: Arbor never passes an API key on to a started program
+Tests: ./internal/tmuxdesk TestEveryLaunchFieldOfEveryProgramReachesItsStart/Claude_Code/StripOnlyShared TestEveryLaunchFieldOfEveryProgramReachesItsStart/Codex/StripOnlyShared TestEveryLaunchFieldOfEveryProgramReachesItsStart/Grok_Build/StripEnv TestEveryLaunchFieldOfEveryProgramReachesItsStart/Antigravity/StripEnv TestEveryLaunchFieldOfEveryProgramReachesItsStart/Muse_Code/StripEnv TestEveryOtherProgramsStartUnsetsTheKeysItDidBefore
+
+diff --git a/internal/tmuxdesk/start.go b/internal/tmuxdesk/start.go
+index 7575d93..229af0a 100644
+--- a/internal/tmuxdesk/start.go
++++ b/internal/tmuxdesk/start.go
+@@ -1110,7 +1110,7 @@ func startArgs(name, programPath string, o StartOptions) []string {
+ 		args = append(args, "-c", o.Dir)
+ 	}
+ 	args = append(args, "--", envProgram)
+-	if !l.KeepsKeys {
++	if false && !l.KeepsKeys {
+ 		for _, key := range keyVariables {
+ 			args = append(args, "-u", key)
+ 		}

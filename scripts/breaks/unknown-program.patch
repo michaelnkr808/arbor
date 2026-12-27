@@ -1,0 +1,36 @@
+Promise: An unknown program is refused, never treated as another one
+Tests: ./internal/programs TestAProgramWithoutAnAnswerIsRefusedWithAReason
+Tests: ./internal/tmuxdesk TestAStartOfAnUnknownProgramIsRefused
+Tests: ./internal/app TestAnUnknownProgramCanDoNothing TestEveryKeyOnARunningUnknownRecordRefusesWithTheTablesReason
+
+diff --git a/internal/programs/programs.go b/internal/programs/programs.go
+index d826c65..44428a7 100644
+--- a/internal/programs/programs.go
++++ b/internal/programs/programs.go
+@@ -884,7 +884,7 @@ func ByID(id string) Kind {
+ 			return k
+ 		}
+ 	}
+-	return unknown
++	return claudeCode
+ }
+ 
+ func ByProgram(program string) Kind {
+@@ -893,7 +893,7 @@ func ByProgram(program string) Kind {
+ 			return k
+ 		}
+ 	}
+-	return unknown
++	return claudeCode
+ }
+ 
+ // ByRuntime is the program a saved agent's runtime word names, or the
+@@ -911,7 +911,7 @@ func ByRuntime(runtime string) Kind {
+ 			return k
+ 		}
+ 	}
+-	return unknown
++	return claudeCode
+ }
+ 
+ // ---- models ----
