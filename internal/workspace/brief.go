@@ -285,7 +285,7 @@ func (w *Workspace) briefLinesFor(p Project, agent string, pos Positions) (strin
 		case p.workerParentFor(agent, pos) != "":
 			parts = append(parts, WorkerLines(p.Name, p.workerParentFor(agent, pos), w.BriefPath(p.ID), w.TeamPath(p.ID), arborExecutable()))
 		default:
-			parts = append(parts, BriefLines(w.BriefPath(p.ID), p.Lead, false))
+			parts = append(parts, BriefLines(w.BriefPath(p.ID), p.Lead, false)+" "+reportToLeadLine(p.Lead))
 		}
 		ensure = append(ensure, p.ID)
 		if isLead {

@@ -296,7 +296,7 @@ func (m *State) clearProjectSpecialist() string {
 		return "Could not take the specialist back: " + common.CleanLine(err.Error(), 80)
 	}
 	m.reloadProjectInMemory(r.ProjectID)
-	return common.CleanLine(name, 30) + " is no longer a specialist of " + project
+	return common.CleanLine(name, 30) + " is no longer a specialist of " + project + ". It stays under " + common.CleanLine(p.Lead, 30)
 }
 
 // reloadProjectInMemory reads one project from projects.json again, so the

@@ -196,7 +196,7 @@ func helpLines(v HelpView, width int) (rows []string, contentW int) {
 // helpRoom is how many key lines the box shows at a window height.
 func helpRoom(v HelpView, height int) int {
 	if v.Legend != "" {
-		return max(1, height-7)
+		return max(1, height-7-strings.Count(v.Legend, "\n"))
 	}
 	return max(1, height-6)
 }
@@ -235,7 +235,9 @@ func RenderHelp(v HelpView, width, height int) string {
 		hints = append(hints, Hint{Key: where}, Hint{Key: "j/k", Action: "scroll"})
 	}
 	if v.Legend != "" {
-		lines = append(lines, popLine(v.Legend, innerW))
+		for _, l := range strings.Split(v.Legend, "\n") {
+			lines = append(lines, popLine(l, innerW))
+		}
 	}
 	lines = append(lines, popLine("", innerW), ThemeHint(innerW, hints))
 	return popupPlace("Keys in "+v.Title, lines, innerW, width, height)
