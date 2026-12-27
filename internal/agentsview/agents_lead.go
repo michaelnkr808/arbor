@@ -96,7 +96,7 @@ func (m *State) SetProjectLead() string {
 	project := common.CleanLine(m.projectNameOf(r.ProjectID), 30)
 	if old := m.LeadOf(r.ProjectID); old != "" {
 		if m.IsLead(r) { // :lead on the lead asks to take the lead off
-			m.agents.Prompt.swap = &leadSwap{ProjectID: r.ProjectID, Name: name, Old: old, Clear: true}
+			m.agents.Prompt.swap = &leadSwap{ProjectID: r.ProjectID, Name: name, Old: old, Clear: true, Row: r}
 			m.openQuestion(StageLeadSwap, "Take the lead off "+common.CleanLine(name, 30)+"? Its specialists stop counting until a lead is set. y yes, n or Esc cancels")
 			return ""
 		}
@@ -124,6 +124,7 @@ type leadSwap struct {
 	ProjectID, Name, Old string
 	Clear                bool // the question is "take the lead off Name?", not a swap
 	Note                 string
+	Row                  Row
 }
 
 func (m *State) sharedFolderNote(r Row) string {
@@ -236,6 +237,7 @@ func (m *State) answerLeadClear(swap *leadSwap, key string) tea.Cmd {
 		return nil
 	}
 	m.reloadProjectInMemory(swap.ProjectID)
+	m.openWorkersLineOf(swap.Row)
 	m.host.SetNotice(project + " has no lead now")
 	return nil
 }
@@ -296,6 +298,7 @@ func (m *State) clearProjectSpecialist() string {
 		return "Could not take the specialist back: " + common.CleanLine(err.Error(), 80)
 	}
 	m.reloadProjectInMemory(r.ProjectID)
+	m.openWorkersLineOf(r)
 	note := common.CleanLine(name, 30) + " is no longer a specialist of " + project
 	if slices.ContainsFunc(m.agentRowsWith(false), func(l Row) bool { return l.ProjectID == r.ProjectID && m.IsLead(l) }) {
 		note += ". It stays under " + common.CleanLine(p.Lead, 30)
