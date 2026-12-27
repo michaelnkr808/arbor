@@ -365,6 +365,9 @@ func readsCursorRow(word, arg string) bool {
 }
 
 func (m *Model) rowWordHider(word, arg string) (hider, back string) {
+	if word == "close" && closeOff(arg) && m.closeUnderWay() {
+		return "", ""
+	}
 	hider, back = m.listRowHider()
 	if hider != "" && !m.pageOpen() && m.inboxShowing() && (!readsCursorRow(word, arg) || m.inboxSelectionIsListRow()) {
 		return "", ""
