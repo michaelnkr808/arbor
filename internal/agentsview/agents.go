@@ -840,7 +840,7 @@ func (r Row) Selectable() bool { return !r.Header || r.Head }
 
 // AgentRows builds the list: every listed project by name, then "Other".
 // Inside a project the project's lead (set with :lead) comes first, then its
-// specialists, then everyone else; inside each group the agents keep the
+// specialists, then everyone else, all one step in under it; inside each group the agents keep the
 // order they were started in (sortDesk), whatever they are doing, paused and
 // stopped ones too. A project the user folded (za) shows only its heading
 // (projectBlock).
@@ -891,7 +891,7 @@ func (m *State) agentRowsWith(honorFolds bool) []Row {
 			rows[i].ProjectID = id // the sort asks whose lead a row is, which needs its project (projectBlock sets it again for the whole block)
 		}
 		m.sortDesk(rows)
-		byGroup[id] = m.nestArborWorkersWith(m.indentSpecialists(m.nestCrews(rows)), honorFolds) // each lead's workers go right under it (agents_crew.go, agents_workers.go); the specialists sit one step in under the project's lead
+		byGroup[id] = m.indentUnderLead(m.nestArborWorkersWith(m.nestCrews(rows), honorFolds)) // each lead's workers go right under it (agents_crew.go, agents_workers.go); every other agent sits one step in under the project's lead
 	}
 	// Every listed project shows, with agents or without (the owner starts
 	// agents somewhere new from here), plus any project that still has rows.

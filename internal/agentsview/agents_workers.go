@@ -230,7 +230,7 @@ func (m *State) StartFailed() bool { return m.agents.startFailed }
 func arborWorkersKey(parentKey string) string { return "arbor-workers:" + parentKey }
 
 func (m *State) workerParentOf(r Row) (string, bool) {
-	if r.Key == "" || r.Head || r.Header || r.Worker || r.WorkersGroup || r.FinishedGroup || r.Remote != nil {
+	if r.Key == "" || r.Head || r.Header || r.Worker || r.WorkersGroup || r.FinishedGroup || r.Remote != nil || m.IsLead(r) || m.IsSpecialist(r) {
 		return "", false
 	}
 	p, ok := m.agents.Projects[r.ProjectID]

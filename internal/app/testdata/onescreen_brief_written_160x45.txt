@@ -5,12 +5,12 @@
 │▎proj-NNN                                             ││ Brief                                                                                                │
 │ J ◐ needy ◆ ✻                                   asks ││                                                                                                      │
 │     recap: Waiting on your OK for the migratio… · 9m ││ Goal                                                                                                 │
-│ F ● bg-one ✻                                    work ││ Ship the encoder ablation.                                                                           │
-│     → to lab-b-experiment: Run the three seed … · 2m ││                                                                                                      │
-│   ▸ 2 workers · none need you                        ││ Decided                                                                                              │
-│ K ● arbor-live-one ✻                            work ││ Use three seeds.                                                                                     │
-│     ← from lab-a-planning: Plan for the encode… · 5m ││                                                                                                      │
-│   ● term ✻                                      work ││ In flight (who is doing what)                                                                        │
+│   ├ F ● bg-one ✻                                work ││ Ship the encoder ablation.                                                                           │
+│       → to lab-b-experiment: Run the three see… · 2m ││                                                                                                      │
+│     ▸ 2 workers · none need you                      ││ Decided                                                                                              │
+│   ├ K ● arbor-live-one ✻                        work ││ Use three seeds.                                                                                     │
+│       ← from lab-a-planning: Plan for the enco… · 5m ││                                                                                                      │
+│   └   ● term ✻                                  work ││ In flight (who is doing what)                                                                        │
 │                                                      ││ bg-one runs the sweep.                                                                               │
 │ proj-NNN                                             ││                                                                                                      │
 │                                                      ││ Open questions                                                                                       │

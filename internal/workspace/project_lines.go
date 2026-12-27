@@ -43,6 +43,10 @@ func LeadPromptLine(path string) string {
 	return "First read the file " + path + " to its end: it is your lead prompt, the owner's own rules for a project's lead, and you follow it."
 }
 
+func reportToLeadLine(lead string) string {
+	return "Your lead is " + lead + ": report your results to it in a short fixed shape: " + ReportShape + "."
+}
+
 const (
 	PlaceLead       = "lead"
 	PlaceSpecialist = "specialist"

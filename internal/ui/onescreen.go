@@ -105,7 +105,8 @@ type OneRow struct {
 	Lost            []string
 	// Lead marks the agent that is its project's lead (it keeps the brief): a
 	// small accent diamond after its name.
-	Lead bool
+	Lead       bool
+	Specialist bool
 	// Held marks an agent with a message held for it (r while it worked;
 	// agentsview/held.go): a pencil after its name, dim (HeldDraft) when
 	// the message is not sent until r, Enter (older than a day, or the agent
@@ -507,9 +508,9 @@ func renderOneRow(r OneRow, width int) string {
 		nameRoom -= cols
 	}
 	mark := ""
-	if r.Lead && gate >= 8 {
+	if sign, tone := positionMark(r.Lead, r.Specialist); sign != "" && gate >= 8 {
 		take(2)
-		mark = space + on(ThemeAccent).Render(LeadMark)
+		mark = space + on(tone).Render(sign)
 	}
 	if r.Held && gate >= 8 {
 		take(2)
@@ -586,6 +587,24 @@ func renderOneRow(r OneRow, width int) string {
 
 // LeadMark is the small mark after the name of a project's lead.
 const LeadMark = "◆"
+
+const SpecialistMark = "◇"
+
+func positionMark(lead, specialist bool) (string, lipgloss.Color) {
+	switch {
+	case lead:
+		return LeadMark, ThemeAccent
+	case specialist:
+		return SpecialistMark, FadeColour(ThemeAccent, 1)
+	}
+	return "", ThemeDim
+}
+
+func PositionLegend() string {
+	lead, leadTone := positionMark(true, false)
+	specialist, tone := positionMark(false, true)
+	return ThemeOn(leadTone).Render(lead) + ThemeOn(ThemeDim).Render(" lead  ") + ThemeOn(tone).Render(specialist) + ThemeOn(ThemeDim).Render(" specialist")
+}
 
 const shortStateWidth = 4
 
