@@ -352,3 +352,26 @@ func TestARefusedSaveDoesNotBringASkippedBoxBack(t *testing.T) {
 		}
 	}
 }
+
+func TestAProviderSwitchedInAnotherWindowHasItsReadinessChecked(t *testing.T) {
+	h, one, two := twoWindows(t, nil)
+	setClaude(t, true)
+	one.HandleCodexStatus(CodexStatusMsg{})
+	one.changeSetting(h, RowSweep, false)
+	two.TakeSaved(h)
+	if two.CodexWanted {
+		t.Error("a change that is not the provider asked for the check")
+	}
+	one.ToggleProvider(h)
+	two.TakeSaved(h)
+	if two.Settings.Provider != one.Settings.Provider || !two.CodexWanted {
+		t.Errorf("provider %s, check wanted %v", two.Settings.Provider, two.CodexWanted)
+	}
+	two.CodexWanted = false
+	two.HandleCodexStatus(CodexStatusMsg{})
+	one.ToggleProvider(h)
+	two.TakeSaved(h)
+	if two.CodexWanted {
+		t.Error("a known readiness was asked for again")
+	}
+}

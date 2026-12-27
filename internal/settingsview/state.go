@@ -128,14 +128,18 @@ func (s *State) ReadyNotice() string {
 
 // ---- the switch: s on Home and on the Settings page ----
 
+func (s *State) askReadiness() {
+	if !s.CodexKnown {
+		s.CodexWanted = true
+	}
+}
+
 // ToggleProvider is s: move Arbor's own jobs to the other subscription, when
 // it is ready. On success it saves the choice so the next start keeps it.
 func (s *State) ToggleProvider(h Host) {
 	// Codex is only checked when something asks. Ask now, so the next s can
 	// use it if it turns out to be logged in.
-	if !s.CodexKnown {
-		s.CodexWanted = true
-	}
+	s.askReadiness()
 	s.RefreshReady()
 	target := s.otherProvider()
 	if !s.Ready[target] {

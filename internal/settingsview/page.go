@@ -1526,8 +1526,8 @@ func (s *State) take(h Host, next keys.Settings) {
 	if next.Vim != prev.Vim {
 		h.ResetMotion() // nothing half-typed survives a change of mode
 	}
-	if next.Provider == keys.Codex && prev.Provider != keys.Codex && !s.CodexKnown {
-		s.CodexWanted = true
+	if next.Provider != prev.Provider {
+		s.askReadiness()
 	}
 }
 
