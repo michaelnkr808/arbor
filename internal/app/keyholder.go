@@ -78,6 +78,7 @@ const (
 	holdFoldKey
 	holdChoices
 	holdInbox
+	holdInboxRequest
 	holdFoldPane
 	holdDiff
 	holdRecord
@@ -136,15 +137,6 @@ var (
 	)
 )
 
-func (m *Model) keyHolder() keyHolder {
-	for h := holdNone + 1; h < holdEnd; h++ {
-		if m.holds(h) {
-			return h
-		}
-	}
-	return holdNone
-}
-
 func (m *Model) anyHolds(set keySet) bool {
 	for h := holdNone + 1; h < holdEnd; h++ {
 		if set.has(h) && m.holds(h) {
@@ -158,7 +150,7 @@ func (h keyHolder) kind() keyKind {
 	switch h {
 	case holdLine, holdRemoteReply, holdSwitcherText, holdModelName, holdSettingsText, holdRequestText, holdSearchText, holdReply, holdNoteBox, holdPrompt:
 		return kindText
-	case holdRemoteAnswer, holdRemoteClose, holdAnswerAll, holdProjectAsk, holdQuitAsk, holdCloseAsk, holdSwitcherAsk, holdLineAsk, holdReviewAsk, holdSettingsAsk, holdSweep, holdAutopilot, holdRequest, holdCloseAll, holdPauseAll, holdNoteAsk, holdRestoreAsk, holdStopAsk, holdFoldAsk, holdPromptAsk, holdChoices:
+	case holdRemoteAnswer, holdRemoteClose, holdAnswerAll, holdProjectAsk, holdQuitAsk, holdCloseAsk, holdSwitcherAsk, holdLineAsk, holdReviewAsk, holdSettingsAsk, holdSweep, holdAutopilot, holdRequest, holdCloseAll, holdPauseAll, holdNoteAsk, holdRestoreAsk, holdStopAsk, holdFoldAsk, holdPromptAsk, holdChoices, holdInboxRequest:
 		return kindAsk
 	case holdRemoteStart, holdSwitcher, holdStartPicker, holdFiling, holdReviewPicker, holdPipelineDone, holdPipelineSwap, holdInbox:
 		return kindList
@@ -291,6 +283,8 @@ func (h keyHolder) String() string {
 		return "the choices of an agent"
 	case holdInbox:
 		return "the inbox"
+	case holdInboxRequest:
+		return "a request under the cursor in the inbox"
 	case holdFoldPane:
 		return "a fold, ship or pause pane at work"
 	case holdDiff:
@@ -420,6 +414,8 @@ func (m *Model) holds(h keyHolder) bool {
 		return m.agents.AnswerModeOn()
 	case holdInbox:
 		return m.inboxShowing()
+	case holdInboxRequest:
+		return m.inboxShowing() && m.inboxAnswersOnRow()
 	case holdFoldPane:
 		return m.tv.AgentFoldOpen() && !m.tv.ConfirmOpen()
 	case holdDiff:

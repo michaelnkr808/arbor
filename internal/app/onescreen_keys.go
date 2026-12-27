@@ -157,7 +157,7 @@ func (m *Model) oneLabelWait(msg tea.KeyMsg) bool {
 }
 
 var stopsLabels = keysOfKind(kindText, kindAsk, kindList, kindPage).with(holdDiffGone, holdFoldKey).
-	minus(ofRemote).without(holdProjectAsk, holdQuitAsk, holdCloseAsk, holdInbox)
+	minus(ofRemote).without(holdProjectAsk, holdQuitAsk, holdCloseAsk, holdInbox, holdInboxRequest)
 
 // oneLabelsReach reports whether a key would reach the list's label handlers
 // now: the one screen shows and nothing that takes the keys first is open (a

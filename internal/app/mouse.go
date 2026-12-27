@@ -52,7 +52,7 @@ func (m *Model) mouseClick(x, y int) tea.Cmd {
 }
 
 var stopsMouse = keysOfKind(kindAsk).plus(ofRemote).plus(ofPicker).plus(ofReview).plus(ofPrompt).
-	with(holdLabel, holdFoldKey, holdDiffGone, holdLine, holdReply, holdNoteBox, holdDiffKeys, holdFoldPane)
+	with(holdLabel, holdFoldKey, holdDiffGone, holdLine, holdReply, holdNoteBox, holdDiffKeys, holdFoldPane).without(holdInboxRequest)
 
 func (m *Model) mouseCalm() bool { return !m.anyHolds(stopsMouse) }
 

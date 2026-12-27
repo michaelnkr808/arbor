@@ -4,6 +4,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"math/bits"
 	"os"
 	"path/filepath"
 	"slices"
@@ -203,6 +204,93 @@ func TestEveryStepOfTheKeyRouteIsKnownToTheKeyHolder(t *testing.T) {
 	}
 }
 
+func constsAfter(t *testing.T, first string) []string {
+	t.Helper()
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range files {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		af, err := parser.ParseFile(token.NewFileSet(), name, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range af.Decls {
+			gd, ok := d.(*ast.GenDecl)
+			if !ok || gd.Tok != token.CONST || gd.Specs[0].(*ast.ValueSpec).Names[0].Name != first {
+				continue
+			}
+			var out []string
+			for _, s := range gd.Specs {
+				for _, id := range s.(*ast.ValueSpec).Names {
+					out = append(out, id.Name)
+				}
+			}
+			return out
+		}
+	}
+	t.Fatalf("no constants start with %s", first)
+	return nil
+}
+
+func TestTheListSideNeverAsksForTheOpenOverlay(t *testing.T) {
+	methods := map[string]*ast.BlockStmt{}
+	for _, f := range parseFuncs(t, ".") {
+		if receiver(f) == "Model" {
+			methods[f.Name.Name] = f.Body
+		}
+	}
+	reach := func(n ast.Node) []string {
+		seen := map[string]bool{}
+		var out []string
+		var walk func(n ast.Node)
+		walk = func(n ast.Node) {
+			for _, name := range callsIn(n) {
+				if body := methods[name]; body != nil && !seen[name] {
+					seen[name] = true
+					out = append(out, name)
+					walk(body)
+				}
+			}
+		}
+		walk(n)
+		return out
+	}
+	names := constsAfter(t, "holdNone")
+	if keyHolder(len(names)-1) != holdEnd {
+		t.Fatalf("%d holders in the source, want %d", len(names)-1, holdEnd)
+	}
+	asked := 0
+	ast.Inspect(methods["holds"], func(n ast.Node) bool {
+		c, ok := n.(*ast.CaseClause)
+		if !ok {
+			return true
+		}
+		for _, e := range c.List {
+			name := e.(*ast.Ident).Name
+			if !onListSide.has(keyHolder(slices.Index(names, name))) {
+				continue
+			}
+			asked++
+			for _, stmt := range c.Body {
+				if slices.Contains(reach(stmt), "listSideOpen") {
+					t.Errorf("listSideOpen asks %s, which asks listSideOpen again: an open pipeline would never answer", name)
+				}
+			}
+		}
+		return true
+	})
+	if want := bits.OnesCount64(onListSide[0]) + bits.OnesCount64(onListSide[1]); asked != want {
+		t.Errorf("%d of the %d rows of listSideOpen were read", asked, want)
+	}
+	if !slices.Contains(reach(methods["oneOverlayOpen"]), "listSideOpen") {
+		t.Error("oneOverlayOpen does not ask listSideOpen any more: this test guards nothing")
+	}
+}
+
 func TestEveryOverlayAndRemoteBoxCountsAsOpen(t *testing.T) {
 	for o := ovNone + 1; o.name() != ""; o++ {
 		m := &Model{}
@@ -211,7 +299,7 @@ func TestEveryOverlayAndRemoteBoxCountsAsOpen(t *testing.T) {
 			t.Errorf("the overlay %q opens and nothing in keyholder.go says it has the keys", o.name())
 		}
 	}
-	for _, mode := range []remoteMode{remoteReply, remoteAnswer, remoteStart, remoteClose} {
+	for mode := remoteNone + 1; int(mode) < len(constsAfter(t, "remoteNone")); mode++ {
 		m := &Model{}
 		m.remote.mode = mode
 		if !m.anyHolds(ofRemote) || !m.waitBusy() {

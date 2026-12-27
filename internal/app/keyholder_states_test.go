@@ -436,6 +436,7 @@ var changedAnswers = map[string][]string{
 		"asks: :close one agent",
 		"asks: message to a project's agents",
 		"asks: answer all",
+		"asks: approve a request",
 		"asks: :close on another computer's agent",
 		"asks: the notes' drop question",
 		"asks: quit with diff notes not sent",
@@ -549,7 +550,7 @@ var stateHolders = map[string]keyHolder{
 	"asks: answer all":                               holdAnswerAll,
 	"asks: sweep":                                    holdSweep,
 	"asks: autopilot":                                holdAutopilot,
-	"asks: approve a request":                        holdInbox,
+	"asks: approve a request":                        holdInboxRequest,
 	"asks: :close on another computer's agent":       holdRemoteClose,
 	"asks: the OpenCode start's name":                holdPrompt,
 	"asks: the : line on the review's post question": holdLine,
@@ -581,6 +582,16 @@ func answersNow(before []string, state string) []string {
 	return out
 }
 
+func holdersOf(m *Model) []keyHolder {
+	var out []keyHolder
+	for h := holdNone + 1; h < holdEnd; h++ {
+		if m.holds(h) {
+			out = append(out, h)
+		}
+	}
+	return out
+}
+
 func TestEveryOpenBoxIsNamedAndTheChecksAnswerAsOnRecord(t *testing.T) {
 	before := busyBefore(t)
 	opened := map[keyHolder]bool{}
@@ -601,10 +612,10 @@ func TestEveryOpenBoxIsNamedAndTheChecksAnswerAsOnRecord(t *testing.T) {
 				got := busyAnswers(m)
 				slices.Sort(got)
 				if !recorded || !named {
-					t.Fatalf("%s needs a line in %s and in stateHolders: %q has the keys, yes from %v", name, busyBeforeFile, m.keyHolder(), got)
+					t.Fatalf("%s needs a line in %s and in stateHolders: %v open, yes from %v", name, busyBeforeFile, holdersOf(m), got)
 				}
-				if holder := m.keyHolder(); holder != want {
-					t.Errorf("%s: %q has the keys, want %q", name, holder, want)
+				if holders := holdersOf(m); want == holdNone && len(holders) > 0 || want != holdNone && !slices.Contains(holders, want) {
+					t.Errorf("%s: %v open, want %q", name, holders, want)
 				}
 				if now := answersNow(was, s.name); !slices.Equal(got, now) {
 					t.Errorf("%s: yes from %v, want %v", name, got, now)
