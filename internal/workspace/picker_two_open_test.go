@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 )
 
@@ -42,13 +43,21 @@ func TestTwoWindowsChangingThePickerMemoryKeepEachOthersChange(t *testing.T) {
 	}
 }
 
-func TestADamagedPickerMemoryIsLeftAlone(t *testing.T) {
+func TestAHeldPickerMemoryIsLeftAlone(t *testing.T) {
 	home := t.TempDir()
 	path := filepath.Join(home, "picker.json")
 	if err := os.WriteFile(path, []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := Open(home).SavePickerMemory(PickerMemory{Program: "codex"}); err == nil || !strings.Contains(err.Error(), "picker.json can't be read") {
+	lock, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	if err := Open(home).SavePickerMemory(PickerMemory{Program: "codex"}); err == nil || !strings.Contains(err.Error(), "another Arbor window") {
 		t.Errorf("error %v", err)
 	}
 	if data, _ := os.ReadFile(path); string(data) != "{" {

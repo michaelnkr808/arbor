@@ -1,7 +1,6 @@
 package workspace
 
 import (
-	"encoding/json"
 	"errors"
 	"path/filepath"
 
@@ -54,18 +53,10 @@ func (w *Workspace) ForgetPickerChoice(programID string, model, effort bool) err
 var errPickerBusy = errors.New("another Arbor window is saving picker.json, try again")
 
 func (w *Workspace) ChangePickerMemory(change func(*PickerMemory)) error {
-	path := w.pickerMemoryPath()
-	return filelock.Update(path, errPickerBusy, func(now []byte) ([]byte, error) {
-		var mem PickerMemory
-		if now != nil {
-			if err := json.Unmarshal(now, &mem); err != nil {
-				return nil, filelock.Unreadable(path, err)
-			}
-		}
-		change(&mem)
-		return json.MarshalIndent(mem, "", "  ")
-	})
+	return filelock.UpdateMemory(w.pickerMemoryPath(), errPickerBusy, change)
 }
+
+func (w *Workspace) TakePickerSetAside() string { return filelock.TakeSetAside(w.pickerMemoryPath()) }
 
 // SavePickerMemory writes the picker's memory.
 func (w *Workspace) SavePickerMemory(mem PickerMemory) error {

@@ -50,8 +50,8 @@ type mcpSignInState struct {
 	told map[string]bool
 	// saves counts the writes of what was said that still run: the file is
 	// written off the screen's thread, and read by the poll.
-	saves   sync.WaitGroup
-	unsaved atomic.Pointer[string]
+	saves    sync.WaitGroup
+	saveSaid atomic.Pointer[string]
 }
 
 var signInOrder = []string{workspace.MCPCodex, workspace.MCPOpenCode, workspace.MCPMuse, workspace.MCPClaude}
@@ -111,8 +111,8 @@ func (m *State) tellMCPSignIn() {
 	if st.plan != nil || (n != "" && n != st.said) {
 		return
 	}
-	if why := st.unsaved.Swap(nil); why != nil {
-		m.host.SetNotice("The sign-in notice could not be saved: " + *why)
+	if said := st.saveSaid.Swap(nil); said != nil {
+		m.host.SetNotice(*said)
 		return
 	}
 	cands := m.signInCandidates()
@@ -161,9 +161,13 @@ func (m *State) endSignInOffer(told bool) {
 	st.saves.Add(1)
 	go func() {
 		defer st.saves.Done()
-		if err := mcpview.MarkSignInTold(home, word, names...); err != nil {
-			why := common.CleanLine(err.Error(), 160)
-			st.unsaved.Store(&why)
+		err := mcpview.MarkSignInTold(home, word, names...)
+		said := mcpview.TakeSignInSetAside(home)
+		if err != nil {
+			said = "The sign-in notice could not be saved: " + common.CleanLine(err.Error(), 160)
+		}
+		if said != "" {
+			st.saveSaid.Store(&said)
 		}
 	}()
 }

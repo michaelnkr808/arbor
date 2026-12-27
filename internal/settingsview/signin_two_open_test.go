@@ -25,7 +25,7 @@ func TestTheMCPTabTakesInASignInNoticeAnotherWindowTurnedOff(t *testing.T) {
 	}
 }
 
-func TestADamagedSignInFileIsLeftAloneAndSaid(t *testing.T) {
+func TestNOnADamagedSignInFileSavesFreshAndSaysItOnce(t *testing.T) {
 	e := newMCPEnv(t, twoServers)
 	path := filepath.Join(e.fake.home, "mcp-signin.json")
 	if err := os.WriteFile(path, []byte("{"), 0o600); err != nil {
@@ -33,10 +33,17 @@ func TestADamagedSignInFileIsLeftAloneAndSaid(t *testing.T) {
 	}
 	e.to("remote:")
 	e.keys("n")
-	if !strings.Contains(e.h.notice, "could not be saved") || !strings.Contains(e.h.notice, "mcp-signin.json can't be read") {
-		t.Errorf("notice %q", e.h.notice)
+	if !strings.Contains(e.h.notice, "remote is off") || !strings.Contains(e.h.notice, "mcp-signin.json was damaged") {
+		t.Errorf("first: %q", e.h.notice)
 	}
-	if data, _ := os.ReadFile(path); string(data) != "{" {
-		t.Errorf("the file is now %q", data)
+	if !mcpview.LoadSignIn(e.fake.home).NoticeOff("remote") {
+		t.Error("the change was not kept")
+	}
+	e.keys("n")
+	if !strings.Contains(e.h.notice, "remote is on") || strings.Contains(e.h.notice, "damaged") {
+		t.Errorf("second: %q", e.h.notice)
+	}
+	if kept, _ := filepath.Glob(path + ".damaged-*"); len(kept) != 1 {
+		t.Errorf("set aside %v, want one", kept)
 	}
 }

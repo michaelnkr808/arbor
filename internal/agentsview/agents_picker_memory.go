@@ -150,7 +150,7 @@ func (p *agentPicker) loadPick() {
 // rememberPick keeps a plain start's program, and the model and effort the
 // person picked for it, for the next picker. A start from an identity keeps
 // nothing. It returns what to add to the start's notice when the pick could
-// not be saved, else "".
+// not be saved, or picker.json was damaged and a fresh one started, else "".
 func (m *State) rememberPick(c AgentChoice) string {
 	ws := m.host.Workspace()
 	if c.Kind != ChoicePlain || c.Identity != nil || ws == nil {
@@ -168,6 +168,9 @@ func (m *State) rememberPick(c AgentChoice) string {
 	})
 	if err != nil {
 		return " The picker could not save this pick: " + common.CleanLine(err.Error(), 160)
+	}
+	if said := ws.TakePickerSetAside(); said != "" {
+		return " " + said
 	}
 	return ""
 }

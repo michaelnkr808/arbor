@@ -79,20 +79,21 @@ func TestManyWindowsLoseNoSignInNoticeAndNoValueToType(t *testing.T) {
 	}
 }
 
-func TestASaveOfAnMCPFileThatIsDamagedOrHeldIsRefused(t *testing.T) {
+func TestASaveOfADamagedOrHeldMCPFile(t *testing.T) {
 	def, err := workspace.ParseMCPDef([]byte(`{"command":"x","env":{"A":""}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, c := range []struct {
 		file  string
+		fresh bool
 		saves []func(home string) error
 	}{
-		{"mcp-signin.json", []func(string) error{
+		{"mcp-signin.json", true, []func(string) error{
 			func(home string) error { return SetSignInOff(home, "gh", true) },
 			func(home string) error { return MarkSignInTold(home, "codex", "gh") },
 		}},
-		{"mcp-values.json", []func(string) error{
+		{"mcp-values.json", false, []func(string) error{
 			func(home string) error { return RememberPending(home, "gh", def, []string{"env A"}) },
 			func(home string) error { return RememberPending(home, "gh", def, nil) },
 		}},
@@ -105,10 +106,17 @@ func TestASaveOfAnMCPFileThatIsDamagedOrHeldIsRefused(t *testing.T) {
 				t.Fatal(err)
 			}
 			err := save(home)
-			if err == nil || !strings.Contains(err.Error(), c.file+" can't be read") || strings.Contains(err.Error(), "sekret") {
+			if c.fresh {
+				if s := LoadSignIn(home); err != nil || !s.NoticeOff("gh") && !s.WasTold("codex", "gh") {
+					t.Errorf("%s, save %d, damaged: %v, saved %+v", c.file, i, err, s)
+				}
+				if said := TakeSignInSetAside(home); !strings.Contains(said, "was damaged") || strings.Contains(said, "sekret") || TakeSignInSetAside(home) != "" {
+					t.Errorf("%s, save %d: said %q, or said twice", c.file, i, said)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), c.file+" can't be read") || strings.Contains(err.Error(), "sekret") {
 				t.Errorf("%s, save %d, damaged: %v", c.file, i, err)
 			}
-			if data, _ := os.ReadFile(path); string(data) != damaged {
+			if data, _ := os.ReadFile(path); !c.fresh && string(data) != damaged {
 				t.Errorf("%s, save %d: the damaged file is now %q", c.file, i, data)
 			}
 			if err := os.WriteFile(path, []byte("{}"), 0o600); err != nil {

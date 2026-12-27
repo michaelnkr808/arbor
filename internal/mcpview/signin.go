@@ -19,7 +19,6 @@ import (
 
 const (
 	signInFile    = "mcp-signin.json"
-	maxSignInRead = 1 << 20
 	maxSignInKeys = 2000
 )
 
@@ -39,8 +38,8 @@ func LoadSignIn(home string) SignIn {
 		return SignIn{}
 	}
 	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, maxSignInRead+1))
-	if err != nil || len(data) > maxSignInRead {
+	data, err := io.ReadAll(io.LimitReader(f, filelock.MaxMemory+1))
+	if err != nil || len(data) > filelock.MaxMemory {
 		return SignIn{}
 	}
 	var s SignIn
@@ -62,25 +61,18 @@ func (s SignIn) WasTold(program, name string) bool {
 var errSignInBusy = errors.New("another Arbor window is saving " + signInFile + ", try again")
 
 func changeSignIn(home string, change func(*SignIn)) error {
-	path := filepath.Join(home, signInFile)
-	return filelock.Update(path, errSignInBusy, func(now []byte) ([]byte, error) {
-		var s SignIn
-		if len(now) > maxSignInRead {
-			return nil, filelock.Unreadable(path, errors.New("it is too large"))
-		}
-		if now != nil {
-			if err := json.Unmarshal(now, &s); err != nil {
-				return nil, filelock.Unreadable(path, err)
-			}
-		}
-		change(&s)
+	return filelock.UpdateMemory(filepath.Join(home, signInFile), errSignInBusy, func(s *SignIn) {
+		change(s)
 		sort.Strings(s.Off)
 		sort.Strings(s.Told)
 		if len(s.Told) > maxSignInKeys {
 			s.Told = s.Told[len(s.Told)-maxSignInKeys:]
 		}
-		return json.Marshal(s)
 	})
+}
+
+func TakeSignInSetAside(home string) string {
+	return filelock.TakeSetAside(filepath.Join(home, signInFile))
 }
 
 // SetSignInOff turns the notice off (or on again) for a server, for every
