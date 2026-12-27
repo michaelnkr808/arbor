@@ -61,14 +61,15 @@ func (d *Desk) copyUnavailable(ctx context.Context, program string, k programs.K
 	return ""
 }
 
+var notIdleReaders = map[string]func(screen string) string{
+	programs.IDOpenCode: OpenCodeNotIdle,
+	programs.IDMuse:     MuseNotIdle,
+	programs.IDGrok:     GrokNotIdle,
+}
+
 func NotIdle(k programs.Kind, screen string) string {
-	switch {
-	case k.IsOpenCode():
-		return OpenCodeNotIdle(screen)
-	case k.IsMuse():
-		return MuseNotIdle(screen)
-	case k.IsGrok():
-		return GrokNotIdle(screen)
+	if read := notIdleReaders[k.ID]; read != nil {
+		return read(screen)
 	}
 	return ""
 }
