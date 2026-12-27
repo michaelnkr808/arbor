@@ -401,7 +401,7 @@ func programMarksExplanation() string {
 	if !ui.LogosReady() && ui.LogoNote() == "" {
 		return "What each agent row shows for its program: symbols, one small sign in its own colour, or letters, one coloured letter, for a font that draws the signs badly. ? lists them."
 	}
-	s := "What each agent row shows for its program: logos (kitty, or tmux with allow-passthrough on), symbols, or letters. ? lists them."
+	s := "What each agent row shows for its program: logos (in kitty; inside tmux Arbor turns allow-passthrough on for its own pane), symbols, or letters. ? lists them."
 	if note := ui.LogoNote(); note != "" {
 		s += " " + note
 	}

@@ -6,6 +6,8 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -18,7 +20,16 @@ const (
 	logoLookShowing = 2 * time.Second
 )
 
-const logoPassthroughNote = "set -g allow-passthrough on in tmux shows each program's logo as its mark (Arbor changes no setting of tmux)"
+const (
+	logoPassthroughNote = "set -g allow-passthrough on in tmux shows each program's logo as its mark (Arbor could not turn it on for its own pane)"
+	logoOwnOffNote      = "set -p allow-passthrough on in Arbor's tmux pane shows each program's logo as its mark (it is off on that pane, and Arbor leaves your choice alone)"
+)
+
+const (
+	logoOption  = "allow-passthrough"
+	logoMark    = "@arbor-passthrough"
+	logoTimeout = 2 * time.Second
+)
 
 type logoClient struct {
 	id    string
@@ -27,6 +38,9 @@ type logoClient struct {
 
 type logoLook struct {
 	passthrough string
+	inherited   bool
+	own         bool
+	refused     bool
 	hidden      bool
 	viewers     []logoClient
 	reach       []logoClient
@@ -36,12 +50,15 @@ type logoPlan struct {
 	show bool
 	send []string
 	note bool
+	open bool
 }
 
 type logoLookMsg struct {
-	look logoLook
-	ok   bool
-	gen  int
+	look    logoLook
+	ok      bool
+	gen     int
+	asked   bool
+	refused bool
 }
 
 type logoSentMsg struct {
@@ -62,6 +79,59 @@ type logoState struct {
 	looking bool
 	lookGen int
 	sendGen int
+	door    *logoDoor
+	refused bool
+	back    bool
+}
+
+type logoDoor struct {
+	pane   string
+	wanted atomic.Bool
+	mu     sync.Mutex
+	shut   bool
+}
+
+func (d *logoDoor) open() (logoLook, bool, bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	tried := !d.shut && d.wanted.Load()
+	if tried {
+		ctx, cancel := context.WithTimeout(context.Background(), logoTimeout)
+		defer cancel()
+		_, _ = logoTmux(ctx,
+			"set-option", "-p", "-o", "-t", d.pane, logoOption, "on", ";",
+			"set-option", "-p", "-t", d.pane, logoMark, "1")
+	}
+	look, ok := readLogoLook(d.pane)
+	return look, ok, tried && !(ok && look.passes())
+}
+
+func (d *logoDoor) giveBack() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.takeBack()
+}
+
+func (d *logoDoor) end() {
+	if d == nil {
+		return
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.shut {
+		return
+	}
+	d.shut = true
+	d.takeBack()
+}
+
+func (d *logoDoor) takeBack() {
+	ctx, cancel := context.WithTimeout(context.Background(), logoTimeout)
+	defer cancel()
+	_, _ = logoTmux(ctx,
+		"if-shell", "-F", "-t", d.pane, "#{&&:#{"+logoMark+"},#{==:#{"+logoOption+"},on}}",
+		"set-option -p -u -t "+d.pane+" "+logoOption, ";",
+		"set-option", "-p", "-q", "-u", "-t", d.pane, logoMark)
 }
 
 var logoTmux = func(ctx context.Context, args ...string) (string, error) {
@@ -81,6 +151,30 @@ func (m *Model) showLogos(out io.Writer, inTmux bool, pane, term string) {
 		return
 	}
 	m.theme.logos = logoState{out: out, inTmux: inTmux, pane: pane, term: term, sent: map[string]bool{}}
+	if inTmux && pane != "" {
+		m.theme.logos.door = &logoDoor{pane: pane}
+	}
+}
+
+func (m *Model) StopLogos() { m.theme.logos.door.end() }
+
+func (m *Model) logoGiveBack() tea.Cmd {
+	l := &m.theme.logos
+	if l.door == nil {
+		return nil
+	}
+	want := m.keys.Settings.ProgramLogos()
+	l.door.wanted.Store(want)
+	if want || l.back {
+		l.back = !want
+		return nil
+	}
+	l.back = true
+	door := l.door
+	return func() tea.Msg {
+		door.giveBack()
+		return nil
+	}
 }
 
 func (m *Model) logoStart() tea.Cmd {
@@ -114,8 +208,9 @@ func (m *Model) logoKick() tea.Cmd {
 }
 
 func (m *Model) logoResume() tea.Cmd {
-	if m.theme.logos.looking {
-		return nil
+	back := m.logoGiveBack()
+	if back != nil || m.theme.logos.looking {
+		return back
 	}
 	return m.logoKick()
 }
@@ -152,13 +247,13 @@ func logoLookCmd(pane string, after time.Duration, gen int) tea.Cmd {
 }
 
 func readLogoLook(pane string) (logoLook, bool) {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), logoTimeout)
 	defer cancel()
 	out, err := logoTmux(ctx,
 		"display-message", "-p", "-t", pane, "own\t#{window_id}\t#{window_zoomed_flag}\t#{pane_active}", ";",
 		"list-windows", "-a", "-F", "link\t#{session_id}\t#{window_id}", ";",
 		"list-clients", "-F", "client\t#{client_pid}\t#{client_termname}\t#{window_id}\t#{session_id}", ";",
-		"show-options", "-pqvA", "-t", pane, "allow-passthrough")
+		"show-options", "-pqA", "-t", pane, logoOption)
 	if err != nil {
 		return logoLook{}, false
 	}
@@ -166,7 +261,8 @@ func readLogoLook(pane string) (logoLook, bool) {
 }
 
 func parseLogoLook(out string) (logoLook, bool) {
-	var own, pass string
+	var own string
+	var pass logoLook
 	hidden := false
 	holders := map[string]bool{}
 	var clients [][]string
@@ -184,8 +280,11 @@ func parseLogoLook(out string) (logoLook, bool) {
 			links = append(links, f[1:])
 		case f[0] == "client" && (len(f) == 4 || len(f) == 5):
 			clients = append(clients, f[1:])
-		case pass == "" && strings.TrimSpace(line) != "":
-			pass = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(line), "*"))
+		case pass.passthrough == "" && strings.TrimSpace(line) != "":
+			w := strings.Fields(line)
+			pass.passthrough = strings.TrimSuffix(w[len(w)-1], "*")
+			pass.inherited = w[0] == logoOption+"*"
+			pass.own = w[0] == logoOption
 		}
 	}
 	if own == "" {
@@ -196,7 +295,8 @@ func parseLogoLook(out string) (logoLook, bool) {
 			holders[l[0]] = true
 		}
 	}
-	look := logoLook{passthrough: pass, hidden: hidden}
+	look := pass
+	look.hidden = hidden
 	for _, c := range clients {
 		cl := logoClient{id: c[0], kitty: strings.Contains(c[1], "kitty")}
 		if c[2] == own {
@@ -218,9 +318,15 @@ func allKitty(cs []logoClient) bool {
 	return true
 }
 
+func (k logoLook) passes() bool { return k.passthrough == "on" || k.passthrough == "all" }
+
 func planLogos(look logoLook, sent map[string]bool) logoPlan {
-	if look.passthrough != "on" && look.passthrough != "all" {
-		return logoPlan{note: len(look.viewers) > 0 && allKitty(look.viewers)}
+	if !look.passes() {
+		kitty := len(look.viewers) > 0 && allKitty(look.viewers)
+		if look.inherited && !look.refused {
+			return logoPlan{open: kitty && !look.hidden}
+		}
+		return logoPlan{note: kitty}
 	}
 	receivers := look.viewers
 	if look.passthrough == "all" {
@@ -238,13 +344,29 @@ func planLogos(look logoLook, sent map[string]bool) logoPlan {
 	return p
 }
 
+func (m *Model) logoPlanned(look logoLook) (logoPlan, string) {
+	l := &m.theme.logos
+	look.refused = l.refused
+	p := planLogos(look, l.sent)
+	switch {
+	case !p.note:
+		return p, ""
+	case look.own:
+		return p, logoOwnOffNote
+	}
+	return p, logoPassthroughNote
+}
+
 func (m *Model) logoQuiet(msg logoLookMsg) bool {
 	l := &m.theme.logos
+	if msg.refused && !l.refused {
+		return false
+	}
 	if msg.gen != l.lookGen || !msg.ok {
 		return true
 	}
-	p := planLogos(msg.look, l.sent)
-	return p.show == l.ready && len(p.send) == 0 && p.note == (ui.LogoNote() != "") && (!p.note || l.noted)
+	p, note := m.logoPlanned(msg.look)
+	return !p.open && p.show == l.ready && len(p.send) == 0 && note == ui.LogoNote() && (!p.note || l.noted)
 }
 
 func (m *Model) logoQuietNext(msg logoLookMsg) tea.Cmd {
@@ -255,11 +377,26 @@ func (m *Model) logoQuietNext(msg logoLookMsg) tea.Cmd {
 }
 
 func (m *Model) logoLooked(msg logoLookMsg) tea.Cmd {
-	if msg.gen != m.theme.logos.lookGen {
+	l := &m.theme.logos
+	l.refused = l.refused || msg.refused
+	if msg.gen != l.lookGen {
 		return nil
+	}
+	if !m.logoWatching() {
+		return m.logoNext()
+	}
+	if p, _ := m.logoPlanned(msg.look); msg.ok && p.open && !msg.asked {
+		return logoOpenCmd(l.door, msg.gen)
 	}
 	send := m.logoApply(msg)
 	return tea.Batch(m.logoNext(), send)
+}
+
+func logoOpenCmd(door *logoDoor, gen int) tea.Cmd {
+	return func() tea.Msg {
+		look, ok, refused := door.open()
+		return logoLookMsg{look: look, ok: ok, gen: gen, asked: true, refused: refused}
+	}
 }
 
 func (m *Model) logoApply(msg logoLookMsg) tea.Cmd {
@@ -267,15 +404,11 @@ func (m *Model) logoApply(msg logoLookMsg) tea.Cmd {
 	if !msg.ok {
 		return nil
 	}
-	p := planLogos(msg.look, l.sent)
-	if p.note {
-		ui.SetLogoNote(logoPassthroughNote)
-		if !l.noted && m.keys.Settings.ProgramLogos() {
-			l.noted = true
-			m.AddNotice(logoPassthroughNote)
-		}
-	} else {
-		ui.SetLogoNote("")
+	p, note := m.logoPlanned(msg.look)
+	ui.SetLogoNote(note)
+	if p.note && !l.noted && m.keys.Settings.ProgramLogos() {
+		l.noted = true
+		m.AddNotice(note)
 	}
 	if !p.show {
 		l.sendGen++
