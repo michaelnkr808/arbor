@@ -2,7 +2,6 @@ package agentops
 
 import (
 	"slices"
-	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
 
