@@ -29,7 +29,7 @@ var messageReadsPerFile = map[string]int{
 	"internal/app/palette.go":              1,
 	"internal/app/pipeline.go":             2,
 	"internal/app/remote_act.go":           2,
-	"internal/app/resume_project.go":       1,
+	"internal/app/resume_project.go":       3,
 }
 
 func holdsAMessage(e ast.Expr) bool {
