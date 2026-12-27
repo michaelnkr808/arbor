@@ -436,7 +436,6 @@ var changedAnswers = map[string][]string{
 		"asks: :close one agent",
 		"asks: message to a project's agents",
 		"asks: answer all",
-		"asks: approve a request",
 		"asks: :close on another computer's agent",
 		"asks: the notes' drop question",
 		"asks: quit with diff notes not sent",
@@ -550,7 +549,7 @@ var stateHolders = map[string]keyHolder{
 	"asks: answer all":                               holdAnswerAll,
 	"asks: sweep":                                    holdSweep,
 	"asks: autopilot":                                holdAutopilot,
-	"asks: approve a request":                        holdInboxRequest,
+	"asks: approve a request":                        holdInbox,
 	"asks: :close on another computer's agent":       holdRemoteClose,
 	"asks: the OpenCode start's name":                holdPrompt,
 	"asks: the : line on the review's post question": holdLine,
@@ -580,6 +579,10 @@ func answersNow(before []string, state string) []string {
 	}
 	slices.Sort(out)
 	return out
+}
+
+var waitBusyLeavesFree = map[keyHolder]string{
+	holdInbox: "a jump lands on the inbox's rows, requests too, so the next jump must be free to go on from there",
 }
 
 func holdersOf(m *Model) []keyHolder {
@@ -620,7 +623,7 @@ func TestEveryOpenBoxIsNamedAndTheChecksAnswerAsOnRecord(t *testing.T) {
 				if now := answersNow(was, s.name); !slices.Equal(got, now) {
 					t.Errorf("%s: yes from %v, want %v", name, got, now)
 				}
-				free := want == holdNone || want == holdInbox || want.kind() == kindShown || want.kind() == kindWait
+				free := want == holdNone || waitBusyLeavesFree[want] != "" || want.kind() == kindShown || want.kind() == kindWait
 				if m.waitBusy() == free {
 					t.Errorf("%s: waitBusy %v with %q open", name, free, want)
 				}

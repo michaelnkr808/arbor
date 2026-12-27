@@ -78,7 +78,6 @@ const (
 	holdFoldKey
 	holdChoices
 	holdInbox
-	holdInboxRequest
 	holdFoldPane
 	holdDiff
 	holdRecord
@@ -150,7 +149,7 @@ func (h keyHolder) kind() keyKind {
 	switch h {
 	case holdLine, holdRemoteReply, holdSwitcherText, holdModelName, holdSettingsText, holdRequestText, holdSearchText, holdReply, holdNoteBox, holdPrompt:
 		return kindText
-	case holdRemoteAnswer, holdRemoteClose, holdAnswerAll, holdProjectAsk, holdQuitAsk, holdCloseAsk, holdSwitcherAsk, holdLineAsk, holdReviewAsk, holdSettingsAsk, holdSweep, holdAutopilot, holdRequest, holdCloseAll, holdPauseAll, holdNoteAsk, holdRestoreAsk, holdStopAsk, holdFoldAsk, holdPromptAsk, holdChoices, holdInboxRequest:
+	case holdRemoteAnswer, holdRemoteClose, holdAnswerAll, holdProjectAsk, holdQuitAsk, holdCloseAsk, holdSwitcherAsk, holdLineAsk, holdReviewAsk, holdSettingsAsk, holdSweep, holdAutopilot, holdRequest, holdCloseAll, holdPauseAll, holdNoteAsk, holdRestoreAsk, holdStopAsk, holdFoldAsk, holdPromptAsk, holdChoices:
 		return kindAsk
 	case holdRemoteStart, holdSwitcher, holdStartPicker, holdFiling, holdReviewPicker, holdPipelineDone, holdPipelineSwap, holdInbox:
 		return kindList
@@ -283,8 +282,6 @@ func (h keyHolder) String() string {
 		return "the choices of an agent"
 	case holdInbox:
 		return "the inbox"
-	case holdInboxRequest:
-		return "a request under the cursor in the inbox"
 	case holdFoldPane:
 		return "a fold, ship or pause pane at work"
 	case holdDiff:
@@ -414,8 +411,6 @@ func (m *Model) holds(h keyHolder) bool {
 		return m.agents.AnswerModeOn()
 	case holdInbox:
 		return m.inboxShowing()
-	case holdInboxRequest:
-		return m.inboxShowing() && m.inboxAnswersOnRow()
 	case holdFoldPane:
 		return m.tv.AgentFoldOpen() && !m.tv.ConfirmOpen()
 	case holdDiff:

@@ -35,7 +35,7 @@ func (m *Model) afterAnswer(msg tea.Msg) {
 	}
 }
 
-var boxesAndPanels = openBoxes.plus(keysOfKind(kindShown)).without(holdInboxRequest)
+var boxesAndPanels = openBoxes.plus(keysOfKind(kindShown))
 
 // ownerBusy reports whether the owner is in the middle of something the
 // cursor must not jump away from: typing (a reply box, the palette, a search,
