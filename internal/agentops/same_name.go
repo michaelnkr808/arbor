@@ -132,7 +132,7 @@ func (m *State) belowShellWhy(n *tree.Node) string {
 func (m *State) refusedBelowShell(n *tree.Node) bool {
 	why := m.belowShellWhy(n)
 	if why != "" {
-		m.host.SetNotice("Not paused: " + common.CleanLine(agentName(n), common.MaxTitleRunes) + ": " + why)
+		m.refuse(notPausedNamed(agentName(n), why))
 	}
 	return why != ""
 }

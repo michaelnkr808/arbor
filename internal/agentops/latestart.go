@@ -3,7 +3,6 @@ package agentops
 import (
 	"fmt"
 
-	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
 )
 
@@ -13,14 +12,7 @@ func startSaysItself(err error) bool {
 }
 
 func startNotice(not, name string, err error, most int, tail string) string {
-	text := common.CleanLine(err.Error(), most)
-	switch {
-	case tmuxdesk.StartUnsure(err):
-		return name + ": " + text
-	case startSaysItself(err):
-		return not + " " + name + ": " + text
-	}
-	return not + " " + name + ": " + text + tail
+	return startOutcome(not+" ", name, err, most, "", tail).Sentence()
 }
 
 func checkStarts(host Host) error {

@@ -159,7 +159,8 @@ type agentFold struct {
 	NoOwn      bool
 	// pause is a pause's commit and stop once its y started them
 	// (ship.go pauseRun): FinishPause ends it on the way out.
-	pause *pauseJob
+	pause  *pauseJob
+	answer *Answer
 }
 
 // The messages of a fold. Each carries the child's node id, so an answer for a

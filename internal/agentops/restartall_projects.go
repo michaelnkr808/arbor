@@ -216,8 +216,7 @@ func (m *State) restartFrom(i int) tea.Cmd {
 			// The start claim on its conversation (startclaim.go), until
 			// handleRestartStep has written the answer: a w or R in another
 			// window can't start it meanwhile, nor this restart one of theirs.
-			why = m.claimStart(it.Row.SessionID, it.Row.Name)
-			why = strings.TrimPrefix(why, it.Row.Name+" ")
+			why = m.claimStart(it.Row.SessionID, it.Row.Name).Claim()
 		}
 		if why != "" {
 			run.Failed = append(run.Failed, restartFail{it.Row.Name, why})
