@@ -21,20 +21,28 @@ const (
 	logoImageBase   = uint32(0xA2B100)
 	logoPlaceholder = rune(0x10EEEE)
 	logoChunk       = 4096
+	logoLightImages = uint32(0x10)
+	logoLightSuffix = "-light"
+)
+
+const (
+	logosAway int32 = iota
+	logosOffered
+	logosReady
 )
 
 var logoDiacritics = [2]rune{0x0305, 0x030D}
 
 var (
-	logoMu     sync.RWMutex
-	logoFiles  = map[string][]byte{}
-	logosReady atomic.Bool
-	logosOn    atomic.Bool
-	logoNote   atomic.Value
+	logoMu    sync.RWMutex
+	logoFiles = map[string][]byte{}
+	logosHere atomic.Int32
+	logosOn   atomic.Bool
+	logoNote  atomic.Value
 )
 
 func AddProgramLogo(id string, png []byte) {
-	if logoIndex(id) == 0 || len(png) == 0 {
+	if logoIndex(strings.TrimSuffix(id, logoLightSuffix)) == 0 || len(png) == 0 {
 		return
 	}
 	logoMu.Lock()
@@ -55,9 +63,19 @@ func hasLogo(id string) bool {
 	return ok
 }
 
-func SetLogosReady(on bool) { logosReady.Store(on) }
+func SetLogosReady(on bool) {
+	if on {
+		logosHere.Store(logosReady)
+		return
+	}
+	logosHere.Store(logosAway)
+}
 
-func LogosReady() bool { return logosReady.Load() && HasProgramLogos() }
+func OfferLogos() { logosHere.Store(logosOffered) }
+
+func LogosReady() bool { return logosHere.Load() == logosReady && HasProgramLogos() }
+
+func LogosCanShow() bool { return logosHere.Load() != logosAway && HasProgramLogos() }
 
 func SetProgramLogos(on bool) { logosOn.Store(on && HasProgramLogos()) }
 
@@ -102,8 +120,29 @@ func isLogoToken(r rune) bool {
 	return ok
 }
 
-func logoCells(idx int) string {
+func logoOnLight() bool {
+	bg, ok := parseHex(string(ThemeBG))
+	if !ok {
+		return false
+	}
+	sel, ok := parseHex(string(ThemeSelected))
+	if !ok {
+		sel = bg
+	}
+	reads := func(ink rgb) float64 { return min(contrast(ink, bg), contrast(ink, sel)) }
+	return reads(rgb{0, 0, 0}) > reads(rgb{255, 255, 255})
+}
+
+func logoImage(idx int) uint32 {
 	id := logoImageBase + uint32(idx)
+	if hasLogo(logoOrder[idx-1]+logoLightSuffix) && logoOnLight() {
+		id += logoLightImages
+	}
+	return id
+}
+
+func logoCells(idx int) string {
+	id := logoImage(idx)
 	var b strings.Builder
 	b.WriteString("\x1b[38;2;")
 	b.WriteString(strconv.Itoa(int(id>>16&0xff)) + ";" + strconv.Itoa(int(id>>8&0xff)) + ";" + strconv.Itoa(int(id&0xff)) + "m")
@@ -181,36 +220,42 @@ func LogoTransmit(inTmux bool) []byte {
 	defer logoMu.RUnlock()
 	var b bytes.Buffer
 	for i, id := range logoOrder {
-		data, ok := logoFiles[id]
-		if !ok {
-			continue
+		image := logoImageBase + uint32(i+1)
+		if data, ok := logoFiles[id]; ok {
+			sendLogo(&b, image, data, inTmux)
 		}
-		enc := base64.StdEncoding.EncodeToString(data)
-		first := true
-		for {
-			n := min(logoChunk, len(enc))
-			chunk := enc[:n]
-			enc = enc[n:]
-			more := "0"
-			if len(enc) > 0 {
-				more = "1"
-			}
-			ctl := "m=" + more
-			if first {
-				ctl = "a=T,U=1,f=100,i=" + strconv.FormatUint(uint64(logoImageBase)+uint64(i+1), 10) + ",c=2,r=1,q=2,m=" + more
-				first = false
-			}
-			seq := "\x1b_G" + ctl + ";" + chunk + "\x1b\\"
-			if inTmux {
-				seq = "\x1bPtmux;" + strings.ReplaceAll(seq, "\x1b", "\x1b\x1b") + "\x1b\\"
-			}
-			b.WriteString(seq)
-			if len(enc) == 0 {
-				break
-			}
+		if data, ok := logoFiles[id+logoLightSuffix]; ok {
+			sendLogo(&b, image+logoLightImages, data, inTmux)
 		}
 	}
 	return b.Bytes()
+}
+
+func sendLogo(b *bytes.Buffer, image uint32, data []byte, inTmux bool) {
+	enc := base64.StdEncoding.EncodeToString(data)
+	first := true
+	for {
+		n := min(logoChunk, len(enc))
+		chunk := enc[:n]
+		enc = enc[n:]
+		more := "0"
+		if len(enc) > 0 {
+			more = "1"
+		}
+		ctl := "m=" + more
+		if first {
+			ctl = "a=T,U=1,f=100,i=" + strconv.FormatUint(uint64(image), 10) + ",c=2,r=1,q=2,m=" + more
+			first = false
+		}
+		seq := "\x1b_G" + ctl + ";" + chunk + "\x1b\\"
+		if inTmux {
+			seq = "\x1bPtmux;" + strings.ReplaceAll(seq, "\x1b", "\x1b\x1b") + "\x1b\\"
+		}
+		b.WriteString(seq)
+		if len(enc) == 0 {
+			return
+		}
+	}
 }
 
 type LockedOutput struct {

@@ -7,7 +7,6 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/michaelnkr808/arbor/internal/agentsview"
-	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/workspace"
 )
 
@@ -123,14 +122,11 @@ func (m *Model) waitClear() {
 	_ = workspace.ClearWaiting(m.ws.Home())
 }
 
+var openBoxes = keysOfKind(kindText, kindAsk, kindList, kindPage).without(holdInbox)
+
 // waitBusy reports whether something is open that takes typed text or an
 // answer, so a jump must not move anything under the owner's hands.
-func (m *Model) waitBusy() bool {
-	return m.view == common.ViewSettings || m.oneOverlayOpen() || m.line.open() ||
-		m.helpOpen || m.switcherOpen() || m.agents.ReplyOpen() || m.agents.PromptOpen() ||
-		m.agents.FilingOpen() || m.agents.PickerOpen() || m.reviewHasKeys() ||
-		m.tv.RestorePending() || m.tv.StopPending() || m.tv.ConfirmOpen()
-}
+func (m *Model) waitBusy() bool { return m.anyHolds(openBoxes) }
 
 // waitJump does what W does, or only says that someone is waiting when a box
 // is open.

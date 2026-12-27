@@ -156,16 +156,14 @@ func (m *Model) oneLabelWait(msg tea.KeyMsg) bool {
 	return false
 }
 
+var stopsLabels = keysOfKind(kindText, kindAsk, kindList, kindPage).with(holdDiffGone, holdFoldKey).
+	minus(ofRemote).without(holdProjectAsk, holdQuitAsk, holdCloseAsk, holdInbox)
+
 // oneLabelsReach reports whether a key would reach the list's label handlers
 // now: the one screen shows and nothing that takes the keys first is open (a
 // panel or Settings, the key list, a picker, the palette line, a
 // prompt or question, the reply box, A's digit or z's second key).
-func (m *Model) oneLabelsReach() bool {
-	return m.oneShowing() && !m.oneOverlayOpen() && !m.helpOpen && !m.switcherOpen() &&
-		!m.agentPickerOpen() && !m.reviewHasKeys() && !m.line.open() &&
-		!m.agents.ReplyOpen() && !m.agents.NotesTakeKeys() && !m.agents.PromptOpen() && !m.agents.AnswerModeOn() && !m.agents.AnswerAllOn() && !m.agents.FoldPrefixPending() &&
-		!m.tv.ConfirmOpen() && !m.tv.StopPending() && !m.tv.RestorePending()
-}
+func (m *Model) oneLabelsReach() bool { return m.oneShowing() && !m.anyHolds(stopsLabels) }
 
 // oneCursorToLetter puts the cursor on the row of the agent that holds a
 // label (its row under its project, not the pinned copy). It does nothing when

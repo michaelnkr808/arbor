@@ -788,7 +788,7 @@ func (m *Model) remoteCloseRun(msg remoteCloseMsg) tea.Cmd {
 	case m.closing.phase != closeNone || m.closeAll != nil:
 		answer(false, "a close is already under way there; try again once it is done")
 		return nil
-	case m.waitBusy() || m.remote.open():
+	case m.waitBusy():
 		answer(false, "someone at that computer is in the middle of typing something in Arbor; try again in a moment")
 		return nil
 	case m.hold.elsewhere && !heldWords["close"] && !m.closeElsewhere("close"):

@@ -119,14 +119,15 @@ func (m *Model) routeKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m.handleTreeKey(msg)
 }
 
+var beforeDiffGone = ofOverlay.minus(ofPipeline).plus(ofSwitcher).plus(ofPicker).plus(ofReview).with(holdHelp, holdLine, holdLineAsk)
+
 // notesHoldFirst reports whether the keys are held after a diff that had
 // them went away, with no panel, key list, picker or typed line of the
 // shell's open over the list (those keep their own keys; the hold applies
 // when they close). The hold then takes every key before an offer or a
 // question could: Esc only ends it.
 func (m *Model) notesHoldFirst() bool {
-	return m.agents.NotesHoldNotice() != "" && !m.helpOpen && !m.switcherOpen() && !m.agentPickerOpen() &&
-		!m.reviewPickerOpen() && !m.reviewHasKeys() && (!m.oneOverlayOpen() || m.one.overlay == ovPipeline) && !m.line.open()
+	return m.holds(holdDiffGone) && !m.anyHolds(beforeDiffGone)
 }
 
 // handleTreeKey handles keys while the tree pane has focus.
