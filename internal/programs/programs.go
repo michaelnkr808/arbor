@@ -256,6 +256,9 @@ type Kind struct {
 	modelCheck    func(name string) string
 	launch        Launch
 	quit          Quit
+
+	settingsFolder string
+	copyWorktree   CopyWorktree
 }
 
 // Known reports whether k is a program Arbor has a row for.
@@ -606,7 +609,7 @@ var openCode = Kind{
 		OwnEnv:           true,
 		KeepsKeys:        true,
 		Resume:           []string{"--session", WordID},
-		Fork:             []string{"--session", WordID},
+		Fork:             []string{"--session", WordID, "--prompt"},
 		FirstTurn:        []string{"--prompt"},
 		Export:           []string{"session", "export", "--standalone", WordID},
 	},
@@ -641,8 +644,8 @@ var grok = Kind{
 			"agentsview/agents_program_tokens.go programTargets, readPrograms; agentsview/agents_lead.go programConversation; tokens/programs.go ReadGrok, GrokUsageFile"),
 		Pause: yesIf("only one Arbor started with a session id of Arbor's own (its --session-id), in its own worktree or the project folder: Arbor types /exit, its own quit, only while its screen is seen idle at an empty input box that has the focus, checked when w asks, again at y and at the stop; otherwise the pause is refused with the reason and the agent is left as it was, never ended; w starts it again with --resume and that id, on the same model and effort. After /new or /resume the id is that of the session Grok Build's own list of open sessions names for its process; when it names more than one, the one its screen's top line or its pane's title names; when neither names exactly one the agent is left running with what to do",
 			"agentops/ship.go planPause, startPause, pauseIdleWhy, pauseWork, stopOwnAgent; agentops/conversation.go conversationOf; agentops/shown_session.go shownSession; tokens/grok_shown.go GrokShown; agentsview/agents_resume.go resumeConversation; tmuxdesk/start.go NewNamedSessionID, NamedSessionID, checkBasicFields"),
-		Branch: yesIf("only one Arbor started with a session id of Arbor's own (its --session-id), and while its pane is listed: the copy starts in the new worktree with --resume and that id, --fork-session, the parent's model and effort, and the instruction after --, so Grok Build copies the session itself and the parent's is not written. Grok Build names the copy, so Arbor gives it no id: it takes the one Grok Build's own list of open sessions names for the copy's process, never one another record has or had, and until then the row says \"no session yet\" and nothing that needs it runs. Only while the parent's screen shows it idle at its box (at b, at Enter and right before the start); a Grok Build whose help does not list --fork-session starts nothing",
-			"agentsview/agents_branch.go BranchSource, BeginAgentBranch, startBranch, branchBusy; tmuxdesk/session_copy.go copyForFork, copyUnavailable, parentBusy; tmuxdesk/start.go checkBasicFields, startArgs; agentsview/agents_shown.go markShownSessions; agentops/shown_session.go followShown; tracking/kinds.go CopyUnproven"),
+		Branch: yesIf("only one Arbor started with a session id of Arbor's own (its --session-id) or branched, and while its pane is listed: Grok Build keeps a copied session in its parent's folder unless it makes the copy's worktree itself, so Arbor starts it in the parent's folder with --worktree and the new name, --worktree-ref and the snapshot's commit, --resume and the parent's id, on the parent's model and effort, with no message. Arbor then takes the copy's session id and folder from Grok Build's own list of open sessions, by the process it started; checks that the folder is in Grok Build's worktrees folder (in GROK_HOME, else ~/.grok), a linked worktree of the project's repository, not the parent's, at the snapshot's commit; makes the arbor/ branch there; and only then types the instruction, as it types any reply. When a check fails, or the list names no copy in time, nothing is typed, only the process just started is stopped, and Arbor says where a worktree is left. Only while the parent's screen shows it idle at its box (at b, at Enter and right before the start)",
+			"agentsview/agents_branch.go BranchSource, BeginAgentBranch, startBranch, branchBusy; agentsview/branch_made.go provenCopy; gitwork/made.go TakeMade, CheckMade; tmuxdesk/session_copy.go copyForFork, parentBusy; tmuxdesk/start.go checkBasicFields, startArgs; tokens/grok_shown.go GrokOpenIn"),
 		Fold: notYet("Grok Build", "fold"),
 		Close: yesIf("only one Arbor started with a session id of Arbor's own (its --session-id). Arbor types its own one-line wrap-up through the reply check, waits until its screen is idle at an empty box with the wrap-up's labelled last lines above it, quits it with /exit as w does (or leaves it as it was when its screen is not seen idle), and starts it again in a new session of a new id of Arbor's, on the same model, effort and identity; a lead's first message would go with that start, as Grok Build's own first prompt",
 			"app/close.go closeCheck; app/close_grok.go SendGrok, closeGrokSummaryCmd, closeStartGrokCmd, closeStartedGrok; agentsview/agents_grok_fresh.go StartGrokFresh; tmuxdesk/grokinput.go GrokAnswer, GrokInputText"),
@@ -672,14 +675,20 @@ var grok = Kind{
 		PromptLines:    true,
 		StripEnv:       []string{"XAI_API_KEY", "GROK_CODE_XAI_API_KEY", "CURSOR_API_KEY"},
 		OwnEnv:         true,
+		ConfigDirEnv:   "GROK_HOME",
+		PassConfigDir:  true,
 		Resume:         []string{"--resume", WordID},
-		Fork:           []string{"--resume", WordID, "--fork-session"},
-		ForkFlag:       "--fork-session",
 		NewSession:     []string{"--session-id", WordID},
 		FirstTurn:      []string{"--"},
 		Export:         []string{"export", WordID},
 	},
-	quit: Quit{Typed: "/exit", Shows: "Quit the application", Picked: "❯ ", OnlyIdle: true},
+	quit:           Quit{Typed: "/exit", Shows: "Quit the application", Picked: "❯ ", OnlyIdle: true},
+	settingsFolder: ".grok",
+	copyWorktree: CopyWorktree{
+		Start:  []string{"--worktree=" + WordName, "--worktree-ref=" + WordRef, "--resume", WordID},
+		Remove: []string{"worktree", "rm", WordName},
+		Folder: "worktrees",
+	},
 }
 
 var antigravity = Kind{

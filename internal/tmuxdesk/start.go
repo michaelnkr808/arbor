@@ -172,6 +172,25 @@ type ForkOptions struct {
 	Instruction string
 	Pane        string
 	Still       func() string
+	Worktree    string
+	Ref         string
+}
+
+var (
+	copyNameRe = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
+	copyRefRe  = regexp.MustCompile(`^[0-9a-f]{40,64}$`)
+)
+
+func checkCopyWorktree(k programs.Kind, f *ForkOptions) error {
+	switch {
+	case f.Instruction != "":
+		return fmt.Errorf("a copy of a %s session starts with no message: its first one is typed once its folder is checked", k.Name)
+	case !copyNameRe.MatchString(f.Worktree):
+		return fmt.Errorf("%q is not a name for a %s worktree", f.Worktree, k.Name)
+	case !copyRefRe.MatchString(f.Ref):
+		return fmt.Errorf("%q is not a commit a %s worktree can start from", f.Ref, k.Name)
+	}
+	return nil
 }
 
 // maxInstruction is the longest instruction a fork accepts.
@@ -188,6 +207,33 @@ func CheckInstruction(instruction string) (string, error) {
 	return f.Instruction, nil
 }
 
+func checkInstructionText(instruction string) (string, error) {
+	instruction = strings.TrimSpace(instruction)
+	switch {
+	case instruction == "":
+		return "", fmt.Errorf("a forked agent needs an instruction")
+	case len(instruction) > maxInstruction:
+		return "", fmt.Errorf("the instruction is longer than %d characters", maxInstruction)
+	case strings.ContainsRune(instruction, 0):
+		return "", fmt.Errorf("the instruction has a NUL character")
+	}
+	return instruction, nil
+}
+
+func CheckTypedInstruction(program, instruction string) (string, error) {
+	instruction, err := checkInstructionText(instruction)
+	if err != nil {
+		return "", err
+	}
+	if why := textProblem(programs.ByProgram(program), instruction); why != "" {
+		return "", errors.New("the instruction " + why)
+	}
+	if e := TooLong(program, instruction); e != nil {
+		return "", e
+	}
+	return instruction, nil
+}
+
 // checkFork validates the fork options.
 func checkFork(o *StartOptions) error {
 	f := o.Fork
@@ -197,16 +243,15 @@ func checkFork(o *StartOptions) error {
 	if !safeWord.MatchString(f.From) {
 		return fmt.Errorf("session id %q is not usable for a fork", f.From)
 	}
-	f.Instruction = strings.TrimSpace(f.Instruction)
-	switch {
-	case f.Instruction == "":
-		return fmt.Errorf("a forked agent needs an instruction")
-	case strings.HasPrefix(f.Instruction, "-"):
+	if k := startKind(o.Program); k.MakesCopyWorktree() {
+		return checkCopyWorktree(k, f)
+	}
+	instruction, err := checkInstructionText(f.Instruction)
+	if err != nil {
+		return err
+	}
+	if f.Instruction = instruction; strings.HasPrefix(instruction, "-") {
 		return fmt.Errorf("the instruction can't start with a dash (the program would read it as a flag)")
-	case len(f.Instruction) > maxInstruction:
-		return fmt.Errorf("the instruction is longer than %d characters", maxInstruction)
-	case strings.ContainsRune(f.Instruction, 0):
-		return fmt.Errorf("the instruction has a NUL character")
 	}
 	if o.PromptFile != "" && startKind(o.Program).FirstPrompt != programs.PromptConfig {
 		return fmt.Errorf("a forked agent keeps its parent's prompt; a prompt file is not allowed")
@@ -416,7 +461,7 @@ func (d *Desk) startChecked(outer context.Context, o StartOptions, name, program
 	if err != nil {
 		return "", true, err
 	}
-	if o.Fork != nil {
+	if copied {
 		ctx, cancel = context.WithTimeout(outer, d.StartTimeout)
 		defer cancel()
 	}
@@ -1135,7 +1180,7 @@ func startArgs(name, programPath string, o StartOptions) []string {
 		}
 	}
 	if l.PassConfigDir {
-		if w := configDirWord(l.ConfigDirEnv); w != "" {
+		if w := configDirWord(k); w != "" {
 			args = append(args, w)
 		}
 	}
@@ -1173,6 +1218,8 @@ func startArgs(name, programPath string, o StartOptions) []string {
 			o.Sandbox = ""
 		}
 		switch f := o.Fork; {
+		case f != nil && k.MakesCopyWorktree():
+			return append(append(args, k.CopyWords(f.Worktree, f.Ref, f.From)...), launchFlags(l, o)...)
 		case f != nil && len(l.Fork) > 0:
 			from := f.From
 			if copiesFirst(o) {
@@ -1182,7 +1229,6 @@ func startArgs(name, programPath string, o StartOptions) []string {
 			args = append(args, launchFlags(l, o)...)
 			args = append(args, gitWords...)
 			args = append(args, codexMCPWords(k, o)...)
-			args = append(args, l.FirstTurn...)
 			return append(args, tmuxSafe(f.Instruction))
 		case o.Resume != "" && len(l.Resume) > 0:
 			args = append(args, programs.Filled(l.Resume, o.Resume, o.Dir)...)
@@ -1272,23 +1318,16 @@ func launchFlags(l programs.Launch, o StartOptions) []string {
 // configDirWord is env=DIR, Arbor's own value of the program's settings
 // folder variable env with ~ expanded, or "" when it is unset or not an
 // absolute path.
-func configDirWord(env string) string {
-	value := os.Getenv(env)
+func configDirWord(k programs.Kind) string {
 	home, err := os.UserHomeDir()
-	if value == "" || err != nil {
+	if err != nil {
 		return ""
 	}
-	dir := value
-	switch {
-	case value == "~":
-		dir = home
-	case strings.HasPrefix(value, "~/"):
-		dir = filepath.Join(home, value[2:])
-	}
-	if !filepath.IsAbs(dir) {
+	dir := k.SettingsFolderSet(home)
+	if dir == "" {
 		return ""
 	}
-	return env + "=" + tmuxSafe(dir)
+	return k.Launch().ConfigDirEnv + "=" + tmuxSafe(dir)
 }
 
 // ProgramWords are the program of a start other than Claude Code and the

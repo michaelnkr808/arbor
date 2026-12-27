@@ -180,7 +180,7 @@ func (m *State) planOwn(n *tree.Node, needFolder bool) (foldPlan, string) {
 	if needFolder {
 		check = checkOwnWorktree
 	}
-	if err := check(ws.Home(), proj.ID, info.Worktree, info.Branch); err != nil {
+	if err := check(ws.Home(), proj.ID, proj.Path, info.Worktree, info.Branch); err != nil {
 		return foldPlan{}, strings.Replace(err.Error(), "not folding", "stopping", 1)
 	}
 	return foldPlan{

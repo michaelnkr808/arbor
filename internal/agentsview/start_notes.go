@@ -486,7 +486,7 @@ func holdsConversation(k programs.Kind, argv []string, conv string, exact bool) 
 	at := slices.IndexFunc(argv[:min(len(argv), 3)], func(w string) bool {
 		return slices.Contains([]string{k.Program, k.Process()}, filepath.Base(w))
 	})
-	if at < 0 || k.OneShot(argv[at:]) {
+	if at < 0 || k.OneShot(argv[at:]) || k.StartsACopy(argv[at:]) {
 		return false
 	}
 	holds := false

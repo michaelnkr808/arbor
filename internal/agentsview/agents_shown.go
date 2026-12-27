@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/michaelnkr808/arbor/internal/common"
+	"github.com/michaelnkr808/arbor/internal/gitwork"
 	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/sqlread"
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
@@ -72,19 +72,6 @@ func runsIn(pane int, parents map[int]int) func(int) bool {
 	}
 }
 
-func (m *State) tellUnnamedCopiesGone(live map[string]bool, began time.Time) {
-	if live == nil {
-		return
-	}
-	for name, st := range m.agents.Started {
-		if live[name] || m.agents.startedAfter(name, began) || !m.roles.copyDue(name) {
-			continue
-		}
-		program := programs.ByProgram(st.Program).Name
-		m.setRoleNote(common.CleanLine(name, common.MaxTitleRunes) + " ended before " + program + " named its copy of the session, so " + program + " may have refused to copy it. Its worktree and branch are kept, and the agent it was branched from is as it was")
-	}
-}
-
 type shownMemo struct {
 	mu   sync.Mutex
 	seen map[string]shownRead
@@ -133,7 +120,7 @@ func markShownSessions(ctx context.Context, desk *tmuxdesk.Desk, memo *shownMemo
 			continue
 		}
 		own := conversationOf(p.Name)
-		if own == "" && !p.copyDue {
+		if own == "" {
 			continue
 		}
 		if parents == nil {
@@ -143,6 +130,20 @@ func markShownSessions(ctx context.Context, desk *tmuxdesk.Desk, memo *shownMemo
 			}
 		}
 		basic[i].shownFrom = own
-		basic[i].shown, _ = tokens.GrokShown(home, own, runsIn(p.proc, parents), grokLook(ctx, desk, p.PaneID))
+		runs := runsIn(p.proc, parents)
+		basic[i].shown, _ = tokens.GrokShown(home, own, runs, grokLook(ctx, desk, p.PaneID))
+		if dir := madeFolderOf(home, basic[i].shown, runs); dir != "" {
+			basic[i].Path = dir
+		}
 	}
+}
+
+func madeFolderOf(home, id string, runs func(int) bool) string {
+	open, _ := tokens.GrokOpenIn(home, runs)
+	for _, o := range open {
+		if o.Session == id && gitwork.InMadeRoot(o.Cwd) {
+			return o.Cwd
+		}
+	}
+	return ""
 }

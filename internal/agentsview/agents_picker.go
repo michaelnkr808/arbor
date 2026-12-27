@@ -1347,6 +1347,9 @@ func (m *State) HandleAgentStarted(msg AgentStartedMsg) tea.Cmd {
 		}
 		m.agents.typingFirst[msg.Name] = true
 		send := m.sendFirstMessageCmd(msg.Name, msg.FirstMessage, msg.PromptCut, msg.LinesCut, msg.Worker != nil, msg.plain, msg.first)
+		if programs.ByProgram(msg.Program).MakesCopyWorktree() {
+			send = m.sendFirstReplyCmd(msg)
+		}
 		return tea.Batch(m.pollNow(), withPickNote(send, msg.PickNote), finish)
 	}
 	return tea.Batch(m.pollNow(), finish)

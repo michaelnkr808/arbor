@@ -2,13 +2,17 @@ package app
 
 import (
 	"context"
+	"os"
+	"strconv"
 	"strings"
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/michaelnkr808/arbor/internal/gitwork"
+	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
+	"github.com/michaelnkr808/arbor/internal/tokens"
 )
 
 type copyGit struct{}
@@ -32,12 +36,23 @@ func (copyGit) RemoveWorktree(context.Context, string, string, gitwork.RemoveRea
 func (copyGit) DeleteUnstartedBranch(context.Context, string, string, string) error { return nil }
 func (copyGit) UntrackedSize(context.Context, string) (int64, error)                { return 0, nil }
 
+func (copyGit) UniqueMadeSlug(_ context.Context, _, _, want string, _ programs.Kind) (string, error) {
+	return want, nil
+}
+func (copyGit) TakeMade(_ context.Context, _, _, path, slug, _ string) (string, string, error) {
+	return path, "arbor/" + slug, nil
+}
+func (copyGit) FindMade(context.Context, string, string, programs.Kind) (string, error) {
+	return "", nil
+}
+
 type branchShown struct {
 	*deskEnv
 	name, own, next      string
 	showOwn, showNext    func()
 	cannotTell           func()
 	atCopy               func()
+	listCopy             func(pid int)
 	copied               []string
 	refused, cannotWords string
 }
@@ -56,6 +71,9 @@ func (b *branchShown) press(t *testing.T) {
 			return tmuxdesk.Started{}, tmuxdesk.NothingStarted(context.Canceled)
 		}
 		b.copied = append(b.copied, o.Fork.From)
+		if b.listCopy != nil {
+			b.listCopy(77001)
+		}
 		return tmuxdesk.Started{Name: o.Name, Pane: "%77", PID: 77001}, nil
 	})
 	selectAgent(t, b.m, b.name)
@@ -80,7 +98,13 @@ func eachShownBranch(t *testing.T, run func(t *testing.T, b *branchShown)) {
 				setCapture(t, gkScreen(t, "turn-finished")+"\n"+title+" - grok\n")
 			}
 		}
-		run(t, &branchShown{deskEnv: c.deskEnv, name: c.name, own: gkOldID, next: next, showOwn: show("Say apple"), showNext: show("Say pear"), cannotTell: show("Say plum"),
+		listCopy := func(copied int) {
+			row := `[{"session_id":"019b1a2c-0000-7000-8000-00000000000a","pid":` + strconv.Itoa(copied) + `,"cwd":"/made/copy"}]`
+			if err := os.WriteFile(tokens.GrokOpenFile(c.m.userHome), []byte(row), 0o600); err != nil {
+				t.Error(err)
+			}
+		}
+		run(t, &branchShown{deskEnv: c.deskEnv, listCopy: listCopy, name: c.name, own: gkOldID, next: next, showOwn: show("Say apple"), showNext: show("Say pear"), cannotTell: show("Say plum"),
 			cannotWords: "Arbor can't tell which Grok Build session is this agent's: "})
 	})
 	t.Run("opencode", func(t *testing.T) {

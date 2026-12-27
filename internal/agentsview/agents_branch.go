@@ -125,7 +125,7 @@ func (m *State) branchGit() (gitOps, error) {
 
 func startNamed(ctx context.Context, start starter, opts tmuxdesk.StartOptions) (tmuxdesk.Started, error) {
 	k := programs.ByProgram(opts.Program)
-	if !k.Learns(programs.ConversationNamed) || opts.Resume != "" || opts.SessionID != "" || opts.Fork != nil && tmuxdesk.NamesOwnCopy(opts.Program) {
+	if !k.Learns(programs.ConversationNamed) || opts.Resume != "" || opts.SessionID != "" || opts.Fork != nil && k.MakesCopyWorktree() {
 		return start(ctx, opts)
 	}
 	id, err := tmuxdesk.NewNamedSessionID(k)
@@ -725,6 +725,9 @@ func (m *State) recheckParent(plan *branchPlan) string {
 
 // instruction is what the new agent is told first: the typed instruction.
 func (p *branchPlan) instruction(text string) (string, error) {
+	if k := programs.ByRuntime(p.Runtime); k.MakesCopyWorktree() {
+		return tmuxdesk.CheckTypedInstruction(k.Program, text)
+	}
 	return tmuxdesk.CheckInstruction(text)
 }
 
@@ -870,21 +873,36 @@ func (m *State) startBranch(plan *branchPlan) tea.Cmd {
 		m.host.SetNotice("Branch not started: " + err.Error())
 		return nil
 	}
+	k := programs.ByRuntime(plan.Runtime)
 	start, ctx, timeout := m.branchStart(), m.agents.Ctx, m.host.StartTimeout()
 	identify, free := m.Identifier(), m.nameFreer()
 	taken := m.takenAs(tracking.NameHolder{})
+	var known map[string]bool
+	var mg madeGit
+	if k.MakesCopyWorktree() {
+		if mg, err = madeGitOf(g, k); err != nil {
+			m.host.SetNotice("Branch not started: " + err.Error())
+			return nil
+		}
+		known = m.knownSessions()
+	}
 	m.agents.StartingAgent = true
 	m.host.SetNotice("Starting the branch...")
 	return func() tea.Msg {
 		cctx, cancel := context.WithTimeout(ctx, timeout+time.Minute)
 		defer cancel()
 		msg := AgentStartedMsg{ProjectID: plan.Project.ID}
-		slug, err := g.UniqueSlug(cctx, plan.RepoDir, plan.Project.ID, wordSlug(plan.slugText(), 30))
-		if err != nil {
-			msg.Err = err
-			return msg
+		want := wordSlug(plan.slugText(), 30)
+		var slug, branch string
+		var err error
+		wt, fork := plan.Dir, &tmuxdesk.ForkOptions{From: plan.ForkID, Pane: plan.ParentPane, Still: plan.still}
+		if mg != nil {
+			slug, err = mg.UniqueMadeSlug(cctx, plan.RepoDir, plan.Project.ID, want, k)
+			fork.Worktree, fork.Ref = slug, plan.Snap.Commit
+		} else if slug, err = g.UniqueSlug(cctx, plan.RepoDir, plan.Project.ID, want); err == nil {
+			wt, branch, err = g.CreateWorktree(cctx, plan.RepoDir, plan.Project.ID, slug, plan.Snap.Commit)
+			fork.Instruction = plan.Instr
 		}
-		wt, branch, err := g.CreateWorktree(cctx, plan.RepoDir, plan.Project.ID, slug, plan.Snap.Commit)
 		if err != nil {
 			msg.Err = err
 			return msg
@@ -893,7 +911,7 @@ func (m *State) startBranch(plan *branchPlan) tea.Cmd {
 		opts := tmuxdesk.StartOptions{
 			Program: programOf(plan.Runtime), Name: free(asked, false), Asked: asked, Dir: wt, Model: plan.Model, Effort: plan.Effort, Taken: taken,
 			ProjectID: plan.Project.ID, // its session's tag, as startInWorktree gives it
-			Fork:      &tmuxdesk.ForkOptions{From: plan.ForkID, Instruction: plan.Instr, Pane: plan.ParentPane, Still: plan.still},
+			Fork:      fork,
 			// The forked conversation would carry its parent's name ("q2" twice
 			// in the list, in :restart and in the log): it is named after its
 			// own tmux session, as every start again is (nameAsAgent).
@@ -913,11 +931,23 @@ func (m *State) startBranch(plan *branchPlan) tea.Cmd {
 			note = note.withRole(plan.Role, opts)
 			note.ModelFrom = plan.ModelFrom
 		}
-		note.Wt = &WorktreeMade{Path: wt, Branch: branch, Base: plan.Base, ForkPoint: plan.Snap.Commit, ParentNodeID: plan.ParentID, Kind: tree.BranchAgent, Title: plan.title()}
-		st, err := startNamed(withNewStart(cctx, &newStart{msg: note}), start, briefedOpts)
+		var copied madeCopy
+		noted := &newStart{}
+		if mg != nil {
+			start = m.notedNew(m.provenCopy(m.newStart(), mg, plan, slug, known, &copied))
+			noted.first = NewFirstMessage(plan.Instr)
+		} else {
+			note.Wt = &WorktreeMade{Path: wt, Branch: branch, Base: plan.Base, ForkPoint: plan.Snap.Commit, ParentNodeID: plan.ParentID, Kind: tree.BranchAgent, Title: plan.title()}
+		}
+		noted.msg = note
+		st, err := startNamed(withNewStart(cctx, noted), start, briefedOpts)
 		if err != nil {
 			if tmuxdesk.StartedNothing(err) {
 				made.drop(briefedOpts.PromptFile)
+			}
+			if mg != nil {
+				msg.Err, msg.Requested, msg.PickNote = err, asked, copied.trouble
+				return msg
 			}
 			msg.Err, msg.Requested = rollbackUnlessStarted(cctx, g, plan.RepoDir, wt, branch, plan.Snap.Commit, err), asked
 			return msg
@@ -928,6 +958,14 @@ func (m *State) startBranch(plan *branchPlan) tea.Cmd {
 			msg.ModelFrom = plan.ModelFrom
 		}
 		msg.Snapshot, msg.SnapWarn = plan.Snap.At.Format("15:04:05"), strings.Join(plan.Snap.Warnings, "; ")
+		if mg != nil {
+			wt, branch = copied.path, copied.branch
+			msg.first, msg.FirstMessage = noted.first, plan.Instr
+			msg.first.to = workspace.HeldMessage{Project: plan.Project.ID, Agent: st.Name, Program: k.Program, Pane: st.Pane, PID: st.PID}
+			if msg.SnapWarn != "" {
+				msg.PickNote, msg.SnapWarn = "Warning: "+msg.SnapWarn+".", ""
+			}
+		}
 		msg.Wt = &WorktreeMade{
 			Path: wt, Branch: branch, Base: plan.Base, ForkPoint: plan.Snap.Commit,
 			ParentNodeID: plan.ParentID, Kind: tree.BranchAgent,
@@ -1316,6 +1354,9 @@ func projectForDir(ws *workspace.Workspace, dir string) (workspace.Project, bool
 				return workspace.Project{}, false, nil
 			}
 		}
+	}
+	if p, ok, err := madeProject(ws, dir); ok || err != nil {
+		return p, ok, err
 	}
 	return ws.ProjectFor(dir)
 }

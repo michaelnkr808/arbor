@@ -61,7 +61,7 @@ var grokInvocation = invocation{
 		"--include-partial-messages", "--memory-flush", "--minimal", "--no-alt-screen", "--no-memory", "--no-plan",
 		"--no-subagents", "--oauth", "--restore-code", "--verbatim", "-r", "--resume", "-w", "--worktree",
 	},
-	forkFlags: []string{"--fork-session"},
+	forkFlags: []string{"--fork-session", "-w", "--worktree"},
 }
 
 var antigravityInvocation = invocation{

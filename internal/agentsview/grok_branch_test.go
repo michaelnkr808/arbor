@@ -1,59 +1,285 @@
 package agentsview
 
 import (
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/michaelnkr808/arbor/internal/programs"
+	"github.com/michaelnkr808/arbor/internal/testkit"
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
-	"github.com/michaelnkr808/arbor/internal/tracking"
+	"github.com/michaelnkr808/arbor/internal/tokens"
 	"github.com/michaelnkr808/arbor/internal/tree"
 )
 
 const gkNamed = "6f1e2d3c-1111-4abc-8def-0123456789ab"
 
-func gkBranchRig(t *testing.T) *branchRig {
+func gkParent(t *testing.T, r *branchRig, pane string) {
 	t.Helper()
-	grokOnPath(t, true)
-	r := newBranchRig(t, tree.RuntimeClaude)
 	p, err := r.h.tree.AddAgentNode(tree.RootID, "gk1", tree.NodeAgent, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	p.Kept, p.BaseBranch, p.AgentRuntime, p.ClaudeID, p.ResumeID = true, "main", "grok", "gk1", gkNamed
 	p.Process.TmuxSession, p.AgentModel, p.AgentEffort, p.AgentRole = "gk1", "grok-4.7", "high", "Gx"
-	r.s.agents.BasicPanes = []CodexPane{{Name: "gk1", Path: r.alpha.Path, PaneID: "%2", Runtime: "grok"}}
+	r.s.agents.BasicPanes = []CodexPane{{Name: "gk1", Path: r.alpha.Path, PaneID: pane, Runtime: "grok"}}
 	r.parent = p
+}
+
+func gkBranchRig(t *testing.T) *branchRig {
+	t.Helper()
+	t.Setenv("GROK_HOME", t.TempDir())
+	grokOnPath(t, true)
+	r := newBranchRig(t, tree.RuntimeClaude)
+	gkParent(t, r, "%2")
 	return r
 }
 
+type gkLive struct {
+	*branchRig
+	home, tip string
+	run       func(...string) string
+	parentPID string
+}
+
+func gkGit(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "-C", dir}, args...)...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func newGKLive(t *testing.T, mode string) *gkLive {
+	t.Helper()
+	t.Setenv("TMUX", "")
+	t.Setenv("TMUX_PANE", "")
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GROK_HOME", home)
+	bin := t.TempDir()
+	if err := testkit.InstallFakeGrok(bin, home); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	r := newBranchRig(t, tree.RuntimeClaude)
+	repo := r.alpha.Path
+	gkGit(t, repo, "init", "-q", "-b", "main")
+	for _, text := range []string{"one", "two"} {
+		if err := os.WriteFile(filepath.Join(repo, "a.txt"), []byte(text+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		gkGit(t, repo, "add", "-A")
+		gkGit(t, repo, "commit", "-q", "-m", text)
+	}
+	_, socket, run := wTmux(t)
+	desk := tmuxdesk.New()
+	desk.Socket = socket
+	r.s.EnableDesk(desk)
+	r.s.SetBranchOps(nil, nil)
+	pane := run("new-session", "-d", "-P", "-F", "#{pane_id}", "-s", "gk1", "-c", repo, "-x", "150", "-y", "50", filepath.Join(bin, "grok"), "--session-id", gkNamed)
+	g := &gkLive{branchRig: r, home: home, run: run, tip: gkGit(t, repo, "rev-parse", "HEAD"), parentPID: run("display-message", "-p", "-t", pane, "#{pane_pid}")}
+	g.waitFor(t, "the parent", func() bool { return len(g.open(t)) == 1 })
+	gkParent(t, r, pane)
+	if err := testkit.FakeGrokDoes(home, mode); err != nil {
+		t.Fatal(err)
+	}
+	oldWait, oldRest := copyWait, firstRestWait
+	copyWait, firstRestWait = 15*time.Second, 20*time.Second
+	if mode == "never-listed" {
+		copyWait = 3 * time.Second
+	}
+	t.Cleanup(func() { copyWait, firstRestWait = oldWait, oldRest })
+	return g
+}
+
+func (g *gkLive) waitFor(t *testing.T, what string, done func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(20 * time.Second); !done(); time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("%s did not come", what)
+		}
+	}
+}
+
+func (g *gkLive) open(t *testing.T) []tokens.GrokOpen {
+	t.Helper()
+	open, err := tokens.GrokOpenIn(g.h.home, func(int) bool { return true })
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	return open
+}
+
+func (g *gkLive) start(t *testing.T, instruction string) AgentStartedMsg {
+	t.Helper()
+	g.ask(t)
+	cmd := g.s.AcceptBranchInstruction(instruction)
+	for step := 0; cmd != nil && step < 4; step++ {
+		msg := cmd()
+		if started, ok := msg.(AgentStartedMsg); ok {
+			return started
+		}
+		cmd, _ = g.s.Update(msg)
+	}
+	t.Fatalf("no start; notice %q", g.h.notice)
+	return AgentStartedMsg{}
+}
+
+func (g *gkLive) sessions() string {
+	return strings.Join(strings.Fields(g.run("list-sessions", "-F", "#{session_name}")), " ")
+}
+
+func (g *gkLive) parentUntouched(t *testing.T) {
+	t.Helper()
+	if pid := g.run("list-panes", "-t", "=gk1:", "-F", "#{pane_pid} #{pane_dead}"); pid != g.parentPID+" 0" || g.parent.ResumeID != gkNamed {
+		t.Errorf("the parent runs as %q in %q, was %q", pid, g.parent.ResumeID, g.parentPID)
+	}
+	if st := gkGit(t, g.alpha.Path, "status", "--porcelain"); st != "" {
+		t.Errorf("the parent's folder: %q", st)
+	}
+}
+
 func TestAGrokBuildAgentBranchesWithNoSessionIDOfArbors(t *testing.T) {
-	r := gkBranchRig(t)
-	r.branch(t, "try the other way")
-	if got := strings.Join(r.g.calls, ","); got != "snapshot,slug,worktree:snap123,start,started" {
-		t.Fatalf("order = %q, notice %q", got, r.h.notice)
+	g := newGKLive(t, "")
+	msg := g.start(t, "try the other way")
+	if msg.Err != nil || msg.Wt == nil {
+		t.Fatalf("%v, note %q", msg.Err, msg.PickNote)
 	}
-	o := r.opts[0]
-	if o.Program != "grok" || o.Fork == nil || o.Fork.From != gkNamed || o.Fork.Instruction != "try the other way" || o.Fork.Pane != "%2" {
-		t.Fatalf("opts = %+v", o)
+	want := filepath.Join(g.home, "worktrees", "of-"+filepath.Base(g.alpha.Path), "try-the-other-way")
+	if msg.Wt.Path != want || msg.Wt.Branch != "arbor/try-the-other-way" || msg.FirstMessage != "try the other way" {
+		t.Errorf("worktree %+v, first message %q", msg.Wt, msg.FirstMessage)
 	}
-	if o.SessionID != "" || o.Resume != "" || len(o.Args) != 0 || o.PromptFile != "" || o.Model != "grok-4.7" || o.Effort != "high" || o.SkipPermissions {
-		t.Errorf("opts = %+v", o)
+	if on := gkGit(t, want, "symbolic-ref", "--short", "HEAD"); on != "arbor/try-the-other-way" {
+		t.Errorf("on %q", on)
 	}
-	kids := r.h.tree.Children(r.parent.ID)
+	if at := gkGit(t, want, "rev-parse", "HEAD"); at != msg.Wt.ForkPoint {
+		t.Errorf("at %s, the snapshot is %s", at, msg.Wt.ForkPoint)
+	}
+	said := filepath.Join(want, "said.txt")
+	if _, err := os.Stat(said); err == nil {
+		t.Fatal("the message was typed before the record")
+	}
+	cmd, _ := g.s.Update(msg)
+	kids := g.h.tree.Children(g.parent.ID)
 	if len(kids) != 1 {
 		t.Fatalf("children = %d", len(kids))
 	}
 	k := kids[0]
-	if k.AgentRuntime != "grok" || k.ResumeID != "" || !tracking.CopyUnproven(k) || r.parent.ResumeID != gkNamed {
-		t.Errorf("child %+v, parent's session %q", k, r.parent.ResumeID)
+	if k.AgentRuntime != "grok" || k.WorktreePath != want || k.WorktreeBranch != msg.Wt.Branch || k.ResumeID == "" || k.ResumeID == gkNamed || k.ResumeID != msg.Conv || k.Process.TmuxPID != msg.Wt.PID {
+		t.Errorf("child %+v", k)
 	}
-	if st := r.s.agents.Started[o.Name]; st.Conv != "" || st.Role != "Gx" || st.Effort != "high" || st.Model != "grok-4.7" {
+	if st := g.s.agents.Started[msg.Name]; st.Conv != msg.Conv || st.Role != "Gx" || st.Effort != "high" || st.Model != "grok-4.7" {
 		t.Errorf("started %+v", st)
 	}
-	r.s.agents.BasicPanes = append(r.s.agents.BasicPanes, CodexPane{Name: o.Name, Path: o.Dir, PaneID: "%7", Runtime: "grok"})
-	if cmd := r.s.BeginAgentBranch(r.s.host.Project(), k); cmd != nil || r.h.notice != tracking.CopyUnprovenReason(programs.ByID(programs.IDGrok)) {
-		t.Errorf("a branch of a branch not known yet: %q", r.h.notice)
+	listed := false
+	for _, o := range g.open(t) {
+		listed = listed || o.Session == k.ResumeID && o.PID == k.Process.TmuxPID && o.Cwd == want
+	}
+	if !listed {
+		t.Errorf("Grok's list %+v has no row of the record", g.open(t))
+	}
+	if cmd == nil {
+		t.Fatal("nothing types the first message")
+	}
+	runAll(g.s, cmd)
+	if g.h.notice != "Sent "+msg.Name+" its first message" {
+		t.Errorf("notice %q\n%s", g.h.notice, g.run("capture-pane", "-p", "-t", msg.Wt.Pane))
+	}
+	g.waitFor(t, "the first message", func() bool { raw, _ := os.ReadFile(said); return string(raw) == "try the other way\n" })
+	g.parentUntouched(t)
+	if p, ok, err := madeProject(g.h.ws, want); err != nil || !ok || p.ID != g.alpha.ID {
+		t.Errorf("the folder belongs to %+v %v %v", p, ok, err)
+	}
+}
+
+func TestTheCopyStartsFromTheUnsavedWorkOfTheParent(t *testing.T) {
+	g := newGKLive(t, "")
+	if err := os.WriteFile(filepath.Join(g.alpha.Path, "new.txt"), []byte("unsaved"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	msg := g.start(t, "carry it on")
+	if msg.Err != nil {
+		t.Fatal(msg.Err)
+	}
+	if raw, err := os.ReadFile(filepath.Join(msg.Wt.Path, "new.txt")); err != nil || string(raw) != "unsaved" {
+		t.Errorf("%q %v", raw, err)
+	}
+}
+
+func TestACopyThatCannotBeProvenIsStoppedAndNothingIsTyped(t *testing.T) {
+	for mode, want := range map[string]struct {
+		why  string
+		left bool
+	}{
+		"never-listed":   {"made no copy Arbor can use in 3s: its list of open sessions named no copy", true},
+		"parents-folder": {"which Arbor does not accept", true},
+		"wrong-commit":   {"not at the snapshot's commit", true},
+		"too-old":        {"", false},
+	} {
+		t.Run(mode, func(t *testing.T) {
+			g := newGKLive(t, mode)
+			msg := g.start(t, "try it")
+			if msg.Err == nil || !tmuxdesk.StartedNothing(msg.Err) || !strings.Contains(msg.Err.Error(), want.why) || msg.Wt != nil || msg.FirstMessage != "" {
+				t.Fatalf("%v, worktree %+v, message %q", msg.Err, msg.Wt, msg.FirstMessage)
+			}
+			path := filepath.Join(g.home, "worktrees", "of-"+filepath.Base(g.alpha.Path), "try-it")
+			_, err := os.Stat(path)
+			if (err == nil) != want.left || want.left && !strings.Contains(msg.Err.Error(), "is left at "+path+"; grok worktree rm try-it takes it away") {
+				t.Errorf("the worktree: %v; told %q", err, msg.Err)
+			}
+			g.s.Update(msg)
+			if kids := g.h.tree.Children(g.parent.ID); len(kids) != 0 {
+				t.Errorf("recorded %+v", kids[0])
+			}
+			if got := g.sessions(); got != "gk1 keeper" {
+				t.Errorf("tmux still has %q", got)
+			}
+			if got := gkGit(t, g.alpha.Path, "branch", "--list", "arbor/*"); got != "" {
+				t.Errorf("branches %q", got)
+			}
+			for _, dir := range []string{path, g.alpha.Path} {
+				if _, err := os.Stat(filepath.Join(dir, "said.txt")); err == nil {
+					t.Errorf("something was typed in %s", dir)
+				}
+			}
+			g.parentUntouched(t)
+		})
+	}
+}
+
+func TestTwoCopiesOfOneAgentGetTheirOwnFoldersAndSessions(t *testing.T) {
+	g := newGKLive(t, "")
+	x := g.start(t, "same words")
+	if x.Err != nil {
+		t.Fatal(x.Err)
+	}
+	g.s.Update(x)
+	y := g.start(t, "same words")
+	if y.Err != nil {
+		t.Fatal(y.Err)
+	}
+	if filepath.Base(y.Wt.Path) != "same-words-2" || y.Wt.Branch != "arbor/same-words-2" || x.Wt.Path == y.Wt.Path || x.Conv == y.Conv || x.Conv == "" || y.Conv == "" || x.Name == y.Name {
+		t.Errorf("%+v %q %q and %+v %q %q", x.Wt, x.Conv, x.Name, y.Wt, y.Conv, y.Name)
+	}
+	g.parentUntouched(t)
+}
+
+func TestACopysProcessDoesNotHoldTheParentsSession(t *testing.T) {
+	k := programs.ByID(programs.IDGrok)
+	line := func(words ...string) []string { return append([]string{"/opt/bin/grok"}, words...) }
+	if holdsConversation(k, line(k.CopyWords("try-it", "abc", gkNamed)...), gkNamed, false) {
+		t.Error("the copy holds it")
+	}
+	if !holdsConversation(k, line("--resume", gkNamed), gkNamed, false) {
+		t.Error("the parent does not hold it")
 	}
 }
 

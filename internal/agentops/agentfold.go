@@ -41,7 +41,8 @@ import (
 // Every saved path and branch is checked again before any git write: a
 // worktree must be <home>/worktrees/<project>/<slug> on the branch
 // arbor/<slug>, and the merge target is either such a worktree (the parent's)
-// or the project folder itself, nothing else.
+// or the project folder itself, nothing else. A worktree the agent's own
+// program made for the branch counts as such a worktree (gitwork.CheckMade).
 
 // FoldPrefix starts the line typed into the parent after a fold.
 const foldPrefixFmt = "Folded from %s: "
@@ -243,8 +244,10 @@ func realOrClean(p string) string {
 // checkOwnWorktree refuses a saved worktree path or branch that is not exactly
 // one Arbor made for this project: <home>/worktrees/<project id>/<slug> on the
 // branch arbor/<slug>. A saved file is never trusted.
-func checkOwnWorktree(home, projectID, path, branch string) error {
-	if err := checkOwnWorktreePath(home, projectID, path, branch); err != nil {
+// The one other folder it takes is a worktree the agent's program made for
+// the branch, by gitwork's rule (gitwork.CheckMade).
+func checkOwnWorktree(home, projectID, repoDir, path, branch string) error {
+	if err := checkOwnWorktreePath(home, projectID, repoDir, path, branch); err != nil {
 		return err
 	}
 	if info, err := os.Stat(path); err != nil || !info.IsDir() {
@@ -256,7 +259,7 @@ func checkOwnWorktree(home, projectID, path, branch string) error {
 // checkOwnWorktreePath is checkOwnWorktree without the check that the folder
 // exists (a paused agent's folder may have been removed by hand; resume puts
 // it back).
-func checkOwnWorktreePath(home, projectID, path, branch string) error {
+func checkOwnWorktreePath(home, projectID, repoDir, path, branch string) error {
 	m := arborBranchRe.FindStringSubmatch(branch)
 	if m == nil {
 		return fmt.Errorf("the saved branch %q is not an Arbor branch; not folding", common.CleanLine(branch, 60))
@@ -266,6 +269,14 @@ func checkOwnWorktreePath(home, projectID, path, branch string) error {
 	}
 	want := filepath.Join(realOrClean(home), "worktrees", projectID, m[1])
 	if realOrClean(path) != want {
+		if gitwork.InMadeRoot(path) {
+			ctx, cancel := context.WithTimeout(context.Background(), foldTimeout)
+			defer cancel()
+			if err := gitwork.CheckMade(ctx, path, branch, repoDir); err != nil {
+				return fmt.Errorf("the saved worktree %s can't be used for %s (%s); not folding", common.CleanLine(path, 200), branch, common.CleanLine(err.Error(), 300))
+			}
+			return nil
+		}
 		return fmt.Errorf("the saved worktree %s is not Arbor's folder for %s; not folding", common.CleanLine(path, 80), branch)
 	}
 	return nil
@@ -334,7 +345,7 @@ func (m *State) planFoldOpts(child *tree.Node, finishing bool) (foldPlan, string
 	case proj.IsPersonal() || !filepath.IsAbs(proj.Path):
 		return foldPlan{}, "Folding needs a project folder"
 	}
-	if err := checkOwnWorktree(ws.Home(), proj.ID, info.Worktree, info.Branch); err != nil {
+	if err := checkOwnWorktree(ws.Home(), proj.ID, proj.Path, info.Worktree, info.Branch); err != nil {
 		return foldPlan{}, err.Error()
 	}
 	p := foldPlan{
@@ -363,7 +374,7 @@ func (m *State) planFoldOpts(child *tree.Node, finishing bool) (foldPlan, string
 			if pinfo.Paused {
 				return foldPlan{}, "The parent agent is paused; resume it before folding into it"
 			}
-			if err := checkOwnWorktree(ws.Home(), proj.ID, pinfo.Worktree, pinfo.Branch); err != nil {
+			if err := checkOwnWorktree(ws.Home(), proj.ID, proj.Path, pinfo.Worktree, pinfo.Branch); err != nil {
 				return foldPlan{}, "The parent's " + strings.TrimSuffix(err.Error(), "; not folding") + "; not folding"
 			}
 			p.TargetDir, p.TargetBranch, p.TargetIsArbor = pinfo.Worktree, pinfo.Branch, true

@@ -934,7 +934,6 @@ type sessionRecord struct {
 	server      string
 	pid         int
 	runtime     string
-	copyDue     bool
 }
 
 func (b *roleBook) recordUnder(project, session string) (string, tracking.NameHolder) {
@@ -989,17 +988,6 @@ func (b *roleBook) programConversation(session string) string {
 		return id
 	}
 	return b.conversationOf(session, programs.Kind.IsGrok)
-}
-
-func (b *roleBook) copyDue(session string) bool {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	for key, r := range b.records {
-		if _, name, ok := strings.Cut(key, "\x00"); ok && name == session && r.copyDue && !r.two {
-			return true
-		}
-	}
-	return false
 }
 
 func (b *roleBook) conversationOf(session string, is func(programs.Kind) bool) string {
@@ -1059,7 +1047,7 @@ func (m *State) syncRoles() {
 				r.asked = n.AskedName
 			}
 			r.node, r.two, r.keeps, r.convs = n.ID, seen, n.Paused || n.StoppedByRestart, []string{n.ResumeID, n.ClaudeID}
-			r.runtime, r.copyDue = n.AgentRuntime, tracking.CopyUnproven(n)
+			r.runtime = n.AgentRuntime
 			r.server, r.pid = "", 0
 			if n.Paused {
 				r.server, r.pid = n.Process.ProcServer, n.Process.TmuxPID

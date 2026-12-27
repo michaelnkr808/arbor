@@ -13,7 +13,6 @@ import (
 	"github.com/michaelnkr808/arbor/internal/openfiles"
 	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
-	"github.com/michaelnkr808/arbor/internal/tracking"
 	"github.com/michaelnkr808/arbor/internal/tree"
 )
 
@@ -167,9 +166,6 @@ func (m *State) followShown(n *tree.Node, e AgentEntry) bool {
 	if e.ShownConv == "" || e.ShownConv == n.ResumeID || e.ShownConvFrom != n.ResumeID || e.ShownConvPID != n.Process.TmuxPID ||
 		n.Type != tree.NodeAgent || n.Outside || !runsNow(n) || n.Process.TmuxSession != e.TmuxName ||
 		!k.Learns(programs.ConversationNamed) || !tmuxdesk.NamedSessionID(k, e.ShownConv) || slices.Contains(m.conversationsOfOthers(n), e.ShownConv) {
-		return false
-	}
-	if n.ResumeID == "" && (!tracking.CopyUnproven(n) || slices.Contains(m.knownConversations(), e.ShownConv)) {
 		return false
 	}
 	moveTo(n, e.ShownConv)

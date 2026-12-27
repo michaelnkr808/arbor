@@ -121,7 +121,6 @@ type Launch struct {
 	// and the agent's folder. nil when the row does not start its program
 	// that way.
 	Resume, Fork, NewSession []string
-	ForkFlag                 string
 	// FirstTurn are the words before a message the program takes as the first
 	// turn of a new conversation at its start, always last on its command
 	// line. nil when it has none, or takes one another way (FirstPrompt).

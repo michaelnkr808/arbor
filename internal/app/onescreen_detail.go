@@ -8,7 +8,6 @@ import (
 	"github.com/michaelnkr808/arbor/internal/agentsview"
 	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/programs"
-	"github.com/michaelnkr808/arbor/internal/tracking"
 	"github.com/michaelnkr808/arbor/internal/ui"
 	"github.com/michaelnkr808/arbor/internal/workspace"
 )
@@ -87,9 +86,6 @@ func (m *Model) oneDetailRaw() *ui.OneDetail {
 	}
 	if ok && row.Remote == nil && oneIsAgent(row) && row.NodeID == "" && programs.ByRuntime(row.Runtime).Limited() {
 		note := limitedNote(programs.ByRuntime(row.Runtime), m.agents.IdentityOf(row))
-		if row.CopyDue() {
-			note = tracking.CopyUnprovenReason(programs.ByRuntime(row.Runtime)) + ". " + note
-		}
 		if row.NeedsYou() && row.Asks != "" {
 			note += " It asks \"" + row.Asks + "\". Answer it in its pane."
 		}

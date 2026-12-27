@@ -227,7 +227,6 @@ type CodexPane struct {
 	byHand      bool
 	shown       string
 	shownFrom   string
-	copyDue     bool
 	report      string
 	proven      bool
 	runsConv    string
@@ -379,10 +378,6 @@ func screenNotIdle(program, text string) string {
 
 const museNotIdleWords = "not idle: "
 
-const copyDueMark = "no session yet"
-
-func (r Row) CopyDue() bool { return r.Mark == copyDueMark }
-
 // claudeTmuxNames is the set of tmux sessions that host a Claude Code agent.
 // A session that hosts one is shown as that agent, never also as Codex.
 func (m *State) claudeTmuxNames() map[string]bool {
@@ -439,10 +434,7 @@ func (m *State) basicDetail(row Row) ui.ClaudeDetail {
 	if row.NeedsYou() && row.Asks != "" {
 		d.Reason = "It asks \"" + row.Asks + "\"; answer it in its pane"
 	}
-	if row.CopyDue() {
-		d.Hint = tracking.CopyUnprovenReason(k) + ". "
-	}
-	d.Hint += k.Article() + " " + k.Name + " agent" + m.identityWords(row) + ". " + k.SupportNote() + ". " + k.StartNote + m.tmuxHint()
+	d.Hint = k.Article() + " " + k.Name + " agent" + m.identityWords(row) + ". " + k.SupportNote() + ". " + k.StartNote + m.tmuxHint()
 	return d
 }
 
@@ -480,9 +472,6 @@ func (m *State) basicRow(p CodexPane) Row {
 	}
 	if st, ok := m.agents.Started[p.Name]; ok && st.Skip {
 		row.Tag = "skip"
-	}
-	if m.roles.copyDue(p.Name) {
-		row.Mark = copyDueMark
 	}
 	m.markTokens(&row)
 	m.markScreenModel(&row, p)
@@ -677,6 +666,7 @@ func readPromptWith(path string, clean func(string) (string, bool)) (text string
 
 // PromptSentMsg is the answer to typing a Codex agent's first message.
 type PromptSentMsg struct {
+	Own      bool
 	Name     string // the tmux session
 	Cut      bool   // the prompt was cut to fit
 	LinesCut string
@@ -719,7 +709,12 @@ func (m *State) HandlePromptSent(msg PromptSentMsg) tea.Cmd {
 	if msg.Lines {
 		what = "its project lines"
 	}
+	if msg.Own {
+		what = "its first message"
+	}
 	switch {
+	case msg.Err == nil && msg.Own:
+		m.host.SetNotice("Sent " + name + " its first message")
 	case msg.Err == nil && msg.Lines && msg.LinesCut != "":
 		m.host.SetNotice("Sent " + name + " its first message, but " + cutWords(msg.LinesCut) + " did not fit")
 	case msg.Err == nil:

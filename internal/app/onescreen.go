@@ -140,15 +140,11 @@ func oneNeedsYou(r agentsview.Row) bool {
 	return r.NeedsYou() // the one test, in agentsview (headless_list.go): arbor list reads it too
 }
 
-// recordMarkOf is the faint word after an agent's name: that Arbor does not
-// know a branch's session yet, or the program of a paused or stopped record
-// Arbor does not know (agentsview.recordMark). An outside agent's mark
-// ("outside") was never drawn here, and an outside Claude row stays as it
-// always looked.
+// recordMarkOf is the faint word after a saved record's name: the program of
+// a paused or stopped record Arbor does not know (agentsview.recordMark). Only
+// a record's row carries it; an outside agent's mark ("outside") was never drawn
+// here, and an outside Claude row stays as it always looked.
 func recordMarkOf(r agentsview.Row) string {
-	if r.CopyDue() {
-		return r.Mark
-	}
 	if r.NodeID == "" || programs.ByRuntime(r.RecordRuntime).Known() {
 		return ""
 	}
@@ -535,7 +531,7 @@ func (m *Model) oneLines() []oneLine {
 					State: word, Class: class, Depth: d, Under: under(r),
 					Context: r.Context, ContextTone: m.contextTone(r.Key),
 					Catch: c1, CatchAge: c2, Lost: tracking.LostMarks(r.Lost), Lead: m.agents.IsLead(r), Specialist: m.agents.IsSpecialist(r),
-					Mark:    recordMarkOf(r),
+					Mark:    recordMarkOf(r), // a record of a program Arbor does not know (agentsview.recordMark)
 					Program: oneProgramOf(r),
 				}})
 				lines[len(lines)-1].row.Held, lines[len(lines)-1].row.HeldDraft = m.agents.HeldOf(r)

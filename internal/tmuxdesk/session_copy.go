@@ -3,17 +3,14 @@ package tmuxdesk
 import (
 	"context"
 	"errors"
-	"fmt"
 
 	"github.com/michaelnkr808/arbor/internal/programs"
 )
 
 const parentLookLines = 20
 
-func NamesOwnCopy(program string) bool { return startKind(program).Launch().ForkFlag != "" }
-
 func copiesFirst(o StartOptions) bool {
-	return o.Fork != nil && startKind(o.Program).Learns(programs.ConversationNamed) && !NamesOwnCopy(o.Program)
+	return o.Fork != nil && startKind(o.Program).Learns(programs.ConversationNamed) && !startKind(o.Program).MakesCopyWorktree()
 }
 
 func (d *Desk) copyForFork(ctx context.Context, program string, o StartOptions) (bool, error) {
@@ -23,11 +20,6 @@ func (d *Desk) copyForFork(ctx context.Context, program string, o StartOptions) 
 	}
 	if copiesFirst(o) && d.OpenCodeConfigDir == "" {
 		return false, errors.New("Arbor's folder for OpenCode settings is not known, so the session can't be copied")
-	}
-	if !copiesFirst(o) {
-		if why := copyUnavailable(ctx, program, k); why != "" {
-			return false, errors.New(why)
-		}
 	}
 	if why := d.parentBusy(ctx, k, o.Fork.Pane); why != "" {
 		return false, errors.New(why)
@@ -46,18 +38,6 @@ func (d *Desk) copyForFork(ctx context.Context, program string, o StartOptions) 
 		return false, err
 	}
 	return true, nil
-}
-
-func copyUnavailable(ctx context.Context, program string, k programs.Kind) string {
-	flag := k.Launch().ForkFlag
-	help, err := readHelpOf(ctx, k, program)
-	switch {
-	case err != nil:
-		return fmt.Sprintf("Arbor could not read %s's help to see whether it can copy a session, so nothing was started: %s", k.Name, cutLine(err.Error(), 120))
-	case !flagLine(flag).Match(help):
-		return fmt.Sprintf("this %s can't copy a session: its help does not list %s, so nothing was started; update %s, then branch again", k.Name, flag, k.Name)
-	}
-	return ""
 }
 
 var notIdleReaders = map[string]func(screen string) string{

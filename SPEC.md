@@ -80,7 +80,7 @@ Arbor's own short jobs, such as the summary of a fold, run on Claude Code or Cod
 The full rules are in [Safety](docs/reference/safety.md). The ones a change must not break:
 
 - Arbor strips AI key variables from what it starts. OpenCode is the exception: it runs on your own login and keys, so it keeps them. A custom outside checker also gets the variables you list under "May read" in Settings.
-- Arbor keeps its files, and the worktrees it makes, in its own home folder. In your repository it makes `arbor/*` branches, and it changes a project folder's files only when you confirm a fold or the undo of a turn.
+- Arbor keeps its files, and the worktrees it makes, in its own home folder. Grok Build makes the worktree of a Grok Build agent's branch itself, in its own folder, and Arbor works there only after checking it. In your repository it makes `arbor/*` branches, and it changes a project folder's files only when you confirm a fold or the undo of a turn.
 - It never merges a pull request and never force-pushes.
 - It types only into a pane it has identified as an agent, after reading the screen. Without a key press it types only the few kinds of message Safety lists.
 - It stops an agent it started only after checking that it is the one it recorded, never by name alone. An agent you started by hand can be ended with `d` after your `y`, and then only the process the question named.
