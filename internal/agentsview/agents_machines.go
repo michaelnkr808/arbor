@@ -8,6 +8,7 @@ import (
 
 	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/machines"
+	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/ui"
 )
 
@@ -65,7 +66,8 @@ type RemoteRef struct {
 	Fold, Lead string
 	// Stale is true while the machine is not connected: the row is from its
 	// last report and is drawn faint.
-	Stale bool
+	Stale      bool
+	PaneUnsent bool
 	// The dim lines under the agent: its catch-up line and age, and the first
 	// line of what it said last.
 	Catch, CatchAge, Last string
@@ -185,6 +187,8 @@ func remoteRows(st machines.Status, projectID string, stale bool) []Row {
 	for _, w := range st.Snap.Rows {
 		ref := &RemoteRef{Machine: name, ID: w.ID, Ident: w.Ident, Pane: w.Pane, Project: w.Project, Heading: w.Heading, CrewWorker: w.CrewWorker,
 			Terminal: w.Dim, Stale: stale, Catch: w.Catch, CatchAge: w.CatchAge, Last: w.Last}
+		k := programs.ByRuntime(w.Runtime)
+		ref.PaneUnsent = !st.Snap.AllPanes && w.Pane == "" && k.Known() && !k.Has(programs.OutsideTmux) && !w.Header && !w.Heading && !w.CrewWorker && !w.Dim
 		r := Row{Key: "remote:" + name + ":" + w.ID, ProjectID: projectID, Remote: ref, Rank: remoteRank(w)}
 		r.AgentRow = ui.AgentRow{
 			Header: w.Header || w.Heading, // a heading of that machine is drawn, never selected
@@ -468,6 +472,13 @@ func remoteCounts(rows []Row) (agents, needs int) {
 // isRemoteRecent reports whether a remote row is one of that machine's
 // finished agents (its Recent group).
 func isRemoteRecent(r Row) bool { return r.Remote != nil && r.Remote.Project == "Recent" }
+
+func RemotePaneUnsent(r Row) string {
+	if r.Remote == nil || !r.Remote.PaneUnsent || isRemoteRecent(r) {
+		return ""
+	}
+	return "Update Arbor there: " + common.CleanLine(r.Remote.Machine, 30) + "'s Arbor doesn't say which pane that " + programs.ByRuntime(r.Runtime).Name + " agent is in"
+}
 
 // remoteNeedsYou reports whether a remote agent row needs you, the same test
 // the local rows get (a faint row never does).

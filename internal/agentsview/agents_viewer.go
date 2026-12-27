@@ -108,6 +108,8 @@ func remoteRefusal(row Row) string {
 		return "That agent has finished on " + name + ", so there is no pane to open"
 	case ref.Terminal:
 		return "That is a terminal session on " + name + ", not in tmux, so there is no pane to open from here"
+	case RemotePaneUnsent(row) != "":
+		return RemotePaneUnsent(row)
 	case ref.Pane == "" || !machines.ValidPane(ref.Pane):
 		return "That row has no tmux pane on " + name + " to open"
 	case ref.Stale:

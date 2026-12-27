@@ -73,6 +73,8 @@ type Snapshot struct {
 	// Rows is the list in the order the Agents view draws it, project heading
 	// rows included, with every project and every lead's workers open.
 	Rows []Row `json:"rows"`
+
+	AllPanes bool `json:"all_panes,omitempty"`
 }
 
 // Row is one row of the list: the display fields of the Agents view's row
@@ -93,8 +95,9 @@ type Row struct {
 	// agents in no project, "Recent" for today's finished agents). A heading
 	// carries its own project's name.
 	Project string `json:"project"`
-	// Runtime is the program behind the agent: "claude", "codex", or "" (an
-	// Arbor node, a heading).
+	// Runtime is the program behind the agent, by its runtime word in the
+	// programs table ("claude", "codex", "opencode"), or "" (an Arbor node, a
+	// heading).
 	Runtime string `json:"runtime"`
 	// Heading is true on a project's heading row (and on the Recent heading).
 	Heading bool `json:"heading"`

@@ -244,6 +244,18 @@ func (m *State) panesOf(k programs.Kind) []CodexPane {
 	return out
 }
 
+func (m *State) programPane(k programs.Kind, session string) string {
+	if !k.Known() {
+		return ""
+	}
+	for _, p := range m.panesOf(k) {
+		if p.Name == session && p.PaneID != "" {
+			return p.PaneID
+		}
+	}
+	return ""
+}
+
 // startedByKey fills in, on the entry of an agent of a program tracked by its
 // row key, when its tmux session began and, when this window's start record is of that
 // very pane and program, what it was started with: its record is written

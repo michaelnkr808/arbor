@@ -54,6 +54,8 @@ type remoteActState struct {
 	width   int
 	prompt  machines.ActResult
 	picker  remotePicker
+	whole   bool
+	cut     bool
 	busyAct string
 	// sending is the reply on its way; drafts are the replies that did not
 	// go through, one for each agent, until they do. back says that the open
@@ -110,7 +112,7 @@ func (s *remoteActState) area() *textarea.Model {
 
 func (s *remoteActState) shut() {
 	s.mode, s.top, s.prompt, s.picker = remoteNone, 0, machines.ActResult{}, remotePicker{}
-	s.back, s.maybe = false, false
+	s.back, s.maybe, s.whole, s.cut = false, false, false, false
 	if s.made {
 		s.input.SetValue("")
 	}
@@ -152,7 +154,14 @@ func (m *Model) remoteActKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 	if key == "c" && ok && remoteStartRow(row) {
 		return m.remoteStartAsk(row), true
 	}
-	if key == "c" || !ok || !remoteAgentRow(row) {
+	if key == "c" || !ok {
+		return nil, false
+	}
+	if why := agentsview.RemotePaneUnsent(row); why != "" {
+		m.notice = why
+		return nil, true
+	}
+	if !remoteAgentRow(row) {
 		return nil, false
 	}
 	return m.remoteActStart(row, key), true
@@ -160,7 +169,14 @@ func (m *Model) remoteActKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 
 func (m *Model) remoteInboxKey(rowKey, key string) tea.Cmd {
 	for _, row := range m.agents.InboxRows() {
-		if row.Key == rowKey && remoteAgentRow(row) {
+		if row.Key != rowKey {
+			continue
+		}
+		if why := agentsview.RemotePaneUnsent(row); why != "" {
+			m.notice = why
+			return nil
+		}
+		if remoteAgentRow(row) {
 			return m.remoteActStart(row, key)
 		}
 	}
@@ -173,13 +189,22 @@ func (m *Model) remoteActStart(row agentsview.Row, key string) tea.Cmd {
 		m.notice = "Still waiting for " + common.CleanLine(row.Remote.Machine, 30) + "'s answer"
 		return nil
 	}
+	kind := programs.ByRuntime(row.Runtime)
+	_, why := kind.May(programs.Reply)
+	if key != "r" {
+		why = agentsview.NoDigits(kind)
+	}
+	if why != "" {
+		m.notice = why
+		return nil
+	}
 	mach, why := m.remoteMachine(row.Remote.Machine)
 	if why != "" {
 		m.notice = why
 		return nil
 	}
 	m.remote.machine, m.remote.id, m.remote.pane, m.remote.name, m.remote.key = row.Remote.Machine, row.Remote.ID, row.Remote.Pane, m.remoteName(row), row.Key
-	m.remote.program = programs.ByRuntime(row.Runtime).Program
+	m.remote.program = kind.Program
 	if key == "r" {
 		m.remote.shut()
 		m.remote.mode = remoteReply
@@ -195,12 +220,20 @@ func (m *Model) remoteActStart(row agentsview.Row, key string) tea.Cmd {
 		return nil
 	}
 	m.notice = "Asking " + common.CleanLine(mach.Name, 30) + " for " + m.remote.name + "'s question…"
-	return m.remoteSend(mach, machines.ActRequest{Act: machines.ActPrompt})
+	return m.remoteSend(mach, machines.ActRequest{Act: machines.ActPrompt, Subject: true})
 }
 
 func (m *Model) remoteCloseAsk(row agentsview.Row) {
+	if why := agentsview.RemotePaneUnsent(row); why != "" {
+		m.notice = why
+		return
+	}
 	if !remoteAgentRow(row) {
 		m.notice = "Put the cursor on one of " + common.CleanLine(row.Remote.Machine, 30) + "'s agents to close it there"
+		return
+	}
+	if ok, why := programs.ByRuntime(row.Runtime).May(programs.Close); !ok {
+		m.notice = why
 		return
 	}
 	if m.remote.busy {
@@ -368,6 +401,10 @@ func (m *Model) remoteAnswerKey(msg tea.KeyMsg) tea.Cmd {
 		m.notice = "Press the number of an option, or Esc"
 		return nil
 	}
+	if !s.whole {
+		m.notice = s.notWhole()
+		return nil
+	}
 	mach, why := m.remoteMachine(s.machine)
 	if why != "" {
 		s.shut()
@@ -377,7 +414,7 @@ func (m *Model) remoteAnswerKey(msg tea.KeyMsg) tea.Cmd {
 	block := s.prompt.Block
 	s.shut()
 	m.notice = "Answering " + s.name + " on " + common.CleanLine(mach.Name, 30) + "…"
-	return m.remoteSend(mach, machines.ActRequest{Act: machines.ActAnswer, Choice: n, Block: block})
+	return m.remoteSend(mach, machines.ActRequest{Act: machines.ActAnswer, Choice: n, Block: block, Subject: true})
 }
 
 func (m *Model) remoteActDone(msg remoteActDoneMsg) tea.Cmd {
@@ -412,7 +449,11 @@ func (m *Model) remoteActDone(msg remoteActDoneMsg) tea.Cmd {
 			return nil
 		}
 		s.shut()
-		s.mode, s.prompt = remoteAnswer, msg.res
+		s.mode, s.prompt, s.cut = remoteAnswer, msg.res, msg.res.MayBeCut()
+		if s.prompt.Subject == 0 {
+			lines, whole := tmuxdesk.WholeQuestion(s.prompt.Block, s.prompt.Above)
+			s.prompt.Above, s.prompt.Subject, s.cut = lines, len(lines), s.cut || !whole
+		}
 		m.notice = ""
 		return nil
 	}
@@ -586,6 +627,41 @@ func (m *Model) remoteTitle() string {
 	return "reply"
 }
 
+const (
+	remoteTooShort = "No room to show what the agent wants to do: make this pane taller, or press Esc, then Enter, and answer in its pane"
+	remoteCut      = "Arbor there is older and may not have sent all of what the agent wants to do, so no number is taken: update Arbor there, or until then press Esc, then Enter, and answer in its pane"
+)
+
+func (s *remoteActState) notWhole() string {
+	if s.cut {
+		return remoteCut
+	}
+	return remoteTooShort
+}
+
+func (m *Model) remotePanelLines(width, height int) []string {
+	s := &m.remote
+	if s.mode != remoteAnswer {
+		return m.remoteLines(width)
+	}
+	asks := common.CleanLine(s.name, max(8, min(40, width-30))) + " on " + common.CleanLine(s.machine, 20) + " asks"
+	head := ui.WrapText(asks+" (a digit answers, Esc cancels):", width)
+	lines, whole := agentsview.FitQuestion(s.prompt.Above, s.optionLines(), width, height-len(head))
+	s.whole = whole && !s.cut && len(head)+len(lines) <= height
+	if !s.whole {
+		return append(ui.WrapText(asks+":", width), ui.WrapText(s.notWhole(), width)...)
+	}
+	return append(head, lines...)
+}
+
+func (s *remoteActState) optionLines() []string {
+	var lines []string
+	for _, o := range s.prompt.Options {
+		lines = append(lines, "  "+strconv.Itoa(o.Number)+". "+o.Label)
+	}
+	return lines
+}
+
 func (m *Model) remoteLines(width int) []string {
 	s := &m.remote
 	width = max(1, width)
@@ -602,14 +678,7 @@ func (m *Model) remoteLines(width int) []string {
 		}
 	case remoteStart:
 		return m.remoteStartLines(width)
-	case remoteAnswer:
-		lines := []string{name + " on " + where + " asks (a digit answers, Esc cancels):"}
-		lines = append(lines, s.prompt.Above...)
-		for _, o := range s.prompt.Options {
-			lines = append(lines, "  "+strconv.Itoa(o.Number)+". "+o.Label)
-		}
-		return lines
-	case remoteReply, remoteNone:
+	case remoteAnswer, remoteReply, remoteNone:
 	}
 	in := s.area()
 	li := in.LineInfo()

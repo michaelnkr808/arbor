@@ -177,9 +177,12 @@ func parseChoice(lines []string) Prompt {
 	start, whole := max(0, first-blockContext), false
 	for i := first - 1; i >= max(0, first-choiceWindow); i-- {
 		if plainRule(lines[i]) { // the dialog's top rule: the transcript above it is not part of it
-			start, whole = i, i+1 < first && choiceHeader(lines[i+1])
+			start, whole = i, i+1 < first && choiceTop(lines, i)
 			break
 		}
+	}
+	for i := range start {
+		whole = whole && !choiceTop(lines, i)
 	}
 	return Prompt{Kind: PromptClaudeChoice, Options: options, Block: blockText(lines[start : footer+1]), Whole: whole}
 }

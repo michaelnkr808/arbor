@@ -113,7 +113,6 @@ type Prompt struct {
 	// dialog (only its last lines in the capture) is never Whole: two of
 	// those can look the same while the parts above the cut differ, so
 	// answering several agents at once requires it (agentsview answer_all.go).
-	// The other kinds leave it false.
 	Whole bool
 	// PaneID is the pane the screen was read from. ParsePrompt leaves it
 	// empty; the caller that captured the pane sets it, and AnswerChoice
@@ -149,9 +148,11 @@ func (p Prompt) Above() []string {
 		}
 		return out
 	}
+	lines := strings.Split(p.Block, "\n")
+	first := lastFirstOption(lines)
 	var out []string
-	for _, line := range strings.Split(p.Block, "\n") {
-		if optionNumber(line) == 1 {
+	for i, line := range lines {
+		if i == first {
 			break
 		}
 		if boxRule(line) {
@@ -319,12 +320,12 @@ func ParsePrompt(screen string) Prompt {
 	if len(lines) == 0 {
 		return Prompt{}
 	}
-	last := lines[len(lines)-1]
-	switch {
-	case strings.Contains(last, claudeFooter) && strings.Contains(last, claudeAmend):
-		return parseChoices(lines, PromptClaudePermission, claudeQuestion)
-	case strings.Contains(last, codexFooter):
-		return parseChoices(lines, PromptCodexApproval, codexQuestion)
+	switch footerKind(lines[len(lines)-1]) {
+	case PromptClaudePermission:
+		return parseChoices(lines)
+	case PromptCodexApproval:
+		return parseCodexApproval(lines)
+	case PromptNone, PromptRefused, PromptClaudeStartup, PromptClaudeTrust, PromptClaudeChoice, PromptGrokApproval:
 	}
 	return Prompt{}
 }
@@ -593,17 +594,16 @@ func firstRunRefusal(lines []string) string {
 	return ""
 }
 
-// parseChoices finds the question line above the footer and the numbered
-// choices under it. The shape must be the whole one from the spike: Claude's
-// first option is the line right after the question; Codex has only its known
-// header lines between the question and the first option; the first option
-// says "Yes" and the last says "No". Model text that happens to say "Do you
+// parseChoices finds the question line of Claude's permission prompt above
+// the footer and the numbered choices under it. The shape must be the whole
+// one from the spike: the first option is the line right after the question,
+// says "Yes", and the last says "No". Model text that happens to say "Do you
 // want to ..." above some other dialog fails these and offers nothing.
-func parseChoices(lines []string, kind PromptKind, question string) Prompt {
+func parseChoices(lines []string) Prompt {
 	footer := len(lines) - 1
 	q := -1
 	for i := footer - 1; i >= 0 && i >= footer-blockContext; i-- {
-		if strings.HasPrefix(strings.TrimSpace(lines[i]), question) {
+		if strings.HasPrefix(strings.TrimSpace(lines[i]), claudeQuestion) {
 			q = i
 			break
 		}
@@ -611,19 +611,23 @@ func parseChoices(lines []string, kind PromptKind, question string) Prompt {
 	if q < 0 {
 		return Prompt{}
 	}
-	first := q + 1 // the line of option 1
-	if kind == PromptCodexApproval {
-		first = codexFirstOption(lines, q, footer)
-	}
-	if first < 0 || first >= footer || optionNumber(lines[first]) != 1 {
+	options := yesToNo(lines[q+1 : footer])
+	if options == nil {
 		return Prompt{}
 	}
+	return Prompt{Kind: PromptClaudePermission, Options: options, Block: blockText(withoutTips(lines[blockStart(lines, q) : footer+1]))}
+}
+
+func yesToNo(lines []string) []Option {
+	if len(lines) == 0 || optionNumber(lines[0]) != 1 {
+		return nil
+	}
 	var options []Option
-	for _, line := range lines[first:footer] {
+	for _, line := range lines {
 		if m := optionLine.FindStringSubmatch(line); m != nil {
 			n, err := strconv.Atoi(m[1])
 			if err != nil || n != len(options)+1 { // the choices count 1, 2, 3 in order
-				return Prompt{}
+				return nil
 			}
 			options = append(options, Option{Number: n, Label: strings.TrimSpace(m[2])})
 			continue
@@ -632,37 +636,33 @@ func parseChoices(lines []string, kind PromptKind, question string) Prompt {
 		last.Label += " " + strings.TrimSpace(line)
 	}
 	if len(options) < 2 || len(options) > 9 {
-		return Prompt{}
+		return nil
 	}
 	for i := range options {
 		options[i].Label = strings.Join(strings.Fields(hotkeyTail.ReplaceAllString(options[i].Label, "")), " ")
 	}
 	if !strings.HasPrefix(options[0].Label, "Yes") || !strings.HasPrefix(options[len(options)-1].Label, "No") {
-		return Prompt{}
+		return nil
 	}
-	return Prompt{Kind: kind, Options: options, Block: blockText(withoutTips(lines[blockStart(lines, kind, q) : footer+1]))}
+	return options
 }
 
-// blockStart is the first line of a prompt's block. For Claude it is the top
+// blockStart is the first line of a permission prompt's block: the top
 // rule of the prompt's box, looked for up to boxContext lines above the
 // question (a long command makes the box tall): the box holds all that would be approved (the tool, the command
 // or file, the question, the options). The transcript above the box is left
 // out, because Claude Code (2.1.333) counts the seconds on the tool's line
 // there while the prompt waits ("Creating a folder · 12s") and blinks its ⏺:
 // with that line in the block, every answer met a changed screen and was
-// refused. Without such a rule (and for Codex) the block is the blockContext
-// lines above the question, as before.
-func blockStart(lines []string, kind PromptKind, q int) int {
-	start := max(0, q-blockContext)
-	if kind != PromptClaudePermission {
-		return start
-	}
+// refused. Without such a rule the block is the blockContext lines above the
+// question, as before.
+func blockStart(lines []string, q int) int {
 	for i := q - 1; i >= max(0, q-boxContext); i-- {
 		if plainRule(lines[i]) {
 			return i
 		}
 	}
-	return start
+	return max(0, q-blockContext)
 }
 
 // boxContext is how far above the question the top of Claude's prompt box is
