@@ -34,10 +34,11 @@ func TestEveryProgramThePickerStartsRunsInItsOwnPane(t *testing.T) {
 			t.Fatalf("no pane: %q", r.agents())
 		}
 		pid, _ := strconv.Atoi(strings.Fields(r.agents()[at])[2])
-		words, err := tmuxdesk.ProcessArgv(pid)
-		if err != nil || !slices.ContainsFunc(words, func(w string) bool { return filepath.Base(w) == r.k.Program }) {
-			t.Errorf("the pane runs %q, want %s (%v)", words, r.k.Program, err)
-		}
+		pane := &foundRig{claudeEnv: r.claudeEnv, t: t, socket: r.socket}
+		pane.until(r.k.Program+" to be the process of its own pane", func() bool {
+			words, err := tmuxdesk.ProcessArgv(pid)
+			return err == nil && slices.ContainsFunc(words, func(w string) bool { return filepath.Base(w) == r.k.Program })
+		})
 		if out, err := exec.Command("tmux", "-L", r.socket, "display-message", "-p", "-t", "=plain:", "#{pane_current_path}").Output(); err != nil || !strings.HasSuffix(strings.TrimSpace(string(out)), "/keen") {
 			t.Errorf("it runs in %q (%v)", out, err)
 		}
