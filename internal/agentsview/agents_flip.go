@@ -55,7 +55,11 @@ func (m *State) flipBack(keys bool) tea.Cmd {
 		if r.Key == "" || r.Head || r.Header || r.ident() != target {
 			continue
 		}
-		m.PointAtAgent(r.Key)
+		if keys {
+			m.PointAtAgent(r.Key)
+		} else {
+			m.PointAgentsAt(r.Key)
+		}
 		return m.showLabelledKeys(r, keys)
 	}
 	m.host.SetNotice(name + ", the agent shown before, is gone, so there is nothing to flip back to")
