@@ -47,6 +47,13 @@ func TestACodexQuestionThatIsNotAllReadableSaysSo(t *testing.T) {
 	}
 }
 
+func TestACodexQuestionNotAtItsUsualColumnIsReadButNotWhole(t *testing.T) {
+	p := ParsePrompt("Would you like to run the following command?\n$ ls\n› 1. Yes, proceed (y)\n  2. No (esc)\nPress enter to confirm or esc to cancel")
+	if lines, whole := p.WholeAbove(); !p.Answerable() || whole || !slices.Contains(lines, "$ ls") {
+		t.Errorf("whole %v, %+v", whole, p)
+	}
+}
+
 func TestACodexEditIsNeverWhole(t *testing.T) {
 	p := ParsePrompt(codexEditPrompt)
 	if !p.Answerable() || !strings.Contains(strings.Join(p.Above(), "\n"), "1 +hi") {

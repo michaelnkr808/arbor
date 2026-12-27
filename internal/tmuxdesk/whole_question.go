@@ -125,11 +125,15 @@ func parseCodexApproval(lines []string) Prompt {
 		return Prompt{}
 	}
 	titles := codexTitles(lines, first, optionColumn(lines[first]))
+	placed := len(titles) > 0
+	if !placed {
+		titles = nearestTitle(lines, first)
+	}
 	if !slices.ContainsFunc(titles, func(q int) bool { return codexFirstOption(lines, q, footer) == first }) {
 		return Prompt{Refusal: RefusalUnread}
 	}
-	start, whole := titles[0], codexWhole(lines[titles[0]:])
-	if codexEdits(lines[start:]) {
+	start, whole := titles[0], placed && codexWhole(lines[titles[0]:])
+	if !placed || codexEdits(lines[start:]) {
 		start = max(0, start-blockContext)
 	}
 	return Prompt{Kind: PromptCodexApproval, Options: options, Block: blockText(lines[start:]), Whole: whole}
@@ -144,6 +148,15 @@ func codexTitles(lines []string, first, column int) []int {
 	}
 	slices.Reverse(out)
 	return out
+}
+
+func nearestTitle(lines []string, first int) []int {
+	for i := first - 1; i >= max(0, first-blockContext); i-- {
+		if strings.HasPrefix(strings.TrimSpace(lines[i]), codexQuestion) {
+			return []int{i}
+		}
+	}
+	return nil
 }
 
 func codexEdits(card []string) bool {
