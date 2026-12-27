@@ -18,10 +18,10 @@ fi
 
 scratch="$(mktemp -d /tmp/arbor-breaks.XXXXXX)"
 cleanup() {
-	find "$scratch" -type s 2>/dev/null | while read -r s; do
+	chmod -R u+rwX "$scratch" 2>/dev/null || true
+	{ find "$scratch" -type s 2>/dev/null || true; } | while read -r s; do
 		tmux -S "$s" kill-server </dev/null 2>/dev/null || true
-	done
-	chmod -R u+w "$scratch" 2>/dev/null || true
+	done || true
 	rm -rf "$scratch"
 }
 trap cleanup EXIT
