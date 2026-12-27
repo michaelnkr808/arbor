@@ -290,6 +290,7 @@ func (m *Model) settingsAfterUpdate() tea.Cmd { return m.codexCheckCmd() }
 // it was already showing.
 func (m *Model) settingsOnShow(arriving bool) {
 	if arriving {
+		m.theme.logos.page = true
 		m.keys.Enter(m.settingsHost()) // reads the roles and asks Codex for its login state
 	}
 }
