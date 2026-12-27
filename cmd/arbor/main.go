@@ -274,6 +274,7 @@ func run(sessionPath, configDir, startNote string, updates *selfupdate.Updater) 
 	// (ui/csimsg.go, ui/gatedinput.go).
 	out := ui.NewLockedOutput(os.Stdout)
 	model.ShowLogos(out)
+	defer model.StopLogos()
 	prog := ui.Program(ui.StartModel(model, answer, time.Now), tea.WithAltScreen(), tea.WithMouseCellMotion(), tea.WithOutput(out))
 
 	// Bubbletea already turns SIGINT and SIGTERM into a clean return from Run.

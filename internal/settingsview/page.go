@@ -400,10 +400,10 @@ func (r SettingRow) Title() string {
 }
 
 func programMarksExplanation() string {
-	if !ui.LogosReady() && ui.LogoNote() == "" {
+	if !ui.LogosCanShow() && ui.LogoNote() == "" {
 		return "What each agent row shows for its program: symbols, one small sign in its own colour, or letters, one coloured letter, for a font that draws the signs badly. ? lists them."
 	}
-	s := "What each agent row shows for its program: logos (kitty, or tmux with allow-passthrough on), symbols, or letters. ? lists them."
+	s := "What each agent row shows for its program: logos (in kitty; inside tmux Arbor turns allow-passthrough on for its own pane), symbols, or letters. ? lists them."
 	if note := ui.LogoNote(); note != "" {
 		s += " " + note
 	}
@@ -505,7 +505,7 @@ func (r SettingRow) keysHint() string {
 	case RowTheme:
 		return "␣ or ↵ switches between Arbor and terminal"
 	case RowProgramMarks:
-		if ui.LogosReady() {
+		if ui.LogosCanShow() {
 			return "␣ or ↵ switches between logos, symbols and letters"
 		}
 		return "␣ or ↵ switches between symbols and letters"
@@ -576,7 +576,7 @@ func (s *State) SettingValue(r SettingRow) string {
 		if st.ProgramLetters() {
 			return keys.ProgramMarksLetters
 		}
-		if st.ProgramLogos() && ui.LogosReady() {
+		if st.ProgramLogos() && ui.LogosCanShow() {
 			return keys.ProgramMarksLogos
 		}
 		return keys.ProgramMarksSymbols
@@ -1063,7 +1063,7 @@ func (s *State) changeSetting(h Host, r SettingRow, viaEnter bool) {
 		s.cycleAccent(h)
 	case RowProgramMarks:
 		s.SaveSetting(h, "Program marks", func(st *keys.Settings) {
-			switch ready := ui.LogosReady(); {
+			switch ready := ui.LogosCanShow(); {
 			case seen.ProgramLetters() && ready:
 				st.ProgramMarks = keys.ProgramMarksLogos
 			case seen.ProgramLetters():
