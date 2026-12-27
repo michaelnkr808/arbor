@@ -77,7 +77,7 @@ func PromptOfBlock(block string) Prompt {
 	case PromptClaudeChoice:
 		p.Whole = choiceTop(lines, 0)
 	case PromptCodexApproval:
-		titles := codexTitles(lines, lastFirstOption(lines), 0)
+		titles, _ := codexTitles(lines, lastFirstOption(lines), 0)
 		if len(titles) > 0 {
 			p.Whole = titles[len(titles)-1] < blockContext && codexWhole(lines[titles[0]:])
 			p.Block = strings.Join(lines[titles[0]:], "\n")
@@ -124,7 +124,7 @@ func parseCodexApproval(lines []string) Prompt {
 	if options == nil {
 		return Prompt{}
 	}
-	titles := codexTitles(lines, first, optionColumn(lines[first]))
+	titles, topSeen := codexTitles(lines, first, optionColumn(lines[first]))
 	placed := len(titles) > 0
 	if !placed {
 		titles = nearestTitle(lines, first)
@@ -132,22 +132,22 @@ func parseCodexApproval(lines []string) Prompt {
 	if !slices.ContainsFunc(titles, func(q int) bool { return codexFirstOption(lines, q, footer) == first }) {
 		return Prompt{Refusal: RefusalUnread}
 	}
-	start, whole := titles[0], placed && codexWhole(lines[titles[0]:])
+	start, whole := titles[0], topSeen && codexWhole(lines[titles[0]:])
 	if !placed || codexEdits(lines[start:]) {
 		start = max(0, start-blockContext)
 	}
 	return Prompt{Kind: PromptCodexApproval, Options: options, Block: blockText(lines[start:]), Whole: whole}
 }
 
-func codexTitles(lines []string, first, column int) []int {
-	var out []int
-	for i := first - 1; i >= 0 && indentOf(lines[i]) >= column; i-- {
+func codexTitles(lines []string, first, column int) (titles []int, topSeen bool) {
+	i := first - 1
+	for ; i >= 0 && indentOf(lines[i]) >= column; i-- {
 		if indentOf(lines[i]) == column && strings.HasPrefix(strings.TrimSpace(lines[i]), codexQuestion) {
-			out = append(out, i)
+			titles = append(titles, i)
 		}
 	}
-	slices.Reverse(out)
-	return out
+	slices.Reverse(titles)
+	return titles, len(titles) > 0 && (i >= 0 || titles[0] == 0)
 }
 
 func nearestTitle(lines []string, first int) []int {

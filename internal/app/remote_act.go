@@ -629,7 +629,7 @@ func (m *Model) remoteTitle() string {
 
 const (
 	remoteTooShort = "No room to show what the agent wants to do: make this pane taller, or press Esc, then Enter, and answer in its pane"
-	remoteCut      = "Not all of what the agent wants to do was sent, so no number is taken: update Arbor there, or press Esc, then Enter, and answer in its pane"
+	remoteCut      = "Arbor there is older and may not have sent all of what the agent wants to do, so no number is taken: update Arbor there, or until then press Esc, then Enter, and answer in its pane"
 )
 
 func (s *remoteActState) notWhole() string {

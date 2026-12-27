@@ -54,6 +54,13 @@ func TestACodexQuestionNotAtItsUsualColumnIsReadButNotWhole(t *testing.T) {
 	}
 }
 
+func TestACodexCommandWhoseTopIsNotCapturedIsNotWhole(t *testing.T) {
+	_, cut, _ := strings.Cut(codexAsks("rm -rf first\necho step\nWould you like to run the following command?\n\n$ echo hi"), "$ rm -rf first\n")
+	if p := ParsePrompt(cut); !p.Answerable() || p.Whole {
+		t.Errorf("only the end of the command is on the screen: %+v", p)
+	}
+}
+
 func TestACodexEditIsNeverWhole(t *testing.T) {
 	p := ParsePrompt(codexEditPrompt)
 	if !p.Answerable() || !strings.Contains(strings.Join(p.Above(), "\n"), "1 +hi") {

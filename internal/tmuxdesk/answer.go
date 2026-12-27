@@ -105,8 +105,7 @@ type Prompt struct {
 	// file it is about), cleaned so that two captures of the same prompt are
 	// equal even when the cursor mark moved. Answering compares it.
 	Block string
-	// Refusal is, for PromptRefused, the notice to show. A PromptNone has one
-	// (RefusalUnread) when it is a question Arbor can't read all of.
+	// Refusal is, for PromptRefused, the notice to show.
 	Refusal string
 	// Whole is set when the whole question is in the capture: for
 	// PromptClaudeChoice, the dialog's top rule and its tab line ("☐ ...")
@@ -114,9 +113,6 @@ type Prompt struct {
 	// dialog (only its last lines in the capture) is never Whole: two of
 	// those can look the same while the parts above the cut differ, so
 	// answering several agents at once requires it (agentsview answer_all.go).
-	// For PromptCodexApproval, Block holds all that would be approved: never
-	// so for file edits, which Codex shows only once they are approved.
-	// The other kinds leave it false.
 	Whole bool
 	// PaneID is the pane the screen was read from. ParsePrompt leaves it
 	// empty; the caller that captured the pane sets it, and AnswerChoice
