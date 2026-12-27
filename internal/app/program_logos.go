@@ -24,6 +24,7 @@ const (
 const (
 	logoPassthroughNote = "set -g allow-passthrough on in tmux shows each program's logo as its mark (Arbor could not turn it on for its own pane)"
 	logoOwnOffNote      = "set -p allow-passthrough on in Arbor's tmux pane shows each program's logo as its mark (it is off on that pane, and Arbor leaves your choice alone)"
+	logoOldTmuxNote     = "logos in tmux need 3.3 or later"
 )
 
 const (
@@ -403,6 +404,8 @@ func (m *Model) logoPlanned(look logoLook) (logoPlan, string) {
 	switch {
 	case !p.note:
 		return p, ""
+	case look.passthrough == "":
+		return p, logoOldTmuxNote
 	case look.own:
 		return p, logoOwnOffNote
 	}
