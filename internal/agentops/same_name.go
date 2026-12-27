@@ -113,7 +113,7 @@ func (m *State) followsEnded(n *tree.Node) string {
 }
 
 func (m *State) belowShellWhy(n *tree.Node) string {
-	if n == nil || tracking.BindsByProcess(n) || n.Outside || !tracking.LiveClaim(n) {
+	if n == nil || n.Outside || !tracking.LiveClaim(n) {
 		return ""
 	}
 	for _, e := range m.host.ProjectAgents() {
