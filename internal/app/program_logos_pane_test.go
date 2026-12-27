@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"os/exec"
 	"slices"
 	"strings"
 	"testing"
@@ -24,13 +25,23 @@ type logoPane struct {
 	own     string
 	mark    bool
 	refuse  bool
+	late    int
 	unknown bool
 	zoomed  bool
 	clients []string
 	calls   []string
 }
 
-func (p *logoPane) run(_ context.Context, args ...string) (string, error) {
+func tmuxSaid(words string) error {
+	err := exec.Command("sh", "-c", "exit 1").Run()
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		exit.Stderr = []byte(words)
+	}
+	return err
+}
+
+func (p *logoPane) run(ctx context.Context, args ...string) (string, error) {
 	line := strings.Join(args, " ")
 	switch args[0] {
 	case "display-message":
@@ -45,6 +56,9 @@ func (p *logoPane) run(_ context.Context, args ...string) (string, error) {
 		for _, c := range p.clients {
 			out += "client\t" + c + "\n"
 		}
+		if p.own == "off" || p.own == "" && p.global == "off" {
+			p.mark = false
+		}
 		switch {
 		case p.unknown:
 		case p.own != "":
@@ -54,11 +68,17 @@ func (p *logoPane) run(_ context.Context, args ...string) (string, error) {
 		}
 		return out, nil
 	case "set-option":
-		p.calls = append(p.calls, line)
+		set, look, _ := strings.Cut(line, " ; display-message ")
+		p.calls = append(p.calls, set)
+		if p.late > 0 {
+			p.late--
+			return "", context.DeadlineExceeded
+		}
 		if p.refuse || p.own != "" {
-			return "", errors.New("refused")
+			return "", tmuxSaid("invalid option: allow-passthrough")
 		}
 		p.own, p.mark = "on", true
+		return p.run(ctx, "display-message", look)
 	case "if-shell":
 		p.calls = append(p.calls, line)
 		if p.mark && p.own == "on" {
@@ -243,6 +263,60 @@ func TestARefusalIsTriedOnceAndSaid(t *testing.T) {
 	logoRound(t, m)
 	if ui.LogoNote() != "" || !ui.ProgramLogosOn() {
 		t.Errorf("turned on by hand: note %q, on %v", ui.LogoNote(), ui.ProgramLogosOn())
+	}
+}
+
+func TestATimeoutIsNoRefusal(t *testing.T) {
+	p := &logoPane{global: "off", late: 2, clients: []string{kittyOnArbor}}
+	m, _ := logoPaneModel(t, p)
+	for try := 1; try <= 2; try++ {
+		msg := logoOpens(t, m)
+		if msg.ok || msg.refused || !m.logoQuiet(msg) {
+			t.Fatalf("try %d: %+v", try, msg)
+		}
+		m.logoQuietNext(msg)
+		if !m.theme.logos.missed || len(p.calls) != try || ui.LogoNote() != "" || strings.Contains(m.startNotice, "passthrough") {
+			t.Errorf("try %d: calls %q, note %q, notice %q", try, p.calls, ui.LogoNote(), m.startNotice)
+		}
+	}
+	msg := logoOpens(t, m)
+	logoShows(t, m, msg)
+	if !ui.ProgramLogosOn() || ui.LogoNote() != "" || strings.Contains(m.startNotice, "passthrough") {
+		t.Errorf("on %v, note %q, notice %q", ui.ProgramLogosOn(), ui.LogoNote(), m.startNotice)
+	}
+}
+
+func TestOnlyAnAnswerOfTmuxIsARefusal(t *testing.T) {
+	for _, c := range []struct {
+		err  error
+		want bool
+	}{
+		{tmuxSaid("invalid option: allow-passthrough"), true},
+		{tmuxSaid("no server running on /tmp/x"), false},
+		{tmuxSaid("error connecting to /tmp/x (Permission denied)"), false},
+		{context.DeadlineExceeded, false},
+		{exec.Command("sh", "-c", "kill -9 $$").Run(), false},
+	} {
+		if got := tmuxAnswered(c.err); got != c.want {
+			t.Errorf("%v: %v", c.err, got)
+		}
+	}
+}
+
+func TestOnByHandAfterOffByHandStays(t *testing.T) {
+	p := &logoPane{global: "off", clients: []string{kittyOnArbor}}
+	m, _ := logoPaneModel(t, p)
+	logoShows(t, m, logoOpens(t, m))
+	p.own = "off"
+	logoLookOnce(t, m)
+	if ui.LogoNote() != logoOwnOffNote {
+		t.Errorf("note %q", ui.LogoNote())
+	}
+	p.own = "on"
+	logoRound(t, m)
+	m.StopLogos()
+	if p.own != "on" {
+		t.Errorf("the person's on became %q", p.own)
 	}
 }
 

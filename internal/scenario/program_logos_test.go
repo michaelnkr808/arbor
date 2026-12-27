@@ -97,6 +97,19 @@ func TestArborTurnsPassthroughOnForItsPaneOnlyAndTakesItBackWhenItQuits(t *testi
 	}
 }
 
+func TestPassthroughSetByHandAfterArborsNoteStays(t *testing.T) {
+	d, pane := logoDesk(t)
+	d.Tmux("set-option", "-p", "-t", pane, "allow-passthrough", "off")
+	waitPaneOptions(d, pane, "Arbor to drop its mark", "allow-passthrough off")
+	d.Tmux("set-option", "-p", "-t", pane, "allow-passthrough", "on")
+	toList(d, pane)
+	d.Keys(pane, "q")
+	d.Wait("Arbor to quit", Timeout, paneDead(d, pane))
+	if left := paneOptions(d, pane); left != "allow-passthrough on" {
+		t.Errorf("the person's own value became %q", left)
+	}
+}
+
 func TestLettersSavedARestartedArborOffersPassthroughLogosAndOnePressShowsThem(t *testing.T) {
 	d, pane := open(t)
 	d.Keys(pane, "q")

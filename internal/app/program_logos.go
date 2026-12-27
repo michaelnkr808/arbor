@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -83,6 +84,7 @@ type logoState struct {
 	refused bool
 	back    bool
 	page    bool
+	missed  bool
 }
 
 type logoDoor struct {
@@ -95,16 +97,33 @@ type logoDoor struct {
 func (d *logoDoor) open() (logoLook, bool, bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	tried := !d.shut && d.wanted.Load()
-	if tried {
-		ctx, cancel := context.WithTimeout(context.Background(), logoTimeout)
-		defer cancel()
-		_, _ = logoTmux(ctx,
-			"set-option", "-p", "-o", "-t", d.pane, logoOption, "on", ";",
-			"set-option", "-p", "-t", d.pane, logoMark, "1")
+	if d.shut || !d.wanted.Load() {
+		return logoLook{}, false, false
 	}
-	look, ok := readLogoLook(d.pane)
-	return look, ok, tried && !(ok && look.passes())
+	ctx, cancel := context.WithTimeout(context.Background(), logoTimeout)
+	defer cancel()
+	out, err := logoTmux(ctx, append([]string{
+		"set-option", "-p", "-o", "-t", d.pane, logoOption, "on", ";",
+		"set-option", "-p", "-t", d.pane, logoMark, "1", ";",
+	}, logoLookArgs(d.pane)...)...)
+	switch {
+	case err == nil:
+		look, ok := parseLogoLook(out)
+		return look, ok, ok && !look.passes()
+	case tmuxAnswered(err):
+		look, ok := readLogoLook(d.pane)
+		return look, ok, ok && !look.passes()
+	}
+	return logoLook{}, false, false
+}
+
+func tmuxAnswered(err error) bool {
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() <= 0 {
+		return false
+	}
+	said := string(exit.Stderr)
+	return !strings.Contains(said, "no server running") && !strings.Contains(said, "error connecting to")
 }
 
 func (d *logoDoor) giveBack() {
@@ -245,7 +264,10 @@ func (m *Model) logoNext() tea.Cmd {
 		return nil
 	}
 	every := logoLookEvery
-	if l.ready {
+	switch {
+	case l.missed:
+		every = 2 * logoLookEvery
+	case l.ready:
 		every = logoLookShowing
 	}
 	return logoLookCmd(l.pane, every, l.lookGen)
@@ -272,15 +294,22 @@ func logoLookCmd(pane string, after time.Duration, gen int) tea.Cmd {
 func readLogoLook(pane string) (logoLook, bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), logoTimeout)
 	defer cancel()
-	out, err := logoTmux(ctx,
-		"display-message", "-p", "-t", pane, "own\t#{window_id}\t#{window_zoomed_flag}\t#{pane_active}", ";",
-		"list-windows", "-a", "-F", "link\t#{session_id}\t#{window_id}", ";",
-		"list-clients", "-F", "client\t#{client_pid}\t#{client_termname}\t#{window_id}\t#{session_id}", ";",
-		"show-options", "-pqA", "-t", pane, logoOption)
+	out, err := logoTmux(ctx, logoLookArgs(pane)...)
 	if err != nil {
 		return logoLook{}, false
 	}
 	return parseLogoLook(out)
+}
+
+func logoLookArgs(pane string) []string {
+	return []string{
+		"display-message", "-p", "-t", pane, "own\t#{window_id}\t#{window_zoomed_flag}\t#{pane_active}", ";",
+		"list-windows", "-a", "-F", "link\t#{session_id}\t#{window_id}", ";",
+		"list-clients", "-F", "client\t#{client_pid}\t#{client_termname}\t#{window_id}\t#{session_id}", ";",
+		"show-options", "-pqA", "-t", pane, logoOption, ";",
+		"if-shell", "-F", "-t", pane, "#{&&:#{" + logoMark + "},#{==:#{" + logoOption + "},off}}",
+		"set-option -p -q -u -t " + pane + " " + logoMark,
+	}
 }
 
 func parseLogoLook(out string) (logoLook, bool) {
@@ -399,6 +428,7 @@ func (m *Model) logoQuietNext(msg logoLookMsg) tea.Cmd {
 	if msg.gen != m.theme.logos.lookGen {
 		return nil
 	}
+	m.theme.logos.missed = msg.asked && !msg.ok
 	return m.logoNext()
 }
 
@@ -408,6 +438,7 @@ func (m *Model) logoLooked(msg logoLookMsg) tea.Cmd {
 	if msg.gen != l.lookGen {
 		return nil
 	}
+	l.missed = msg.asked && !msg.ok
 	if !m.logoWatching() {
 		m.logoOffer(msg)
 		return m.logoNext()

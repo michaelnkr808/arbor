@@ -6,7 +6,7 @@ to 64 by 64, centred on a transparent square. The file name is the program's id
 in Arbor, and `docs/logos.go` builds the files into the program.
 
 A file named after a program with `-light` at the end is drawn in place of the
-program's own where the background is light. Only a logo that would disappear
+program's own where Arbor knows the background is light. Only a logo that would disappear
 there has one.
 
 The logos belong to their companies and are not under this repository's licence.
