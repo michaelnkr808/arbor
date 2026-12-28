@@ -95,6 +95,8 @@ func (m *State) restartKeysRefusal(keys []string) string {
 		return paneOpenWords + " (Esc closes it); nothing was asked"
 	case m.listNotReadFor(m.rowsFor(keys)):
 		return agentListNotRead
+	case m.newStartUnderWay():
+		return startUnderWay + "; nothing was asked"
 	}
 	return ""
 }

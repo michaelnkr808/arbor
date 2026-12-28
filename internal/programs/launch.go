@@ -262,6 +262,8 @@ func (k Kind) Launch() Launch {
 	l.StripEnv = slices.Clone(l.StripEnv)
 	l.Resume = slices.Clone(l.Resume)
 	l.Fork = slices.Clone(l.Fork)
+	l.NewSession = slices.Clone(l.NewSession)
+	l.FirstTurn = slices.Clone(l.FirstTurn)
 	l.Models.List = slices.Clone(k.modelsArgs)
 	l.Models.Fixed = slices.Clone(l.Models.Fixed)
 	return l

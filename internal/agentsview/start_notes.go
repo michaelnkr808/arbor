@@ -148,6 +148,11 @@ func (m *State) noted(ctx context.Context, n workspace.StartNote, first *FirstMe
 		case !taken:
 			return err, false
 		case tmuxdesk.StartedNothing(err):
+			if refused := copyRefusedIn(err); refused != nil {
+				refused.token = token
+				book.end(token, false)
+				return err, false
+			}
 			if ws.DropStartNote(token) == nil {
 				book.forget(token)
 				return err, false
@@ -486,7 +491,7 @@ func holdsConversation(k programs.Kind, argv []string, conv string, exact bool) 
 	at := slices.IndexFunc(argv[:min(len(argv), 3)], func(w string) bool {
 		return slices.Contains([]string{k.Program, k.Process()}, filepath.Base(w))
 	})
-	if at < 0 || k.OneShot(argv[at:]) {
+	if at < 0 || k.OneShot(argv[at:]) || k.StartsACopy(argv[at:]) {
 		return false
 	}
 	holds := false

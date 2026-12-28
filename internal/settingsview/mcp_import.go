@@ -14,18 +14,22 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/michaelnkr808/arbor/internal/mcpview"
+	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/ui"
 	"github.com/michaelnkr808/arbor/internal/workspace"
 )
 
 var mcpImportLook = mcpview.ImportLookWithin
 
-var mcpImportEnv = func(home string) mcpview.ImportEnv {
+var mcpImportEnv = programsImportEnv
+
+func programsImportEnv(home string) mcpview.ImportEnv {
 	return mcpview.ImportEnv{
 		Home:           home,
 		CodexHome:      os.Getenv("CODEX_HOME"),
 		OpenCodeConfig: os.Getenv("OPENCODE_CONFIG"),
 		XDGConfigHome:  os.Getenv("XDG_CONFIG_HOME"),
+		GrokHome:       programs.ByID(programs.IDGrok).SettingsFolderSet(home),
 	}
 }
 

@@ -10,16 +10,13 @@ import (
 	"os/exec"
 	"strings"
 	"time"
-
-	"github.com/michaelnkr808/arbor/internal/programs"
 )
 
 const (
-	openCodeCopyTimeout     = 2 * time.Minute
-	openCodeCleanupTimeout  = 30 * time.Second
-	openCodeForkClockSlack  = 2 * time.Second
-	openCodeForkLookLimit   = 8
-	openCodeParentLookLines = 20
+	openCodeCopyTimeout    = 2 * time.Minute
+	openCodeCleanupTimeout = 30 * time.Second
+	openCodeForkClockSlack = 2 * time.Second
+	openCodeForkLookLimit  = 8
 )
 
 type programRun func(ctx context.Context, dir, program string, args ...string) (string, error)
@@ -33,14 +30,17 @@ func runProgramWith(env []string) programRun {
 		var out, errOut bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &out, &errOut
 		if err := cmd.Run(); err != nil {
-			said := strings.TrimSpace(errOut.String() + " " + out.String())
-			if said == "" {
-				return out.String(), err
-			}
-			return out.String(), fmt.Errorf("%w: %s", err, cutLine(said, 200))
+			return out.String(), withSaid(err, errOut.String()+" "+out.String())
 		}
 		return out.String(), nil
 	}
+}
+
+func withSaid(err error, said string) error {
+	if said = cutLine(said, 200); said == "" {
+		return err
+	}
+	return fmt.Errorf("%w: %s", err, said)
 }
 
 func cutLine(s string, n int) string {
@@ -60,46 +60,6 @@ func (d *Desk) programRunner(o StartOptions) programRun {
 		return d.runProgram
 	}
 	return runProgramWith(keyEnv(startKind(o.Program).Launch()))
-}
-
-func copiesSession(o StartOptions) bool {
-	return o.Fork != nil && startKind(o.Program).Learns(programs.ConversationNamed)
-}
-
-func (d *Desk) copyForFork(ctx context.Context, program string, o StartOptions) (bool, error) {
-	if !copiesSession(o) {
-		return false, nil
-	}
-	if d.OpenCodeConfigDir == "" {
-		return false, errors.New("Arbor's folder for OpenCode settings is not known, so the session can't be copied")
-	}
-	if why := d.parentBusy(ctx, o.Fork.Pane); why != "" {
-		return false, errors.New(why)
-	}
-	cctx, cancel := context.WithTimeout(ctx, openCodeCopyTimeout)
-	defer cancel()
-	if err := copyOpenCodeSession(cctx, d.programRunner(o), program, o.Dir, d.OpenCodeConfigDir, o.Fork.From, o.SessionID); err != nil {
-		return false, err
-	}
-	return true, nil
-}
-
-func (d *Desk) parentBusy(ctx context.Context, pane string) string {
-	if pane == "" {
-		return ""
-	}
-	screen, err := d.CapturePaneByID(ctx, pane, openCodeParentLookLines)
-	if err != nil {
-		return "Arbor can't read the screen of the OpenCode agent it branches from, so its session is not copied: " + cutLine(err.Error(), 120)
-	}
-	switch why := OpenCodeNotIdle(screen); why {
-	case "", OpenCodeDraftWhy:
-		return ""
-	case OpenCodeWorkingWhy:
-		return "The OpenCode agent it branches from is working right now, so its session is not copied; branch it once it is idle"
-	default:
-		return "The OpenCode agent it branches from is not idle at its box (" + why + "), so its session is not copied; branch it once it is idle"
-	}
 }
 
 func (d *Desk) dropCopy(ctx context.Context, program string, o StartOptions, startErr error) error {

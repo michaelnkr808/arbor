@@ -113,7 +113,7 @@ func (g *Git) UntrackedSize(ctx context.Context, dir string) (int64, error) {
 		return 0, ErrOutsideHome
 	}
 	real := realPath(dir)
-	if checked, err := g.checkWorktree(dir); err == nil {
+	if checked, err := g.checkWorktree(ctx, dir); err == nil {
 		real = checked
 	}
 	s, err := g.open(ctx, real)
@@ -143,7 +143,7 @@ type SnapshotResult struct {
 // never end up on a branch that may be pushed). Callers branch the child from
 // the returned commit.
 func (g *Git) Snapshot(ctx context.Context, worktree, parentName string) (*SnapshotResult, error) {
-	worktree, err := g.checkWorktree(worktree)
+	worktree, err := g.checkWorktree(ctx, worktree)
 	if err != nil {
 		return nil, err
 	}

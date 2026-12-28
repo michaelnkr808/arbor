@@ -89,7 +89,7 @@ Three keys move an agent's work along:
 - `u` folds a branch back into the agent it came from, after you confirm.
 - `P` ships an agent's work: it commits, pushes and opens a pull request.
 
-`w` pauses an agent and later brings it back. Branching and folding work on Claude Code, Codex and OpenCode agents for now; Arbor says so on the others.
+`w` pauses an agent and later brings it back. Branching works on Claude Code, Codex, OpenCode and Grok Build agents for now, and folding on Claude Code, Codex and OpenCode agents; Arbor says so on the others.
 
 ## Quitting and coming back
 

@@ -78,6 +78,50 @@ question:
    parent's), and removes the settings file and the composed prompt that start
    wrote for it. Only an OpenCode agent Arbor started with a session id of its
    own can be branched, and only while its pane is listed.
+   A Grok Build agent is copied by Grok Build itself, and into a worktree Grok
+   Build makes: it would keep a copy in the parent's folder otherwise. So step 2
+   is different here. Arbor starts, in the parent's folder, `grok
+   --worktree=<name> --worktree-ref=<the snapshot's commit> --resume <the
+   parent's id>` on the parent's model and effort, with no message. The worktree
+   is in Grok Build's own folder, `~/.grok/worktrees/<a part Grok Build
+   makes>/<name>` (or under `GROK_HOME` when you set it), not in Arbor's home.
+   Arbor learns that folder and the copy's session id from Grok Build's own list
+   of open sessions, by the process it just started; it never works them out.
+   Then it checks the folder: directly in Grok Build's worktrees folder with no
+   link on the way, a linked worktree of this project's repository by git's own
+   list, not the parent's folder, with the name Arbor asked for, at the
+   snapshot's commit, on no branch yet. Only then does it make the branch
+   `arbor/<name>` there, record the folder, the branch and the id, and type your
+   instruction through the same check `r` uses. When Grok Build is not at an
+   empty box by then (it asks something, say), Arbor keeps the instruction as a
+   held message, which goes in once it is.
+   When a check fails, or the list names no copy within two minutes (a Grok
+   Build too old for `--worktree` just ends), Arbor types nothing, stops only the
+   process it just started, leaves the parent as it was, and says why and which
+   `grok worktree rm <name>` takes a worktree left behind away. The whole reason,
+   the worktree's place and your instruction go to the daily log. A copy listed
+   in one wrong folder for ten seconds is refused then, not after two minutes. When Arbor itself stops before that check is done, the next Arbor says so
+   and how the worktree is named that may be left. If the copy still runs, it gets
+   its row back, but not your instruction (the log keeps it): end that copy and
+   branch again. The same rules as for OpenCode hold for the parent: only one Arbor
+   started with a session id of its own (or branched), only while its pane is
+   listed, and only while its screen shows it idle at its box (a draft is fine).
+   From then on the branch is an agent like any other: `w`, `:restart`,
+   `:close`, `P`, `D` and `d` work on it in that folder. If Grok Build or you
+   remove the folder, Arbor can't put it back, as only Grok Build makes such a
+   worktree: `w` says so, and what was committed is on the `arbor/<name>` branch.
+   For OpenCode and Grok Build, Arbor copies the session the agent's screen
+   shows, found the way `w` finds it, not merely the one on its record. It looks
+   at `b`, at Enter and right before the copy. When it can't tell which session
+   is shown, or the agent moved to another one after `b` (with `/new`, say),
+   nothing is branched and Arbor says why. So `b` refuses an OpenCode agent
+   wherever `w` does: with OpenCode's terminal titles off, in a used session
+   that has no title, or with two sessions of one name in the folder. Right
+   after `/new` in Grok Build, before any message, its list still names only the
+   old session, and that is the one copied: send a message first to branch the
+   new one.
+   Antigravity and Muse Code can copy a conversation too, but Arbor hasn't built
+   branching them yet, so `b` on one says so.
 
 **Large new files.** Before anything is written (before the snapshot), Arbor
 adds up the new, unignored files the snapshot would carry (with a read-only check that runs git with the same hardening as every other git call:
@@ -240,7 +284,14 @@ is checked when you press `u` and again right before the merge, and the question
 and branch. Every saved folder and branch is checked again before git
 writes anything: the child's (and an agent parent's) folder must be exactly
 `<home>/worktrees/<project id>/<name>` on the branch `arbor/<name>`, and the
-child's folder must still be on that branch. A session file edited to point
+child's folder must still be on that branch. The one other folder Arbor takes is
+a worktree an agent's own program made for the branch (Grok Build only, see
+[Agent branches](#agent-branches)), by one rule: directly in that program's
+worktrees folder, listed by git as a linked worktree of this repository, and on
+the `arbor/<name>` branch the record names. When it is on another branch (or on
+none, as in the middle of a rebase), Arbor says so and leaves it alone until it is
+back. Arbor does not take such a folder away yet, since `u` is not built for Grok
+Build: when you are done with it, run `grok worktree rm <name>` yourself. A session file edited to point
 elsewhere is refused.
 
 **A top-level worktree agent** has no parent agent, so the pane offers two

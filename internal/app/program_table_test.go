@@ -148,7 +148,8 @@ func actionCells() map[programs.Action]ability {
 			yes: shown(
 				byTest("internal/agentsview.TestAgentBranchOrderForkArgsAndNesting", claudeID),
 				byTest("internal/agentsview.TestBForksTheConversationACodexResumedByHandIsIn", codexID),
-				byTest("internal/agentsview.TestAnOpenCodeAgentBranchesIntoANewSessionOfArborsOnItsModel", openCodeID)),
+				byTest("internal/agentsview.TestAnOpenCodeAgentBranchesIntoANewSessionOfArborsOnItsModel", openCodeID),
+				byTest("internal/agentsview.TestAGrokBuildAgentBranchesWithNoSessionIDOfArbors", grokID)),
 			no: cell{try: pressed("b", "idle", nil)}},
 		programs.Fold: {name: "fold",
 			yes: shown(

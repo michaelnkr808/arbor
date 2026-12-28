@@ -671,7 +671,7 @@ func protoFixed32(b []byte, num int) (uint32, bool) {
 }
 
 func GrokUsageFile(home, session string) string {
-	return filepath.Join(home, ".grok", "agent-host", "sessions", session, "usage.json")
+	return grokSessionFile(home, session, "usage.json")
 }
 
 type grokCounts struct {

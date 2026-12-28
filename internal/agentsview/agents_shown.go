@@ -6,10 +6,12 @@ import (
 	"sync"
 	"time"
 
+	"github.com/michaelnkr808/arbor/internal/gitwork"
 	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/sqlread"
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
 	"github.com/michaelnkr808/arbor/internal/tokens"
+	"github.com/michaelnkr808/arbor/internal/tree"
 )
 
 const shownTimeout = 5 * time.Second
@@ -44,6 +46,17 @@ func (m *State) ShownSession(ctx context.Context, a ShownAsk) (id, why string) {
 		return "", "tmux did not give its pane's title"
 	}
 	return tokens.OpenCodeShown(tokens.OpenCodeDB(m.host.UserHome()), tokens.OpenCodeScreen{Dir: a.Dir, Own: a.Own, Title: titles[a.Pane], Since: a.Since, Taken: a.Taken, Past: a.Past})
+}
+
+type copyHost interface {
+	SessionToCopy(projectID string, n *tree.Node, was string) (id, why string, still func() string)
+}
+
+func (m *State) sessionToCopy(projectID string, n *tree.Node, was string) (id, why string, still func() string) {
+	if h, ok := m.host.(copyHost); ok {
+		return h.SessionToCopy(projectID, n, was)
+	}
+	return n.ResumeID, "", nil
 }
 
 func grokLook(ctx context.Context, desk *tmuxdesk.Desk, pane string) func() (tokens.GrokLook, bool) {
@@ -117,6 +130,20 @@ func markShownSessions(ctx context.Context, desk *tmuxdesk.Desk, memo *shownMemo
 			}
 		}
 		basic[i].shownFrom = own
-		basic[i].shown, _ = tokens.GrokShown(home, own, runsIn(p.proc, parents), grokLook(ctx, desk, p.PaneID))
+		runs := runsIn(p.proc, parents)
+		basic[i].shown, _ = tokens.GrokShown(home, own, runs, grokLook(ctx, desk, p.PaneID))
+		if dir := madeFolderOf(home, basic[i].shown, runs); dir != "" {
+			basic[i].Path = dir
+		}
 	}
+}
+
+func madeFolderOf(home, id string, runs func(int) bool) string {
+	open, _ := tokens.GrokOpenIn(home, runs)
+	for _, o := range open {
+		if o.Session == id && gitwork.InMadeRoot(o.Cwd) {
+			return o.Cwd
+		}
+	}
+	return ""
 }
