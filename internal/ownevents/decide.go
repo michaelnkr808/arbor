@@ -3,7 +3,10 @@ package ownevents
 import (
 	"errors"
 	"os"
+	"time"
 )
+
+const helperCounts = 30 * time.Minute
 
 type State string
 
@@ -24,6 +27,7 @@ const (
 
 type Seen struct {
 	Session    string
+	Now        time.Time
 	Runs       func(pid int) bool
 	ScreenOnly bool
 }
@@ -31,7 +35,7 @@ type Seen struct {
 type Said struct {
 	State      State
 	Failed     bool
-	HelperLast bool
+	SecondLook bool
 }
 
 func Decide(l Log, err error, seen Seen) (said Said, screen string) {
@@ -53,7 +57,7 @@ func Decide(l Log, err error, seen Seen) (said Said, screen string) {
 	case !l.inFamily(l.last, seen.Session):
 		return Said{}, OtherSession
 	}
-	working := false
+	working, ranOut := false, false
 	for id, s := range l.sessions {
 		if !l.inFamily(id, seen.Session) {
 			continue
@@ -61,7 +65,10 @@ func Decide(l Log, err error, seen Seen) (said Said, screen string) {
 		if len(s.asks) > 0 {
 			return Said{State: Asking}, ""
 		}
-		working = working || s.turn == Started
+		if s.turn == Started {
+			counts := id == seen.Session || s.helperCounts(seen.Now)
+			working, ranOut = working || counts, ranOut || !counts
+		}
 	}
 	if working {
 		return Said{State: Working}, ""
@@ -70,5 +77,9 @@ func Decide(l Log, err error, seen Seen) (said Said, screen string) {
 	if s == nil || s.turn == "" {
 		return Said{}, NoEvent
 	}
-	return Said{State: Idle, Failed: s.turn == Failed, HelperLast: l.last != seen.Session}, ""
+	return Said{State: Idle, Failed: s.turn == Failed, SecondLook: ranOut || l.last != seen.Session}, ""
+}
+
+func (s *session) helperCounts(now time.Time) bool {
+	return !s.turnAt.After(now) && now.Sub(s.turnAt) < helperCounts
 }

@@ -19,7 +19,7 @@ func TestOnlyAProgramWithAReporterReportsItsOwnEvents(t *testing.T) {
 
 func TestAReporterReadsOnlyIDsFromAnEvent(t *testing.T) {
 	read := regexp.MustCompile(`\bd\.([A-Za-z.]+)`)
-	allowed := map[string]bool{"sessionID": true, "parentID": true, "id": true, "requestID": true, "form.sessionID": true, "form.id": true, "shell.id": true}
+	allowed := map[string]bool{"sessionID": true, "parentID": true, "id": true, "requestID": true, "form.sessionID": true, "form.id": true}
 	for _, k := range All() {
 		for _, m := range read.FindAllStringSubmatch(k.Reporter().Text, -1) {
 			if !allowed[m[1]] {

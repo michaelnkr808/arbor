@@ -5,7 +5,7 @@ const limit = 64 * 1024
 const remembered = 500
 const endedKept = 50
 const parentsKept = 100
-const plain = /^[A-Za-z0-9_-]{1,80}$/
+const isID = (v) => typeof v === "string" && /^[A-Za-z0-9_-]{1,80}$/.test(v)
 const ends = ["finished", "failed", "stopped"]
 
 const reports = {
@@ -26,14 +26,14 @@ const needsID = ["asked", "answered"]
 
 function understood(r) {
   return (
-    plain.test(r.session) &&
-    (r.parent === undefined || plain.test(r.parent)) &&
-    (needsID.includes(r.event) ? plain.test(r.id) : r.id === undefined)
+    isID(r.session) &&
+    (r.parent === undefined || isID(r.parent)) &&
+    (needsID.includes(r.event) ? isID(r.id) : r.id === undefined)
   )
 }
 
 function lineOf(report, at) {
-  return JSON.stringify({ v: 1, pid: process.pid, at: Math.round(at), ...report }) + "\n"
+  return JSON.stringify({ v: 1, pid: process.pid, at: Math.floor(at), ...report }) + "\n"
 }
 
 function writer(path) {
@@ -169,7 +169,7 @@ function writer(path) {
       if (silent || seen.has(e.id)) return
       guarded(() => {
         const report = reports[e.type](e.data)
-        if (!plain.test(e.id) || !understood(report)) throw new Error("not understood")
+        if (!isID(e.id) || !understood(report)) throw new Error("not understood")
         seen.add(e.id)
         if (seen.size > remembered) seen.delete(seen.values().next().value)
         const line = lineOf(report, e.created)

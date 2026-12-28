@@ -44,7 +44,7 @@ func rows(events ...[]string) string {
 func ev(event Event, rest ...string) []string { return append([]string{string(event)}, rest...) }
 
 func onShow(session string) Seen {
-	return Seen{Session: session, Runs: func(pid int) bool { return pid == reporterPID }}
+	return Seen{Session: session, Now: clock.Add(time.Minute), Runs: func(pid int) bool { return pid == reporterPID }}
 }
 
 func TestWhichSourceWins(t *testing.T) {
@@ -73,7 +73,7 @@ func TestWhichSourceWins(t *testing.T) {
 		{"its helper finished", rows(started, ev(Made, child, "", mine), ev(Started, child), ev(Finished, child)), onShow(mine), Said{State: Working}, ""},
 		{"it finished while its helper works", rows(started, ev(Made, child, "", mine), ev(Started, child), ev(Finished, mine)), onShow(mine), Said{State: Working}, ""},
 		{"it failed while its helper works", rows(started, ev(Made, child, "", mine), ev(Started, child), ev(Failed, mine)), onShow(mine), Said{State: Working}, ""},
-		{"its helper finished after it", rows(started, ev(Made, child, "", mine), ev(Started, child), ev(Finished, mine), ev(Finished, child)), onShow(mine), Said{State: Idle, HelperLast: true}, ""},
+		{"its helper finished after it", rows(started, ev(Made, child, "", mine), ev(Started, child), ev(Finished, mine), ev(Finished, child)), onShow(mine), Said{State: Idle, SecondLook: true}, ""},
 		{"it went on with what its helper found", rows(started, ev(Made, child, "", mine), ev(Started, child), ev(Finished, mine), ev(Finished, child), started, ev(Finished, mine)), onShow(mine), Said{State: Idle}, ""},
 
 		{"no file", "", onShow(mine), Said{}, NoEvent},
@@ -129,6 +129,35 @@ func TestAClockThatJumpsChangesNoState(t *testing.T) {
 		l, err = Parse([]byte(text))
 		if got, screen := Decide(l, err, onShow(mine)); got.State != Idle || screen != "" {
 			t.Errorf("finished after a jump of %v: %+v %q", jump, got, screen)
+		}
+	}
+}
+
+func TestAHelperCountsAsWorkingForHalfAnHour(t *testing.T) {
+	begun := ev(Started, mine)
+	helper := row(0, reporterPID, Made, child, "", mine) + row(time.Hour, reporterPID, Started, child)
+	noStart := row(0, reporterPID, Made, child, "", mine) + fmt.Sprintf("{\"v\":1,\"pid\":%d,\"event\":\"started\",\"session\":%q}\n", reporterPID, child)
+	over := row(time.Hour, reporterPID, Finished, mine)
+	for _, c := range []struct {
+		name string
+		file string
+		age  time.Duration
+		want Said
+	}{
+		{"just before", helper + over, 30*time.Minute - time.Millisecond, Said{State: Working}},
+		{"just after", helper + over, 30 * time.Minute, Said{State: Idle, SecondLook: true}},
+		{"a start in the future", helper + over, -time.Millisecond, Said{State: Idle, SecondLook: true}},
+		{"a start with no time", noStart + over, 0, Said{State: Idle, SecondLook: true}},
+		{"after it failed", helper + row(time.Hour, reporterPID, Failed, mine), 30 * time.Minute, Said{State: Idle, Failed: true, SecondLook: true}},
+		{"its open question goes on counting", helper + row(time.Hour, reporterPID, Asked, child, "per_1") + over, 48 * time.Hour, Said{State: Asking}},
+		{"the turn of the session on show has no limit", helper, 48 * time.Hour, Said{State: Working}},
+		{"a newer turn of the helper counts from its own start", helper + over + row(2*time.Hour, reporterPID, Started, child), 80 * time.Minute, Said{State: Working}},
+	} {
+		seen := onShow(mine)
+		seen.Now = clock.Add(time.Hour + c.age)
+		l, err := Parse([]byte(rows(begun) + c.file))
+		if got, screen := Decide(l, err, seen); got != c.want || screen != "" {
+			t.Errorf("%s: got %+v, the screen decides because %q, want %+v", c.name, got, screen, c.want)
 		}
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/programs"
@@ -19,6 +20,8 @@ const (
 	eventsPane     = 100
 	eventsReporter = 102
 )
+
+func eventsClock() time.Time { return time.UnixMilli(1000) }
 
 func eventLines(pid int, events ...string) string {
 	text := fmt.Sprintf("{\"v\":1,\"pid\":%d,\"at\":1,\"event\":\"begin\"}\n", pid)
@@ -107,7 +110,7 @@ func TestThePollTakesAnAgentsOwnEventsBeforeItsScreen(t *testing.T) {
 			question := tmuxdesk.Question{About: "Run it?"}
 			was := CodexPane{Name: "a", Runtime: reportingRuntime(t), PaneID: "%1", proc: eventsPane, State: c.screen, Failed: c.failed, NotIdle: "why", Asks: "asks", Question: question, Unread: true, shownFrom: c.shownFrom, shown: c.shown, unreported: c.unreported}
 			panes := []CodexPane{was}
-			takeOwnEvents(context.Background(), eventsDesk(c.psFails), ws, panes, func(string) string { return own })
+			takeOwnEvents(context.Background(), eventsDesk(c.psFails), ws, panes, func(string) string { return own }, eventsClock)
 			got := panes[0]
 			if got.State != c.state || got.Failed != c.wantFailed || got.told != c.told {
 				t.Errorf("state %q failed %v told %v, want %q %v %v", got.State, got.Failed, got.told, c.state, c.wantFailed, c.told)
@@ -124,7 +127,7 @@ func TestOnlyAProgramWithAReporterIsReadFromItsEvents(t *testing.T) {
 	putEvents(t, ws, "a", eventLines(eventsReporter, "started ses_own"))
 	for _, k := range programs.All() {
 		panes := []CodexPane{{Name: "a", Runtime: k.Runtime, proc: eventsPane, State: CodexIdle}}
-		takeOwnEvents(context.Background(), eventsDesk(false), ws, panes, func(string) string { return "ses_own" })
+		takeOwnEvents(context.Background(), eventsDesk(false), ws, panes, func(string) string { return "ses_own" }, eventsClock)
 		if panes[0].told != k.Reporter().Set() {
 			t.Errorf("%s: told %v", k.Name, panes[0].told)
 		}
@@ -215,7 +218,7 @@ func TestAnAgentWhoseHelperWorksIsNotFinished(t *testing.T) {
 			p := ocPane(CodexIdle)
 			p.proc = eventsPane
 			panes := []CodexPane{p}
-			takeOwnEvents(context.Background(), eventsDesk(false), ws, panes, func(string) string { return own })
+			takeOwnEvents(context.Background(), eventsDesk(false), ws, panes, func(string) string { return own }, eventsClock)
 			got = append(got, fmt.Sprint(eventKinds(m, panes...)))
 		}
 		if strings.Join(got, " ") != c.want {

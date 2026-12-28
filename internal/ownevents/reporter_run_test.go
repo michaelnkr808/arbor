@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/michaelnkr808/arbor/internal/programs"
 )
@@ -17,6 +18,7 @@ type sent struct {
 	Type    string         `json:"type"`
 	Created int64          `json:"created"`
 	Data    map[string]any `json:"data"`
+	noID    bool
 }
 
 func turn(word, session string) sent {
@@ -55,7 +57,10 @@ func runReporter(t *testing.T, node string, events []sent) string {
 	t.Helper()
 	dir := t.TempDir()
 	for i := range events {
-		events[i].ID, events[i].Created = fmt.Sprintf("evt_%d", i), int64(1000+i)
+		events[i].Created = int64(1000 + i)
+		if !events[i].noID {
+			events[i].ID = fmt.Sprintf("evt_%d", i)
+		}
 	}
 	data, err := json.Marshal(events)
 	if err != nil {
@@ -76,17 +81,57 @@ func runReporter(t *testing.T, node string, events []sent) string {
 	return out
 }
 
-func decideAll(t *testing.T, path, session string) (Said, string) {
+func decideAll(t *testing.T, path, session string, now time.Time) (Said, string) {
 	t.Helper()
 	l, err := Read(path)
-	return Decide(l, err, Seen{Session: session, Runs: func(pid int) bool { return pid == l.PID }})
+	return Decide(l, err, Seen{Session: session, Now: now, Runs: func(pid int) bool { return pid == l.PID }})
 }
 
-func TestWhatTheReporterWritesIsReadAsItHappened(t *testing.T) {
+func nodeProgram(t *testing.T) string {
+	t.Helper()
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node is needed to run the reporter; TestAShortenedFileKeepsItsOpenQuestion reads a recorded file without it")
 	}
+	return node
+}
+
+func TestAHelpersStartIsKeptWhenTheFileIsShortened(t *testing.T) {
+	node := nodeProgram(t)
+	events := append([]sent{makes(mine, ""), turn("started", mine), makes(child, mine), turn("started", child)}, manyHelpers(mine)...)
+	path := runReporter(t, node, append(events, turn("succeeded", mine)))
+	if data, err := os.ReadFile(path); err != nil || strings.Contains(string(data), "\"ses_helper0\"") {
+		t.Fatalf("the file was never shortened: %v", err)
+	}
+	began := time.UnixMilli(1003)
+	for age, want := range map[time.Duration]Said{
+		helperCounts - time.Millisecond: {State: Working},
+		helperCounts:                    {State: Idle, SecondLook: true},
+	} {
+		if got, screen := decideAll(t, path, mine, began.Add(age)); got != want || screen != "" {
+			t.Errorf("after %v: got %+v, the screen decides because %q, want %+v", age, got, screen, want)
+		}
+	}
+}
+
+func TestAnEventWithAMissingIDLeavesItToTheScreen(t *testing.T) {
+	node := nodeProgram(t)
+	noID := turn("started", mine)
+	noID.noID = true
+	for name, e := range map[string]sent{
+		"the event's own": noID,
+		"the session's":   {Type: "session.execution.started", Data: map[string]any{}},
+		"the question's":  {Type: "permission.asked", Data: map[string]any{"sessionID": mine}},
+	} {
+		path := runReporter(t, node, []sent{turn("started", mine), e})
+		if got, screen := decideAll(t, path, mine, time.UnixMilli(10_000)); screen != NoEvent {
+			t.Errorf("%s: got %+v, the screen decides because %q", name, got, screen)
+		}
+	}
+}
+
+func TestWhatTheReporterWritesIsReadAsItHappened(t *testing.T) {
+	node := nodeProgram(t)
 	begun := []sent{makes(mine, ""), turn("started", mine)}
 	for _, c := range []struct {
 		name  string
@@ -124,7 +169,7 @@ func TestWhatTheReporterWritesIsReadAsItHappened(t *testing.T) {
 				if shortened := !strings.Contains(string(data), "\"ses_helper0\""); long && !shortened {
 					t.Error("the file was never shortened")
 				}
-				if got, screen := decideAll(t, path, mine); got != c.want || screen != "" {
+				if got, screen := decideAll(t, path, mine, time.UnixMilli(10_000)); got != c.want || screen != "" {
 					t.Errorf("got %+v, the screen decides because %q, want %+v", got, screen, c.want)
 				}
 			})
@@ -134,7 +179,7 @@ func TestWhatTheReporterWritesIsReadAsItHappened(t *testing.T) {
 
 func TestAShortenedFileKeepsItsOpenQuestion(t *testing.T) {
 	path := filepath.Join("testdata", "shortened.jsonl")
-	if got, screen := decideAll(t, path, mine); got != (Said{State: Asking}) || screen != "" {
+	if got, screen := decideAll(t, path, mine, time.UnixMilli(10_000)); got != (Said{State: Asking}) || screen != "" {
 		t.Errorf("got %+v, the screen decides because %q", got, screen)
 	}
 }

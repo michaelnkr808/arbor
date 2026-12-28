@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"regexp"
+	"time"
 
 	"github.com/michaelnkr808/arbor/internal/workspace"
 )
@@ -39,6 +40,7 @@ var (
 type line struct {
 	Version int    `json:"v"`
 	PID     int    `json:"pid"`
+	At      int64  `json:"at"`
 	Event   Event  `json:"event"`
 	Session string `json:"session"`
 	Parent  string `json:"parent"`
@@ -46,8 +48,9 @@ type line struct {
 }
 
 type session struct {
-	turn Event
-	asks map[string]bool
+	turn   Event
+	turnAt time.Time
+	asks   map[string]bool
 }
 
 type Log struct {
@@ -126,7 +129,7 @@ func (l *Log) take(n line) bool {
 		l.parents[n.Session] = n.Parent
 		return plain.MatchString(n.Parent)
 	case Started, Finished, Failed, Stopped:
-		s.turn = n.Event
+		s.turn, s.turnAt = n.Event, time.UnixMilli(n.At)
 		clear(s.asks)
 		return true
 	case Asked:
