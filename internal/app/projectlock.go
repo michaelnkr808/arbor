@@ -327,9 +327,10 @@ var heldKeys = map[string]bool{
 // heldKeyRefused is the key choke point: while the project is held
 // elsewhere, only keys that change nothing get through. In a question, a
 // panel, a picker, the reply box or Settings only Esc does (it closes them);
-// in the inbox moving and Tab do too. A box for an agent on another computer
-// takes every key, since it changes nothing here. It reports whether the key
-// was refused.
+// in the inbox moving and Tab do too. What is typed into a text box always
+// reaches it (typesInto); the Enter that sends it is refused. A box for an
+// agent on another computer takes every key, since it changes nothing here. It
+// reports whether the key was refused.
 func (m *Model) heldKeyRefused(msg tea.KeyMsg) bool {
 	if !m.hold.elsewhere {
 		return false
@@ -338,7 +339,7 @@ func (m *Model) heldKeyRefused(msg tea.KeyMsg) bool {
 	switch {
 	case m.switcherOpen(), m.helpOpen, m.line.open(), m.agents.FoldPrefixPending(), m.motion.chordEnd(key):
 		return false // picking a project, the key list, a typed line, the second key of z or g
-	case m.anyHolds(ofRemote):
+	case m.anyHolds(ofRemote), m.typesInto(msg):
 		return false
 	case m.agents.LabelWaiting() != "" && ui.IsLabelKey(key):
 		return false // the second letter of a label

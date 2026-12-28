@@ -217,7 +217,7 @@ func (m *Model) gateTrack(byKey bool) {
 
 func (m *Model) answerCloseHolds(k tea.KeyMsg) bool {
 	g := &m.gate
-	if !g.closed {
+	if !g.closed || m.typesInto(k) {
 		return false
 	}
 	if m.agents.AnswerModeOn() || g.closedDrawn && m.oneNow().Sub(g.closedAt) >= common.AnswerHold {
@@ -246,6 +246,18 @@ func (m *Model) gateDrawn() {
 
 func editsText(k tea.KeyMsg) bool {
 	return slices.Contains([]tea.KeyType{tea.KeyRunes, tea.KeySpace, tea.KeyBackspace, tea.KeyDelete, tea.KeyLeft, tea.KeyRight, tea.KeyEsc}, k.Type)
+}
+
+var typesOrAsks = keysOfKind(kindText, kindAsk)
+
+func (m *Model) typesInto(k tea.KeyMsg) bool {
+	switch {
+	case editsText(k), k.Type == tea.KeyEnter && k.Alt:
+	case slices.Contains([]tea.KeyType{tea.KeyUp, tea.KeyDown, tea.KeyHome, tea.KeyEnd, tea.KeyCtrlA, tea.KeyCtrlE, tea.KeyCtrlH, tea.KeyCtrlJ, tea.KeyCtrlK, tea.KeyCtrlU, tea.KeyCtrlW}, k.Type):
+	default:
+		return false
+	}
+	return m.replyWait.on || m.firstHolding(typesOrAsks).kind() == kindText
 }
 
 func (m *Model) answerRefused(k tea.KeyMsg) bool {
