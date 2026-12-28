@@ -483,5 +483,5 @@ func RemotePaneUnsent(r Row) string {
 // remoteNeedsYou reports whether a remote agent row needs you, the same test
 // the local rows get (a faint row never does).
 func remoteNeedsYou(r Row) bool {
-	return r.Remote != nil && !r.Dim && !r.Remote.CrewWorker && r.Warn && r.Rank == RankNeedsYou
+	return r.Remote != nil && r.NeedsYou()
 }

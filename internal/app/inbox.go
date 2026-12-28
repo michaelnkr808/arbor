@@ -116,22 +116,14 @@ func (m *Model) inboxShowing() bool {
 // ---- what is in it ----
 
 // inboxNeeds are the agents that need you, with the list's own test
-// (oneNeedsYou, the pinned section's), over every project's rows with the
+// (Row.NeedsYou, the pinned section's), over every project's rows with the
 // folds ignored. Another machine's agents are in too, marked with its name
 // (inboxRemoteNeed); a faint row of a machine that is not connected is not.
 func (m *Model) inboxNeeds() []inboxview.Item {
 	rows := m.agents.InboxRows()
-	where := map[string]string{}
-	for _, r := range rows {
-		if r.Head && r.Remote == nil {
-			where[r.ProjectID] = projectLabel(r)
-		}
-	}
+	where := projectLabels(rows)
 	var out []inboxview.Item
-	for _, r := range rows {
-		if !oneNeedsYou(r) {
-			continue
-		}
+	for _, r := range agentsview.NeedYou(rows) {
 		if r.Remote != nil {
 			out = append(out, m.inboxRemoteNeed(r))
 			continue

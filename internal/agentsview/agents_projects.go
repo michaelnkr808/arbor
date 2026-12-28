@@ -142,11 +142,12 @@ const (
 // project shows (agentRowsWith), Other only when it has agents. A project
 // with nothing in it is just its heading. A project with others inside it
 // (hasChildren) shows too, the children's blocks after its heading. inside is what the heading
-// counts: the project's own agents and those of every project inside it.
+// counts: the project's own agents and those of every project inside it. waits
+// says that one of them needs you, also one behind a closed workers line.
 // Every row of the block remembers its project, so c, a and the fold keys
 // know where the cursor is. honorFolds false lays the block out open even
 // when it is folded (enter on a folded heading needs to see inside).
-func (m *State) projectBlock(id, title string, items, inside []Row, hasChildren, always, honorFolds bool) []Row {
+func (m *State) projectBlock(id, title string, items, inside []Row, waits, hasChildren, always, honorFolds bool) []Row {
 	if len(items) == 0 && !always && !hasChildren {
 		return nil
 	}
@@ -159,6 +160,9 @@ func (m *State) projectBlock(id, title string, items, inside []Row, hasChildren,
 	head.AgentRow = ui.AgentRow{Header: true, Name: title, Fold: mark}
 	if agents := withoutWorkers(inside); len(agents) > 0 { // a lead's workers are not agents of their own here
 		rank := worstRank(agents)
+		if waits {
+			rank = RankNeedsYou
+		}
 		head.Summary = common.Plural(len(agents), "agent") + " · " + rankWords(rank)
 		head.ShortSummary = strconv.Itoa(len(agents)) + " · " + rankWords(rank)
 		head.Warn = rank <= RankQuiet
@@ -329,13 +333,16 @@ func (m *State) agentsFold(op string) {
 
 // PointAgentsAt moves the Agents cursor to the row with this key, if it is
 // listed.
-func (m *State) PointAgentsAt(key string) {
+func (m *State) PointAgentsAt(key string) { m.pointAt(key) }
+
+func (m *State) pointAt(key string) bool {
 	for i, r := range m.AgentRows() {
 		if r.Key == key {
 			m.agents.Cursor, m.agents.CursorKey = i, key
-			return
+			return true
 		}
 	}
+	return false
 }
 
 // agentsEnterHeading is enter on a project heading: it jumps to the agent in

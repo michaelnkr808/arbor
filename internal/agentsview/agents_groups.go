@@ -51,10 +51,14 @@ func (m *State) ancestorsOf(id string) []string {
 func (m *State) InFoldedProject(key string) bool {
 	for _, r := range m.agentRowsWith(false) {
 		if r.Key == key {
-			return m.isFolded(r.ProjectID) || slices.ContainsFunc(m.ancestorsOf(r.ProjectID), m.isFolded)
+			return m.underFold(r.ProjectID)
 		}
 	}
 	return false
+}
+
+func (m *State) underFold(id string) bool {
+	return m.isFolded(id) || slices.ContainsFunc(m.ancestorsOf(id), m.isFolded)
 }
 
 // projectWithin reports whether project id is ancestor itself or inside it, at any depth.

@@ -1321,7 +1321,7 @@ func (m *State) giveBackGone(why, kept string, box, reopen bool) {
 }
 
 func (m *State) listed(name string) bool {
-	for _, row := range m.AgentRows() {
+	for _, row := range m.InboxRows() {
 		if row.TmuxName == name {
 			return true
 		}
