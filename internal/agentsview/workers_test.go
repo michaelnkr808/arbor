@@ -163,6 +163,7 @@ func TestArborWorkersAreFoldedUnderTheirParent(t *testing.T) {
 	}
 	needy := row("w2")
 	needy.Rank = RankNeedsYou
+	needy.Warn = true
 	rows := []Row{row("w1"), row("boss"), row("other"), needy}
 	keys := func(rows []Row) []string {
 		var out []string
