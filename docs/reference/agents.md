@@ -704,8 +704,8 @@ agent Arbor can see is filed under the project whose
 folder it works in. Each project has a heading row, and the cursor can rest on
 it. The heading shows `▼` (open) or `▸` (folded), the project's name, how many
 agents it holds and the most urgent state among them in words, in this order:
-needs you, working, idle, finished. An agent that needs you counts there also
-while it is behind a closed workers line. Every listed project shows, by name, with
+needs you, working, idle, finished. The state also covers an agent that needs
+you behind a closed workers line; the number before it does not count that agent. Every listed project shows, by name, with
 agents or without (an empty one is just its heading; Personal only with
 agents); no project is "This project" or comes first. `za`, `zo` and `zc` fold the project the cursor is in (from its heading
 or any row under it; closing moves the cursor to the heading). A folded project

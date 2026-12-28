@@ -217,7 +217,7 @@ func (m *Model) gateTrack(byKey bool) {
 
 func (m *Model) answerCloseHolds(k tea.KeyMsg) bool {
 	g := &m.gate
-	if !g.closed {
+	if !g.closed || m.typesInto(k) {
 		return false
 	}
 	if m.agents.AnswerModeOn() || g.closedDrawn && m.oneNow().Sub(g.closedAt) >= common.AnswerHold {
@@ -246,6 +246,32 @@ func (m *Model) gateDrawn() {
 
 func editsText(k tea.KeyMsg) bool {
 	return slices.Contains([]tea.KeyType{tea.KeyRunes, tea.KeySpace, tea.KeyBackspace, tea.KeyDelete, tea.KeyLeft, tea.KeyRight, tea.KeyEsc}, k.Type)
+}
+
+func (m *Model) frontBox() keyHolder {
+	open := openBoxes
+	if m.pipelineYields() {
+		open = open.minus(ofPipeline)
+	}
+	return m.firstHolding(open)
+}
+
+func (m *Model) typesInto(k tea.KeyMsg) bool {
+	if m.replyWait.on {
+		return editsText(k)
+	}
+	switch h := m.frontBox(); {
+	case h == holdSettingsText:
+		return m.keys.TypesKey(k)
+	case h == holdReply, h == holdNoteBox, h == holdRemoteReply:
+		return ui.EditsReply(k)
+	default:
+		return h.kind() == kindText && ui.EditsLine(k)
+	}
+}
+
+func (m *Model) breaksLine(msg tea.Msg) bool {
+	return ui.IsShiftEnter(msg) && m.typesInto(tea.KeyMsg{Type: tea.KeyCtrlJ})
 }
 
 func (m *Model) answerRefused(k tea.KeyMsg) bool {

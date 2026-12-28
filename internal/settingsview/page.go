@@ -963,6 +963,16 @@ func (s *State) TypesText() bool {
 		(page.tab == TabMCP && page.mcp.mode == mcpAdd)
 }
 
+func (s *State) TypesKey(k tea.KeyMsg) bool {
+	if !s.TypesText() {
+		return false
+	}
+	if s.MCPAddOpen() && !s.page.search.open && !s.page.editing {
+		return s.mcpAddTypes(k)
+	}
+	return ui.EditsLine(k)
+}
+
 // OnRolesTab reports whether the Identities page is showing. There n is "new identity",
 // so vim mode leaves it alone.
 func (s *State) OnRolesTab() bool { return s.page.tab == TabRoles }

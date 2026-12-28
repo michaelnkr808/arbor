@@ -418,7 +418,7 @@ func (m *Model) updateOpen(msg tea.Msg, retry bool) (tea.Model, tea.Cmd) {
 		switch {
 		case retry:
 			return m, m.retryTick()
-		case !heldHandles(msg):
+		case !heldHandles(msg) && !m.breaksLine(msg):
 			if cmd, step := m.tv.RefuseStep(msg, m.heldWhy()); step { // a step that has done nothing yet is skipped, not kept waiting
 				return m, cmd
 			}

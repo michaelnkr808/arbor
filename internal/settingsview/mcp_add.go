@@ -108,6 +108,20 @@ func (s *State) handleMCPAddKey(h Host, msg tea.KeyMsg) tea.Cmd {
 	return nil
 }
 
+func (s *State) mcpAddTypes(k tea.KeyMsg) bool {
+	switch k.Type {
+	case tea.KeyBackspace, tea.KeyCtrlU, tea.KeySpace:
+		return true
+	case tea.KeyRunes:
+		return !k.Alt
+	case tea.KeyEnter, tea.KeyTab:
+		stage := s.page.mcp.open.stage
+		return stage != addName && stage != addValues
+	default:
+		return false
+	}
+}
+
 type mcpAddEnterMsg struct{ seq int }
 
 var mcpEnterGap = common.BurstGap
