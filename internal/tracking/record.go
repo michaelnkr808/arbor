@@ -45,7 +45,7 @@ func WriteProcess(n *tree.Node, w Written) {
 	n.ModelConv, n.ModelConvAt = "", 0
 	r.TmuxSession, r.TmuxPane, r.TmuxPID, r.ClaudeStart = p.Session, p.ID, p.First.PID, p.First.Start
 	r.ProcServer, r.PaneStart, r.ProcUnknown = p.Server, p.First.Start, p.First.Start == "" || p.Server == ""
-	r.AgentPID, r.AgentStart = p.First.PID, p.First.Start
+	r.AgentPID, r.AgentStart, r.ProcByHand = p.First.PID, p.First.Start, false
 	r.ProcAt = 0
 	if !w.At.IsZero() {
 		r.ProcAt = w.At.UnixMilli()
@@ -76,7 +76,24 @@ func ClearProcess(n *tree.Node) {
 	r := &n.Process
 	r.TmuxSession, r.TmuxPane, r.TmuxPID = "", "", 0
 	r.ProcServer, r.PaneStart, r.AgentPID, r.AgentStart, r.ProcAt, r.ProcUnknown = "", "", 0, "", 0, false
-	r.GoneOn, r.GreetedAt = "", 0
+	r.GoneOn, r.GreetedAt, r.ProcByHand = "", 0, false
+}
+
+func WriteFound(n *tree.Node, w Written) {
+	WriteProcess(n, w)
+	n.Process.ProcByHand = true
+}
+
+func LearnAgain(n *tree.Node, p Proc, server string) {
+	again := claudeOf(n).Known()
+	Learn(n, p, server)
+	n.Process.ProcByHand = n.Process.ProcByHand || again
+}
+
+func RunsWithSkip(n *tree.Node, p Proc, server string) bool {
+	held := claudeOf(n)
+	return LiveClaim(n) && !n.Outside && n.SkipPermissions && !n.Process.ProcByHand &&
+		p.PID > 1 && held.PID == p.PID && agree(held.Start, p.Start) && agree(n.Process.ProcServer, server)
 }
 
 // Learn records the claude process a record was bound to (Binds rows 5, 5b,

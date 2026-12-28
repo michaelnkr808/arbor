@@ -20,12 +20,15 @@ import (
 )
 
 func (m *State) takeCutStarts(look startsLook) tea.Cmd {
-	m.starts.waits, m.starts.after = nil, nil
+	m.starts.waits, m.starts.after, m.starts.marked = nil, nil, map[string]tracking.Pane{}
 	if look.owed != nil {
 		m.starts.owed = look.owed
 	}
 	m.sayStartJournalsSetAside()
 	for _, n := range look.notes {
+		if p, runs := look.panes.Panes[n.Token]; runs {
+			m.starts.marked[p.Pane] = tracking.Pane{Session: p.Session, ID: p.Pane, First: tracking.Proc{PID: p.PID}}
+		}
 		if !m.settleStart(n, look) {
 			if m.starts.waits == nil {
 				m.starts.waits = map[string]bool{}
@@ -181,14 +184,19 @@ func (m *State) projectGone(id string) bool {
 }
 
 func (m *State) recordHolds(p tmuxdesk.MarkedPane) bool {
-	for _, t := range m.host.ProjectTrees() {
+	return len(recordsAt(m.host.ProjectTrees(), p.Pane, p.PID)) > 0
+}
+
+func recordsAt(trees []ProjectTree, pane string, pid int) []*tree.Node {
+	var out []*tree.Node
+	for _, t := range trees {
 		for _, r := range t.Tree.State().Nodes {
-			if r.Process.TmuxPane == p.Pane && r.Process.TmuxPID == p.PID {
-				return true
+			if r.Process.TmuxPane == pane && r.Process.TmuxPID == pid {
+				out = append(out, r)
 			}
 		}
 	}
-	return false
+	return out
 }
 
 func (m *State) dropStart(n workspace.StartNote) bool {

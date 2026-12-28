@@ -130,8 +130,8 @@ func (m *State) DetailFor(sel Selection) ui.ClaudeDetail {
 // tmuxDetail finishes the right pane for an agent that lives in a tmux
 // session: no screen is drawn (Enter shows the
 // real terminal), and how to open it and get back.
-func (m *State) tmuxDetail(d ui.ClaudeDetail, s claudecode.Session, tmux string) ui.ClaudeDetail {
-	if m.StartedWithSkip(tmux) {
+func (m *State) tmuxDetail(d ui.ClaudeDetail, s claudecode.Session, _ string) ui.ClaudeDetail {
+	if f := m.readWhoFacts(); m.sessionSkips(f, m.whoOf(f, s), s) {
 		d.State += ", permission prompts skipped"
 	}
 	d.Hint = m.tmuxHint()

@@ -152,8 +152,12 @@ func (m *State) trackIndex() *tracking.Index {
 			return ix
 		}
 	}
+	return m.indexOf(m.host.ProjectTrees())
+}
+
+func (m *State) indexOf(trees []ProjectTree) *tracking.Index {
 	var facts []tracking.RecordFacts
-	for _, p := range m.host.ProjectTrees() {
+	for _, p := range trees {
 		for _, n := range p.Tree.State().Nodes {
 			if tracking.BindsByProcess(n) {
 				facts = append(facts, tracking.FactsOf(p.ID, n, false))

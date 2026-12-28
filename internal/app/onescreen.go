@@ -474,7 +474,7 @@ func (m *Model) oneLines() []oneLine {
 			c1, c2 := catch(r)
 			word, class := oneStateOf(r)
 			add(oneLine{key: r.Key, selectable: true, pinned: true, row: ui.OneRow{
-				Kind: ui.OneAgent, Letter: m.oneLetter(r), Name: r.Name, Where: where[r.ProjectID],
+				Kind: ui.OneAgent, Letter: m.oneLetter(r), Name: r.Name, Tag: r.Tag, Where: where[r.ProjectID],
 				State: word, Class: class, Under: under(r),
 				Context: r.Context, ContextTone: m.contextTone(r.Key),
 				Catch: c1, CatchAge: c2, Lead: r.Remote == nil && m.agents.IsLead(r), Specialist: m.agents.IsSpecialist(r),
@@ -527,7 +527,7 @@ func (m *Model) oneLines() []oneLine {
 				word, class := oneStateOf(r)
 				c1, c2 := catch(r)
 				add(oneLine{key: r.Key, selectable: r.Key != "", row: ui.OneRow{
-					Kind: ui.OneAgent, Letter: m.oneLetter(r), Name: r.Name, Where: r.RecentProject,
+					Kind: ui.OneAgent, Letter: m.oneLetter(r), Name: r.Name, Tag: r.Tag, Where: r.RecentProject,
 					State: word, Class: class, Depth: d, Under: under(r),
 					Context: r.Context, ContextTone: m.contextTone(r.Key),
 					Catch: c1, CatchAge: c2, Lost: tracking.LostMarks(r.Lost), Lead: m.agents.IsLead(r), Specialist: m.agents.IsSpecialist(r),
@@ -671,7 +671,7 @@ func (m *Model) oneMachineLines(head agentsview.Row, block []agentsview.Row, und
 			word, class := oneStateOf(look)
 			c1, c2 := catch(r)
 			lines = append(lines, oneLine{key: r.Key, selectable: true, row: ui.OneRow{
-				Kind: ui.OneAgent, Letter: m.oneLetter(r), Name: r.Name, State: word, Class: class, Depth: depth,
+				Kind: ui.OneAgent, Letter: m.oneLetter(r), Name: r.Name, Tag: r.Tag, State: word, Class: class, Depth: depth,
 				Under: under(r), Context: r.Context, Catch: c1, CatchAge: c2, Faint: r.Dim,
 			}})
 			if !ref.CrewWorker {

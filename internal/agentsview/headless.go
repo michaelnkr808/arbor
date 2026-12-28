@@ -49,7 +49,8 @@ type HeadlessConfig struct {
 	// them (arbor list: the TUI knows every project's records, and an agent's
 	// name, project and origin need the record wherever it is filed). Nil
 	// keeps the one Tree, as arbor report has always read.
-	Trees []ProjectTree
+	Trees     []ProjectTree
+	SkipTrees func() []ProjectTree
 }
 
 // Headless runs the Agents poll with no screen and no side effects.
@@ -106,7 +107,7 @@ func NewHeadless(ws *workspace.Workspace, c HeadlessConfig) *Headless {
 	if c.Desk != nil {
 		c.Desk.ReadOnly = true
 	}
-	h := &headlessHost{ws: ws, project: c.Project, tree: t, trees: c.Trees, userHome: c.UserHome, every: c.PollEvery, quiet: c.QuietAfter}
+	h := &headlessHost{ws: ws, project: c.Project, tree: t, trees: c.Trees, userHome: c.UserHome, every: c.PollEvery, quiet: c.QuietAfter, readEvery: c.SkipTrees}
 	st := &State{readOnly: true}
 	st.host = h // no listeners: registerAgentListeners is never called
 	h.st = st
@@ -134,6 +135,9 @@ func (h *Headless) Poll() bool {
 		return false
 	}
 	h.tmuxOK, h.panesOK = msg.Tmux.Ok, msg.Codex.Ok
+	if h.host.readEvery != nil {
+		h.host.allTrees = h.host.readEvery()
+	}
 	_ = h.st.handlePoll(msg) // the next tick, the preview and the trust probe: dropped unrun
 	h.st.agents.TickPending = false
 	h.readToday()
@@ -293,6 +297,9 @@ type headlessHost struct {
 	// per poll: the tree is read-only here, so only a poll changes it.
 	ix     *tracking.Index
 	ixPoll int
+
+	readEvery func() []ProjectTree
+	allTrees  []ProjectTree
 }
 
 func (h *headlessHost) Notice() string                  { return h.notice }
@@ -381,6 +388,9 @@ func (h *headlessHost) ProjectTrees() []ProjectTree {
 	}
 	return []ProjectTree{{ID: h.project.ID, Name: h.project.Name, Tree: h.tree}}
 }
+
+func (h *headlessHost) EveryTree() []ProjectTree { return h.allTrees }
+
 func (h *headlessHost) ClaudeNodeIn(projectID, id string) *tree.Node {
 	if project, n := h.recordOf(id); project == projectID {
 		return n

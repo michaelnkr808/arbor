@@ -106,6 +106,7 @@ type TreeEntry struct {
 	RunsConv        string
 	Below           tracking.Pane
 	Proven          tracking.ProvenStart
+	Marked          tracking.Pane
 	LiveModel       string
 	LiveModelAt     time.Time
 	LiveConv        string
@@ -279,8 +280,9 @@ func (m *State) startedByKey(e *TreeEntry) {
 	if pane.PaneID != "" && pane.PanePID > 1 {
 		e.ListedPane, e.ListedPanePID, e.ListedPaneStart, e.ListedPaneArgv = pane.PaneID, pane.PanePID, pane.PaneStart, pane.PaneArgv
 	}
-	st, ok := m.agents.Started[e.TmuxName]
-	if !ok || st.Ended || st.Pane == "" || st.Pane != pane.PaneID || programs.ByProgram(st.Program).ID != k.ID {
+	e.Marked = m.starts.markedIn(pane.PaneID)
+	st, ok := m.startIn(k, pane)
+	if !ok {
 		m.provenByKey(e, k, pane)
 		return
 	}

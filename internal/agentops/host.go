@@ -323,6 +323,7 @@ type AgentEntry struct {
 	RunsConv        string
 	Below           tracking.Pane
 	Proven          tracking.ProvenStart
+	Marked          tracking.Pane
 	LiveModel       string
 	LiveModelAt     time.Time
 	LiveConv        string

@@ -57,6 +57,7 @@ type whoFacts struct {
 	journal   []tracking.JournalEntry
 	names     []string // the tmux name of each journal entry
 	trees     map[string]*tree.Manager
+	all       *whoFacts
 }
 
 // readWhoFacts reads the facts as they are now.
@@ -69,6 +70,16 @@ func (m *State) readWhoFacts() whoFacts {
 	if m.host != nil {
 		for _, p := range m.host.ProjectTrees() {
 			f.trees[p.ID] = p.Tree
+		}
+	}
+	if h, ok := m.host.(everyTreeHost); ok {
+		if trees := h.EveryTree(); trees != nil {
+			all := f
+			all.ix, all.trees = m.indexOf(trees), map[string]*tree.Manager{}
+			for _, p := range trees {
+				all.trees[p.ID] = p.Tree
+			}
+			f.all = &all
 		}
 	}
 	return f

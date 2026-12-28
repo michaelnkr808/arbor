@@ -292,6 +292,7 @@ type Process struct {
 	AgentStart  string `json:"agent_start,omitempty"`
 	ProcAt      int64  `json:"proc_at,omitempty"` // unix milliseconds
 	ProcUnknown bool   `json:"proc_unknown,omitempty"`
+	ProcByHand  bool   `json:"proc_by_hand,omitempty"`
 	// ReplacedPID and ReplacedStart are the process this run's last start
 	// for the record replaced (a :close, :restart, R or w that started it
 	// again). Memory only, never saved: until the poll stops listing it, its
