@@ -625,12 +625,12 @@ func permissionWords(r workspace.Role) string {
 		return "on " + programs.ByID(programs.IDClaudeCode).Name + ": " + modeWords(r.Permission) + "; on another program: its own mode"
 	case r.ModeElsewhere(r.Backend) != "":
 		k := programs.ByID(r.Backend)
+		if r.Kind == workspace.RoleAgent {
+			return "It can't start on " + k.Name + " until its permission line is taken out"
+		}
 		words := r.ModeElsewhere(r.Backend)
 		if k.OwnModeExcept != "" {
 			words += ". " + strings.TrimSuffix(k.OwnModeExcept, ".")
-		}
-		if r.Kind == workspace.RoleAgent {
-			words += ". It can't start on " + k.Name + " until its permission line is taken out"
 		}
 		return words
 	}

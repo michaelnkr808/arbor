@@ -31,7 +31,10 @@ func TestTheSummarySaysWhatRunsForEachPermissionAnswer(t *testing.T) {
 				case name != "neither" && k.Has(programs.PermissionModes):
 					want = "Permissions: auto: decides by itself"
 				case name != "neither":
-					want = "Permissions: its auto mode reaches Claude Code only; on " + k.Name + ": " + k.OwnModeWords()
+					want = "Permissions: It can't start on " + k.Name + " until its permission line is taken out"
+					if strings.Contains(text, strings.ReplaceAll(k.OwnModeWords(), " ", "")) {
+						t.Errorf("says what it does and that it can't start:\n%s", text)
+					}
 				}
 				if !strings.Contains(text, strings.ReplaceAll(want, " ", "")) {
 					t.Errorf("want %q in\n%s", want, text)
