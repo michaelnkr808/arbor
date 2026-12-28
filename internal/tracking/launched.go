@@ -118,9 +118,7 @@ func SkipBarred(n *tree.Node) bool {
 	return flagwords.Limits(flagwords.Lost(n.LaunchGone, LostNow(n)))
 }
 
-func SkipAgain(n *tree.Node) bool {
-	return n.SkipPermissions && n.AgentPermission == "" && !SkipBarred(n)
-}
+func SkipAgain(n *tree.Node) bool { return n.SkipPermissions && !SkipBarred(n) }
 
 const promptFileFlag = "--append-system-prompt-file"
 
