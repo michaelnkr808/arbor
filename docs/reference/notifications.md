@@ -40,7 +40,8 @@ installed, only the bell rings. An event is one of:
   question it asks counts until it is closed.
   A shell command you run yourself with `!` changes nothing here.
   Its screen decides, as below, for an agent you started yourself or an
-  earlier Arbor started, before the first such line, once the OpenCode that
+  earlier Arbor started, or started while your environment sets both
+  `OPENCODE_CONFIG` and `OPENCODE_CONFIG_CONTENT`, before the first such line, once the OpenCode that
   wrote it is gone, for a line about another session than the one in the pane,
   for OpenCode's free limit box, and always before Arbor types anything.
   A screen Arbor can't read for up to three polls in a
