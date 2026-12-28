@@ -369,7 +369,7 @@ func (m *State) arborWorkerRows(parent Row, workers []Row, honorFolds bool) []Ro
 	}
 	needs := 0
 	for _, w := range workers {
-		if w.Rank == RankNeedsYou {
+		if w.NeedsYou() {
 			needs++
 		}
 	}
