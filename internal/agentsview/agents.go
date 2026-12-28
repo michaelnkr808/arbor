@@ -170,6 +170,7 @@ type agentsState struct {
 
 	CursorKey string // which row the cursor is on (see rowKey)
 	hidden    hiddenCursor
+	lost      lostCursor
 	NextUpKey string // the agent the next-up key last jumped to (agents_nextup.go)
 	NextUpIdx int    // its place in the jump order
 	// NextUpProject is the project the jump order puts first: the one the
@@ -1632,6 +1633,10 @@ func (m *State) handleAgentsKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 		return cmd, true
 	}
 	if why := m.replyNotYet(msg); why != "" { // r in the moment after a change
+		m.host.SetNotice(why)
+		return nil, true
+	}
+	if why := m.hiddenCursorJumped(msg.String()); why != "" {
 		m.host.SetNotice(why)
 		return nil, true
 	}

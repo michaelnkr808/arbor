@@ -2,6 +2,7 @@ package app
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -217,6 +218,145 @@ func TestAPinnedHiddenWorkerKilledFromOutsideLeavesTheCursorOnARow(t *testing.T)
 		pollAndLook(t, s.claudeEnv)
 		if row, ok := s.m.agents.CursorRow(); !ok || i == 3 && row.Key == key {
 			t.Errorf("poll %d: the cursor is on %q (%v), rows %v", i+1, row.Key, ok, rowNames(s.m))
+		}
+	}
+}
+
+func (sc *hiddenScene) set(asks bool) {
+	if p := (stateRig{m: sc.m}).pane(sc.name); p != nil {
+		p.State = agentsview.CodexIdle
+		if asks {
+			p.State = agentsview.CodexNeedsYou
+		}
+		return
+	}
+	in := sc.m.agents.Inner()
+	for i := range in.Sessions {
+		if programs.ClaudeKey(in.Sessions[i].ID) == sc.key {
+			in.Sessions[i].State = claudecode.StateIdle
+			if asks {
+				in.Sessions[i].State = claudecode.StateNeedsYou
+			}
+		}
+	}
+}
+
+func (sc *hiddenScene) stays(t *testing.T, when string) {
+	t.Helper()
+	sc.m.View()
+	if row, ok := sc.m.agents.CursorRow(); !ok || row.Key != sc.key {
+		t.Errorf("%s, %s: the cursor is on %q (%v), want %q", sc.k.ID, when, row.Key, ok, sc.key)
+	}
+}
+
+func TestTheCursorStaysOnAHiddenWorkerWhileItsReplyBoxIsOpen(t *testing.T) {
+	for _, k := range programs.All() {
+		sc := onHidden(t, k)
+		box := &sc.m.agents.Inner().Answer.Reply
+		box.Open, box.Limit, box.Who.Name, box.Who.Program = true, 500, sc.name, k.Program
+		box.Input.SetValue("hi")
+		sc.set(false)
+		sc.m.Update(windowSize(142, 40))
+		sc.stays(t, "with the box open")
+		sc.m.Update(keyMsg("s"))
+		sc.stays(t, "after a letter in the box")
+		if box.Gone || !box.Open || box.Input.Value() != "his" {
+			t.Errorf("%s: gone %v, open %v, text %q, notice %q", k.ID, box.Gone, box.Open, box.Input.Value(), sc.m.notice)
+		}
+		sc.m.Update(keyNamed("esc"))
+		if box.Open {
+			t.Fatalf("%s: Esc left the box open", k.ID)
+		}
+		sc.m.Update(windowSize(143, 40))
+		sc.on(t, bossWorkers, "with the box closed")
+	}
+}
+
+func TestTheCursorStaysOnAHiddenWorkerWhileAQuestionAboutItIsOpen(t *testing.T) {
+	for _, ask := range []string{"d", "w", "A"} {
+		s, key := hiddenChild(t)
+		open := s.m.questionOpen
+		switch ask {
+		case "A":
+			mode := &s.m.agents.Inner().Answer.Mode
+			mode.On, mode.View, mode.Key = true, s.m.view, key
+			open = s.m.agents.AnswerModeOn
+		default:
+			s.key(ask)
+		}
+		if !open() {
+			t.Fatalf("%s asked nothing; notice %q", ask, s.m.notice)
+		}
+		in := s.m.agents.Inner()
+		for i := range in.Sessions {
+			in.Sessions[i].State = claudecode.StateIdle
+		}
+		s.m.Update(windowSize(101, 40))
+		s.m.View()
+		if row, _ := s.m.agents.CursorRow(); row.Key != key || !open() {
+			t.Errorf("%s: the cursor went to %q under the question (open %v)", ask, row.Key, open())
+		}
+		s.m.Update(keyNamed("esc"))
+		if open() {
+			t.Fatalf("%s: Esc left the question open", ask)
+		}
+		if row, ok := s.m.agents.CursorRow(); !ok || !row.WorkersGroup {
+			t.Errorf("%s: after Esc the cursor is on %q (%v)", ask, row.Key, ok)
+		}
+	}
+}
+
+func TestEnterSpaceAndAWaitAfterTheCursorLeftAHiddenWorker(t *testing.T) {
+	for _, k := range programs.All() {
+		for _, key := range []string{"enter", " ", "A"} {
+			sc := onHidden(t, k)
+			now := time.Now()
+			sc.m.agents.SetClock(func() time.Time { return now })
+			sc.set(false)
+			sc.m.Update(windowSize(142, 40))
+			sc.m.agents.CursorShown()
+			msg := keyMsg(key)
+			if key == "enter" {
+				msg = keyNamed(key)
+			}
+			sc.m.Update(msg)
+			if !strings.Contains(sc.m.notice, "The list changed") {
+				t.Errorf("%s, %q: notice %q", k.ID, key, sc.m.notice)
+			}
+			sc.on(t, bossWorkers, "after "+key)
+			now = now.Add(time.Second)
+			sc.m.Update(msg)
+			if key != "A" && !listed(sc.m, sc.name) {
+				t.Errorf("%s, %q: the line does not open a second later; notice %q", k.ID, key, sc.m.notice)
+			}
+		}
+	}
+}
+
+func TestTheCursorComesBackToAHiddenWorkerMissingForOnePoll(t *testing.T) {
+	for _, k := range programs.All() {
+		for _, moved := range []bool{false, true} {
+			sc := onHidden(t, k)
+			in := sc.m.agents.Inner()
+			sessions, codex, open, basic := in.Sessions, slices.Clone(in.CodexPanes), slices.Clone(in.OpenCodePanes), slices.Clone(in.BasicPanes)
+			name := in.TmuxNames["ag000013"]
+			sc.stops(t)
+			sc.m.Update(windowSize(142, 40))
+			if row, ok := sc.m.agents.CursorRow(); !ok || row.Key == sc.key {
+				t.Fatalf("%s, missing: the cursor is on %q (%v)", k.ID, row.Key, ok)
+			}
+			want := sc.key
+			if moved {
+				sc.m.Update(keyMsg("k"))
+				row, _ := sc.m.agents.CursorRow()
+				want = row.Key
+			}
+			in.Sessions, in.CodexPanes, in.OpenCodePanes, in.BasicPanes = sessions, codex, open, basic
+			if name != "" {
+				in.TmuxNames["ag000013"] = name
+			}
+			sc.m.Update(windowSize(143, 40))
+			sc.on(t, want, "listed again")
 		}
 	}
 }

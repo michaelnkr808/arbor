@@ -65,13 +65,13 @@ func TestTheCursorRestsOnAHiddenAgentThatNeedsYouAndGoesToItsLineOnceAnswered(t 
 		s, project, w := needsBehindLine(t, k.ID)
 		s.setFolded(project, false)
 		s.SetCursorKey(w.Key)
-		s.SettleCursor()
+		s.SettleCursor(false)
 		cursorOn(t, s, w.Key, k.ID+", while it needs you:")
 		if hasRow(s, w.Key) {
 			t.Fatalf("%s: resting on it opened the workers line", k.ID)
 		}
 		stopsAsking(s)
-		s.SettleCursor()
+		s.SettleCursor(false)
 		line := arborWorkersKey("claude:boss")
 		if k.IsClaudeCode() {
 			line = arborWorkersKey("claude:spec1")
@@ -91,7 +91,7 @@ func TestFoldingTheProjectOfAHiddenAgentPutsTheCursorOnTheHeading(t *testing.T) 
 		s, project, w := needsBehindLine(t, k.ID)
 		s.SetCursorKey(w.Key)
 		s.setFolded(project, true)
-		s.SettleCursor()
+		s.SettleCursor(false)
 		cursorOn(t, s, "head:"+project, k.ID)
 	}
 }
@@ -100,7 +100,7 @@ func TestDeletingAHiddenAgentHandsTheCursorToItsNeighbour(t *testing.T) {
 	s, project, w := needsBehindLine(t, programs.IDClaudeCode)
 	s.SetCursorKey(w.Key)
 	s.RowDeleted(project, "", w.Key, "w1")
-	s.SettleCursor()
+	s.SettleCursor(false)
 	cursorOn(t, s, "claude:spec2", "after the delete")
 }
 
@@ -114,7 +114,7 @@ func TestTheCursorGoesToRecentWhenAHiddenAgentHasEnded(t *testing.T) {
 		}
 		n.AgentRuntime, n.Process.TmuxSession, n.LiveKey, n.ClaudeID = k.Runtime, w.TmuxName, w.Key, w.Key
 		s.SetCursorKey(w.Key)
-		s.SettleCursor()
+		s.SettleCursor(false)
 		cursorOn(t, s, w.Key, k.ID+", while it needs you:")
 		s.agents.Sessions = slices.DeleteFunc(slices.Clone(s.agents.Sessions), func(x claudecode.Session) bool { return programs.ClaudeKey(x.ID) == w.Key })
 		gone := func(p CodexPane) bool { return p.Name == w.Name }
@@ -123,7 +123,7 @@ func TestTheCursorGoesToRecentWhenAHiddenAgentHasEnded(t *testing.T) {
 		s.agents.BasicPanes = slices.DeleteFunc(s.agents.BasicPanes, gone)
 		n.Status, n.EndedByYou = tree.StatusKilled, true
 		s.history.Today = []workspace.HistoryRecord{{Name: w.Name, ProjectID: project, Ended: s.HistoryNow(), HowItEnded: workspace.EndedVanished}}
-		s.SettleCursor()
+		s.SettleCursor(false)
 		cursorOn(t, s, "head:"+RecentKey, k.ID+", ended:")
 	}
 }
