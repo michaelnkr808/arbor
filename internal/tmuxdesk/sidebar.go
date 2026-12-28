@@ -365,7 +365,8 @@ func (s *Sidebar) Toggle(ctx context.Context, t Target, program string) (Outcome
 func (d *Desk) checkShown(ctx context.Context, t Target, k programs.Kind) error {
 	runs, ok := paneRunners()[k.Program]
 	if k.Allows(programs.Reply) || !k.ShowsBeside() || !ok {
-		return d.checkTarget(ctx, t, k)
+		_, _, err := d.agentIn(ctx, t, k)
+		return err
 	}
 	if !paneIDPattern.MatchString(t.PaneID) || !ValidName(t.Session) {
 		return errors.New("not a pane Arbor can show")

@@ -18,6 +18,12 @@ type FoundAgent struct {
 	PID     int
 	Shell   bool
 	Start   string
+	Stopped bool
+}
+
+type readingAgent struct {
+	pid     int
+	stopped bool
 }
 
 func (d *Desk) FindAgent(ctx context.Context, name, pane string, k programs.Kind) (found FoundAgent, why string, err error) {
@@ -56,11 +62,14 @@ func (d *Desk) FindAgent(ctx context.Context, name, pane string, k programs.Kind
 	if runs, _ := k.RunBy(argv); runs {
 		return d.startOf(FoundAgent{PanePID: panePID, PID: panePID})
 	}
-	pid, why, err := d.agentBelow(ctx, pane, panePID, k)
-	if why != "" || err != nil {
+	at, why, err := d.agentAt(ctx, pane, panePID, k)
+	switch {
+	case why != "" || err != nil:
 		return FoundAgent{}, why, err
+	case at.stopped:
+		return FoundAgent{Stopped: true}, "its " + k.Name + " process is stopped and must be continued first", nil
 	}
-	return d.startOf(FoundAgent{PanePID: panePID, PID: pid, Shell: true})
+	return d.startOf(FoundAgent{PanePID: panePID, PID: at.pid, Shell: true})
 }
 
 func (d *Desk) startOf(found FoundAgent) (FoundAgent, string, error) {
@@ -75,15 +84,14 @@ func (d *Desk) startOf(found FoundAgent) (FoundAgent, string, error) {
 	return found, "", nil
 }
 
-func (d *Desk) agentBelow(ctx context.Context, pane string, panePID int, k programs.Kind) (int, string, error) {
+func (d *Desk) agentAt(ctx context.Context, pane string, panePID int, k programs.Kind) (readingAgent, string, error) {
 	parents, err := d.ParentTable(ctx)
 	if err != nil {
-		return 0, "", err
+		return readingAgent{}, "", err
 	}
 	wrappers, stopped := map[int]bool{}, map[int]bool{}
-	none := "no " + k.Name + " process runs in its pane now"
 	for pid := range parents {
-		if _, below := walkToPane(parents, pid, func(p int) bool { return p == panePID }); !below || pid == panePID {
+		if _, below := walkToPane(parents, pid, func(p int) bool { return p == panePID }); !below {
 			continue
 		}
 		argv, err := d.ReadArgv(pid)
@@ -104,10 +112,10 @@ func (d *Desk) agentBelow(ctx context.Context, pane string, panePID int, k progr
 	}
 	switch len(top) {
 	case 0:
-		return 0, none, nil
+		return readingAgent{}, "no " + k.Name + " process runs in its pane now", nil
 	case 1:
 	default:
-		return 0, "more than one " + k.Name + " process runs in its pane", nil
+		return readingAgent{}, "more than one " + k.Name + " process runs in its pane", nil
 	}
 	pid := top[0]
 	for seen := []int{}; wrappers[pid] && !slices.Contains(seen, pid); {
@@ -127,13 +135,10 @@ func (d *Desk) agentBelow(ctx context.Context, pane string, panePID int, k progr
 		case len(running) == 1:
 			pid = running[0]
 		case len(running) > 1 || len(others) > 0:
-			return 0, "Arbor can't tell which process below its wrapper is " + k.Name, nil
+			return readingAgent{}, "Arbor can't tell which process below its wrapper is " + k.Name, nil
 		}
 	}
-	if stopped[top[0]] || stopped[pid] {
-		return 0, none, nil
-	}
-	return pid, "", nil
+	return readingAgent{pid: pid, stopped: stopped[pid]}, "", nil
 }
 
 func (d *Desk) EndFound(ctx context.Context, name, pane string, found FoundAgent, k programs.Kind) (QuitTry, error) {

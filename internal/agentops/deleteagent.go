@@ -407,6 +407,8 @@ func findProcess(ctx context.Context, d agentDelete, finder AgentFinder, readPS 
 	switch {
 	case err != nil:
 		return foundProcess{}, "Arbor couldn't read which process runs in its pane (" + common.CleanLine(err.Error(), 60) + "); try again in a moment"
+	case found.Stopped:
+		return foundProcess{}, "Its agent is stopped and acts on nothing until it is continued, so nothing was ended: continue it first, then press d again"
 	case why != "":
 		return cant(why)
 	}

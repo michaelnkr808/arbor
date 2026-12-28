@@ -1513,6 +1513,16 @@ func (d *Desk) checkTarget(ctx context.Context, t Target, k programs.Kind) error
 }
 
 func (d *Desk) checkedAgent(ctx context.Context, t Target, k programs.Kind) (pid int, current string, err error) {
+	if pid, current, err = d.agentIn(ctx, t, k); err == nil {
+		err = d.readsKeys(ctx, t, k, pid)
+	}
+	if err != nil {
+		return 0, "", err
+	}
+	return pid, current, nil
+}
+
+func (d *Desk) agentIn(ctx context.Context, t Target, k programs.Kind) (pid int, current string, err error) {
 	if !k.Allows(programs.Reply) || !k.IsClaudeCode() && !k.IsCodex() && !k.IsAntigravity() && !k.IsOpenCode() && !k.IsGrok() && !k.IsMuse() {
 		return 0, "", ErrNotAgent
 	}
@@ -1611,8 +1621,13 @@ func (d *Desk) checkedAgent(ctx context.Context, t Target, k programs.Kind) (pid
 	// Below a shell, the agent (the one claude below it, when the target is
 	// the shell) is never the shell itself, its command line is still
 	// claude's, and it is in the terminal's foreground process group.
-	if isShell && (pid == panePID || !d.runsClaude(ctx, pid) || !d.foregroundIn(ctx, pid, t.PaneID)) {
-		return 0, "", ErrNotAgent
+	if isShell {
+		if pid == panePID || !d.runsClaude(ctx, pid) {
+			return 0, "", ErrNotAgent
+		}
+		if holds, _, err := d.holdsTerminal(ctx, pid, t.PaneID); err != nil || !holds {
+			return 0, "", ErrNotAgent
+		}
 	}
 	if err := d.showsParked(ctx, t.PaneID, pid); err != nil {
 		return 0, "", err
@@ -1815,18 +1830,28 @@ func (d *Desk) psJob(ctx context.Context, pid int) (Job, error) {
 	}
 	job.Stopped = strings.HasPrefix(state, "T")
 	if strings.HasPrefix(state, "D") && job.PGID > 1 && job.PGID == job.TPGID {
-		group, err := ps("-o", "stat=,pgid=", "-t", job.TTY)
-		if err != nil {
-			return Job{}, err
+		if group, err := ps("-ww", "-o", "pid=,ppid=,pgid=,stat=,args=", "-t", job.TTY); err == nil {
+			job.Stopped = stoppedStartingChild(group, pid)
 		}
-		job.Stopped = groupHasStopped(group, job.PGID)
 	}
 	return job, nil
 }
 
-func groupHasStopped(out string, pgid int) bool {
+func stoppedStartingChild(out string, pid int) bool {
+	type process struct{ parent, group, state, args string }
+	all := map[string]process{}
 	for _, line := range strings.Split(out, "\n") {
-		if f := strings.Fields(line); len(f) == 2 && strings.HasPrefix(f[0], "T") && f[1] == strconv.Itoa(pgid) {
+		if f := strings.Fields(line); len(f) > 4 {
+			all[f[0]] = process{f[1], f[2], f[3], strings.Join(f[4:], " ")}
+		}
+	}
+	own := strconv.Itoa(pid)
+	self, listed := all[own]
+	if !listed || !strings.HasPrefix(self.state, "D") {
+		return false
+	}
+	for _, p := range all {
+		if p.parent == own && p.group == self.group && p.args == self.args && strings.HasPrefix(p.state, "T") {
 			return true
 		}
 	}
@@ -1897,9 +1922,6 @@ func (d *Desk) AnswerChoice(ctx context.Context, t Target, want Prompt, n int) (
 		return d.answerTrust(ctx, t, want, n, label)
 	}
 	pid, name, err := d.checkedAgent(ctx, t, want.Kind.program())
-	if err == nil {
-		err = d.recordInFront(ctx, t)
-	}
 	if err != nil {
 		return "", err
 	}
@@ -1935,7 +1957,7 @@ func (d *Desk) pressDigit(ctx context.Context, t Target, want Prompt, n, pid int
 	if got := ParsePromptFor(want.Program().Program, screen); got.Kind != want.Kind || got.Block != want.Block || want.Whole && !got.Whole {
 		return false, ErrScreenChanged
 	}
-	if err := d.recordInFront(ctx, t); err != nil {
+	if err := d.readsKeys(ctx, t, want.Kind.program(), pid); err != nil {
 		return false, err
 	}
 	if err := ctx.Err(); err != nil {
@@ -2007,9 +2029,6 @@ func (d *Desk) pasteReply(ctx context.Context, t Target, program, text string, m
 		return errors.New("the reply " + why)
 	}
 	pid, name, err := d.checkedAgent(ctx, t, k)
-	if err == nil {
-		err = d.recordInFront(ctx, t)
-	}
 	if err != nil {
 		return err
 	}
@@ -2104,7 +2123,7 @@ func (d *Desk) pasteReply(ctx context.Context, t Target, program, text string, m
 			return ErrBoxNotEmpty
 		}
 	}
-	if err := d.recordInFront(ctx, t); err != nil {
+	if err := d.readsKeys(ctx, t, k, pid); err != nil {
 		return err
 	}
 	if f, ok := ctx.Value(beforePasteKey{}).(func() error); ok && f != nil {
