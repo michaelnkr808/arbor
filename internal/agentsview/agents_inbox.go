@@ -1,5 +1,7 @@
 package agentsview
 
+import "slices"
+
 // This file is the little the inbox (internal/inboxview, wired in
 // internal/app/inbox.go) needs from the Agents view. The inbox never decides
 // who needs you: it reads the rows, and the app applies the list's own test to
@@ -11,6 +13,22 @@ package agentsview
 // way W reads them, so an agent that needs you in a folded project is still
 // in the inbox.
 func (m *State) InboxRows() []Row { return m.agentRowsWith(false) }
+
+func (m *State) NeedsYouRows() []Row { return NeedYou(m.InboxRows()) }
+
+func (m *State) PinnedRows() []Row {
+	return slices.DeleteFunc(m.NeedsYouRows(), func(r Row) bool { return m.underFold(r.ProjectID) })
+}
+
+func NeedYou(rows []Row) []Row {
+	var out []Row
+	for _, r := range rows {
+		if r.NeedsYou() {
+			out = append(out, r)
+		}
+	}
+	return out
+}
 
 // PointIfListed puts the Agents cursor on the row with this key when the
 // list shows it as it is (no project is unfolded for it), and reports

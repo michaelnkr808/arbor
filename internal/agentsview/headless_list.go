@@ -61,10 +61,13 @@ type Listing struct {
 	ProjectFolder string
 }
 
-// NeedsYou reports whether a row is an agent that needs you: the test the
-// pinned "needs you" section and the status note use (a faint row, a worker
-// and anything that is not an agent never do).
+// NeedsYou reports whether a row is an agent that needs you: the one test of
+// the pinned "needs you" section, the headings, the inbox, W and the status note (a faint row, a worker, here or on another machine, and
+// anything that is not an agent never do).
 func (r Row) NeedsYou() bool {
+	if r.Remote != nil && (r.Remote.CrewWorker || isRemoteRecent(r)) {
+		return false
+	}
 	return !r.Head && !r.Header && !r.Dim && !r.Worker && r.Key != "" && r.Warn && r.Rank == RankNeedsYou
 }
 

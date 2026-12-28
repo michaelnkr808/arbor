@@ -169,6 +169,7 @@ type agentsState struct {
 	PollErr  string                  // why the latest poll failed, "" when it worked
 
 	CursorKey string // which row the cursor is on (see rowKey)
+	hiddenKey string
 	NextUpKey string // the agent the next-up key last jumped to (agents_nextup.go)
 	NextUpIdx int    // its place in the jump order
 	// NextUpProject is the project the jump order puts first: the one the
@@ -886,10 +887,12 @@ func (m *State) agentRowsWith(honorFolds bool) []Row {
 			byGroup[p.ID] = append(rows, byGroup[p.ID]...)
 		}
 	}
+	waits := map[string]bool{}
 	for id, rows := range byGroup {
 		for i := range rows {
 			rows[i].ProjectID = id // the sort asks whose lead a row is, which needs its project (projectBlock sets it again for the whole block)
 		}
+		waits[id] = len(NeedYou(rows)) > 0
 		m.sortDesk(rows)
 		byGroup[id] = m.indentUnderLead(m.nestArborWorkersWith(m.nestCrews(rows), honorFolds)) // each lead's workers go right under it (agents_crew.go, agents_workers.go); every other agent sits one step in under the project's lead
 	}
@@ -919,6 +922,7 @@ func (m *State) agentRowsWith(honorFolds bool) []Row {
 	// parent.
 	tree := m.projectTree(ids, name)
 	inside := map[string][]Row{} // each project's agents plus everything in the projects inside it
+	waitsInside := map[string]bool{}
 	shown := map[string]bool{}
 	for _, p := range tree {
 		shown[p.id] = true
@@ -927,6 +931,7 @@ func (m *State) agentRowsWith(honorFolds bool) []Row {
 		for _, id := range append([]string{p.id}, m.ancestorsOf(p.id)...) {
 			if shown[id] {
 				inside[id] = append(inside[id], byGroup[p.id]...)
+				waitsInside[id] = waitsInside[id] || waits[p.id]
 			}
 		}
 	}
@@ -938,7 +943,7 @@ func (m *State) agentRowsWith(honorFolds bool) []Row {
 		}
 		hiddenUnder = -1
 		hasChildren := i+1 < len(tree) && tree[i+1].level > p.level
-		block := m.projectBlock(p.id, name(p.id), byGroup[p.id], inside[p.id], hasChildren, true, honorFolds)
+		block := m.projectBlock(p.id, name(p.id), byGroup[p.id], inside[p.id], waitsInside[p.id], hasChildren, true, honorFolds)
 		for j := range block {
 			block[j].Level = p.level
 		}
@@ -947,7 +952,7 @@ func (m *State) agentRowsWith(honorFolds bool) []Row {
 			hiddenUnder = p.level
 		}
 	}
-	rows = append(rows, m.projectBlock("", "Other", byGroup[""], byGroup[""], false, false, honorFolds)...)
+	rows = append(rows, m.projectBlock("", "Other", byGroup[""], byGroup[""], waits[""], false, false, honorFolds)...)
 	rows = append(rows, m.recentBlock(byGroup, honorFolds)...) // agents_history.go
 	if !m.agents.openAll {
 		// The other machines' rows come last (agents_machines.go). The Tree's
@@ -1543,7 +1548,7 @@ func (m *State) CursorRow() (Row, bool) {
 	rows := m.AgentRows()
 	i := m.CursorIndex(rows)
 	if i < 0 {
-		return Row{}, false
+		return m.hiddenCursorRow()
 	}
 	return rows[i], true
 }

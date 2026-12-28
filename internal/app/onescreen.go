@@ -131,13 +131,18 @@ type oneLine struct {
 	pinned     bool
 }
 
-// oneNeedsYou reports whether a row is an agent (or running node) that needs
-// the user: the rows the pinned section collects.
-func oneNeedsYou(r agentsview.Row) bool {
-	if r.Remote != nil && r.Remote.CrewWorker { // another machine's worker: answered in its lead, as here
-		return false
+// oneNeedsYou reports whether a row is an agent that needs the user, by the
+// one test in agentsview (headless_list.go); arbor list reads it too.
+func oneNeedsYou(r agentsview.Row) bool { return r.NeedsYou() }
+
+func projectLabels(rows []agentsview.Row) map[string]string {
+	where := map[string]string{}
+	for _, r := range rows {
+		if r.Head {
+			where[r.ProjectID] = projectLabel(r)
+		}
 	}
-	return r.NeedsYou() // the one test, in agentsview (headless_list.go): arbor list reads it too
+	return where
 }
 
 // recordMarkOf is the faint word after a saved record's name: the program of
@@ -397,17 +402,12 @@ func oneWorkersText(name string) (fold, text string) {
 
 // oneLines builds the display lines of the list.
 func (m *Model) oneLines() []oneLine {
+	cursor, haveCursor := m.agents.CursorRow()
 	rows := m.agents.AgentRows()
 	m.agents.SyncLabels()
 	parent := m.oneNesting()
-	cursor, haveCursor := m.agents.CursorRow()
 
-	where := map[string]string{} // project id to its label, for the pinned rows
-	for _, r := range rows {
-		if r.Head {
-			where[r.ProjectID] = projectLabel(r)
-		}
-	}
+	where := projectLabels(rows)
 	under := func(r agentsview.Row) string {
 		if !oneIsAgent(r) {
 			return ""
@@ -461,13 +461,9 @@ func (m *Model) oneLines() []oneLine {
 	var lines []oneLine
 	add := func(l oneLine) { lines = append(lines, l) }
 
-	// The pinned section: every agent that needs you, in every project.
-	var pinned []agentsview.Row
-	for _, r := range rows {
-		if oneNeedsYou(r) {
-			pinned = append(pinned, r)
-		}
-	}
+	// The pinned section: every agent that needs you, in every open project,
+	// also behind a closed workers line.
+	pinned := m.agents.PinnedRows()
 	if len(pinned) > 0 {
 		add(oneLine{row: ui.OneRow{Kind: ui.OneNeedsHead, Name: "needs you · " + strconv.Itoa(len(pinned)), Fade: m.lightsFade(), Drawn: &m.pipe.lights.head}})
 		for _, r := range pinned {
@@ -618,7 +614,10 @@ func (m *Model) oneHeading(r agentsview.Row) oneLine {
 		if r.Summary != "" && folded {
 			summary := r.Summary
 			if r.ProjectID == "" { // "4 agents · working" reads "4 agents" here
-				summary, _, _ = strings.Cut(summary, " · ")
+				agents, state, _ := strings.Cut(summary, " · ")
+				if state != "needs you" {
+					summary = agents
+				}
 			}
 			row.Name += " · " + summary
 		}
@@ -839,12 +838,9 @@ const inboxShare = 60
 func (m *Model) oneDraw() string {
 	lines := m.oneLines()
 	rows := make([]ui.OneRow, len(lines))
-	projects, agents, needs := 0, 0, len(m.inbox.Requests)
+	projects, agents, needs := 0, 0, m.oneNeedsCount()
 	for i, l := range lines {
 		rows[i] = l.row
-		if l.pinned {
-			needs++
-		}
 	}
 	for _, r := range m.agents.AgentRows() {
 		switch {

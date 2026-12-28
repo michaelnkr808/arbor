@@ -186,17 +186,17 @@ func (m *Model) homeWaits() string {
 func inInbox(n int) string { return strconv.Itoa(n) + " in the inbox" }
 
 // needsNames is the names of the agents that need you, in the order of the
-// list's pinned section. The same name in two projects gets its project:
+// list. The same name in two projects gets its project:
 // "lead (api)" and "lead (web)".
 func (m *Model) needsNames() []string {
 	type who struct{ name, where string }
 	var all []who
 	count := map[string]int{}
-	for _, l := range m.oneLines() {
-		if l.pinned {
-			all = append(all, who{l.row.Name, l.row.Where})
-			count[l.row.Name]++
-		}
+	rows := m.agents.InboxRows()
+	where := projectLabels(rows)
+	for _, r := range agentsview.NeedYou(rows) {
+		all = append(all, who{r.Name, where[r.ProjectID]})
+		count[r.Name]++
 	}
 	var out []string
 	for _, w := range all {
