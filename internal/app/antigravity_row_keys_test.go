@@ -12,7 +12,7 @@ func TestKeysOnAnAntigravityRowGiveItsReasonBeforeTheListIsRead(t *testing.T) {
 		"w": "Arbor can't yet tell which Antigravity conversation is this agent's when the folder is shared",
 		"P": "Only an agent with its own worktree can do that",
 		"d": "Checking which process pg is...",
-		"b": "Arbor can't branch Antigravity agents yet",
+		"b": "Arbor can't branch Antigravity agents yet: Antigravity can copy a conversation, but Arbor hasn't built that yet",
 		"u": "Arbor can't fold Antigravity agents yet",
 	} {
 		e := startedProgramEnv(t, antigravityStarted)

@@ -412,7 +412,7 @@ func (m *Model) closePickedUp(r *closeState) tea.Cmd {
 			return release
 		}
 		_ = m.closeLog(r, "Close of "+common.Quoted(r.shown())+" picked up after Arbor quit: "+r.ritual.its()+" had finished, so it was not typed again")
-		if !m.closeUnread(r) {
+		if !m.closeHeldUp(r) {
 			return m.closeStopNow(r)
 		}
 		return closeTimer(closeWait, closeTimeoutMsg{token: r.token, gen: r.gen})

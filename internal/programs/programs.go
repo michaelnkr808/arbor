@@ -256,6 +256,9 @@ type Kind struct {
 	modelCheck    func(name string) string
 	launch        Launch
 	quit          Quit
+
+	settingsFolder string
+	copyWorktree   CopyWorktree
 }
 
 // Known reports whether k is a program Arbor has a row for.
@@ -575,7 +578,7 @@ var openCode = Kind{
 		Pause: yesIf("only one Arbor started with a session id of Arbor's own (its --session), in its own worktree or the project folder: Arbor types /exit, its own quit, only while it is idle at an empty input box with nothing open over it, and ends its pane if it can't; w starts it again with --session and that id, on the same model. The session brought back is the one on its screen, also after /new or its session list: Arbor finds it by the title OpenCode gives its pane, and leaves the agent running with the reason when no title, or more than one session, fits",
 			"agentops/ship.go planPause, startPause, pauseWork, stopOwnAgent; agentops/conversation.go conversationOf; agentsview/agents_resume.go resumeConversation; tmuxdesk/start.go NewOpenCodeSessionID, checkOpenCodeFields"),
 		Branch: yesIf("only one Arbor started with a session id of Arbor's own (its --session), and while its pane is listed: OpenCode forks that session (its own session.fork, run with --standalone), Arbor exports the fork with opencode session export, deletes the fork with opencode session delete and imports the export under a new session id of Arbor's into the new worktree with opencode session import --directory; the copy starts with --session and that id, on the parent's model and identity, and --prompt with the instruction. The parent's session is never written. Only while the parent's screen shows it idle at its box (at b, at Enter and right before the copy); the copy is made after every check that can stop the start, a fork OpenCode made but did not name is looked for in its own list, and a start that fails after the copy deletes the copy with opencode session delete",
-			"agentsview/agents_branch.go BranchSource, BeginAgentBranch, startBranch, openCodeBusy; tmuxdesk/opencode_fork.go copyOpenCodeSession, parentBusy, lostFork, dropCopy"),
+			"agentsview/agents_branch.go BranchSource, BeginAgentBranch, startBranch, branchBusy; tmuxdesk/session_copy.go copyForFork, parentBusy; tmuxdesk/opencode_fork.go copyOpenCodeSession, lostFork, dropCopy"),
 		Fold: yesIf("its summary comes from a copy of its session only when Arbor started it with a session id of its own: OpenCode forks that session (opencode run --session with --fork, run with --standalone in the agent's folder, on the agent's model or the Fold identity's when that is on OpenCode, with every permission of OpenCode's tools denied and its plugins and MCP servers turned off unless your own OpenCode settings allow them by policy), Arbor reads the copy's answer and deletes the copy with opencode session delete; the agent's own session is never written. The copy reads the agent's folder's OpenCode settings and instruction files. A copy left by an Arbor that quit or died during the job is deleted at Arbor's next start. With no such session there is no summary and the fold stops",
 			"agentops/agentfold.go foldKindRefusal, startFoldSummary, foldSummaryProvider, openCodeSession; llm/opencodep/opencodep.go forkOf, jobConfig, cleanJob; llm/opencodep/leftover.go CleanLeftovers, findCopies"),
 		Close: yesIf("only one Arbor started with a session id of Arbor's own. Arbor types its own one-line wrap-up through the reply check, waits until it is idle with the wrap-up's labelled last lines on screen, quits it with /exit (or ends its pane), and starts it again in a new session of a new id of Arbor's, on the same model; a lead's first message goes with that start, as its --prompt",
@@ -641,8 +644,9 @@ var grok = Kind{
 			"agentsview/agents_program_tokens.go programTargets, readPrograms; agentsview/agents_lead.go programConversation; tokens/programs.go ReadGrok, GrokUsageFile"),
 		Pause: yesIf("only one Arbor started with a session id of Arbor's own (its --session-id), in its own worktree or the project folder: Arbor types /exit, its own quit, only while its screen is seen idle at an empty input box that has the focus, checked when w asks, again at y and at the stop; otherwise the pause is refused with the reason and the agent is left as it was, never ended; w starts it again with --resume and that id, on the same model and effort. After /new or /resume the id is that of the session Grok Build's own list of open sessions names for its process; when it names more than one, the one its screen's top line or its pane's title names; when neither names exactly one the agent is left running with what to do",
 			"agentops/ship.go planPause, startPause, pauseIdleWhy, pauseWork, stopOwnAgent; agentops/conversation.go conversationOf; agentops/shown_session.go shownSession; tokens/grok_shown.go GrokShown; agentsview/agents_resume.go resumeConversation; tmuxdesk/start.go NewNamedSessionID, NamedSessionID, checkBasicFields"),
-		Branch: notYet("Grok Build", "branch"),
-		Fold:   notYet("Grok Build", "fold"),
+		Branch: yesIf("only one Arbor started with a session id of Arbor's own (its --session-id) or branched, and while its pane is listed: Grok Build keeps a copied session in its parent's folder unless it makes the copy's worktree itself, so Arbor starts it in the parent's folder with --worktree and the new name, --worktree-ref and the snapshot's commit, --resume and the parent's id, on the parent's model and effort, with no message. Arbor then takes the copy's session id and folder from Grok Build's own list of open sessions, by the process it started; checks that the folder is in Grok Build's worktrees folder (in GROK_HOME, else ~/.grok), a linked worktree of the project's repository, not the parent's, at the snapshot's commit; makes the arbor/ branch there; and only then types the instruction, as it types any reply. When a check fails, or the list names no copy in time, nothing is typed, only the process just started is stopped, and Arbor says where a worktree is left. Only while the parent's screen shows it idle at its box (at b, at Enter and right before the start)",
+			"agentsview/agents_branch.go BranchSource, BeginAgentBranch, startBranch, branchBusy; agentsview/branch_made.go provenCopy; gitwork/made.go TakeMade, CheckMade; tmuxdesk/session_copy.go copyForFork, parentBusy; tmuxdesk/start.go checkBasicFields, startArgs; tokens/grok_shown.go GrokOpenIn"),
+		Fold: notYet("Grok Build", "fold"),
 		Close: yesIf("only one Arbor started with a session id of Arbor's own (its --session-id). Arbor types its own one-line wrap-up through the reply check, waits until its screen is idle at an empty box with the wrap-up's labelled last lines above it, quits it with /exit as w does (or leaves it as it was when its screen is not seen idle), and starts it again in a new session of a new id of Arbor's, on the same model, effort and identity; a lead's first message would go with that start, as Grok Build's own first prompt",
 			"app/close.go closeCheck; app/close_grok.go SendGrok, closeGrokSummaryCmd, closeStartGrokCmd, closeStartedGrok; agentsview/agents_grok_fresh.go StartGrokFresh; tmuxdesk/grokinput.go GrokAnswer, GrokInputText"),
 		Restart: yesIf("only one Arbor started with a session id of Arbor's own: stopped with /exit as for w, and started again with --resume and that id, on the same model and effort",
@@ -671,12 +675,20 @@ var grok = Kind{
 		PromptLines:    true,
 		StripEnv:       []string{"XAI_API_KEY", "GROK_CODE_XAI_API_KEY", "CURSOR_API_KEY"},
 		OwnEnv:         true,
+		ConfigDirEnv:   "GROK_HOME",
+		PassConfigDir:  true,
 		Resume:         []string{"--resume", WordID},
 		NewSession:     []string{"--session-id", WordID},
 		FirstTurn:      []string{"--"},
 		Export:         []string{"export", WordID},
 	},
-	quit: Quit{Typed: "/exit", Shows: "Quit the application", Picked: "❯ ", OnlyIdle: true},
+	quit:           Quit{Typed: "/exit", Shows: "Quit the application", Picked: "❯ ", OnlyIdle: true},
+	settingsFolder: ".grok",
+	copyWorktree: CopyWorktree{
+		Start:  []string{"--worktree=" + WordName, "--worktree-ref=" + WordRef, "--resume", WordID},
+		Remove: []string{"worktree", "rm", WordName},
+		Folder: "worktrees",
+	},
 }
 
 var antigravity = Kind{
@@ -706,7 +718,7 @@ var antigravity = Kind{
 		Usage: yesIf("only one Arbor started in a worktree of its own, in the conversation its record learned there: the row shows the share of the context window Antigravity estimated for its last turn and its model, and the right pane what the conversation used, read from that conversation's own file; none once Antigravity's own list names another conversation for the folder",
 			"agentsview/agents_program_tokens.go programTargets, readPrograms; agentsview/agents_lead.go agyConversation; agycli/conversations.go StandingOf; tokens/programs.go ReadAntigravity, antigravityContext, antigravitySpent"),
 		Pause:  yesIf("only one Arbor started in a worktree of its own, in the conversation its record learned there from Antigravity's own list of each folder's last conversation; when its own process has another one open instead, it is left running with the reason", "agentops/ship.go planFolder, startPause; agentops/conversation.go conversationOf, learnConversations; agentsview/agents_resume.go resumeConversation; agycli/conversations.go Learned, StandingOf"),
-		Branch: notYet("Antigravity", "branch"),
+		Branch: Rule{Reason: "Arbor can't branch Antigravity agents yet: Antigravity can copy a conversation, but Arbor hasn't built that yet"},
 		Fold:   notYet("Antigravity", "fold"),
 		Close: yesIf("only one Arbor started in a worktree of its own, in the conversation its record learned there. Arbor types its own one-line wrap-up, waits until it is idle with its last lines on screen, and starts it again in a new conversation with the same model and permission choice",
 			"app/close.go closeCheck; app/close_agy.go closeStartAgyCmd, closeStartedAgy; agentsview/agents_agy_fresh.go StartAntigravityFresh; agentops/conversation.go learnConversations"),
@@ -761,7 +773,7 @@ var muse = Kind{
 		Usage:  {Reason: "Arbor shows no usage for Muse Code yet (needs a Meta account)"},
 		Pause: yesIf("only one Arbor started, in a worktree of its own or in the project folder, in the session whose lock file in Muse Code's own folder names the agent's own process on this computer, with the agent's folder as its workspace; in a folder others share Arbor reads that lock again at every use, and when it is missing, older than the process or another process's, or two sessions fit, it says it can't tell and does nothing; Arbor types /exit, its own quit, only while it is idle at an empty input box, leaves it running and says why when it is not, ends its pane if it does not quit after /exit, and w starts it again with muse resume and that session's id, on the same model and effort",
 			"agentops/ship.go planFolder, startPause; agentops/conversation.go conversationOf, heldConversation, learnConversations; agentsview/agents_resume.go resumeConversation; musecli/sessions.go Learned, ReadLocks, Refusal"),
-		Branch: {Reason: "Arbor can't branch Muse Code agents yet: Muse Code copies a session only through /fork typed into the running agent, and Arbor does not type it"},
+		Branch: {Reason: "Arbor can't branch Muse Code agents yet: Muse Code can copy a session (its own /fork makes one), but Arbor hasn't built that yet"},
 		Fold:   notYet("Muse Code", "fold"),
 		Close: yesIf("only one Arbor started, in a worktree of its own or in the project folder, in the session its own process has open, as for w. Arbor types its own one-line wrap-up through the reply check, waits until it is idle with the wrap-up's labelled last lines on screen, quits it with /exit (or ends its pane), and starts it again in a new session, on the same model and effort; the new session is learned the same way, never the old one",
 			"app/close.go closeCheck; app/close_agy.go closeStartedFresh; app/close_muse.go SendMuse, closeMuseSummaryCmd, closeStartMuseCmd; agentsview/agents_agy_fresh.go StartScreenFresh; tmuxdesk/museinput.go MuseAnswer"),

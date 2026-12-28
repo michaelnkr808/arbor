@@ -256,6 +256,29 @@ func (d *Desk) SendFirstMessage(ctx context.Context, session, text string, wait 
 	}
 }
 
+var ErrNotAtRest = errors.New("the agent is not idle at an empty input box; nothing was typed")
+
+func (d *Desk) TypeFirstReply(ctx context.Context, t Target, program, text string, wait time.Duration) error {
+	deadline := time.Now().Add(wait)
+	for {
+		_, err := d.ReplyMessage(ctx, t, program, text)
+		switch {
+		case err == nil || errors.Is(err, ErrPasteTried):
+			return err
+		case errors.Is(err, ErrScreenChanged):
+			err = ErrNotAtRest
+		case !errors.Is(err, ErrPaneInMode) && !errors.Is(err, ErrBoxNotEmpty):
+			return err
+		}
+		if !time.Now().Before(deadline) {
+			return err
+		}
+		if !sleepCtx(ctx, d.PollEvery) {
+			return ctx.Err()
+		}
+	}
+}
+
 func beforePaste(ctx context.Context) error {
 	if f, ok := ctx.Value(beforePasteKey{}).(func() error); ok && f != nil {
 		return f()

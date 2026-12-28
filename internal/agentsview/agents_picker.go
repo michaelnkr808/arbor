@@ -1320,6 +1320,13 @@ func (m *State) HandleAgentStarted(msg AgentStartedMsg) tea.Cmd {
 	case msg.SpecialistRequest != "":
 		finish = m.finishSpecialist(msg)
 	}
+	if refused := copyRefusedIn(msg.Err); refused != nil {
+		if !m.agents.Stopped {
+			m.tellRefused(msg, refused)
+		}
+		m.remoteStarted(msg)
+		return finish
+	}
 	if msg.Err != nil {
 		m.host.SetNotice(m.host.StartFailure("agent", msg.Err))
 		back := m.backToPicker(msg)
@@ -1361,6 +1368,9 @@ func (m *State) HandleAgentStarted(msg AgentStartedMsg) tea.Cmd {
 		}
 		m.agents.typingFirst[msg.Name] = true
 		send := m.sendFirstMessageCmd(msg.Name, msg.FirstMessage, msg.PromptCut, msg.LinesCut, msg.Worker != nil, msg.plain, msg.first)
+		if programs.ByProgram(msg.Program).MakesCopyWorktree() {
+			send = m.sendFirstReplyCmd(msg)
+		}
 		return tea.Batch(m.pollNow(), withPickNote(send, msg.PickNote), finish)
 	}
 	return tea.Batch(m.pollNow(), finish)

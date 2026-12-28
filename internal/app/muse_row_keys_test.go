@@ -12,7 +12,7 @@ func TestKeysOnAMuseCodeRowGiveItsReasonBeforeTheListIsRead(t *testing.T) {
 		"w": "Arbor didn't start this agent in tmux, so it can't stop it to pause it",
 		"P": "Only an agent with its own worktree can do that",
 		"d": "Checking which process pg is...",
-		"b": "Arbor can't branch Muse Code agents yet: Muse Code copies a session only through /fork typed into the running agent, and Arbor does not type it",
+		"b": "Arbor can't branch Muse Code agents yet: Muse Code can copy a session (its own /fork makes one), but Arbor hasn't built that yet",
 		"u": "Arbor can't fold Muse Code agents yet",
 	} {
 		e := startedProgramEnv(t, museStarted)

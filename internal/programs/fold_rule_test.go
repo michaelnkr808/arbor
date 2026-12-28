@@ -17,8 +17,8 @@ func TestBranchAndFoldAreDecidedApart(t *testing.T) {
 	}
 	for _, id := range []string{IDGrok, IDAntigravity, IDMuse} {
 		k := ByID(id)
-		if k.Allows(Branch) {
-			t.Errorf("%s can be branched", k.Name)
+		if k.Allows(Branch) != (id == IDGrok) {
+			t.Errorf("%s: branch %v", k.Name, k.Allows(Branch))
 		}
 		if ok, why := k.May(Fold); ok || why != "Arbor can't fold "+k.Name+" agents yet" {
 			t.Errorf("%s fold: %v %q", k.Name, ok, why)

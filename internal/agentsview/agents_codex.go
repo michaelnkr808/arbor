@@ -368,17 +368,12 @@ func unreadNotIdle(program string) string {
 }
 
 func screenNotIdle(program, text string) string {
-	switch k := programs.ByProgram(program); {
-	case k.IsOpenCode():
-		return tmuxdesk.OpenCodeNotIdle(text)
-	case k.IsMuse():
-		if why := tmuxdesk.MuseNotIdle(text); why != "" {
-			return museNotIdleWords + why
-		}
-	case k.IsGrok():
-		return tmuxdesk.GrokNotIdle(text)
+	k := programs.ByProgram(program)
+	why, _ := tmuxdesk.NotIdle(k, text)
+	if why != "" && k.IsMuse() {
+		return museNotIdleWords + why
 	}
-	return ""
+	return why
 }
 
 const museNotIdleWords = "not idle: "
@@ -671,6 +666,7 @@ func readPromptWith(path string, clean func(string) (string, bool)) (text string
 
 // PromptSentMsg is the answer to typing a Codex agent's first message.
 type PromptSentMsg struct {
+	Own      bool
 	Name     string // the tmux session
 	Cut      bool   // the prompt was cut to fit
 	LinesCut string
@@ -713,7 +709,12 @@ func (m *State) HandlePromptSent(msg PromptSentMsg) tea.Cmd {
 	if msg.Lines {
 		what = "its project lines"
 	}
+	if msg.Own {
+		what = "its first message"
+	}
 	switch {
+	case msg.Err == nil && msg.Own:
+		m.host.SetNotice("Sent " + name + " its first message")
 	case msg.Err == nil && msg.Lines && msg.LinesCut != "":
 		m.host.SetNotice("Sent " + name + " its first message, but " + cutWords(msg.LinesCut) + " did not fit")
 	case msg.Err == nil:

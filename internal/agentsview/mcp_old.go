@@ -7,6 +7,7 @@ import (
 
 	"github.com/michaelnkr808/arbor/internal/claudecode"
 	"github.com/michaelnkr808/arbor/internal/common"
+	"github.com/michaelnkr808/arbor/internal/gitwork"
 	"github.com/michaelnkr808/arbor/internal/mcprun"
 	"github.com/michaelnkr808/arbor/internal/mcpview"
 	"github.com/michaelnkr808/arbor/internal/programs"
@@ -144,6 +145,10 @@ func projectsOfDirs(ws *workspace.Workspace, dirs []string) map[string]string {
 		case inWorktrees && byID[id].ID != "":
 			out[dir] = id
 		case inWorktrees: // a worktree of a project that is gone: none
+		case gitwork.InMadeRoot(dir):
+			if p, ok, err := madeProject(ws, dir); ok && err == nil {
+				out[dir] = p.ID
+			}
 		default:
 			rest = append(rest, dir)
 		}

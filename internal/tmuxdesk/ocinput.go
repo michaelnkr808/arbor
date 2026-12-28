@@ -742,7 +742,7 @@ func openCodeQuitPicked(l openCodeLook, typed, shows string) bool {
 
 const (
 	OpenCodeAsksWhy    = "OpenCode is asking a question"
-	OpenCodeDraftWhy   = "it has a draft in its box"
+	OpenCodeDraftWhy   = GrokDraftWhy
 	OpenCodeUnreadWhy  = "Arbor can't read OpenCode's screen as idle at an empty box"
 	OpenCodeDialogWhy  = "a dialog or list is open in OpenCode"
 	OpenCodeWorkingWhy = "OpenCode is working"

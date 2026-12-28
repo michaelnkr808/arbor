@@ -345,7 +345,7 @@ func (m *State) restartConversation(r RestartRow) (RestartRow, string) {
 	case namedUnknown(n) != "":
 		return r, namedUnknown(n)
 	case n.Process.TmuxSession == "" || n.Process.TmuxPane == "":
-		return r, "Arbor didn't start this agent in tmux, so it can't stop it"
+		return r, notInTmux + "stop it"
 	}
 	read := m.conversationNow
 	if r.Ends {
@@ -545,7 +545,7 @@ func (m *State) restartItemFor(r RestartRow) (restartItem, string) {
 		return it, common.CleanLine(why, 100)
 	}
 	if plan.Session == "" || plan.Pane == "" || plan.PID <= 0 {
-		return it, "Arbor didn't start this agent in tmux, so it can't stop it"
+		return it, notInTmux + "stop it"
 	}
 	if r.Pane != plan.Pane || !sameFolder(realOrClean(r.Cwd), realOrClean(plan.Worktree)) {
 		return it, "Arbor can't confirm which running agent this is (its tmux pane or folder doesn't match what Arbor recorded)"
@@ -611,7 +611,7 @@ func (m *State) restartInFolder(it restartItem, r RestartRow, n *tree.Node) (res
 	case n.Status == tree.StatusFolded:
 		return it, "This agent is already folded"
 	case n.Process.TmuxSession == "" || n.Process.TmuxPane == "" || n.Process.TmuxPID <= 0:
-		return it, "Arbor didn't start this agent in tmux, so it can't stop it"
+		return it, notInTmux + "stop it"
 	case dir == "" || !filepath.IsAbs(dir):
 		return it, "Arbor doesn't know which folder it works in"
 	case r.Pane != n.Process.TmuxPane || !sameFolder(realOrClean(r.Cwd), realOrClean(dir)):
@@ -634,6 +634,10 @@ func (m *State) BeginRestartAll() tea.Cmd { return m.beginRestartAll(true) }
 func (m *State) beginRestartAll(leaveByHand bool) tea.Cmd {
 	if m.fold != nil {
 		m.host.SetNotice("A pane is already open")
+		return nil
+	}
+	if m.newStartUnderWay() {
+		m.host.SetNotice("Nothing was restarted: " + startUnderWay)
 		return nil
 	}
 	rows := withListedLeads(m.host.RestartRows())
@@ -850,6 +854,10 @@ func (m *State) restartKey(msg tea.KeyMsg) tea.Cmd {
 		m.closeFold()
 		m.host.SetNotice("Nothing was restarted")
 	case "y":
+		if m.newStartUnderWay() {
+			m.host.SetNotice("Nothing was stopped: " + startUnderWay)
+			return nil
+		}
 		f.Phase = foldWorking
 		f.Restart.Next = 0
 		return m.restartFrom(0)
@@ -1016,6 +1024,10 @@ func (m *State) stopLikeRestart(key string, again bool) tea.Cmd {
 	}
 	if m.listNotReadFor(asked) {
 		m.refuse(notPaused(agentListNotRead))
+		return nil
+	}
+	if again && m.newStartUnderWay() {
+		m.refuse(notPaused(startUnderWay))
 		return nil
 	}
 	row := &found

@@ -135,6 +135,10 @@ func (m *State) beginRestartProject(projectID, name string, leaveByHand bool) te
 		m.host.SetNotice("A pane is already open")
 		return nil
 	}
+	if m.newStartUnderWay() {
+		m.host.SetNotice("Nothing was restarted: " + startUnderWay)
+		return nil
+	}
 	var rows []RestartRow
 	for _, r := range withListedLeads(m.host.RestartRows()) {
 		if r.ProjectID == projectID {
@@ -199,6 +203,9 @@ func (m *State) restartFrom(i int) tea.Cmd {
 				}
 				break
 			}
+		}
+		if why == "" && m.newStartUnderWay() {
+			why = startUnderWay
 		}
 		if why == "" {
 			// The start claim on its conversation (startclaim.go), until

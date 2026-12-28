@@ -77,7 +77,7 @@ func (s *session) withNewFiles(ctx context.Context, fn func(env []string) error)
 // newline and tab are removed from the text so file contents cannot drive the
 // terminal.
 func (g *Git) Diff(ctx context.Context, worktree, base string, maxBytes int) (*DiffResult, error) {
-	worktree, err := g.checkWorktree(worktree)
+	worktree, err := g.checkWorktree(ctx, worktree)
 	if err != nil {
 		return nil, err
 	}
@@ -121,7 +121,7 @@ func (s *session) diffAgainst(ctx context.Context, base string, maxBytes int) (*
 // commit) last had the same history: what a diff against base should start from
 // to show only what the worktree would add. It changes nothing.
 func (g *Git) MergeBase(ctx context.Context, worktree, base string) (string, error) {
-	worktree, err := g.checkWorktree(worktree)
+	worktree, err := g.checkWorktree(ctx, worktree)
 	if err != nil {
 		return "", err
 	}
@@ -150,7 +150,7 @@ func (g *Git) MergeBase(ctx context.Context, worktree, base string) (string, err
 // DiffStat lists the changed files against base with added and deleted line
 // counts, capped at 500 files (more reports truncated).
 func (g *Git) DiffStat(ctx context.Context, worktree, base string) (stats []FileStat, truncated bool, err error) {
-	worktree, err = g.checkWorktree(worktree)
+	worktree, err = g.checkWorktree(ctx, worktree)
 	if err != nil {
 		return nil, false, err
 	}

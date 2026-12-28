@@ -623,6 +623,8 @@ func (m *State) RestoreWaiting() bool { return !m.restoreWait.IsZero() || m.rest
 
 func (m *State) RestoreWaitsForStart() bool { return m.restoreStart }
 
+const startUnderWay = "an agent is still starting; try again once that start is through"
+
 func (m *State) newStartUnderWay() bool { return m.StartUnderWay != nil && m.StartUnderWay() }
 
 // CancelRestoreWait drops an R that waits (Esc): no question comes up later.

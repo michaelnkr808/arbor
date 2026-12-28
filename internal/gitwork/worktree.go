@@ -37,6 +37,10 @@ func Slugify(title string) string {
 // repoDir uses and whose worktree folder does not exist, adding -2, -3, ...
 // when needed. A slug is never reused while its branch exists.
 func (g *Git) UniqueSlug(ctx context.Context, repoDir, projectID, want string) (string, error) {
+	return g.uniqueSlug(ctx, repoDir, projectID, want, nil)
+}
+
+func (g *Git) uniqueSlug(ctx context.Context, repoDir, projectID, want string, taken func(slug string) (bool, error)) (string, error) {
 	s, err := g.open(ctx, repoDir)
 	if err != nil {
 		return "", err
@@ -59,9 +63,17 @@ func (g *Git) UniqueSlug(ctx context.Context, repoDir, projectID, want string) (
 		if err != nil {
 			return "", err
 		}
-		if _, statErr := os.Lstat(p); !exists && errors.Is(statErr, os.ErrNotExist) {
-			return slug, nil
+		if _, statErr := os.Lstat(p); exists || !errors.Is(statErr, os.ErrNotExist) {
+			continue
 		}
+		if taken != nil {
+			if used, err := taken(slug); err != nil {
+				return "", err
+			} else if used {
+				continue
+			}
+		}
+		return slug, nil
 	}
 	return "", errors.New("could not find a free name for this branch")
 }
@@ -78,7 +90,7 @@ func (g *Git) CreateWorktree(ctx context.Context, repoDir, projectID, slug, comm
 	if err := checkBranch(branch); err != nil {
 		return "", "", err
 	}
-	worktree, err = g.checkWorktree(worktree)
+	worktree, err = g.checkWorktree(ctx, worktree)
 	if err != nil {
 		return "", "", err
 	}
@@ -113,7 +125,7 @@ func (g *Git) AddWorktree(ctx context.Context, repoDir, worktree, branch string)
 	if err := checkBranch(branch); err != nil {
 		return err
 	}
-	worktree, err := g.checkWorktree(worktree)
+	worktree, err := g.checkWorktree(ctx, worktree)
 	if err != nil {
 		return err
 	}
@@ -158,7 +170,7 @@ const maxIgnoredShown = 200
 
 // IgnoredFiles reports the ignored files in an Arbor worktree.
 func (g *Git) IgnoredFiles(ctx context.Context, worktree string) (*IgnoredReport, error) {
-	worktree, err := g.checkWorktree(worktree)
+	worktree, err := g.checkWorktree(ctx, worktree)
 	if err != nil {
 		return nil, err
 	}
@@ -188,13 +200,14 @@ func (g *Git) IgnoredFiles(ctx context.Context, worktree string) (*IgnoredReport
 // untracked files; commit first. Ignored files are deleted with the folder
 // (see IgnoredFiles). The branch is kept. repoDir is the project's own
 // repository, which git needs because it cannot remove the folder it runs in.
+// A worktree an agent program made is removed by that program (removeMade).
 func (g *Git) RemoveWorktree(ctx context.Context, repoDir, worktree string, why RemoveReason) error {
 	switch why {
 	case RemoveAfterFold, RemoveDiscard:
 	default:
 		return errors.New("a worktree is removed only after a fold or an explicit discard")
 	}
-	worktree, err := g.checkWorktree(worktree)
+	worktree, err := g.checkWorktree(ctx, worktree)
 	if err != nil {
 		return err
 	}
@@ -203,6 +216,11 @@ func (g *Git) RemoveWorktree(ctx context.Context, repoDir, worktree string, why 
 		return err
 	}
 	if _, err := w.requireArborBranch(ctx); err != nil {
+		return err
+	}
+	if made, err := checkMade(ctx, worktree, "", repoDir); err == nil {
+		return g.removeMade(ctx, repoDir, made)
+	} else if InMadeRoot(worktree) {
 		return err
 	}
 	s, err := g.open(ctx, repoDir)
@@ -312,7 +330,7 @@ type CommitResult struct {
 // .gitignore respected) on its arbor/* branch. It refuses if an untracked file
 // looks like a secret. With nothing to commit it succeeds and says so.
 func (g *Git) CommitAll(ctx context.Context, worktree, message string) (*CommitResult, error) {
-	worktree, err := g.checkWorktree(worktree)
+	worktree, err := g.checkWorktree(ctx, worktree)
 	if err != nil {
 		return nil, err
 	}

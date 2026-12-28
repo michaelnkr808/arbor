@@ -2,6 +2,7 @@ package tokens
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -9,11 +10,14 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+
+	"github.com/michaelnkr808/arbor/internal/programs"
 )
 
-type grokOpen struct {
+type GrokOpen struct {
 	Session string `json:"session_id"`
 	PID     int    `json:"pid"`
+	Cwd     string `json:"cwd"`
 }
 
 type GrokLook struct {
@@ -39,21 +43,43 @@ var (
 	grokContext  = regexp.MustCompile(`(?:^|\s)(\S+) / \d\S*$`)
 )
 
-func GrokOpenFile(home string) string { return filepath.Join(home, ".grok", "active_sessions.json") }
+func grokFolder(home string) string { return programs.ByID(programs.IDGrok).SettingsFolder(home) }
 
-func grokMetaFile(home, id string) string {
-	return filepath.Join(home, ".grok", "agent-host", "sessions", id, "meta.json")
+func GrokOpenFile(home string) string { return filepath.Join(grokFolder(home), "active_sessions.json") }
+
+func grokSessionFile(home, id, name string) string {
+	return filepath.Join(grokFolder(home), "agent-host", "sessions", id, name)
+}
+
+func grokMetaFile(home, id string) string { return grokSessionFile(home, id, "meta.json") }
+
+func readGrokOpen(home string) ([]GrokOpen, error) {
+	raw, err := os.ReadFile(GrokOpenFile(home))
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) > grokUsageMax {
+		return nil, errors.New("it is too large")
+	}
+	var open []GrokOpen
+	return open, json.Unmarshal(raw, &open)
+}
+
+func GrokOpenIn(home string, runs func(pid int) bool) ([]GrokOpen, error) {
+	open, err := readGrokOpen(home)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	return slices.DeleteFunc(open, func(o GrokOpen) bool { return o.Session == "" || o.PID <= 1 || !runs(o.PID) }), err
 }
 
 func GrokShown(home, own string, runs func(pid int) bool, look func() (GrokLook, bool)) (id, why string) {
-	path := GrokOpenFile(home)
-	raw, err := os.ReadFile(path)
+	open, err := readGrokOpen(home)
 	if os.IsNotExist(err) {
 		return own, ""
 	}
-	var open []grokOpen
-	if err != nil || len(raw) > grokUsageMax || json.Unmarshal(raw, &open) != nil {
-		return "", "Grok Build's list of its open sessions (" + path + ") can't be read (try again in a moment)"
+	if err != nil {
+		return "", "Grok Build's list of its open sessions (" + GrokOpenFile(home) + ") can't be read (try again in a moment)"
 	}
 	var ids []string
 	for _, o := range open {
