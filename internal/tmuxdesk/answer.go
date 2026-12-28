@@ -1739,7 +1739,8 @@ func isClaudeArgs(line string) bool { return ClaudeAt(strings.Fields(line)) >= 0
 
 // foregroundIn reports whether process pid is in the foreground process group
 // of the terminal of pane: its process group is the terminal's foreground
-// process group, and its terminal is the pane's. It is the proof checkTarget asks for
+// process group, its terminal is the pane's, and it is not stopped: a stopped
+// program can keep the terminal and reads no key. It is the proof checkTarget asks for
 // when tmux names a shell as the pane's program but the agent runs below it,
 // as when a script ("zsh launch.sh") runs claude without exec: tmux names the
 // leader of the foreground group, the script's shell, while claude is in that
@@ -1753,43 +1754,83 @@ func (d *Desk) foregroundIn(ctx context.Context, pid int, pane string) bool {
 }
 
 func (d *Desk) frontIn(ctx context.Context, pid int, pane string) (bool, error) {
+	holds, stopped, err := d.holdsTerminal(ctx, pid, pane)
+	if err == nil && holds && stopped {
+		return false, ErrStoppedInFront
+	}
+	return holds, err
+}
+
+func (d *Desk) holdsTerminal(ctx context.Context, pid int, pane string) (holds, stopped bool, err error) {
 	if d.ReadJob == nil {
-		return false, ErrProcessUnread
+		return false, false, ErrProcessUnread
 	}
 	out, err := d.tmux(ctx, d.Timeout, "display-message", "-p", "-t", pane, "#{pane_id}\t#{pane_tty}")
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	id, tty, _ := strings.Cut(strings.TrimRight(out, "\n"), "\t")
 	if id != pane || !strings.HasPrefix(tty, "/dev/") {
-		return false, ErrProcessUnread
+		return false, false, ErrProcessUnread
 	}
 	job, err := d.ReadJob(ctx, pid)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
-	return job.PGID > 1 && job.PGID == job.TPGID && job.TTY != "" && "/dev/"+strings.TrimPrefix(job.TTY, "/dev/") == tty, nil
+	holds = job.PGID > 1 && job.PGID == job.TPGID && job.TTY != "" && "/dev/"+strings.TrimPrefix(job.TTY, "/dev/") == tty
+	return holds, job.Stopped, nil
 }
 
 // Job is how a process stands on its terminal: its process group, the
 // terminal's foreground process group (0 or less when it has no terminal),
-// and the terminal's name as ps prints it ("ttys012", "pts/3").
+// the terminal's name as ps prints it ("ttys012", "pts/3"), and whether the
+// process is stopped (SIGSTOP, Ctrl-Z).
 type Job struct {
 	PGID, TPGID int
 	TTY         string
+	Stopped     bool
 }
 
-// psJob reads one process's Job with one ps call.
+// psJob reads one process's Job with ps.
 func (d *Desk) psJob(ctx context.Context, pid int) (Job, error) {
 	ctx, cancel := context.WithTimeout(ctx, d.Timeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "ps", "-o", "pgid=,tpgid=,tty=", "-p", strconv.Itoa(pid))
-	cmd.Env = cleanEnv()
-	out, err := cmd.Output()
-	if err != nil {
-		return Job{}, fmt.Errorf("ps: %w", err)
+	ps := func(args ...string) (string, error) {
+		cmd := exec.CommandContext(ctx, "ps", args...)
+		cmd.Env = cleanEnv()
+		out, err := cmd.Output()
+		if err != nil {
+			return "", fmt.Errorf("ps: %w", err)
+		}
+		return string(out), nil
 	}
-	return parseJob(string(out))
+	out, err := ps("-o", "stat=,pgid=,tpgid=,tty=", "-p", strconv.Itoa(pid))
+	if err != nil {
+		return Job{}, err
+	}
+	state, rest, _ := strings.Cut(strings.TrimSpace(out), " ")
+	job, err := parseJob(rest)
+	if err != nil {
+		return Job{}, err
+	}
+	job.Stopped = strings.HasPrefix(state, "T")
+	if strings.HasPrefix(state, "D") && job.PGID > 1 && job.PGID == job.TPGID {
+		group, err := ps("-o", "stat=,pgid=", "-t", job.TTY)
+		if err != nil {
+			return Job{}, err
+		}
+		job.Stopped = groupHasStopped(group, job.PGID)
+	}
+	return job, nil
+}
+
+func groupHasStopped(out string, pgid int) bool {
+	for _, line := range strings.Split(out, "\n") {
+		if f := strings.Fields(line); len(f) == 2 && strings.HasPrefix(f[0], "T") && f[1] == strconv.Itoa(pgid) {
+			return true
+		}
+	}
+	return false
 }
 
 // parseJob reads the "pgid tpgid tty" line of psJob.

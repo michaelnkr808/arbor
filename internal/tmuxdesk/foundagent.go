@@ -80,7 +80,8 @@ func (d *Desk) agentBelow(ctx context.Context, pane string, panePID int, k progr
 	if err != nil {
 		return 0, "", err
 	}
-	wrappers := map[int]bool{}
+	wrappers, stopped := map[int]bool{}, map[int]bool{}
+	none := "no " + k.Name + " process runs in its pane now"
 	for pid := range parents {
 		if _, below := walkToPane(parents, pid, func(p int) bool { return p == panePID }); !below || pid == panePID {
 			continue
@@ -89,8 +90,10 @@ func (d *Desk) agentBelow(ctx context.Context, pane string, panePID int, k progr
 		if err != nil {
 			continue
 		}
-		if runs, wrapped := k.RunBy(argv); runs && d.foregroundIn(ctx, pid, pane) {
-			wrappers[pid] = wrapped
+		if runs, wrapped := k.RunBy(argv); runs {
+			if holds, still, err := d.holdsTerminal(ctx, pid, pane); err == nil && holds {
+				wrappers[pid], stopped[pid] = wrapped, still
+			}
 		}
 	}
 	var top []int
@@ -101,7 +104,7 @@ func (d *Desk) agentBelow(ctx context.Context, pane string, panePID int, k progr
 	}
 	switch len(top) {
 	case 0:
-		return 0, "no " + k.Name + " process runs in its pane now", nil
+		return 0, none, nil
 	case 1:
 	default:
 		return 0, "more than one " + k.Name + " process runs in its pane", nil
@@ -116,7 +119,7 @@ func (d *Desk) agentBelow(ctx context.Context, pane string, panePID int, k progr
 			}
 			if _, runs := wrappers[child]; runs {
 				running = append(running, child)
-			} else if d.foregroundIn(ctx, child, pane) {
+			} else if holds, _, err := d.holdsTerminal(ctx, child, pane); err == nil && holds {
 				others = append(others, child)
 			}
 		}
@@ -126,6 +129,9 @@ func (d *Desk) agentBelow(ctx context.Context, pane string, panePID int, k progr
 		case len(running) > 1 || len(others) > 0:
 			return 0, "Arbor can't tell which process below its wrapper is " + k.Name, nil
 		}
+	}
+	if stopped[top[0]] || stopped[pid] {
+		return 0, none, nil
 	}
 	return pid, "", nil
 }

@@ -428,6 +428,8 @@ func allFailure(err error) string {
 	switch {
 	case errors.Is(err, tmuxdesk.ErrScreenChanged):
 		return "its screen changed"
+	case errors.Is(err, tmuxdesk.ErrStoppedInFront):
+		return "it is stopped and reads nothing until it is continued"
 	case errors.Is(err, tmuxdesk.ErrOtherInFront):
 		return "the program in front in its pane is not the agent Arbor has on record"
 	case errors.Is(err, tmuxdesk.ErrNotAgent):

@@ -1064,6 +1064,8 @@ func (m *State) sendHeld(key string, e workspace.HeldMessage, t answerTarget, ag
 			back := func(cur *workspace.HeldMessage) {}
 			var stampErr heldStampError
 			switch {
+			case errors.Is(err, tmuxdesk.ErrStoppedInFront):
+				res.wait = "waiting: " + name + " is stopped and reads nothing until it is continued"
 			case errors.Is(err, tmuxdesk.ErrOtherInFront):
 				res.wait = "waiting: the program in front in " + name + "'s pane is not the agent Arbor has on record"
 			case errors.Is(err, tmuxdesk.ErrNotAgent) && again != nil:

@@ -334,7 +334,11 @@ func (d *Desk) wrappedAgent(ctx context.Context, pane string, panePID, pid int) 
 	if _, ok := walkToPane(parents, pid, func(p int) bool { return p == panePID }); !ok {
 		return false, nil
 	}
-	return d.runsClaude(ctx, pid) && d.foregroundIn(ctx, pid, pane), nil
+	if !d.runsClaude(ctx, pid) {
+		return false, nil
+	}
+	holds, _, err := d.holdsTerminal(ctx, pid, pane)
+	return err == nil && holds, nil
 }
 
 func (d *Desk) paneProcessIsShell(ctx context.Context, panePID int) bool {
