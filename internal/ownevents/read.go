@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"regexp"
-	"time"
 
 	"github.com/michaelnkr808/arbor/internal/workspace"
 )
@@ -15,17 +14,15 @@ import (
 type Event string
 
 const (
-	Begin        Event = "begin"
-	Over         Event = "over"
-	Made         Event = "made"
-	Started      Event = "started"
-	Finished     Event = "finished"
-	Failed       Event = "failed"
-	Stopped      Event = "stopped"
-	Asked        Event = "asked"
-	Answered     Event = "answered"
-	Command      Event = "command"
-	CommandEnded Event = "command-ended"
+	Begin    Event = "begin"
+	Over     Event = "over"
+	Made     Event = "made"
+	Started  Event = "started"
+	Finished Event = "finished"
+	Failed   Event = "failed"
+	Stopped  Event = "stopped"
+	Asked    Event = "asked"
+	Answered Event = "answered"
 )
 
 const (
@@ -42,7 +39,6 @@ var (
 type line struct {
 	Version int    `json:"v"`
 	PID     int    `json:"pid"`
-	At      int64  `json:"at"`
 	Event   Event  `json:"event"`
 	Session string `json:"session"`
 	Parent  string `json:"parent"`
@@ -50,10 +46,8 @@ type line struct {
 }
 
 type session struct {
-	turn     Event
-	turnAt   time.Time
-	asks     map[string]time.Time
-	commands map[string]time.Time
+	turn Event
+	asks map[string]bool
 }
 
 type Log struct {
@@ -111,7 +105,7 @@ func (l *Log) take(n line) bool {
 	case Over:
 		*l = Log{PID: n.PID}
 		return true
-	case Made, Started, Finished, Failed, Stopped, Asked, Answered, Command, CommandEnded:
+	case Made, Started, Finished, Failed, Stopped, Asked, Answered:
 	default:
 		return false
 	}
@@ -119,9 +113,9 @@ func (l *Log) take(n line) bool {
 		return false
 	}
 	l.last = n.Session
-	s, at := l.sessions[n.Session], time.UnixMilli(n.At)
+	s := l.sessions[n.Session]
 	if s == nil {
-		s = &session{asks: map[string]time.Time{}, commands: map[string]time.Time{}}
+		s = &session{asks: map[string]bool{}}
 		l.sessions[n.Session] = s
 	}
 	switch n.Event {
@@ -132,17 +126,13 @@ func (l *Log) take(n line) bool {
 		l.parents[n.Session] = n.Parent
 		return plain.MatchString(n.Parent)
 	case Started, Finished, Failed, Stopped:
-		s.turn, s.turnAt = n.Event, at
+		s.turn = n.Event
 		clear(s.asks)
 		return true
 	case Asked:
-		s.asks[n.ID] = at
+		s.asks[n.ID] = true
 	case Answered:
 		delete(s.asks, n.ID)
-	case Command:
-		s.commands[n.ID] = at
-	case CommandEnded:
-		delete(s.commands, n.ID)
 	case Begin, Over:
 	}
 	return plain.MatchString(n.ID)

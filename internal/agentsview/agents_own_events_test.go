@@ -9,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/michaelnkr808/arbor/internal/claudecode"
 	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
@@ -151,18 +150,14 @@ func TestAReportedFinishIsSaidAtOnceAndAReadOneAfterTwoPolls(t *testing.T) {
 	}
 	told := func(p *CodexPane) { p.told = true }
 	failed := func(p *CodexPane) { p.told, p.Failed = true, true }
-	command := func(p *CodexPane) { p.told, p.ownCommand = true, true }
 	for name, c := range map[string]struct {
 		polls []CodexPane
 		want  string
 	}{
-		"reported":                        {[]CodexPane{pane(CodexWorking, told), pane(CodexIdle, told)}, "[] [" + fmt.Sprint(common.EventFinished) + "]"},
-		"reported as failed":              {[]CodexPane{pane(CodexWorking, told), pane(CodexIdle, failed)}, "[] [" + fmt.Sprint(common.EventFailed) + "]"},
-		"reported question":               {[]CodexPane{pane(CodexWorking, told), pane(CodexNeedsYou, told)}, "[] [" + fmt.Sprint(common.EventNeedsYou) + "]"},
-		"read":                            {[]CodexPane{pane(CodexWorking, nil), pane(CodexIdle, nil), pane(CodexIdle, nil)}, "[] [] [" + fmt.Sprint(common.EventFinished) + "]"},
-		"the person's own command":        {[]CodexPane{pane(CodexIdle, told), pane(CodexWorking, command), pane(CodexIdle, told)}, "[] [] []"},
-		"own command, then the screen":    {[]CodexPane{pane(CodexIdle, told), pane(CodexWorking, command), pane(CodexIdle, nil), pane(CodexIdle, nil)}, "[] [] [] []"},
-		"own command, then an unread one": {[]CodexPane{pane(CodexIdle, told), pane(CodexWorking, command), pane(CodexStarting, nil), pane(CodexIdle, nil), pane(CodexIdle, nil)}, "[] [] [] [] []"},
+		"reported":           {[]CodexPane{pane(CodexWorking, told), pane(CodexIdle, told)}, "[] [" + fmt.Sprint(common.EventFinished) + "]"},
+		"reported as failed": {[]CodexPane{pane(CodexWorking, told), pane(CodexIdle, failed)}, "[] [" + fmt.Sprint(common.EventFailed) + "]"},
+		"reported question":  {[]CodexPane{pane(CodexWorking, told), pane(CodexNeedsYou, told)}, "[] [" + fmt.Sprint(common.EventNeedsYou) + "]"},
+		"read":               {[]CodexPane{pane(CodexWorking, nil), pane(CodexIdle, nil), pane(CodexIdle, nil)}, "[] [] [" + fmt.Sprint(common.EventFinished) + "]"},
 	} {
 		m, _, _, _ := newState(t)
 		var got []string
@@ -188,12 +183,43 @@ func TestAReportedStateStandsThroughAResizeAndAnUnreadScreen(t *testing.T) {
 	if got := paneTurnRead(panes[0]); got != turnIdle {
 		t.Errorf("turn read %v", got)
 	}
-	command := ocPane(CodexWorking)
-	command.told, command.ownCommand = true, true
-	if got := paneTurnRead(command); got != turnIdle {
-		t.Errorf("the person's own command reads as turn %v", got)
-	}
-	if CodexAsState(command.State) != claudecode.StateWorking {
-		t.Error("the person's own command does not show as working")
+}
+
+func TestAnAgentWhoseHelperWorksIsNotFinished(t *testing.T) {
+	const own, helper = "ses_own", "ses_helper"
+	for name, c := range map[string]struct {
+		then []string
+		want string
+	}{
+		"it goes on with what the helper found": {[]string{"started " + own, "finished " + own}, "[] [] [] [] [" + fmt.Sprint(common.EventFinished) + "]"},
+		"nothing comes after the helper":        {[]string{"", ""}, "[] [] [] [" + fmt.Sprint(common.EventFinished) + "] []"},
+	} {
+		m, _, _, _ := newState(t)
+		ws := workspace.Open(t.TempDir())
+		file := eventLines(eventsReporter, "started "+own) + fmt.Sprintf("{\"v\":1,\"pid\":%d,\"at\":2,\"event\":\"made\",\"session\":%q,\"parent\":%q}\n", eventsReporter, helper, own)
+		line := func(events ...string) string {
+			_, rest, _ := strings.Cut(eventLines(eventsReporter, events...), "\n")
+			return rest
+		}
+		steps := []string{"", line("started "+helper, "finished "+own), line("finished " + helper)}
+		for _, e := range c.then {
+			if e != "" {
+				e = line(e)
+			}
+			steps = append(steps, e)
+		}
+		var got []string
+		for _, step := range steps {
+			file += step
+			putEvents(t, ws, "oc", file)
+			p := ocPane(CodexIdle)
+			p.proc = eventsPane
+			panes := []CodexPane{p}
+			takeOwnEvents(context.Background(), eventsDesk(false), ws, panes, func(string) string { return own })
+			got = append(got, fmt.Sprint(eventKinds(m, panes...)))
+		}
+		if strings.Join(got, " ") != c.want {
+			t.Errorf("%s: events %s, want %s", name, strings.Join(got, " "), c.want)
+		}
 	}
 }

@@ -70,5 +70,5 @@ func (p *CodexPane) takeSaid(said ownevents.Said) {
 	default:
 		return
 	}
-	p.Failed, p.told, p.ownCommand = said.Failed, true, said.OwnCommand
+	p.Failed, p.told = said.Failed, !said.HelperLast
 }

@@ -3,6 +3,8 @@ import { isAbsolute } from "node:path"
 
 const limit = 64 * 1024
 const remembered = 500
+const endedKept = 50
+const parentsKept = 100
 const plain = /^[A-Za-z0-9_-]{1,80}$/
 const ends = ["finished", "failed", "stopped"]
 
@@ -18,11 +20,9 @@ const reports = {
   "form.created": (d) => ({ event: "asked", session: d.form.sessionID, id: d.form.id }),
   "form.replied": (d) => ({ event: "answered", session: d.sessionID, id: d.id }),
   "form.cancelled": (d) => ({ event: "answered", session: d.sessionID, id: d.id }),
-  "session.shell.started": (d) => ({ event: "command", session: d.sessionID, id: d.shell.id }),
-  "session.shell.ended": (d) => ({ event: "command-ended", session: d.sessionID, id: d.shell.id }),
 }
 
-const needsID = ["asked", "answered", "command", "command-ended"]
+const needsID = ["asked", "answered"]
 
 function understood(r) {
   return (
@@ -37,7 +37,9 @@ function lineOf(report, at) {
 }
 
 function writer(path) {
-  const kept = new Map()
+  const parents = new Map()
+  const turns = new Map()
+  const questions = new Map()
   const seen = new Set()
   let file
   let inode
@@ -95,13 +97,24 @@ function writer(path) {
     inode = made.inode
     size = made.size
   }
-  const shorten = (line) => {
-    const ended = [...kept].filter(([, k]) => ends.includes(k.event)).slice(0, -1)
-    for (const [key, k] of ended) {
-      kept.delete(key)
-      kept.delete("made " + k.session)
+  const forgetOld = (current) => {
+    const needed = new Set()
+    const need = (session) => {
+      for (let s = session; s !== undefined && !needed.has(s); s = parents.get(s)?.parent) needed.add(s)
     }
-    const text = lineOf({ event: "begin" }, Date.now()) + [...kept.values()].map((k) => k.line).join("") + line
+    need(current)
+    for (const [session, k] of turns) if (k.event === "started") need(session)
+    for (const k of questions.values()) need(k.session)
+    const ended = [...turns.keys()].filter((s) => !needed.has(s))
+    const own = ended.filter((s) => !parents.has(s)).slice(-endedKept)
+    for (const s of ended) if (!own.includes(s)) turns.delete(s)
+    const unneeded = [...parents.keys()].filter((s) => !needed.has(s))
+    for (const s of unneeded.slice(0, -parentsKept)) parents.delete(s)
+  }
+  const shorten = (line, session) => {
+    forgetOld(session)
+    const state = [parents, turns, questions].flatMap((kept) => [...kept.values()])
+    const text = lineOf({ event: "begin" }, Date.now()) + state.map((k) => k.line).join("") + line
     if (Buffer.byteLength(text) > limit / 2) return giveUp()
     const next = path + ".new"
     rmSync(next, { force: true })
@@ -115,46 +128,30 @@ function writer(path) {
     }
     use(made)
   }
-  const append = (line) => {
+  const append = (line, session) => {
     if (!mine()) return stop()
-    if (size + Buffer.byteLength(line) > limit) return shorten(line)
+    if (size + Buffer.byteLength(line) > limit) return shorten(line, session)
     size += put(file, line)
   }
-  const remember = (report, line) => {
-    const { event, session, id } = report
-    const run = "run " + session
-    const forgetQuestions = () => {
-      for (const [key, k] of kept) if (k.event === "asked" && k.session === session) kept.delete(key)
-    }
-    const toTheEnd = () => {
-      const k = kept.get(run)
-      if (k === undefined) return
-      kept.delete(run)
-      kept.set(run, k)
-    }
-    const keep = (key) => {
+  const remember = ({ event, session, parent, id }, line) => {
+    const keep = (kept, key) => {
       kept.delete(key)
-      kept.set(key, { event, session, line })
+      kept.set(key, { event, session, parent, line })
     }
     if (event === "made") {
-      if (report.parent !== undefined) keep("made " + session)
+      if (parent !== undefined) keep(parents, session)
       return
     }
-    if (event === "started" || ends.includes(event)) {
-      forgetQuestions()
-      keep(run)
-      return
-    }
-    toTheEnd()
-    if (event === "asked" || event === "command") keep(event + " " + id)
-    if (event === "answered") kept.delete("asked " + id)
-    if (event === "command-ended") kept.delete("command " + id)
+    if (event === "asked") return keep(questions, session + " " + id)
+    if (event === "answered") return questions.delete(session + " " + id)
+    for (const [key, k] of questions) if (k.session === session) questions.delete(key)
+    keep(turns, session)
   }
 
   return {
     begin() {
       if (users++ > 0) return
-      kept.clear()
+      for (const kept of [parents, turns, questions]) kept.clear()
       const line = lineOf({ event: "begin" }, Date.now())
       if (file !== undefined) return guarded(() => append(line))
       if (silent) return
@@ -170,14 +167,14 @@ function writer(path) {
     },
     tell(e) {
       if (silent || seen.has(e.id)) return
-      seen.add(e.id)
-      if (seen.size > remembered) seen.delete(seen.values().next().value)
       guarded(() => {
         const report = reports[e.type](e.data)
-        if (!understood(report)) throw new Error("not understood")
+        if (!plain.test(e.id) || !understood(report)) throw new Error("not understood")
+        seen.add(e.id)
+        if (seen.size > remembered) seen.delete(seen.values().next().value)
         const line = lineOf(report, e.created)
         remember(report, line)
-        append(line)
+        append(line, report.session)
       })
     },
   }

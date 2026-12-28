@@ -44,17 +44,17 @@ type AgentSnap struct {
 	Name  string
 	Tmux  string // hosting tmux session, "" when not in tmux
 	State claudecode.State
-	// Codex is true for a Codex agent. Its state is worked out from its
-	// screen (working, idle, needs you) and it has no "done": it finishes
-	// when it goes from working to idle, or when its session ends.
-	Codex      bool
-	Failed     bool
-	Question   string
-	Waiting    string
-	Another    bool
-	Unread     bool
-	Told       bool
-	OwnCommand bool
+	// Codex is true for an agent of any program but Claude Code. Its state
+	// (working, idle, needs you) is worked out from its screen, or reported by
+	// the agent itself (Told), and it has no "done": it finishes when it goes
+	// from working to idle, or when its session ends.
+	Codex    bool
+	Failed   bool
+	Question string
+	Waiting  string
+	Another  bool
+	Unread   bool
+	Told     bool
 }
 
 // AgentSet maps a session id to what was seen of it.

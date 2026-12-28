@@ -66,15 +66,15 @@ func TestWhichSourceWins(t *testing.T) {
 		{"one of two questions was answered", rows(started, asked, ev(Asked, mine, "per_2"), ev(Answered, mine, "per_1")), onShow(mine), Said{State: Asking}, ""},
 		{"it finished", rows(started, ev(Finished, mine)), onShow(mine), Said{State: Idle}, ""},
 		{"it failed", rows(started, ev(Failed, mine)), onShow(mine), Said{State: Idle, Failed: true}, ""},
-		{"it was stopped", rows(started, ev(Stopped, mine)), onShow(mine), Said{State: Idle, Stopped: true}, ""},
-		{"it was stopped at a question", rows(started, asked, ev(Stopped, mine)), onShow(mine), Said{State: Idle, Stopped: true}, ""},
+		{"it was stopped", rows(started, ev(Stopped, mine)), onShow(mine), Said{State: Idle}, ""},
+		{"it was stopped at a question", rows(started, asked, ev(Stopped, mine)), onShow(mine), Said{State: Idle}, ""},
 		{"a second turn", rows(started, ev(Failed, mine), started), onShow(mine), Said{State: Working}, ""},
-		{"the person's own command", rows(started, ev(Finished, mine), ev(Command, mine, "sh_1")), onShow(mine), Said{State: Working, OwnCommand: true}, ""},
-		{"the person's own command ended", rows(started, ev(Finished, mine), ev(Command, mine, "sh_1"), ev(CommandEnded, mine, "sh_1")), onShow(mine), Said{State: Idle}, ""},
-		{"only a command of the person's own so far", rows(ev(Command, mine, "sh_1"), ev(CommandEnded, mine, "sh_1")), onShow(mine), Said{}, NoEvent},
-		{"a command inside a turn", rows(started, ev(Command, mine, "sh_1")), onShow(mine), Said{State: Working}, ""},
 		{"its helper asks", rows(started, ev(Made, child, "", mine), ev(Started, child), ev(Asked, child, "per_1")), onShow(mine), Said{State: Asking}, ""},
 		{"its helper finished", rows(started, ev(Made, child, "", mine), ev(Started, child), ev(Finished, child)), onShow(mine), Said{State: Working}, ""},
+		{"it finished while its helper works", rows(started, ev(Made, child, "", mine), ev(Started, child), ev(Finished, mine)), onShow(mine), Said{State: Working}, ""},
+		{"it failed while its helper works", rows(started, ev(Made, child, "", mine), ev(Started, child), ev(Failed, mine)), onShow(mine), Said{State: Working}, ""},
+		{"its helper finished after it", rows(started, ev(Made, child, "", mine), ev(Started, child), ev(Finished, mine), ev(Finished, child)), onShow(mine), Said{State: Idle, HelperLast: true}, ""},
+		{"it went on with what its helper found", rows(started, ev(Made, child, "", mine), ev(Started, child), ev(Finished, mine), ev(Finished, child), started, ev(Finished, mine)), onShow(mine), Said{State: Idle}, ""},
 
 		{"no file", "", onShow(mine), Said{}, NoEvent},
 		{"only the first line", rows(), onShow(mine), Said{}, NoEvent},
@@ -111,7 +111,6 @@ func TestWhichSourceWins(t *testing.T) {
 			}
 			l, err := Read(path)
 			got, screen := Decide(l, err, c.seen)
-			got.At = time.Time{}
 			if got != c.want || screen != c.screen {
 				t.Errorf("got %+v and the screen decides because %q, want %+v and %q", got, screen, c.want, c.screen)
 			}
@@ -131,13 +130,6 @@ func TestAClockThatJumpsChangesNoState(t *testing.T) {
 		if got, screen := Decide(l, err, onShow(mine)); got.State != Idle || screen != "" {
 			t.Errorf("finished after a jump of %v: %+v %q", jump, got, screen)
 		}
-	}
-}
-
-func TestAStateKeepsTheTimeItsEventWasMade(t *testing.T) {
-	l, err := Parse([]byte(rows(ev(Started, mine), ev(Asked, mine, "per_1"), ev(Asked, mine, "per_2"))))
-	if got, _ := Decide(l, err, onShow(mine)); !got.At.Equal(clock.Add(2 * time.Second)) {
-		t.Errorf("asking since %v", got.At)
 	}
 }
 

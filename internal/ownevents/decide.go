@@ -3,7 +3,6 @@ package ownevents
 import (
 	"errors"
 	"os"
-	"time"
 )
 
 type State string
@@ -31,10 +30,8 @@ type Seen struct {
 
 type Said struct {
 	State      State
-	At         time.Time
 	Failed     bool
-	Stopped    bool
-	OwnCommand bool
+	HelperLast bool
 }
 
 func Decide(l Log, err error, seen Seen) (said Said, screen string) {
@@ -56,39 +53,22 @@ func Decide(l Log, err error, seen Seen) (said Said, screen string) {
 	case !l.inFamily(l.last, seen.Session):
 		return Said{}, OtherSession
 	}
-	if at, asks := l.firstAsk(seen.Session); asks {
-		return Said{State: Asking, At: at}, ""
+	working := false
+	for id, s := range l.sessions {
+		if !l.inFamily(id, seen.Session) {
+			continue
+		}
+		if len(s.asks) > 0 {
+			return Said{State: Asking}, ""
+		}
+		working = working || s.turn == Started
+	}
+	if working {
+		return Said{State: Working}, ""
 	}
 	s := l.sessions[seen.Session]
-	if s == nil {
+	if s == nil || s.turn == "" {
 		return Said{}, NoEvent
 	}
-	if s.turn == Started {
-		return Said{State: Working, At: s.turnAt}, ""
-	}
-	if at, runs := earliest(s.commands); runs {
-		return Said{State: Working, At: at, OwnCommand: true}, ""
-	}
-	if s.turn == "" {
-		return Said{}, NoEvent
-	}
-	return Said{State: Idle, At: s.turnAt, Failed: s.turn == Failed, Stopped: s.turn == Stopped}, ""
-}
-
-func (l Log) firstAsk(of string) (at time.Time, asks bool) {
-	for id, s := range l.sessions {
-		if first, open := earliest(s.asks); open && l.inFamily(id, of) && (!asks || first.Before(at)) {
-			at, asks = first, true
-		}
-	}
-	return at, asks
-}
-
-func earliest(open map[string]time.Time) (at time.Time, found bool) {
-	for _, t := range open {
-		if !found || t.Before(at) {
-			at, found = t, true
-		}
-	}
-	return at, found
+	return Said{State: Idle, Failed: s.turn == Failed, HelperLast: l.last != seen.Session}, ""
 }

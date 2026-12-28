@@ -111,9 +111,6 @@ func screenTurnRead(s CodexState) turnRead {
 }
 
 func paneTurnRead(p CodexPane) turnRead {
-	if p.ownCommand {
-		return turnIdle
-	}
 	if p.Unread && !p.told && p.State == CodexIdle {
 		return turnUnread
 	}

@@ -229,7 +229,6 @@ type CodexPane struct {
 	shownFrom   string
 	unreported  bool
 	told        bool
-	ownCommand  bool
 	report      string
 	proven      bool
 	runsConv    string

@@ -33,7 +33,9 @@ installed, only the bell rings. An event is one of:
   ("<agent> finished"). An OpenCode agent Arbor started tells Arbor itself
   when it works, asks, was answered, finished or failed (see
   [Safety](safety.md)): that is taken as soon as it is said, without the
-  second look, and a shell command you run yourself with `!` is no finish.
+  second look. While a helper session of its own still works, the agent is
+  working too, and once the helper is done the second look is back.
+  A shell command you run yourself with `!` changes nothing here.
   Its screen decides, as below, for an agent you started yourself or an
   earlier Arbor started, before the first such line, once the OpenCode that
   wrote it is gone, for a line about another session than the one in the pane,
