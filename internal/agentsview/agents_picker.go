@@ -105,6 +105,7 @@ type AgentChoice struct {
 	// PickSkip is the picker's Permissions line: true starts the agent with
 	// the permission prompts skipped. Every line carries it, like Model.
 	PickSkip bool
+	TabSkip  bool
 	// Flags are the owner's extra flags for claude (the picker's Command line),
 	// in tmuxdesk.JoinFlags form, "" for none. Every line carries them, like Model.
 	Flags string
@@ -528,6 +529,12 @@ func (m *State) skipOn(p *agentPicker) bool {
 	}
 	return m.pickerSkip()
 }
+
+func (m *State) tabSkips(p *agentPicker) bool {
+	return m.skipOn(p) && (p.namesMode() || m.agents.PickerSkip != nil)
+}
+
+func (c AgentChoice) skipChosen() bool { return c.TabSkip && !c.Role.SkipPermissions }
 
 // syncPicker puts the picker's own choices (Identity, Model, Effort and the
 // Permissions line) on every line, so the default row's label and the start
@@ -962,7 +969,7 @@ func (m *State) pickerEnter(p *agentPicker) tea.Cmd {
 		}
 		if choice.programStart() {
 			choice.Model, choice.ModelSet, choice.Effort, choice.EffortSet = p.Model, p.ModelSet, p.Effort, p.EffortSet
-			choice.PickSkip, choice.from = m.pickerSkip(), p
+			choice.PickSkip, choice.TabSkip, choice.from = m.pickerSkip(), m.tabSkips(p), p
 			m.armPicker(choice)
 			m.closePicker()
 			return m.chooseAgent(choice)
@@ -980,7 +987,7 @@ func (m *State) pickerEnter(p *agentPicker) tea.Cmd {
 	if p.onOpenCode() {
 		choice.Model = p.OCModel
 	}
-	choice.PickSkip = m.skipOn(p)
+	choice.PickSkip, choice.TabSkip = m.skipOn(p), m.tabSkips(p)
 	choice.Flags, choice.FlagsFrom = p.Flags, p.FlagsFrom // the Command line's flags go with a role too (the identity's own copy never carried them)
 	if choice.startsKind().IsOpenCode() {
 		choice.from = p
@@ -1332,6 +1339,7 @@ func (m *State) HandleAgentStarted(msg AgentStartedMsg) tea.Cmd {
 	if strings.Contains(m.host.Notice(), agentStarting) {
 		defer func() { m.addToNotice(keyMissedNote) }()
 	}
+	msg.SkipChosen = m.starts.takeChosen(msg.Requested) || msg.SkipChosen
 	var finish tea.Cmd // an approved specialist's outcome, written off the UI thread (agents_specialists.go)
 	switch {
 	case msg.SpecialistRequest != "" && msg.Worker != nil:
@@ -1400,7 +1408,7 @@ func (msg AgentStartedMsg) startedAgent() StartedAgent {
 	if program == "" {
 		program = programOf(msg.Runtime)
 	}
-	return StartedAgent{At: time.Now(), Began: msg.Began, Skip: msg.Skip, ProjectID: msg.ProjectID, Pane: msg.Pane, PID: msg.PID, Start: msg.Start, Server: msg.Server, Program: program, Model: msg.Model, ModelFrom: msg.ModelFrom, Dir: msg.Dir, Role: msg.Role, Effort: msg.Effort, Permission: msg.Permission, Flags: msg.Flags, Lost: msg.Lost, Asked: msg.Requested, Conv: msg.Conv}
+	return StartedAgent{At: time.Now(), Began: msg.Began, Skip: msg.Skip, SkipChosen: msg.Skip && msg.SkipChosen, ProjectID: msg.ProjectID, Pane: msg.Pane, PID: msg.PID, Start: msg.Start, Server: msg.Server, Program: program, Model: msg.Model, ModelFrom: msg.ModelFrom, Dir: msg.Dir, Role: msg.Role, Effort: msg.Effort, Permission: msg.Permission, Flags: msg.Flags, Lost: msg.Lost, Asked: msg.Requested, Conv: msg.Conv}
 }
 
 // startPick is a start the user made with c: the cursor's key and the count

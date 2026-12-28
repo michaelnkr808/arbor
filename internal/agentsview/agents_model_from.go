@@ -7,11 +7,12 @@ import (
 	"github.com/michaelnkr808/arbor/internal/modellist"
 	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
+	"github.com/michaelnkr808/arbor/internal/tracking"
 	"github.com/michaelnkr808/arbor/internal/tree"
 	"github.com/michaelnkr808/arbor/internal/workspace"
 )
 
-type givenModel struct{ model, from, was string }
+type givenModel struct{ model, from, was, mode string }
 
 type modelFromKey struct{}
 
@@ -89,15 +90,19 @@ func (m *State) identityModelNow(ctx context.Context, opts *tmuxdesk.StartOption
 }
 
 func modelGiven(ctx context.Context, opts tmuxdesk.StartOptions) givenModel {
+	var g givenModel
 	if from, _ := ctx.Value(modelFromKey{}).(string); from != "" {
-		was, _ := ctx.Value(wasOnKey{}).(string)
-		return givenModel{opts.Model, from, was}
+		g.model, g.from = opts.Model, from
+		g.was, _ = ctx.Value(wasOnKey{}).(string)
 	}
-	return givenModel{}
+	if tracking.LeftIn(ctx).Mode != "" {
+		g.mode = opts.Permission
+	}
+	return g
 }
 
 func (b *roleBook) give(st tmuxdesk.Started, g givenModel) {
-	if g.from == "" || st.Pane == "" {
+	if g.from == "" && g.mode == "" || st.Pane == "" {
 		return
 	}
 	b.mu.Lock()
@@ -120,8 +125,14 @@ func (b *roleBook) takeGiven(pane string, pid int) (givenModel, bool) {
 func giveModel(t *tree.Manager, pane string, pid int, g givenModel) bool {
 	given := false
 	for _, n := range t.State().Nodes {
-		if g.from != "" && n.Type == tree.NodeAgent && !n.Outside && n.Process.TmuxPane == pane && n.Process.TmuxPID == pid {
+		if n.Type != tree.NodeAgent || n.Outside || n.Process.TmuxPane != pane || n.Process.TmuxPID != pid {
+			continue
+		}
+		if g.from != "" {
 			n.AgentModel, n.ModelFrom, n.ModelWas, given = g.model, g.from, g.was, true
+		}
+		if g.mode != "" {
+			n.SkipPermissions, n.AgentPermission, given = false, g.mode, true
 		}
 	}
 	return given

@@ -846,7 +846,12 @@ func (m *State) NoteRestarted(spec RestoreSpec, res Restored) {
 		delete(m.agents.Started, old)
 	}
 	if g, ok := m.roles.takeGiven(res.Pane, res.PID); ok {
-		spec.Model, spec.ModelFrom = g.model, g.from
+		if g.from != "" {
+			spec.Model, spec.ModelFrom = g.model, g.from
+		}
+		if g.mode != "" {
+			spec.Permission, skip = g.mode, false
+		}
 		for _, t := range m.host.ProjectTrees() {
 			giveModel(t.Tree, res.Pane, res.PID, g)
 		}

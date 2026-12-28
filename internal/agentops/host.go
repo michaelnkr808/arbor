@@ -297,6 +297,7 @@ type AgentEntry struct {
 	StartedStart, StartedServer string
 	StartedConv                 string
 	StartedSkip                 bool
+	StartedSkipChosen           bool
 	StartedModel                string
 	StartedDir                  string
 	// The identity it was started with and its effort and permission mode

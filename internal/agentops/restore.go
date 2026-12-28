@@ -324,6 +324,9 @@ func recordStartedWith(n *tree.Node, e AgentEntry) bool {
 	}
 	changed := n.SkipPermissions != e.StartedSkip || n.AgentModel != model || n.ModelFrom != from
 	n.SkipPermissions, n.AgentModel, n.ModelFrom = e.StartedSkip, model, from
+	if chosen := e.StartedSkip && (n.SkipChosen || e.StartedSkipChosen); chosen != n.SkipChosen {
+		n.SkipChosen, changed = chosen, true
+	}
 	if n.AgentRole != e.StartedRole || n.AgentEffort != e.StartedEffort || n.AgentPermission != e.StartedPermission {
 		n.AgentRole, n.AgentEffort, n.AgentPermission, changed = e.StartedRole, e.StartedEffort, e.StartedPermission, true
 	}
@@ -1057,7 +1060,7 @@ func (m *State) restoreCmd(it restoreItem) tea.Cmd {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*foldTimeout)
 		defer cancel()
 		out := restoreDoneMsg{Item: it}
-		ctx = tracking.WithHandover(tracking.StartAgainContext(ctx, it.Left.Barred), it.Handover, &out.Told)
+		ctx = tracking.WithHandover(tracking.StartAgainContext(ctx, it.Left), it.Handover, &out.Told)
 		if it.Tree != "" {
 			if gitErr != nil {
 				out.Err = gitErr

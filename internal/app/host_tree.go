@@ -678,6 +678,24 @@ var (
 
 func (h treeHost) IdentityGone(role string, k programs.Kind) bool { return h.m.identityGone(role, k) }
 
+func (h treeHost) IdentityMode(role string) string { return h.m.identityMode(role) }
+
+func (m *Model) identityMode(role string) string {
+	roles, _, err := m.ws.LoadRoles()
+	if err != nil {
+		return ""
+	}
+	r, _ := m.roleNamed(roles, role)
+	return r.Permission
+}
+
+func (m *Model) roleNamed(roles []workspace.Role, name string) (workspace.Role, bool) {
+	if role, ok := workspace.FindRole(roles, name); ok {
+		return role, true
+	}
+	return m.ws.FindFormerRole(name)
+}
+
 func (m *Model) identityGone(role string, k programs.Kind) bool {
 	_, problem := m.checkAgentStartOn(role, k.ID)
 	return problem != ""

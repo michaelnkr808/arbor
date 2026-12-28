@@ -144,12 +144,16 @@ func (m *State) keepRecordedMode(o *tmuxdesk.StartOptions, id, dir string) {
 }
 
 func (m *State) barSkip(ctx context.Context, o *tmuxdesk.StartOptions, lost string) {
-	if !tracking.SkipBarredIn(ctx) && !flagwords.Limits(lost) {
+	left, limits := tracking.LeftIn(ctx), flagwords.Limits(lost)
+	if !left.Barred && !limits {
 		return
 	}
-	skip, permission := tracking.AskingMode(o.SkipPermissions, o.Permission)
+	if limits {
+		left.Mode = ""
+	}
+	skip, permission := tracking.AskingMode(o.SkipPermissions, o.Permission, left.Mode)
 	o.SkipPermissions = skip
-	if slices.Contains(programs.ByProgram(o.Program).Launch().Permissions, permission) {
+	if k := programs.ByProgram(o.Program); k.Has(programs.PermissionModes) && slices.Contains(k.Launch().Permissions, permission) {
 		o.Permission = permission
 	}
 	m.roles.mu.Lock()

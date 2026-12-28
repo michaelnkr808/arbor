@@ -102,7 +102,7 @@ func (m *Model) closeLeftNow(r *closeState, n *tree.Node, name string, mode func
 	if r.role != "" {
 		as.AgentRole = r.role
 	}
-	return tracking.LeftOut(&as, name, tracking.Again{IdentityGone: m.identityGone, Fresh: true, Mode: mode})
+	return tracking.LeftOut(&as, name, tracking.Again{IdentityGone: m.identityGone, IdentityMode: m.identityMode, Fresh: true, Mode: mode})
 }
 
 func (m *Model) closeModeOf(id, dir string) func(bool, string) (bool, string) {
@@ -135,7 +135,7 @@ func (m *Model) closeIdentitySaid(r *closeState, n *tree.Node) string {
 		if it := m.closeItemOf(r); it != nil {
 			it.left.Identity = ""
 		}
-		return ""
+		return tracking.Left{Mode: r.left.Mode, ModeOf: r.left.ModeOf}.Words()
 	}
 	left := tracking.Left{Identity: r.left.Identity, Asks: r.left.Asks, MayRun: r.left.MayRun}
 	if it := m.closeItemOf(r); it != nil {

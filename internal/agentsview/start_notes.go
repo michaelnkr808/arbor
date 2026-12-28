@@ -50,6 +50,30 @@ type startBook struct {
 	after   []tea.Cmd
 	owed    []workspace.StartNote
 	greeted map[string]time.Time
+	chosen  map[string]bool
+}
+
+func (b *startBook) choose(name string, skip bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.chosen == nil {
+		b.chosen = map[string]bool{}
+	}
+	b.chosen[name] = skip
+}
+
+func (b *startBook) chose(name string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.chosen[name]
+}
+
+func (b *startBook) takeChosen(name string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	skip := b.chosen[name]
+	delete(b.chosen, name)
+	return skip
 }
 
 func (b *startBook) begin(token string) {
@@ -226,7 +250,7 @@ func (m *State) notedNew(start starter) starter {
 			wt := *msg.Wt
 			msg.Wt = &wt
 		}
-		msg.Conv, msg.FirstMessage, msg.Err = o.SessionID, "", nil
+		msg.Conv, msg.FirstMessage, msg.Err, msg.SkipChosen = o.SessionID, "", nil, m.starts.chose(msg.Requested)
 		data, err := json.Marshal(msg)
 		if err != nil {
 			return tmuxdesk.Started{}, tmuxdesk.NothingStarted(err)

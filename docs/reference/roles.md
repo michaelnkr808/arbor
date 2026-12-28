@@ -147,7 +147,11 @@ with `skip_permissions: true` and no `permission` line shows the tag on a progra
 flag. When the identity names a permission mode and the picker is on a program that takes none, the
 Permissions line shows what that program does and says that the mode reaches Claude Code only.
 `Tab` there still picks skip for that one agent: it starts with the skip flag alone, and skips again
-after `:restart`, `w` and `R` unless its conversation was last in another mode.
+after `:restart`, `w`, `R` and `:close` unless its conversation was last in another mode. Arbor
+keeps in the agent's record that you picked skip for it. An agent that skips without that mark (an
+older Arbor started it, or `default_permissions = "skip"` did) and whose identity names a mode by now
+comes back without skip, in the identity's mode on Claude Code and in the program's own mode elsewhere,
+and Arbor says so once. If its identity names no mode, or it has no identity, it keeps its skip.
 
 In the `c` picker the order is: the default row ("<Identity or program> · <model> · <where>"), then the "Identity:", "Program:", "Model:", "Effort:", "Permissions:" and "Command" lines. The default row is the only line that starts an agent; the lines below it decide how. Every agent identity is in the Identity pop-up (picking one makes it the identity: the lines fill in "from <identity>" and Enter on the default row starts it), and last "New identity…" to make a new identity (see [Agents](agents.md)).
 
