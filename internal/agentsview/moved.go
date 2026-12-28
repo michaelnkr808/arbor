@@ -45,7 +45,7 @@ func (m *State) keepWorking(prev, next common.AgentSet) {
 			continue
 		}
 		if s.kept[id] || m.moveOf(now.Tmux) == movedIdle {
-			now.State, kept[id] = was.State, true
+			now.State, now.OwnCommand, kept[id] = was.State, was.OwnCommand, true
 			next[id] = now
 		}
 	}

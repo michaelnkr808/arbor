@@ -95,7 +95,7 @@ func (d *Desk) startRecordedAs(outer context.Context, o StartOptions, name, prog
 		defer cancel()
 	}
 	o = withAttemptEnv(ctx, o, name)
-	o = d.withMail(o, name)
+	o = d.withOwnEvents(ctx, d.withMail(o, name), name, program)
 	args, err := markedArgs(ctx, startArgsWith(name, program, o, givenOf(ctx)), name)
 	if err != nil {
 		if copied {

@@ -134,7 +134,7 @@ func (m *State) codexSeen() common.AgentSet {
 	}
 	for _, p := range slices.Concat(m.agents.OpenCodePanes, m.agents.BasicPanes) {
 		if k := programs.ByRuntime(p.Runtime); !claude[p.Name] && countsScreen(k) {
-			snap[k.RowKey(p.Name)] = common.AgentSnap{Name: common.CleanLine(p.Name, common.MaxTitleRunes), Tmux: p.Name, State: CodexAsState(p.State), Codex: true, Failed: p.Failed, Question: questionSeen(p), Unread: p.Unread || m.agents.PanesUnread}
+			snap[k.RowKey(p.Name)] = common.AgentSnap{Name: common.CleanLine(p.Name, common.MaxTitleRunes), Tmux: p.Name, State: CodexAsState(p.State), Codex: true, Failed: p.Failed, Question: questionSeen(p), Unread: p.Unread || m.agents.PanesUnread, Told: p.told, OwnCommand: p.ownCommand}
 		}
 	}
 	return snap
@@ -238,7 +238,7 @@ func diffCodex(id string, was, now common.AgentSnap) []common.AgentEvent {
 	switch {
 	case now.State == claudecode.StateNeedsYou && (was.State != claudecode.StateNeedsYou || now.Another):
 		return []common.AgentEvent{{Kind: common.EventNeedsYou, Text: now.Name + " needs you", Name: now.Name, Tmux: now.Tmux, Key: id}}
-	case now.State == claudecode.StateIdle && was.State == claudecode.StateWorking:
+	case now.State == claudecode.StateIdle && was.State == claudecode.StateWorking && !was.OwnCommand:
 		kind, text := common.EventFinished, now.Name+" finished"
 		if now.Failed {
 			kind, text = common.EventFailed, now.Name+" failed"
@@ -278,17 +278,21 @@ func (n *notifyState) settleScreens(prev, next common.AgentSet) {
 			continue
 		}
 		last, read := n.Screens[id], screenRead{}
+		if now.Told {
+			reads[id] = screenRead{idle: now.State == claudecode.StateIdle}
+			continue
+		}
 		if now.State == stateStarting {
 			read.gap = last.gap + 1
 			if seen && read.gap <= screenGapPolls {
-				now.State = was.State
+				now.State, now.OwnCommand = was.State, was.OwnCommand
 			}
 			now.Failed = was.Failed
 		}
 		if now.State == claudecode.StateIdle {
 			read.idle = true
 			if !last.idle && seen && was.State == claudecode.StateWorking {
-				now.State = was.State
+				now.State, now.OwnCommand = was.State, was.OwnCommand
 			}
 		}
 		reads[id] = read
