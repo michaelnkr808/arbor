@@ -689,7 +689,7 @@ func (m *Model) closeCheck(key, project, name string, lead bool, token string, w
 	}
 	left := tracking.Left{}
 	if outside == nil {
-		left = m.closeLeftNow(&closeState{}, n, name, m.closeModeOf(rr.SessionID, dir))
+		left = m.closeLeftNow(&closeState{oldID: rr.SessionID, dir: dir}, n, name, m.closeModeOf(rr.SessionID, dir))
 	}
 	r := closeState{phase: closeConfirm, key: rr.Key, name: leadName(*rr), label: name, projectID: project, node: n.ID, left: left,
 		dir: dir, oldID: rr.SessionID, listID: rr.ListID, target: target, lead: lead, claimKey: claimKey, outside: outside,
@@ -1795,17 +1795,17 @@ func (m *Model) closeStopped(r *closeState) tea.Cmd {
 	id, _ := tmuxdesk.NewSessionID()
 	ws, key := m.ws, r.claimKey
 	brief, transcript := r.briefPath, closeTranscript(m.userHome, r.dir, r.oldID)
-	recorded, oldID, permission, barred := m.agents.RecordedMode, r.oldID, n.AgentPermission, m.closeLeftNow(r, n, name, nil).Barred
+	recorded, oldID, permission, leaving := m.agents.RecordedMode, r.oldID, n.AgentPermission, m.closeLeftNow(r, n, name, m.closeModeOf(r.oldID, r.dir))
 	handover := m.closeHandover(r, transcript)
 	return func() tea.Msg {
 		_ = ws.StageCloseJournal(key, token, workspace.CloseStarting, id)
 		mode := recorded(oldID, dir)
 		skip, permission := agentsview.ModeFlags(mode, skip, permission)
 		hadSkip, hadPermission := skip, permission
-		if barred {
-			skip, permission = tracking.AskingMode(skip, permission)
+		if leaving.Barred {
+			skip, permission = tracking.AskingMode(skip, permission, leaving.Mode)
 		}
-		ctx, decisions := agentsview.WithKeptMode(tracking.StartAgainContext(context.Background(), barred), mode), ""
+		ctx, decisions := agentsview.WithKeptMode(tracking.StartAgainContext(context.Background(), leaving), mode), ""
 		var first *agentsview.FirstMessage
 		if lead {
 			decisions = newestDecisionsLog(dir)

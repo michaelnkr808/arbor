@@ -48,9 +48,10 @@ func (m *State) EnableDesk(d *tmuxdesk.Desk) {
 
 // AgentStartedMsg is the result of starting an agent in a new tmux session.
 type AgentStartedMsg struct {
-	Name      string // the final session name (tmux adds a suffix on a clash)
-	Skip      bool   // it was started with permission prompts skipped
-	ProjectID string // the project it was started for
+	Name       string // the final session name (tmux adds a suffix on a clash)
+	Skip       bool   // it was started with permission prompts skipped
+	SkipChosen bool   `json:",omitempty"`
+	ProjectID  string // the project it was started for
 	// Model is the model it was started on ("" for the program's default) and
 	// Dir the folder it was started in; both are saved on its node so a restore
 	// after a restart can repeat them (agents_restore.go).
@@ -220,10 +221,11 @@ const unlistedAfter = 15 * time.Second
 
 // StartedAgent is a tmux session that Arbor started during this run.
 type StartedAgent struct {
-	At        time.Time
-	Began     time.Time
-	Skip      bool   // started with permission prompts skipped
-	ProjectID string // the project it was started for
+	At         time.Time
+	Began      time.Time
+	Skip       bool // started with permission prompts skipped
+	SkipChosen bool
+	ProjectID  string // the project it was started for
 	// Pane, PID and Program are what Arbor recorded when it started the
 	// session (tmux's own answer): the pane to read once and, on a trust
 	// dialog, to show. Empty when tmux did not say.

@@ -66,9 +66,9 @@ func (m *State) settleStart(n workspace.StartNote, look startsLook) bool {
 	}
 	waits := own && !answer.asked && time.Since(answer.at) < wait
 	if runs && m.recordHolds(p) {
-		if !own && n.ModelFrom != "" {
+		if !own && len(n.New) == 0 {
 			_ = m.host.InProject(n.Project, func(t *tree.Manager, persist func()) {
-				if giveModel(t, p.Pane, p.PID, givenModel{model: n.Model, from: n.ModelFrom}) {
+				if giveStart(t, p.Pane, p.PID, notedGiven(n)) {
 					persist()
 				}
 			})
@@ -428,12 +428,6 @@ func (m *State) writeStartAgain(t *tree.Manager, r *tree.Node, n workspace.Start
 		if n.NewConv != "" {
 			r.GivenID = n.NewConv
 		}
-		if k.Has(programs.PermissionModes) {
-			r.SkipPermissions = n.Skip
-			if n.Permission != "" {
-				r.AgentPermission = n.Permission
-			}
-		}
 	}
 	if k.Learns(programs.ConversationReported) && n.Report != (workspace.StartReport{}) {
 		if old := r.ReportAs; old != "" && old != n.Report.Name {
@@ -443,9 +437,7 @@ func (m *State) writeStartAgain(t *tree.Manager, r *tree.Node, n workspace.Start
 		r.ResumeReported = n.Conv != "" && n.Report.Name != ""
 	}
 	tracking.WriteProcess(r, tracking.Written{Pane: pane, At: time.Now()})
-	if n.ModelFrom != "" {
-		r.AgentModel, r.ModelFrom = n.Model, n.ModelFrom
-	}
+	giveStart(t, pane.ID, pane.First.PID, notedGiven(n))
 	if n.Greets && n.First == nil {
 		tracking.NoteGreeted(r, n.At)
 	}

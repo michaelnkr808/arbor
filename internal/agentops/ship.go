@@ -955,7 +955,7 @@ func (m *State) startResume(n *tree.Node) tea.Cmd {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*foldTimeout)
 		defer cancel()
 		out := resumeDoneMsg{Left: left, NodeID: plan.ChildID, Project: plan.Project, ClaimKey: key, Attempt: attempt, ID: id, Answer: answer}
-		ctx = tracking.WithHandover(tracking.StartAgainContext(tmuxdesk.WithAttempt(ctx, attempt), left.Barred), handover, &out.Told)
+		ctx = tracking.WithHandover(tracking.StartAgainContext(tmuxdesk.WithAttempt(ctx, attempt), left), handover, &out.Told)
 		ctx = tmuxdesk.WithReportSink(ctx, &out.Report)
 		if reported {
 			ctx = tmuxdesk.WithOldReport(tmuxdesk.WithReported(ctx, id), oldReport)

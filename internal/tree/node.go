@@ -207,6 +207,7 @@ type Node struct {
 	ModelPicks      []ModelPick `json:"model_picks,omitempty"`
 	ModelWas        string      `json:"-"`
 	SkipPermissions bool        `json:"skip_permissions,omitempty"`
+	SkipChosen      bool        `json:"skip_chosen,omitempty"`
 	EndedByYou      bool        `json:"ended_by_you,omitempty"`
 	// AgentRole is the identity (role) the agent was started with, and
 	// AgentEffort and AgentPermission its effort and permission mode, so a

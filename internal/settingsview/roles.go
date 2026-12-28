@@ -79,8 +79,8 @@ var roleHints = map[string]string{
 	"when":             "one line: when to use this worker (kind worker only)",
 	"backend":          "claudecode | codex | opencode | grok | antigravity | muse, or any program (kind agent or worker)",
 	"model":            "a model name, or none",
-	"permission":       "none | acceptEdits | plan | manual | dontAsk | auto",
-	"skip_permissions": "true | false (kind agent only)",
+	"permission":       "none | acceptEdits | plan | manual | dontAsk | auto (" + programs.With(programs.PermissionModes) + " only; choosing one sets skip_permissions to false)",
+	"skip_permissions": "true | false (kind agent only; true takes the permission mode out)",
 	"prompt_file":      "a file path, or none (then the text below the header is the prompt; with both, the file comes first)",
 }
 
@@ -591,7 +591,7 @@ func roleSummaryLines(roles []workspace.Role, r workspace.Role, userHome string)
 	}
 	lines := []ui.PageLine{{}, {Text: what}}
 	switch {
-	case r.SkipPermissions:
+	case r.SkipPermissions && (r.Backend == "" || programs.ByID(r.Backend).Launch().SkipFlag != ""):
 		lines = append(lines, ui.PageLine{Label: "Permissions:", Text: "✗ skips prompts", Style: ui.PageBad})
 	case r.Kind == workspace.RoleAgent || r.Permission != "":
 		lines = append(lines, ui.PageLine{Label: "Permissions:", Text: permissionWords(r)})
@@ -612,6 +612,9 @@ func roleSummaryLines(roles []workspace.Role, r workspace.Role, userHome string)
 // permissionWords says what a role's permission mode does, in plain words.
 func permissionWords(r workspace.Role) string {
 	switch {
+	case r.SkipPermissions:
+		k := programs.ByID(r.Backend)
+		return k.OwnModeWords() + ". It can't start on " + k.Name + " until its skip_permissions line is taken out"
 	case r.Permission == "":
 		k := programs.ByID(r.Backend)
 		if k.OwnModeExcept != "" {
@@ -620,6 +623,16 @@ func permissionWords(r workspace.Role) string {
 		return k.OwnModeWords()
 	case r.Backend == "":
 		return "on " + programs.ByID(programs.IDClaudeCode).Name + ": " + modeWords(r.Permission) + "; on another program: its own mode"
+	case r.ModeElsewhere(r.Backend) != "":
+		k := programs.ByID(r.Backend)
+		if r.Kind == workspace.RoleAgent {
+			return "It can't start on " + k.Name + " until its permission line is taken out"
+		}
+		words := r.ModeElsewhere(r.Backend)
+		if k.OwnModeExcept != "" {
+			words += ". " + strings.TrimSuffix(k.OwnModeExcept, ".")
+		}
+		return words
 	}
 	return modeWords(r.Permission)
 }

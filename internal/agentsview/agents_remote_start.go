@@ -282,7 +282,7 @@ func (m *State) remoteStartGo(p *agentPicker, lists ProgramLists, model, effort 
 	if choice.onOpenCode() {
 		choice.Model = p.OCModel
 	}
-	choice.PickSkip, choice.from = m.pickerSkip(), p
+	choice.PickSkip, choice.TabSkip, choice.from = m.pickerSkip(), m.tabSkips(p), p
 	if why := m.tmuxRefusalFor(choice.startProgram); why != "" {
 		done(false, why)
 		return nil

@@ -901,7 +901,7 @@ type roleBook struct {
 	note       string // what to tell the owner on the next update
 	rulesHeld  map[startedProcess]string
 	rulesReady []rulesLeftNote
-	given      map[startedProcess]givenModel
+	given      map[startedProcess]givenStart
 }
 
 func askedKey(project, session string) string { return project + "\x00" + session }

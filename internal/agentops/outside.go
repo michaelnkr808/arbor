@@ -250,7 +250,7 @@ func (m *State) startOutsideResume(n *tree.Node) tea.Cmd {
 	m.host.SetNotice("Resuming " + name + "... (checking that no other Claude has its conversation)" + left.Words())
 	launched, answer := tracking.LaunchedOf(n), m.asked
 	job := m.trackStart(key, name, func() tea.Msg {
-		ctx, cancel := context.WithTimeout(tracking.StartAgainContext(tracking.WithLaunched(context.Background(), launched), left.Barred), 3*foldTimeout)
+		ctx, cancel := context.WithTimeout(tracking.StartAgainContext(tracking.WithLaunched(context.Background(), launched), left), 3*foldTimeout)
 		defer cancel()
 		out := outsideResumeMsg{NodeID: nodeID, Project: project, ClaimKey: key, Held: held, Left: left, Answer: answer}
 		if err := runs(id, dir); err != nil {
