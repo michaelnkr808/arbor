@@ -595,7 +595,7 @@ func (d *Desk) respawnIn(ctx context.Context, o StartOptions, name, program, pan
 	if err != nil {
 		return Started{}, NothingStarted(err)
 	}
-	o = d.withMail(o, name)
+	o = d.withOwnEvents(ctx, d.withMail(o, name), name, program)
 	args, err := markedArgs(ctx, startArgsWith(name, program, o, givenOf(ctx)), name)
 	if err != nil {
 		return Started{}, err

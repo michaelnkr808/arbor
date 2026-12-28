@@ -3,6 +3,7 @@ package tmuxdesk
 import (
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 
@@ -40,11 +41,13 @@ func (d *Desk) withMail(o StartOptions, name string) StartOptions {
 	if err := freshMailDir(dir); err != nil {
 		return o
 	}
-	env := make(map[string]string, len(o.ExtraEnv)+2)
-	for n, v := range o.ExtraEnv {
-		env[n] = v
-	}
-	env[MailDirEnv], env[MailAgentEnv] = dir, name
+	return o.withVariables(map[string]string{MailDirEnv: dir, MailAgentEnv: name})
+}
+
+func (o StartOptions) withVariables(more map[string]string) StartOptions {
+	env := make(map[string]string, len(o.ExtraEnv)+len(more))
+	maps.Copy(env, o.ExtraEnv)
+	maps.Copy(env, more)
 	o.ExtraEnv = env
 	return o
 }

@@ -38,6 +38,7 @@ Branching an agent (`b`) works on Claude Code, Codex, OpenCode and Grok Build: e
 | your own /close command | Claude Code | Arbor hasn't built typing a /close command of yours into Codex, OpenCode, Grok Build, Antigravity or Muse Code yet: it types its own wrap-up message. |
 | leftover worktrees | Claude Code | Arbor hasn't built listing the leftover worktrees of Codex, OpenCode, Grok Build, Antigravity or Muse Code yet. |
 | your workers as its own subagents | Claude Code, Codex, OpenCode and Muse Code | Arbor hasn't built handing your workers to Grok Build or Antigravity as its own subagents yet; asking Arbor for the worker (arbor worker request) works there. |
+| reporting its own state to Arbor | OpenCode | Arbor hasn't built having Claude Code, Codex, Grok Build, Antigravity or Muse Code report its own state yet. |
 
 On an agent of [another computer](machines.md#replying-answering-and-closing-from-the-laptop), opening it with `Enter`, replying with `r` and closing it with `:close` work for all six programs, and `A` works for the programs in the "numbered answers with A" line above, with the same conditions.
 
@@ -57,3 +58,4 @@ Where a program is under "Works on" with a condition:
 - the asked? mark, on Antigravity: only while Arbor can read its last answer in its file or on its screen.
 - the asked? mark, on Muse Code: only while Arbor can read its last answer on its screen.
 - a written pull request description (P), on OpenCode: only one Arbor started with a session id of its own.
+- reporting its own state to Arbor, on OpenCode: only an agent Arbor started, and not while both OPENCODE_CONFIG and OPENCODE_CONFIG_CONTENT are set.

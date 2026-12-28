@@ -465,7 +465,7 @@ func (d *Desk) startChecked(outer context.Context, o StartOptions, name, program
 		ctx, cancel = context.WithTimeout(outer, d.StartTimeout)
 		defer cancel()
 	}
-	o = d.withMail(o, name)
+	o = d.withOwnEvents(ctx, d.withMail(o, name), name, program)
 	args := startArgs(name, program, o)
 	record, watch := startMCPPrint(o, args) != "", o.helpersHeld().claude != ""
 	call := args
@@ -660,18 +660,30 @@ func (d *Desk) writeOpenCodeConfig(o *StartOptions) (string, error) {
 	if agents := o.helperOpenCode(); len(agents) > 0 {
 		settings[l.Helpers.Key] = agents
 	}
-	data, err := json.Marshal(settings)
+	path, fresh, err := writeSettingsFile(dir, settings)
 	if err != nil {
 		return "", err
 	}
+	o.openCodeConfig = path
+	if fresh {
+		return path, nil
+	}
+	return "", nil
+}
+
+func writeSettingsFile(dir string, settings map[string]any) (path string, fresh bool, err error) {
+	data, err := json.Marshal(settings)
+	if err != nil {
+		return "", false, err
+	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", fmt.Errorf("the OpenCode settings folder can't be made: %w", err)
+		return "", false, fmt.Errorf("the OpenCode settings folder can't be made: %w", err)
 	}
 	sum := sha256.Sum256(data)
-	path := filepath.Join(dir, hex.EncodeToString(sum[:8])+".json")
+	path = filepath.Join(dir, hex.EncodeToString(sum[:8])+".json")
 	tmp, err := os.CreateTemp(dir, ".model-*")
 	if err != nil {
-		return "", fmt.Errorf("the OpenCode settings file can't be written: %w", err)
+		return "", false, fmt.Errorf("the OpenCode settings file can't be written: %w", err)
 	}
 	defer os.Remove(tmp.Name())
 	_, err = tmp.Write(data)
@@ -686,13 +698,9 @@ func (d *Desk) writeOpenCodeConfig(o *StartOptions) (string, error) {
 		err = os.Rename(tmp.Name(), path)
 	}
 	if err != nil {
-		return "", fmt.Errorf("the OpenCode settings file can't be written: %w", err)
+		return "", false, fmt.Errorf("the OpenCode settings file can't be written: %w", err)
 	}
-	o.openCodeConfig = path
-	if errors.Is(statErr, os.ErrNotExist) {
-		return path, nil
-	}
-	return "", nil
+	return path, errors.Is(statErr, os.ErrNotExist), nil
 }
 
 func dropNewSettings(written string) {
