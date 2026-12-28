@@ -76,7 +76,7 @@ the lock can't be had within a few hundred milliseconds (another window is
 stuck, or an older Arbor that keeps the lock while it has the project open has
 it), the change is refused with "Another Arbor window is changing <name>, so
 <key> did nothing", and nothing of it is done. Text typed into an open
-box is always taken (only the Enter that sends it is refused). Moving, showing an
+box is always taken; a key that sends it, or does more than edit it, is refused. Moving, showing an
 agent, going to a project, quitting and keys on another project's agents still
 work then, and the poll still
 lists the agents but leaves that project's saved records alone until the lock

@@ -248,16 +248,30 @@ func editsText(k tea.KeyMsg) bool {
 	return slices.Contains([]tea.KeyType{tea.KeyRunes, tea.KeySpace, tea.KeyBackspace, tea.KeyDelete, tea.KeyLeft, tea.KeyRight, tea.KeyEsc}, k.Type)
 }
 
-var typesOrAsks = keysOfKind(kindText, kindAsk)
+func (m *Model) frontBox() keyHolder {
+	open := openBoxes
+	if m.pipelineYields() {
+		open = open.minus(ofPipeline)
+	}
+	return m.firstHolding(open)
+}
 
 func (m *Model) typesInto(k tea.KeyMsg) bool {
-	switch {
-	case editsText(k), k.Type == tea.KeyEnter && k.Alt:
-	case slices.Contains([]tea.KeyType{tea.KeyUp, tea.KeyDown, tea.KeyHome, tea.KeyEnd, tea.KeyCtrlA, tea.KeyCtrlE, tea.KeyCtrlH, tea.KeyCtrlJ, tea.KeyCtrlK, tea.KeyCtrlU, tea.KeyCtrlW}, k.Type):
-	default:
-		return false
+	if m.replyWait.on {
+		return editsText(k)
 	}
-	return m.replyWait.on || m.firstHolding(typesOrAsks).kind() == kindText
+	switch h := m.frontBox(); {
+	case h == holdSettingsText:
+		return m.keys.TypesKey(k)
+	case h == holdReply, h == holdNoteBox, h == holdRemoteReply:
+		return ui.EditsReply(k)
+	default:
+		return h.kind() == kindText && ui.EditsLine(k)
+	}
+}
+
+func (m *Model) breaksLine(msg tea.Msg) bool {
+	return ui.IsShiftEnter(msg) && m.typesInto(tea.KeyMsg{Type: tea.KeyCtrlJ})
 }
 
 func (m *Model) answerRefused(k tea.KeyMsg) bool {

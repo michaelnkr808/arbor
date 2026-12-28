@@ -328,7 +328,7 @@ var heldKeys = map[string]bool{
 // elsewhere, only keys that change nothing get through. In a question, a
 // panel, a picker, the reply box or Settings only Esc does (it closes them);
 // in the inbox moving and Tab do too. What is typed into a text box always
-// reaches it (typesInto); the Enter that sends it is refused. A box for an
+// reaches it (typesInto); a key that sends it is refused. A box for an
 // agent on another computer takes every key, since it changes nothing here. It
 // reports whether the key was refused.
 func (m *Model) heldKeyRefused(msg tea.KeyMsg) bool {
