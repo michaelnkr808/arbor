@@ -7,6 +7,7 @@ import (
 
 	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/programs"
+	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
 	"github.com/michaelnkr808/arbor/internal/ui"
 	"github.com/michaelnkr808/arbor/internal/workspace"
 )
@@ -61,6 +62,8 @@ func copyRefusedIn(err error) *copyRefused {
 
 func (r *copyRefused) notice(k programs.Kind) string {
 	switch {
+	case r.runs && tmuxdesk.StartMayHaveRun(r.err):
+		return r.slug + " may run without its message: " + shortOf(r.err) + "; Arbor could not stop it, so end it yourself if it does" + moreAt
 	case r.runs:
 		return r.slug + " runs without its message: " + shortOf(r.err) + "; Arbor could not stop it, so end it yourself" + moreAt
 	case r.clean:

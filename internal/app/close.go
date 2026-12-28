@@ -1281,6 +1281,7 @@ func (m *Model) closeUpdateOne(r *closeState, msg tea.Msg) (tea.Cmd, bool) {
 			return nil, true
 		}
 		r.busy = false
+		r.seen = r.seen || msg.done
 		if msg.done && m.closeHeldUp(r) {
 			return nil, true
 		}
