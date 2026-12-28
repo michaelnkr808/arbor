@@ -95,11 +95,13 @@ question:
    instruction through the same check `r` uses. When Grok Build is not at an
    empty box by then (it asks something, say), Arbor keeps the instruction as a
    held message, which goes in once it is.
-   When a check fails, or the list names no copy within half a minute (a Grok
+   When a check fails, or the list names no copy within two minutes (a Grok
    Build too old for `--worktree` just ends), Arbor types nothing, stops only the
    process it just started, leaves the parent as it was, and says what happened
    and where a worktree is left, with the `grok worktree rm <name>` that takes it
-   away. The same rules as for OpenCode hold for the parent: only one Arbor
+   away. When Arbor itself stops before that check is done, the next Arbor lists
+   the copy, says that its folder was never checked and how its worktree is named,
+   and does not offer your instruction for it: end that copy and branch again. The same rules as for OpenCode hold for the parent: only one Arbor
    started with a session id of its own (or branched), only while its pane is
    listed, and only while its screen shows it idle at its box (a draft is fine).
    From then on the branch is an agent like any other: `w`, `:restart`,
@@ -284,9 +286,10 @@ child's folder must still be on that branch. The one other folder Arbor takes is
 a worktree an agent's own program made for the branch (Grok Build only, see
 [Agent branches](#agent-branches)), by one rule: directly in that program's
 worktrees folder, listed by git as a linked worktree of this repository, and on
-the `arbor/<name>` branch the record names. Such a folder is taken away by the
-program that made it (`grok worktree rm <name>`, never forced), after Arbor's own
-check for unsaved work; when it refuses, the folder stays and Arbor says why. A session file edited to point
+the `arbor/<name>` branch the record names. When it is on another branch (or on
+none, as in the middle of a rebase), Arbor says so and leaves it alone until it is
+back. Arbor does not take such a folder away yet, since `u` is not built for Grok
+Build: when you are done with it, run `grok worktree rm <name>` yourself. A session file edited to point
 elsewhere is refused.
 
 **A top-level worktree agent** has no parent agent, so the pane offers two

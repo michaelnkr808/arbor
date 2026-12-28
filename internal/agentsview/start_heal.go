@@ -114,6 +114,14 @@ func (m *State) settleStart(n workspace.StartNote, look startsLook) bool {
 	return m.takeStartAgain(n, pane, own)
 }
 
+func (m *State) settleUnchecked(n workspace.StartNote, pane tracking.Pane) (says string, err error) {
+	name, k := copyAsked(n), programs.ByProgram(n.Program)
+	if name == "" || m.recordedCopy(pane) {
+		return "", nil
+	}
+	return "; Arbor had not checked and recorded the folder of this copy, so it did not get its message: end it and branch again. Its worktree, if " + k.Name + " made one, is named " + name + ", in " + k.CopyRoot(m.host.UserHome()) + "; " + removesCopy(k, name), m.host.Workspace().SettleStartFirst(n.Token)
+}
+
 func (m *State) takeNote(n workspace.StartNote, session string) (says string, took bool) {
 	n, took, err := m.host.Workspace().TakeStartNote(n.Token, session)
 	if err != nil {
@@ -136,6 +144,8 @@ func (m *State) lateStartGone(n workspace.StartNote) {
 	}
 	if kept != "" {
 		kept = "; its worktree " + kept + " are kept: git worktree remove and git branch -D remove them"
+	} else if left := m.mayBeLeft(n); left != "" {
+		kept = "; " + left
 	}
 	m.host.LogEventIn(n.Project, "Agent "+common.Quoted(n.Name)+" did not start: "+why+kept)
 	m.host.SetNotice(not + common.CleanLine(n.Name, noticeNameRunes) + ": " + why + kept)
@@ -194,6 +204,9 @@ func (m *State) giveUpStart(n workspace.StartNote) {
 	if kept := keptWorktreeOf(n); kept != "" {
 		line += "; its worktree " + kept + " are kept"
 		m.host.SetNotice(line)
+	} else if left := m.mayBeLeft(n); left != "" {
+		line += "; " + left
+		m.host.SetNotice(line)
 	}
 	m.abandonStart(n, "Arbor stopped while it was starting it, and that start is not running")
 	m.host.LogEventIn(n.Project, line)
@@ -207,10 +220,15 @@ func (m *State) refuseStart(n workspace.StartNote, why string) bool {
 }
 
 func (m *State) tookStart(n workspace.StartNote, pane tracking.Pane, own bool) bool {
+	unchecked, err := m.settleUnchecked(n, pane)
+	if err != nil {
+		return true
+	}
 	note, took := m.takeNote(n, pane.Session)
 	if !took {
 		return true
 	}
+	note = unchecked + note
 	name, runs, was, short := common.CleanLine(n.Name, noticeNameRunes), "runs again", "Arbor quit while it was bringing it back", " was being brought back when Arbor quit; it runs again"
 	where := " (" + pane.ID + " " + strconv.Itoa(pane.First.PID) + ")"
 	if len(n.New) > 0 {

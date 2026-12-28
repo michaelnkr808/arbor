@@ -32,6 +32,17 @@ func notMade(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", ErrNotMade, fmt.Sprintf(format, args...))
 }
 
+type otherBranch struct{ on, want string }
+
+func (e otherBranch) Error() string {
+	if e.on == "" {
+		return "the worktree is on no branch now, not on " + e.want
+	}
+	return "the worktree is on the branch " + sanitize(e.on, 40) + ", not on " + e.want
+}
+
+func (otherBranch) Unwrap() error { return ErrNotMade }
+
 func madePlace(path string) (madeWorktree, error) {
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path || strings.ContainsAny(path, "\r\n") {
 		return madeWorktree{}, notMade("its path is not a clean absolute path")
@@ -150,8 +161,12 @@ func checkMade(ctx context.Context, path, branch, repoDir string) (madeWorktree,
 	if err != nil {
 		return m, err
 	}
-	if want := BranchName(m.slug()); m.branch != want || branch != "" && branch != want {
-		return m, notMade("it is not on the branch Arbor made there")
+	want := BranchName(m.slug())
+	switch {
+	case branch != "" && branch != want:
+		return m, notMade("%s is not the branch Arbor made there", sanitize(branch, 60))
+	case m.branch != want:
+		return m, otherBranch{on: m.branch, want: want}
 	}
 	return m, nil
 }
@@ -291,6 +306,9 @@ func (g *Git) removeMade(ctx context.Context, repoDir string, m madeWorktree) er
 	cmd.Env = keys.Environ(func(name string) bool {
 		return strings.HasPrefix(strings.ToUpper(name), "GIT_") || slices.Contains(strip, name)
 	})
+	if home, err := os.UserHomeDir(); err == nil && m.maker.SettingsFolderSet(home) != "" {
+		cmd.Env = append(cmd.Env, m.maker.Launch().ConfigDirEnv+"="+m.maker.SettingsFolderSet(home))
+	}
 	out := &capBuf{max: 4096}
 	cmd.Stdout, cmd.Stderr = out, out
 	err = cmd.Run()

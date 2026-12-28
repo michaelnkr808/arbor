@@ -888,6 +888,9 @@ func (m *State) startBranch(plan *branchPlan) tea.Cmd {
 	}
 	m.agents.StartingAgent = true
 	m.host.SetNotice("Starting the branch...")
+	if mg != nil {
+		timeout += copyWait
+	}
 	return func() tea.Msg {
 		cctx, cancel := context.WithTimeout(ctx, timeout+time.Minute)
 		defer cancel()
@@ -935,7 +938,7 @@ func (m *State) startBranch(plan *branchPlan) tea.Cmd {
 		noted := &newStart{}
 		if mg != nil {
 			start = m.notedNew(m.provenCopy(m.newStart(), mg, plan, slug, known, &copied))
-			noted.first = NewFirstMessage(plan.Instr)
+			noted.first, note.CopyAsked = NewFirstMessage(plan.Instr), slug
 		} else {
 			note.Wt = &WorktreeMade{Path: wt, Branch: branch, Base: plan.Base, ForkPoint: plan.Snap.Commit, ParentNodeID: plan.ParentID, Kind: tree.BranchAgent, Title: plan.title()}
 		}

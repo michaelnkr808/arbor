@@ -121,7 +121,7 @@ func (g *Git) checkWorktree(ctx context.Context, p string) (string, error) {
 	switch {
 	case madeErr == nil:
 		return m.path, nil
-	case errors.Is(madeErr, ErrMadeGone):
+	case InMadeRoot(p):
 		return "", madeErr
 	}
 	return "", err

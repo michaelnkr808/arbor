@@ -262,3 +262,47 @@ func TestANameTheProgramHasAlreadyIsNotAskedForAgain(t *testing.T) {
 		t.Errorf("found %q %v", got, err)
 	}
 }
+
+func TestACopyOnAnotherBranchIsRefusedWithThatReasonFirst(t *testing.T) {
+	r, ctx := newMadeRig(t), context.Background()
+	path := r.taken(t, "good-one")
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"switch", "-q", "-c", "their-idea"}, "the worktree is on the branch their-idea, not on arbor/good-one"},
+		{[]string{"switch", "-q", "--detach"}, "the worktree is on no branch now, not on arbor/good-one"},
+	} {
+		madeGit(t, path, c.args...)
+		_, diffErr := r.g.Diff(ctx, path, "main", 0)
+		_, commitErr := r.g.CommitAll(ctx, path, "m")
+		for what, err := range map[string]error{"diff": diffErr, "commit": commitErr, "check": CheckMade(ctx, path, "arbor/good-one", r.repo)} {
+			if err == nil || err.Error() != c.want {
+				t.Errorf("%s: %v, want %q", what, err, c.want)
+			}
+		}
+	}
+	madeGit(t, path, "switch", "-q", "arbor/good-one")
+	if _, err := r.g.Diff(ctx, path, "main", 0); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestTheRemovalFindsTheProgramsFolderWrittenWithATilde(t *testing.T) {
+	home := realPath(t.TempDir())
+	t.Setenv("HOME", home)
+	r, ctx := newMadeRig(t), context.Background()
+	r.home = filepath.Join(home, "mine")
+	if err := os.MkdirAll(r.home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GROK_HOME", "~/mine")
+	installFakeGrok(t, r.home)
+	path := r.taken(t, "good-one")
+	if err := r.g.RemoveWorktree(ctx, r.repo, path, RemoveAfterFold); err != nil {
+		t.Error(err)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the folder: %v", err)
+	}
+}

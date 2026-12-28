@@ -1,6 +1,8 @@
 package agentsview
 
 import (
+	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -8,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/michaelnkr808/arbor/internal/claudecode"
 	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/testkit"
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
@@ -41,6 +44,7 @@ func gkBranchRig(t *testing.T) *branchRig {
 type gkLive struct {
 	*branchRig
 	home, tip string
+	socket    string
 	run       func(...string) string
 	parentPID string
 }
@@ -85,7 +89,7 @@ func newGKLive(t *testing.T, mode string) *gkLive {
 	r.s.EnableDesk(desk)
 	r.s.SetBranchOps(nil, nil)
 	pane := run("new-session", "-d", "-P", "-F", "#{pane_id}", "-s", "gk1", "-c", repo, "-x", "150", "-y", "50", filepath.Join(bin, "grok"), "--session-id", gkNamed)
-	g := &gkLive{branchRig: r, home: home, run: run, tip: gkGit(t, repo, "rev-parse", "HEAD"), parentPID: run("display-message", "-p", "-t", pane, "#{pane_pid}")}
+	g := &gkLive{branchRig: r, home: home, socket: socket, run: run, tip: gkGit(t, repo, "rev-parse", "HEAD"), parentPID: run("display-message", "-p", "-t", pane, "#{pane_pid}")}
 	g.waitFor(t, "the parent", func() bool { return len(g.open(t)) == 1 })
 	gkParent(t, r, pane)
 	if err := testkit.FakeGrokDoes(home, mode); err != nil {
@@ -93,7 +97,7 @@ func newGKLive(t *testing.T, mode string) *gkLive {
 	}
 	oldWait, oldRest := copyWait, firstRestWait
 	copyWait, firstRestWait = 15*time.Second, 20*time.Second
-	if mode == "never-listed" {
+	if mode == "never-listed" || mode == "parents-folder" {
 		copyWait = 3 * time.Second
 	}
 	t.Cleanup(func() { copyWait, firstRestWait = oldWait, oldRest })
@@ -301,5 +305,122 @@ func TestAGrokBuildAgentWithoutASessionOfArborsIsNotBranched(t *testing.T) {
 	r.parent.ResumeID = ""
 	if cmd := r.s.BeginAgentBranch(r.s.host.Project(), r.parent); cmd != nil || !strings.Contains(r.h.notice, "an older Arbor started it") {
 		t.Errorf("notice %q", r.h.notice)
+	}
+}
+
+func (g *gkLive) nextArbor(t *testing.T) {
+	t.Helper()
+	notes, err := g.h.ws.StartNotes()
+	if err != nil || len(notes) != 1 {
+		t.Fatalf("%d notes, %v", len(notes), err)
+	}
+	for _, n := range notes {
+		n.Writer = goneProcess(t)
+		if err := g.h.ws.PutStartNote(n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	desk := tmuxdesk.New()
+	desk.Socket = g.socket
+	g.s = &State{}
+	g.s.Start(g.h)
+	g.s.EnableDesk(desk)
+	g.s.agents.Ctx = context.Background()
+	g.s.agents.Started = map[string]StartedAgent{}
+	g.h.notice = ""
+	look := lookAtStarts(context.Background(), desk, g.h.ws, claudecode.PSStart)
+	if !look.read {
+		t.Fatal(look.why)
+	}
+	g.s.takeCutStarts(look)
+}
+
+func (g *gkLive) cutOff(t *testing.T) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	g.s.agents.Ctx = ctx
+	g.ask(t)
+	cmd := g.s.AcceptBranchInstruction("try it")
+	for step := 0; cmd != nil && step < 2; step++ {
+		cmd, _ = g.s.Update(cmd())
+	}
+	if cmd == nil {
+		t.Fatalf("no start: %q", g.h.notice)
+	}
+	g.s.desk.ReadProcessTable = func(context.Context) (map[int]int, error) { return nil, errors.New("not now") }
+	done := make(chan struct{})
+	go func() { defer close(done); cmd() }()
+	t.Cleanup(func() { cancel(); <-done })
+	g.waitFor(t, "the copy", func() bool { return len(g.open(t)) == 2 })
+}
+
+func TestACopyArborNeverCheckedIsToldAndGetsNoMessage(t *testing.T) {
+	g := newGKLive(t, "")
+	g.cutOff(t)
+	g.nextArbor(t)
+	for _, want := range []string{"had not checked and recorded the folder of this copy", "did not get its message", "is named try-it, in " + filepath.Join(g.home, "worktrees") + "; grok worktree rm try-it takes it away"} {
+		if !strings.Contains(g.h.notice, want) {
+			t.Errorf("notice %q lacks %q", g.h.notice, want)
+		}
+	}
+	notes, err := g.h.ws.StartNotes()
+	if err != nil || len(notes) != 0 || len(g.s.starts.owed) != 0 {
+		t.Errorf("still offered: %+v %+v %v", notes, g.s.starts.owed, err)
+	}
+	for _, o := range g.open(t) {
+		if _, err := os.Stat(filepath.Join(o.Cwd, "said.txt")); err == nil {
+			t.Errorf("something was typed in %s", o.Cwd)
+		}
+	}
+}
+
+func TestARecordedCopyIsStillOfferedItsMessage(t *testing.T) {
+	g := newGKLive(t, "")
+	msg := g.start(t, "try it")
+	if msg.Err != nil {
+		t.Fatal(msg.Err)
+	}
+	g.s.recordWorktreeStart(msg)
+	g.nextArbor(t)
+	if !strings.Contains(g.h.notice, "it started without its first message") || len(g.s.starts.owed) != 1 || g.s.starts.owed[0].First.Text != "try it" {
+		t.Errorf("notice %q, owed %+v", g.h.notice, g.s.starts.owed)
+	}
+}
+
+func TestAStartCutOffThatRunsNoMoreNamesTheWorktreeItMayHaveLeft(t *testing.T) {
+	g := newGKLive(t, "")
+	msg := g.start(t, "try it")
+	if msg.Err != nil {
+		t.Fatal(msg.Err)
+	}
+	g.run("kill-session", "-t", "="+msg.Name)
+	g.nextArbor(t)
+	if !strings.Contains(g.h.notice, "may have left a worktree named try-it in "+filepath.Join(g.home, "worktrees")+"; grok worktree rm try-it takes it away") {
+		t.Errorf("notice %q", g.h.notice)
+	}
+}
+
+func TestWaitingForACopyEndsWithTheProcessAndPassesAnOldEntryBy(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("GROK_HOME", home)
+	m, _, _, _ := newState(t)
+	m.EnableDesk(tmuxdesk.New())
+	k, procs := programs.ByID(programs.IDGrok), map[int]int{}
+	m.desk.ReadProcessTable = func(context.Context) (map[int]int, error) { return procs, nil }
+	began := time.Now()
+	if _, err := m.waitForCopy(context.Background(), k, gkNamed, "try-it", 4242); err == nil || !strings.Contains(err.Error(), "ended before it named a copy") || time.Since(began) > 10*time.Second {
+		t.Errorf("%v after %s", err, time.Since(began))
+	}
+	list := func(cwd string) {
+		row := `[{"session_id":"019b1a2c-0000-7000-8000-00000000000a","pid":4242,"cwd":"` + cwd + `"}]`
+		if err := os.WriteFile(filepath.Join(home, "active_sessions.json"), []byte(row), 0o600); err != nil {
+			t.Error(err)
+		}
+	}
+	procs = map[int]int{4242: 1}
+	list("/work/older")
+	time.AfterFunc(time.Second, func() { list("/made/try-it") })
+	if o, err := m.waitForCopy(context.Background(), k, gkNamed, "try-it", 4242); err != nil || o.Cwd != "/made/try-it" {
+		t.Errorf("%+v %v", o, err)
 	}
 }

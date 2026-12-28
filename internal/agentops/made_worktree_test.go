@@ -150,3 +150,26 @@ func TestCleaningUpAMadeWorktreeAsksTheProgramThatMadeIt(t *testing.T) {
 		t.Errorf("%+v, grok ran %q", out, calls)
 	}
 }
+
+func TestRestartBringsTheAgentBackInItsMadeWorktree(t *testing.T) {
+	r, _ := madeFoldRig(t)
+	k := programs.ByID(programs.IDGrok)
+	r.h.restartRows = []RestartRow{namedRow(r, k)}
+	r.beginRestart(t)
+	r.press(t, "y")
+	if want := []resumeCall{{k.Runtime, r.child.ResumeID, r.cwt, "add-b", false}}; !reflect.DeepEqual(r.h.resumes, want) {
+		t.Errorf("resumes %v, want %v (notice %q)", r.h.resumes, want, r.h.notice)
+	}
+	if n := r.child; n.WorktreePath != r.cwt || n.WorktreeBranch != "arbor/made-one" {
+		t.Errorf("record %q %q", n.WorktreePath, n.WorktreeBranch)
+	}
+}
+
+func TestRestartSaysWhichBranchAMadeWorktreeIsOnInstead(t *testing.T) {
+	r, _ := madeFoldRig(t)
+	git(t, r.cwt, "switch", "-q", "-c", "their-idea")
+	run := r.st.planRestart([]RestartRow{namedRow(r, programs.ByID(programs.IDGrok))})
+	if len(run.Items) != 0 || len(run.Skipped) != 1 || !strings.HasPrefix(run.Skipped[0].Why, "the worktree is on the branch their-idea, not on arbor/made-one") {
+		t.Errorf("items %v skipped %+v", run.Items, run.Skipped)
+	}
+}

@@ -273,7 +273,7 @@ func checkOwnWorktreePath(home, projectID, repoDir, path, branch string) error {
 			ctx, cancel := context.WithTimeout(context.Background(), foldTimeout)
 			defer cancel()
 			if err := gitwork.CheckMade(ctx, path, branch, repoDir); err != nil {
-				return fmt.Errorf("the saved worktree %s can't be used for %s (%s); not folding", common.CleanLine(path, 200), branch, common.CleanLine(err.Error(), 300))
+				return fmt.Errorf("%s (%s); not folding", common.CleanLine(err.Error(), 300), common.CleanLine(path, 200))
 			}
 			return nil
 		}
@@ -375,7 +375,7 @@ func (m *State) planFoldOpts(child *tree.Node, finishing bool) (foldPlan, string
 				return foldPlan{}, "The parent agent is paused; resume it before folding into it"
 			}
 			if err := checkOwnWorktree(ws.Home(), proj.ID, proj.Path, pinfo.Worktree, pinfo.Branch); err != nil {
-				return foldPlan{}, "The parent's " + strings.TrimSuffix(err.Error(), "; not folding") + "; not folding"
+				return foldPlan{}, "The parent agent: " + strings.TrimSuffix(err.Error(), "; not folding") + "; not folding"
 			}
 			p.TargetDir, p.TargetBranch, p.TargetIsArbor = pinfo.Worktree, pinfo.Branch, true
 		}

@@ -99,7 +99,8 @@ func eachShownBranch(t *testing.T, run func(t *testing.T, b *branchShown)) {
 			}
 		}
 		listCopy := func(copied int) {
-			row := `[{"session_id":"019b1a2c-0000-7000-8000-00000000000a","pid":` + strconv.Itoa(copied) + `,"cwd":"/made/copy"}]`
+			c.procs[copied] = 1
+			row := `[{"session_id":"019b1a2c-0000-7000-8000-00000000000a","pid":` + strconv.Itoa(copied) + `,"cwd":"/made/go"}]`
 			if err := os.WriteFile(tokens.GrokOpenFile(c.m.userHome), []byte(row), 0o600); err != nil {
 				t.Error(err)
 			}
