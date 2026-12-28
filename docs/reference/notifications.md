@@ -16,7 +16,7 @@ installed, only the bell rings. An event is one of:
 - an agent in a tmux session ends with an error ("<agent> failed"); it is
   not also reported as finished when it stops or disappears afterwards. An
   OpenCode agent whose turn ends in an error says "<agent> failed" too, in
-  place of "finished". That takes both the screen (an "Error: ..." above its
+  place of "finished". Where its screen decides, that takes both the screen (an "Error: ..." above its
   prompt, the free limit notice, or a paid usage limit or out of credits notice)
   and OpenCode's own database recording the failure for the agent's session;
   where Arbor can't tell which session is the agent's, it says "finished". Arbor doesn't read a failed turn on Codex, Grok Build,
