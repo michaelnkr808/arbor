@@ -80,7 +80,12 @@ func TestASkipPickedWithTabComesBackHoweverTheAgentIsStartedAgain(t *testing.T) 
 
 func TestAnOldRecordOfSkipAndAModeNoLongerSaysSkipOnceRestarted(t *testing.T) {
 	s, dir, _ := restoreRig(t)
-	s.NoteRestarted(RestoreSpec{Dir: dir, Name: "keen", Skip: true, Permission: "auto"}, Restored{Name: "keen", Pane: "%5", PID: 55})
+	spec := RestoreSpec{ID: "conv", Dir: dir, Name: "keen", Skip: true, Permission: "auto"}
+	res, err := s.RestoreAgent(context.Background(), spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.NoteRestarted(spec, res)
 	if got := s.agents.Started["keen"]; got.Skip || got.Permission != "auto" {
 		t.Errorf("record %+v, want auto and no skip", got)
 	}

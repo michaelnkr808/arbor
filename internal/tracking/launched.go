@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/flagwords"
@@ -140,6 +141,7 @@ type Left struct {
 	MayRun                     bool
 	Model                      string
 	Mode, ModeOf               string
+	Switched                   bool
 }
 
 func (l Left) NewlyAsking() Left {
@@ -156,6 +158,7 @@ type Again struct {
 	IdentityGone func(role string, k programs.Kind) bool
 	IdentityMode func(role string) string
 	Mode         func(skip bool, permission string) (bool, string)
+	ModeAt       func() time.Time
 	Fresh        bool
 }
 
@@ -189,15 +192,41 @@ func (a Again) now(n *tree.Node) (skip bool, permission string) {
 	return n.SkipPermissions, n.AgentPermission
 }
 
+func startedByArbor(n *tree.Node) time.Time {
+	if n.Outside {
+		return time.Time{}
+	}
+	if at := ParseStart(n.Process.ClaudeStart); !at.IsZero() {
+		return at.Add(time.Second)
+	}
+	if n.Process.ProcAt > 0 {
+		return time.UnixMilli(n.Process.ProcAt)
+	}
+	return time.Time{}
+}
+
+func (a Again) switchedByHand(n *tree.Node) bool {
+	at := startedByArbor(n)
+	return at.IsZero() || a.ModeAt != nil && !a.ModeAt().Before(at)
+}
+
 func (a Again) unchosenSkip(n *tree.Node, l Left) Left {
-	if !n.SkipPermissions || n.SkipChosen || n.AgentRole == "" || a.IdentityMode == nil {
+	skip, permission := a.now(n)
+	if !n.SkipPermissions && !skip || n.SkipPermissions && n.SkipChosen {
+		return l
+	}
+	if !n.SkipPermissions && a.switchedByHand(n) {
+		l.Switched = true
+		return l
+	}
+	if n.AgentRole == "" || a.IdentityMode == nil {
 		return l
 	}
 	if l.Mode = common.CleanLine(a.IdentityMode(n.AgentRole), 20); l.Mode == "" {
 		return l
 	}
 	l.Barred = true
-	if skip, permission := a.now(n); skip && (a.Mode != nil || permission == "") && programs.ByRuntime(n.AgentRuntime).Launch().SkipFlag != "" {
+	if n.SkipPermissions && skip && (a.Mode != nil || permission == "") && programs.ByRuntime(n.AgentRuntime).Launch().SkipFlag != "" {
 		l.ModeOf = common.CleanLine(n.AgentRole, 20)
 	}
 	return l

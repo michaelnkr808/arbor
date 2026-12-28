@@ -442,6 +442,10 @@ type ModeReader interface {
 	ModeAgain(id, dir string, skip bool, permission string) (bool, string)
 }
 
+type ModeTimer interface {
+	ModeAt(id, dir string) time.Time
+}
+
 type IdentityReader interface {
 	IdentityGone(role string, k programs.Kind) bool
 	IdentityMode(role string) string
@@ -457,6 +461,12 @@ func (m *State) leftOutIn(n *tree.Node, name, id, dir string) tracking.Left {
 			return k.ModeAgain(id, dir, skip, permission)
 		}
 		return skip, permission
+	}
+	modeAt := func() time.Time {
+		if k, ok := m.host.(ModeTimer); ok {
+			return k.ModeAt(id, dir)
+		}
+		return time.Time{}
 	}
 	kept := func() bool {
 		ws := m.host.Workspace()
@@ -476,7 +486,7 @@ func (m *State) leftOutIn(n *tree.Node, name, id, dir string) tracking.Left {
 		}
 		return ""
 	}
-	return tracking.LeftOut(n, name, tracking.Again{PromptKept: kept, IdentityGone: gone, IdentityMode: named, Mode: mode})
+	return tracking.LeftOut(n, name, tracking.Again{PromptKept: kept, IdentityGone: gone, IdentityMode: named, Mode: mode, ModeAt: modeAt})
 }
 
 type ModeKeeper interface {

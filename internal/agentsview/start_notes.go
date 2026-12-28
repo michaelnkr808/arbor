@@ -280,7 +280,7 @@ func (m *State) notedAgain(start restorer) restorer {
 			return tmuxdesk.Started{}, false, err
 		}
 		n := workspace.StartNote{Project: o.ProjectID, Program: programOf(o.Program), Name: firstText(o.Again, o.Name), Dir: o.Dir,
-			Conv: o.Resume, NewConv: o.SessionID, Skip: o.SkipPermissions, Permission: o.Permission, Model: given.model, ModelFrom: given.from}
+			Conv: o.Resume, NewConv: o.SessionID, Skip: given.skip, SkipChosen: given.chosen, Permission: given.mode, Model: given.model, ModelFrom: given.from}
 		if n.Node, _ = ctx.Value(startNodeKey{}).(string); n.Node == "" {
 			for _, name := range []string{o.Again, o.Name} {
 				if _, self := m.ownRecord(o.ProjectID, name); name != "" && self.Node != "" {

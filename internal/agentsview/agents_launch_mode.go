@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/flagwords"
@@ -26,28 +27,35 @@ type modeLine struct {
 	Type           string `json:"type"`
 	IsSidechain    bool   `json:"isSidechain"`
 	PermissionMode string `json:"permissionMode"`
+	Timestamp      string `json:"timestamp"`
 }
 
-func lineMode(line []byte) string {
+type usedMode struct {
+	mode string
+	at   time.Time
+}
+
+func lineMode(line []byte) usedMode {
 	if !bytes.Contains(line, []byte(`"permissionMode"`)) {
-		return ""
+		return usedMode{}
 	}
 	var l modeLine
 	if json.Unmarshal(line, &l) != nil || l.Type != "user" || l.IsSidechain {
-		return ""
+		return usedMode{}
 	}
-	return l.PermissionMode
+	at, _ := time.Parse(time.RFC3339Nano, l.Timestamp)
+	return usedMode{l.PermissionMode, at}
 }
 
-func lastPermissionMode(path string) string {
+func lastPermissionMode(path string) usedMode {
 	f, err := os.Open(path)
 	if err != nil {
-		return ""
+		return usedMode{}
 	}
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil || !info.Mode().IsRegular() {
-		return ""
+		return usedMode{}
 	}
 	buf := make([]byte, modeChunk)
 	var pieces [][]byte
@@ -63,10 +71,10 @@ func lastPermissionMode(path string) string {
 		pieces = append(pieces, bytes.Clone(b))
 		held += len(b)
 	}
-	finish := func(head []byte) string {
+	finish := func(head []byte) usedMode {
 		defer func() { pieces, held, tooLong = nil, 0, false }()
 		if tooLong || len(head)+held > maxModeLine {
-			return ""
+			return usedMode{}
 		}
 		line := make([]byte, 0, len(head)+held)
 		line = append(line, head...)
@@ -80,15 +88,15 @@ func lastPermissionMode(path string) string {
 		start := max(0, end-modeChunk)
 		chunk := buf[:end-start]
 		if n, _ := f.ReadAt(chunk, start); n != len(chunk) {
-			return ""
+			return usedMode{}
 		}
 		for {
 			nl := bytes.LastIndexByte(chunk, '\n')
 			if nl < 0 {
 				break
 			}
-			if mode := finish(chunk[nl+1:]); mode != "" {
-				return mode
+			if used := finish(chunk[nl+1:]); used.mode != "" {
+				return used
 			}
 			chunk = chunk[:nl]
 		}
@@ -99,7 +107,7 @@ func lastPermissionMode(path string) string {
 		scanned += end - start
 		end = start
 	}
-	return ""
+	return usedMode{}
 }
 
 func ModeFlags(mode string, skip bool, permission string) (bool, string) {
@@ -124,13 +132,17 @@ func (m *State) WithoutStraySkip(l RestartLaunch) RestartLaunch {
 	return l.WithoutStraySkip(m.host.DefaultSkipSetting())
 }
 
-func (m *State) RecordedMode(id, dir string) string {
+func (m *State) RecordedMode(id, dir string) string { return m.lastMode(id, dir).mode }
+
+func (m *State) RecordedModeAt(id, dir string) time.Time { return m.lastMode(id, dir).at }
+
+func (m *State) lastMode(id, dir string) usedMode {
 	if !safeSessionID(id) {
-		return ""
+		return usedMode{}
 	}
 	sdirs := claudeSessionDirs(m.host.UserHome(), dir)
 	if len(sdirs) == 0 {
-		return ""
+		return usedMode{}
 	}
 	id = latestConversation(sessionDirHolding(sdirs, id), id)
 	return lastPermissionMode(filepath.Join(sessionDirHolding(sdirs, id), id+".jsonl"))

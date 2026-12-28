@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -672,6 +673,7 @@ func (h treeHost) LaunchOf(pid int, start string) (agentops.RestartLaunch, strin
 var (
 	_ agentops.ModeKeeper = treeHost{}
 	_ agentops.ModeReader = treeHost{}
+	_ agentops.ModeTimer  = treeHost{}
 
 	_ agentops.IdentityReader = treeHost{}
 )
@@ -704,6 +706,8 @@ func (m *Model) identityGone(role string, k programs.Kind) bool {
 func (h treeHost) ModeAgain(id, dir string, skip bool, permission string) (bool, string) {
 	return agentsview.ModeFlags(h.m.agents.RecordedMode(id, dir), skip, permission)
 }
+
+func (h treeHost) ModeAt(id, dir string) time.Time { return h.m.agents.RecordedModeAt(id, dir) }
 
 func (h treeHost) WithoutStraySkip(l agentops.RestartLaunch) agentops.RestartLaunch {
 	return agentops.RestartLaunch(h.m.agents.WithoutStraySkip(agentsview.RestartLaunch(l)))

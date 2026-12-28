@@ -48,6 +48,7 @@ type StartNote struct {
 	Conv        string          `json:"conv,omitempty"`
 	NewConv     string          `json:"new_conv,omitempty"`
 	Skip        bool            `json:"skip,omitempty"`
+	SkipChosen  bool            `json:"skip_chosen,omitempty"`
 	Permission  string          `json:"permission,omitempty"`
 	Model       string          `json:"model,omitempty"`
 	ModelFrom   string          `json:"model_from,omitempty"`
