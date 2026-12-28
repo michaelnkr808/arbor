@@ -30,8 +30,22 @@ func (m *State) KeyOfLabel(letter string) string {
 }
 
 // SetCursorKey puts the Agents cursor on the row with this key, wherever the
-// row is in the list. It does nothing when no such row is listed.
-func (m *State) SetCursorKey(key string) { m.PointAgentsAt(key) }
+// row is in the list. An agent that needs you can be behind a closed
+// workers line: the cursor then rests on its pinned row and nothing is opened.
+// It does nothing for any other row that is not listed.
+func (m *State) SetCursorKey(key string) {
+	if m.PointIfListed(key) {
+		return
+	}
+	rows := m.InboxRows()
+	for _, r := range rows {
+		if r.Key == key && m.pinned(r) {
+			m.agents.CursorKey = key
+			m.hideCursor(rows, r)
+			return
+		}
+	}
+}
 
 // WidenPane and RestorePane make Arbor's own tmux pane wider while the one
 // screen shows a panel, and put the width back. They do nothing without a live

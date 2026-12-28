@@ -37,6 +37,8 @@ func (m *Model) afterAnswer(msg tea.Msg) {
 
 var boxesAndPanels = openBoxes.plus(keysOfKind(kindShown))
 
+var keepsCursor = boxesAndPanels.plus(keysOfKind(kindWait))
+
 // ownerBusy reports whether the owner is in the middle of something the
 // cursor must not jump away from: typing (a reply box, the palette, a search,
 // a question, a picker), or any panel, list or other view that is open.

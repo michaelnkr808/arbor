@@ -255,21 +255,29 @@ func (m *State) openWorkersLineOf(r Row) (under string) {
 			r = rows[i]
 		}
 	}
-	parent, ok := m.workerParentOf(r)
+	l, parent, ok := m.workersLineParent(rows, r)
 	if !ok {
 		return ""
+	}
+	if m.agents.CrewOpen == nil {
+		m.agents.CrewOpen = map[string]bool{}
+	}
+	m.agents.CrewOpen[l.Key] = true
+	return parent
+}
+
+func (m *State) workersLineParent(rows []Row, r Row) (Row, string, bool) {
+	parent, ok := m.workerParentOf(r)
+	if !ok {
+		return Row{}, "", false
 	}
 	for _, l := range rows {
 		if _, worker := m.workerParentOf(l); worker || l.ProjectID != r.ProjectID || !m.rowCalled(l, parent) {
 			continue
 		}
-		if m.agents.CrewOpen == nil {
-			m.agents.CrewOpen = map[string]bool{}
-		}
-		m.agents.CrewOpen[l.Key] = true
-		return parent
+		return l, parent, true
 	}
-	return ""
+	return Row{}, "", false
 }
 
 func (m *State) rowCalled(r Row, name string) bool {

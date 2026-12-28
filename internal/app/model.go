@@ -270,6 +270,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	m.frameFresh, m.frameReuse = false, false
 	model, cmd := m.updateAll(msg)
+	m.agents.SettleCursor(m.anyHolds(keepsCursor))
 	if m.replyHeld.on { // "r did nothing" stays on the bottom line while it lasts (keyburst.go)
 		m.notice = m.replyHeldNotice()
 	} else {

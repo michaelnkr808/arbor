@@ -207,16 +207,10 @@ func (m *Model) pageReshow(key string, pageBefore bool) tea.Cmd {
 	return m.agents.ShowPutBackAgain() // with nothing shown, the flip shows the agent shown last: the one put back
 }
 
-// oneNeedsCount is how many need you: the rows pinned at the top of the list,
-// and the requests that wait for an answer.
+// oneNeedsCount is how many need you: the agents, wherever the list hides
+// them, and the requests that wait for an answer.
 func (m *Model) oneNeedsCount() int {
-	n := len(m.inbox.Requests)
-	for _, l := range m.oneLines() {
-		if l.pinned {
-			n++
-		}
-	}
-	return n
+	return len(m.inbox.Requests) + len(m.agents.NeedsYouRows())
 }
 
 func (m *Model) homePage() (ui.HomeView, bool) {

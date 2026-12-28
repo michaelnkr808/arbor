@@ -49,7 +49,7 @@ func (m *State) nextUpRows() []Row {
 		if r.Worktree != "" && r.Session == nil && r.TmuxName == "" {
 			continue
 		}
-		if !r.Asked && effectiveRank(r) != RankNeedsYou {
+		if !r.Asked && !r.NeedsYou() {
 			continue
 		}
 		b := nextUpRank(r, first)
