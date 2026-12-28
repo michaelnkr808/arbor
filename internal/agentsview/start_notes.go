@@ -47,11 +47,14 @@ type startBook struct {
 	open    map[string]bool
 	answers map[string]startAnswer
 	waits   map[string]bool
+	marked  map[string]tracking.Pane
 	after   []tea.Cmd
 	owed    []workspace.StartNote
 	greeted map[string]time.Time
 	chosen  map[string]bool
 }
+
+func (b *startBook) markedIn(pane string) tracking.Pane { return b.marked[pane] }
 
 func (b *startBook) choose(name string, skip bool) {
 	b.mu.Lock()

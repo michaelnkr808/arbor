@@ -2,6 +2,8 @@ package agentops
 
 import (
 	"encoding/json"
+	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -65,4 +67,64 @@ func TestARecordThatFollowsAProcessThePersonStartedSaysSo(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestAStartArborMadeThatAnsweredLateIsNotByHand(t *testing.T) {
+	skip := programs.ByID(programs.IDCodex).Launch().SkipFlag
+	started := func(e *AgentEntry, pane string, pid int) {
+		e.StartedHere, e.StartedPane, e.StartedPID, e.StartedSkip = true, pane, pid, true
+	}
+	for name, c := range map[string]struct {
+		prove  func(e *AgentEntry)
+		byHand bool
+	}{
+		"its start entry":                 {func(e *AgentEntry) { started(e, "%42", 4200) }, false},
+		"nothing proves it":               {func(*AgentEntry) {}, true},
+		"a start entry of an earlier one": {func(e *AgentEntry) { started(e, "%42", 4100) }, true},
+		"a start entry of another pane":   {func(e *AgentEntry) { started(e, "%41", 4200) }, true},
+		"continued by hand below its shell": {func(e *AgentEntry) {
+			started(e, "%42", 4200)
+			e.RunsConv = "below"
+			e.Below = tracking.Pane{Session: "que", ID: "%42", First: tracking.Proc{PID: 4300, Start: "S4300"}}
+		}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, _, b := pausedInTheFolder(t)
+			b.SkipPermissions = true
+			r.h.resumeErrByName = map[string]error{"que": errors.New("tmux did not answer in time")}
+			r.h.cursor = b.ID
+			drain(t, r.st, r.st.PauseOrResume())
+			if !b.Paused || !r.st.book().startedUnder[b.ID] {
+				t.Fatalf("setup: paused %v notice %q", b.Paused, r.h.notice)
+			}
+			e := listedIn(r, "que", "%42", 4200, slices.Concat(resumeArgs(b.ResumeID), []string{skip}))
+			c.prove(&e)
+			if e.RunsConv != "" {
+				e.RunsConv = b.ResumeID
+			}
+			polled(r.h, codexListed("par", r.repo), e)
+			syncTimes(r.st, 2)
+			if b.Paused || b.Process.TmuxPane != "%42" || !b.SkipPermissions {
+				t.Fatalf("the record did not follow: paused %v skip %v %+v", b.Paused, b.SkipPermissions, b.Process)
+			}
+			if got := saysByHand(t, b); got != c.byHand {
+				t.Errorf("by hand %v, want %v", got, c.byHand)
+			}
+		})
+	}
+}
+
+func TestAStaleRecordThatFollowsArborsOwnRestartIsNotByHand(t *testing.T) {
+	st, h := newState(t, newFakeProvider("x"))
+	n := staleOwn(t, h)
+	n.SkipPermissions = true
+	h.live = map[string]LiveProcess{n.ID: {Session: "keen", Pane: "%9", PID: 900, Start: "S9"}}
+	polled(h, liveEntry(n))
+	st.SyncClaudeNodes(time.Now())
+	if n.Process.TmuxPID != 900 || !n.SkipPermissions {
+		t.Fatalf("the record did not follow: %+v", n.Process)
+	}
+	if saysByHand(t, n) {
+		t.Error("Arbor's own start counts as by hand")
+	}
 }

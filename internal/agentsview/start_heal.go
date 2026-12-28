@@ -20,12 +20,15 @@ import (
 )
 
 func (m *State) takeCutStarts(look startsLook) tea.Cmd {
-	m.starts.waits, m.starts.after = nil, nil
+	m.starts.waits, m.starts.after, m.starts.marked = nil, nil, map[string]tracking.Pane{}
 	if look.owed != nil {
 		m.starts.owed = look.owed
 	}
 	m.sayStartJournalsSetAside()
 	for _, n := range look.notes {
+		if p, runs := look.panes.Panes[n.Token]; runs {
+			m.starts.marked[p.Pane] = tracking.Pane{Session: p.Session, ID: p.Pane, First: tracking.Proc{PID: p.PID}}
+		}
 		if !m.settleStart(n, look) {
 			if m.starts.waits == nil {
 				m.starts.waits = map[string]bool{}

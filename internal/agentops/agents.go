@@ -1263,13 +1263,26 @@ func (m *State) runsAgain(n *tree.Node, e AgentEntry) bool {
 	delete(m.book().pausedAt, n.ID)
 	delete(m.book().startedUnder, n.ID)
 	if e.Pane != "" {
-		tracking.WriteFound(n, tracking.Written{Pane: tracking.Pane{Session: e.TmuxName, ID: e.Pane, First: tracking.Proc{PID: e.PanePID}}, At: time.Now()})
+		writeListed(n, e, tracking.Pane{Session: e.TmuxName, ID: e.Pane, First: tracking.Proc{PID: e.PanePID}})
 	} else if pane, ok := m.paneResumes(n, e); ok {
-		tracking.WriteFound(n, tracking.Written{Pane: pane, At: time.Now()})
+		writeListed(n, e, pane)
 	}
 	_ = m.host.Tree().SetClaudeState(n.ID, "", tree.StatusIdle)
 	m.host.LogEvent("Agent " + common.Quoted(agentName(n)) + " runs again under its own name: its paused record follows it")
 	return true
+}
+
+func writeListed(n *tree.Node, e AgentEntry, pane tracking.Pane) {
+	write := tracking.WriteFound
+	if arborStarted(e, pane) {
+		write = tracking.WriteProcess
+	}
+	write(n, tracking.Written{Pane: pane, At: time.Now()})
+}
+
+func arborStarted(e AgentEntry, pane tracking.Pane) bool {
+	is := func(id string, pid int) bool { return id != "" && pid > 1 && id == pane.ID && pid == pane.First.PID }
+	return is(e.Marked.ID, e.Marked.First.PID) || is(e.Proven.Pane.ID, e.Proven.Pane.First.PID) || e.StartedHere && is(e.StartedPane, e.StartedPID)
 }
 
 func (m *State) paneResumes(n *tree.Node, e AgentEntry) (tracking.Pane, bool) {
@@ -1324,7 +1337,7 @@ func (m *State) followPane(n *tree.Node, e AgentEntry) bool {
 	if !ok {
 		return m.pauseLeftPane(n, e)
 	}
-	tracking.WriteFound(n, tracking.Written{Pane: pane, At: time.Now()})
+	writeListed(n, e, pane)
 	m.host.LogEvent("Agent " + common.Quoted(agentName(n)) + ": the process its record held is gone and the " + programs.ByRuntime(n.AgentRuntime).Program + " in pane " + pane.ID + " of " + common.Quoted(pane.Session) +
 		" resumes its conversation " + n.ResumeID + ", so its record now holds that pane")
 	return true

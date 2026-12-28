@@ -418,7 +418,7 @@ func (m *State) repairStale() bool {
 		}
 		was := fmt.Sprintf("%s %d", n.Process.TmuxPane, n.Process.TmuxPID)
 		server, _ := m.host.TmuxServer()
-		tracking.WriteFound(n, tracking.Written{Pane: tracking.Pane{Server: server, Session: p.Session, ID: p.Pane, First: tracking.Proc{PID: p.PID, Start: p.Start}}, At: time.Now()}) // the identity too: the record binds the live process, not the dead one
+		tracking.WriteProcess(n, tracking.Written{Pane: tracking.Pane{Server: server, Session: p.Session, ID: p.Pane, First: tracking.Proc{PID: p.PID, Start: p.Start}}, At: time.Now()}) // the identity too: the record binds the live process, not the dead one
 		m.host.ForgetMiss(n.ID)
 		m.host.LogEvent("Agent " + common.Quoted(agentName(n)) + ": its record follows the process it runs as now (" +
 			was + " ended; now " + fmt.Sprintf("%s %d", p.Pane, p.PID) + ")")
