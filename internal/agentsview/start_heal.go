@@ -5,6 +5,7 @@ import (
 	"os"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -136,6 +137,10 @@ func (m *State) takeNote(n workspace.StartNote, session string) (says string, to
 }
 
 func (m *State) lateStartGone(n workspace.StartNote) {
+	if copyAsked(n) != "" {
+		m.logWhole(n.Project, n.Name, "the copy Arbor refused and could not stop has ended; "+m.mayBeLeft(n))
+		return
+	}
 	why := "tmux had not answered in time, and nothing of that start runs"
 	m.abandonStart(n, why)
 	not, kept := "Not resumed: ", ""
@@ -144,8 +149,6 @@ func (m *State) lateStartGone(n workspace.StartNote) {
 	}
 	if kept != "" {
 		kept = "; its worktree " + kept + " are kept: git worktree remove and git branch -D remove them"
-	} else if left := m.mayBeLeft(n); left != "" {
-		kept = "; " + left
 	}
 	m.host.LogEventIn(n.Project, "Agent "+common.Quoted(n.Name)+" did not start: "+why+kept)
 	m.host.SetNotice(not + common.CleanLine(n.Name, noticeNameRunes) + ": " + why + kept)
@@ -205,8 +208,11 @@ func (m *State) giveUpStart(n workspace.StartNote) {
 		line += "; its worktree " + kept + " are kept"
 		m.host.SetNotice(line)
 	} else if left := m.mayBeLeft(n); left != "" {
-		line += "; " + left
-		m.host.SetNotice(line)
+		m.host.SetNotice(line + "; " + left)
+		m.logWhole(n.Project, n.Name, left)
+		if n.First != nil {
+			m.logUnsent(n.Project, n.Name, n.First.Text)
+		}
 	}
 	m.abandonStart(n, "Arbor stopped while it was starting it, and that start is not running")
 	m.host.LogEventIn(n.Project, line)
@@ -228,7 +234,10 @@ func (m *State) tookStart(n workspace.StartNote, pane tracking.Pane, own bool) b
 	if !took {
 		return true
 	}
-	note = unchecked + note
+	if unchecked != "" && own {
+		m.logWhole(n.Project, n.Name, "the copy Arbor refused and could not stop still runs in tmux session "+common.Quoted(pane.Session)+", and its row is back; it got no message")
+		return true
+	}
 	name, runs, was, short := common.CleanLine(n.Name, noticeNameRunes), "runs again", "Arbor quit while it was bringing it back", " was being brought back when Arbor quit; it runs again"
 	where := " (" + pane.ID + " " + strconv.Itoa(pane.First.PID) + ")"
 	if len(n.New) > 0 {
@@ -239,7 +248,13 @@ func (m *State) tookStart(n workspace.StartNote, pane tracking.Pane, own bool) b
 		short = " runs, though tmux had not said so in time; its row is back"
 	}
 	m.host.LogEventIn(n.Project, "Agent "+common.Quoted(n.Name)+" "+runs+": "+was+", and its record follows that start now"+where+note)
-	m.host.SetNotice(name + short + note)
+	m.host.SetNotice(name + short + unchecked + note)
+	if unchecked != "" {
+		m.logWhole(n.Project, n.Name, strings.TrimPrefix(unchecked, "; "))
+		if n.First != nil {
+			m.logUnsent(n.Project, n.Name, n.First.Text)
+		}
+	}
 	return true
 }
 

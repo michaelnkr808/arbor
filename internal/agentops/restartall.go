@@ -636,6 +636,10 @@ func (m *State) beginRestartAll(leaveByHand bool) tea.Cmd {
 		m.host.SetNotice("A pane is already open")
 		return nil
 	}
+	if m.newStartUnderWay() {
+		m.host.SetNotice("Nothing was restarted: " + startUnderWay)
+		return nil
+	}
 	rows := withListedLeads(m.host.RestartRows())
 	if m.listNotReadFor(rows) {
 		m.host.SetNotice(agentListNotRead)
@@ -850,6 +854,10 @@ func (m *State) restartKey(msg tea.KeyMsg) tea.Cmd {
 		m.closeFold()
 		m.host.SetNotice("Nothing was restarted")
 	case "y":
+		if m.newStartUnderWay() {
+			m.host.SetNotice("Nothing was stopped: " + startUnderWay)
+			return nil
+		}
 		f.Phase = foldWorking
 		f.Restart.Next = 0
 		return m.restartFrom(0)
@@ -1016,6 +1024,10 @@ func (m *State) stopLikeRestart(key string, again bool) tea.Cmd {
 	}
 	if m.listNotReadFor(asked) {
 		m.refuse(notPaused(agentListNotRead))
+		return nil
+	}
+	if again && m.newStartUnderWay() {
+		m.refuse(notPaused(startUnderWay))
 		return nil
 	}
 	row := &found

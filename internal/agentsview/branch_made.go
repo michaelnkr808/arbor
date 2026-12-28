@@ -25,6 +25,7 @@ import (
 
 var (
 	copyWait      = 2 * time.Minute
+	copySteady    = 10 * time.Second
 	copyStep      = 250 * time.Millisecond
 	copyStopWait  = 30 * time.Second
 	firstRestWait = time.Minute
@@ -36,7 +37,7 @@ type madeGit interface {
 	FindMade(ctx context.Context, repoDir, slug string, k programs.Kind) (string, error)
 }
 
-type madeCopy struct{ path, branch, id, trouble string }
+type madeCopy struct{ path, branch, id string }
 
 func madeGitOf(g gitOps, k programs.Kind) (madeGit, error) {
 	if made, ok := g.(madeGit); ok {
@@ -73,12 +74,14 @@ func (m *State) provenCopy(start starter, g madeGit, plan *branchPlan, slug stri
 		}
 		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), copyStopWait)
 		defer cancel()
-		_, stopErr := m.StopStarted(cctx, st.Name, st.Pane, st.PID)
-		if stopErr != nil {
-			out.trouble = fmt.Sprintf("Arbor typed nothing into the new %s and could not stop it (%v): %v. Its worktree, if it makes one, is named %s, in %s's worktrees folder", k.Name, stopErr, err, slug, k.Name)
-			return tmuxdesk.Started{}, err
+		refused := &copyRefused{err: err, slug: slug, text: plan.Instr}
+		if _, stopErr := m.StopStarted(cctx, st.Name, st.Pane, st.PID); stopErr != nil {
+			refused.runs = true
+			refused.left = fmt.Sprintf("Arbor typed nothing into the new %s and could not stop it (%v): end it yourself. Its worktree, if it makes one, is named %s, in %s; %s", k.Name, stopErr, slug, k.CopyRoot(m.host.UserHome()), removesCopy(k, slug))
+			return tmuxdesk.Started{}, refused
 		}
-		return tmuxdesk.Started{}, tmuxdesk.NothingStarted(fmt.Errorf("%w. Arbor stopped it, typed nothing, and left the agent it was branched from as it was. %s", err, leftCopy(cctx, g, plan.RepoDir, slug, k)))
+		refused.left, refused.clean = leftCopy(cctx, g, plan.RepoDir, slug, k)
+		return tmuxdesk.Started{}, tmuxdesk.NothingStarted(refused)
 	}
 }
 
@@ -89,13 +92,13 @@ func (m *State) takeCopy(ctx context.Context, g madeGit, plan *branchPlan, slug 
 	case err != nil:
 		return madeCopy{}, err
 	case !tmuxdesk.NamedSessionID(k, open.Session):
-		return madeCopy{}, fmt.Errorf("%s calls the copy %s, whose id Arbor can't start it again with", k.Name, common.CleanLine(open.Session, 60))
+		return madeCopy{}, badCopyf(k.Name+" gave the copy an id Arbor can't use", "%s calls the copy %s, whose id Arbor can't start it again with", k.Name, common.CleanLine(open.Session, 60))
 	case known[open.Session]:
-		return madeCopy{}, fmt.Errorf("%s opened session %s, which another agent's record has", k.Name, open.Session)
+		return madeCopy{}, badCopyf(k.Name+" opened a session another agent has", "%s opened session %s, which another agent's record has", k.Name, open.Session)
 	}
 	path, branch, err := g.TakeMade(ctx, plan.RepoDir, plan.Dir, filepath.Clean(open.Cwd), slug, plan.Snap.Commit)
 	if err != nil {
-		return madeCopy{}, fmt.Errorf("the copy works in %s, which Arbor does not accept: %w", common.CleanLine(open.Cwd, 200), err)
+		return madeCopy{}, badCopyf("its folder was refused: "+gitwork.WhyNotMade(err), "the copy works in %s, which Arbor does not accept: %w", common.CleanLine(open.Cwd, 200), err)
 	}
 	return madeCopy{path: path, branch: branch, id: open.Session}, nil
 }
@@ -103,6 +106,7 @@ func (m *State) takeCopy(ctx context.Context, g madeGit, plan *branchPlan, slug 
 func (m *State) waitForCopy(ctx context.Context, k programs.Kind, parent, slug string, pid int) (tokens.GrokOpen, error) {
 	why := "its list of open sessions named no copy for the process Arbor started"
 	var other *tokens.GrokOpen
+	var since time.Time
 	for deadline := time.Now().Add(copyWait); ; {
 		parents, err := m.desk.ParentTable(ctx)
 		_, alive := parents[pid]
@@ -112,11 +116,12 @@ func (m *State) waitForCopy(ctx context.Context, k programs.Kind, parent, slug s
 		case err != nil:
 			why = "the running processes can't be read"
 		case !alive:
-			return tokens.GrokOpen{}, errors.New(k.Name + " ended before it named a copy (one too old for --worktree does that)")
+			return tokens.GrokOpen{}, badCopyf(k.Name+" ended before it named a copy (is it too old?)", "%s ended before it named a copy (one too old for --worktree does that)", k.Name)
 		default:
 			open, err := tokens.GrokOpenIn(m.host.UserHome(), runsIn(pid, parents))
 			copies := slices.DeleteFunc(open, func(o tokens.GrokOpen) bool { return o.Session == parent || o.Cwd == "" })
 			own := slices.IndexFunc(copies, func(o tokens.GrokOpen) bool { return filepath.Base(o.Cwd) == slug })
+			was := other
 			other = nil
 			switch {
 			case err != nil:
@@ -124,7 +129,12 @@ func (m *State) waitForCopy(ctx context.Context, k programs.Kind, parent, slug s
 			case own >= 0 && len(copies) == 1:
 				return copies[own], nil
 			case len(copies) == 1:
-				other = &copies[0]
+				if other = &copies[0]; was == nil || *was != *other {
+					since = time.Now()
+				}
+				if time.Since(since) >= copySteady {
+					return *other, nil
+				}
 			case len(copies) > 1:
 				why = "its list of open sessions names more than one for the process Arbor started"
 			}
@@ -133,7 +143,7 @@ func (m *State) waitForCopy(ctx context.Context, k programs.Kind, parent, slug s
 			if other != nil {
 				return *other, nil
 			}
-			return tokens.GrokOpen{}, fmt.Errorf("%s made no copy Arbor can use in %s: %s", k.Name, copyWait, why)
+			return tokens.GrokOpen{}, badCopyf(fmt.Sprintf("%s named no copy in %s", k.Name, copyWait), "%s made no copy Arbor can use in %s: %s", k.Name, copyWait, why)
 		}
 		select {
 		case <-ctx.Done():
@@ -143,15 +153,15 @@ func (m *State) waitForCopy(ctx context.Context, k programs.Kind, parent, slug s
 	}
 }
 
-func leftCopy(ctx context.Context, g madeGit, repoDir, slug string, k programs.Kind) string {
+func leftCopy(ctx context.Context, g madeGit, repoDir, slug string, k programs.Kind) (says string, clean bool) {
 	path, err := g.FindMade(ctx, repoDir, slug, k)
 	switch {
 	case err != nil:
-		return "Arbor can't tell whether " + k.Name + " left a worktree named " + slug + " in its worktrees folder"
+		return "Arbor can't tell whether " + k.Name + " left a worktree named " + slug + " in its worktrees folder; if so, " + removesCopy(k, slug), false
 	case path == "":
-		return k.Name + " left no worktree of that name in the project"
+		return k.Name + " left no worktree of that name in the project", true
 	}
-	return "The worktree " + k.Name + " made is left at " + path + "; " + removesCopy(k, slug)
+	return "The worktree " + k.Name + " made is left at " + path + "; " + removesCopy(k, slug), false
 }
 
 func copyAsked(n workspace.StartNote) string {
@@ -201,6 +211,7 @@ func (m *State) sendFirstReplyCmd(msg AgentStartedMsg) tea.Cmd {
 
 func recordsNaming(ws *workspace.Workspace, projects map[string]workspace.Project, dir string) (named []workspace.Project, unread error) {
 	real := realOr(dir)
+	var ended []workspace.Project
 	for id, p := range projects {
 		st, err := tree.Load(ws.SessionPath(id))
 		if errors.Is(err, fs.ErrNotExist) {
@@ -210,12 +221,21 @@ func recordsNaming(ws *workspace.Workspace, projects map[string]workspace.Projec
 			unread = err
 			continue
 		}
+		names, current := false, false
 		for _, n := range st.Nodes {
 			if n.WorktreePath != "" && (n.WorktreePath == dir || realOr(n.WorktreePath) == real) {
-				named = append(named, p)
-				break
+				names, current = true, current || tracking.Current(n)
 			}
 		}
+		switch {
+		case current:
+			named = append(named, p)
+		case names:
+			ended = append(ended, p)
+		}
+	}
+	if len(named) == 0 {
+		named = ended
 	}
 	return named, unread
 }

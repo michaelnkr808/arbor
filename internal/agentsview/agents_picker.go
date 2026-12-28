@@ -1306,6 +1306,13 @@ func (m *State) HandleAgentStarted(msg AgentStartedMsg) tea.Cmd {
 	case msg.SpecialistRequest != "":
 		finish = m.finishSpecialist(msg)
 	}
+	if refused := copyRefusedIn(msg.Err); refused != nil {
+		if !m.agents.Stopped {
+			m.tellRefused(msg, refused)
+		}
+		m.remoteStarted(msg)
+		return finish
+	}
 	if msg.Err != nil {
 		m.host.SetNotice(m.host.StartFailure("agent", msg.Err))
 		back := m.backToPicker(msg)

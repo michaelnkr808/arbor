@@ -28,8 +28,20 @@ type madeWorktree struct {
 
 func (m madeWorktree) slug() string { return filepath.Base(m.path) }
 
-func notMade(format string, args ...any) error {
-	return fmt.Errorf("%w: %s", ErrNotMade, fmt.Sprintf(format, args...))
+type notMadeError struct{ why string }
+
+func (e notMadeError) Error() string { return ErrNotMade.Error() + ": " + e.why }
+
+func (notMadeError) Unwrap() error { return ErrNotMade }
+
+func notMade(format string, args ...any) error { return notMadeError{fmt.Sprintf(format, args...)} }
+
+func WhyNotMade(err error) string {
+	var e notMadeError
+	if errors.As(err, &e) {
+		return e.why
+	}
+	return err.Error()
 }
 
 type otherBranch struct{ on, want string }

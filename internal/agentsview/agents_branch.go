@@ -949,7 +949,7 @@ func (m *State) startBranch(plan *branchPlan) tea.Cmd {
 				made.drop(briefedOpts.PromptFile)
 			}
 			if mg != nil {
-				msg.Err, msg.Requested, msg.PickNote = err, asked, copied.trouble
+				msg.Err, msg.Requested, msg.Runtime = err, asked, plan.Runtime
 				return msg
 			}
 			msg.Err, msg.Requested = rollbackUnlessStarted(cctx, g, plan.RepoDir, wt, branch, plan.Snap.Commit, err), asked

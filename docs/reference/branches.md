@@ -97,11 +97,13 @@ question:
    held message, which goes in once it is.
    When a check fails, or the list names no copy within two minutes (a Grok
    Build too old for `--worktree` just ends), Arbor types nothing, stops only the
-   process it just started, leaves the parent as it was, and says what happened
-   and where a worktree is left, with the `grok worktree rm <name>` that takes it
-   away. When Arbor itself stops before that check is done, the next Arbor lists
-   the copy, says that its folder was never checked and how its worktree is named,
-   and does not offer your instruction for it: end that copy and branch again. The same rules as for OpenCode hold for the parent: only one Arbor
+   process it just started, leaves the parent as it was, and says why and which
+   `grok worktree rm <name>` takes a worktree left behind away. The whole reason,
+   the worktree's place and your instruction go to the daily log. A copy listed
+   in one wrong folder for ten seconds is refused then, not after two minutes. When Arbor itself stops before that check is done, the next Arbor says so
+   and how the worktree is named that may be left. If the copy still runs, it gets
+   its row back, but not your instruction (the log keeps it): end that copy and
+   branch again. The same rules as for OpenCode hold for the parent: only one Arbor
    started with a session id of its own (or branched), only while its pane is
    listed, and only while its screen shows it idle at its box (a draft is fine).
    From then on the branch is an agent like any other: `w`, `:restart`,

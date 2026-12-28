@@ -220,13 +220,14 @@ func TestTheCopyStartsFromTheUnsavedWorkOfTheParent(t *testing.T) {
 
 func TestACopyThatCannotBeProvenIsStoppedAndNothingIsTyped(t *testing.T) {
 	for mode, want := range map[string]struct {
-		why  string
-		left bool
+		why   string
+		short string
+		left  bool
 	}{
-		"never-listed":   {"made no copy Arbor can use in 3s: its list of open sessions named no copy", true},
-		"parents-folder": {"which Arbor does not accept", true},
-		"wrong-commit":   {"not at the snapshot's commit", true},
-		"too-old":        {"", false},
+		"never-listed":   {"made no copy Arbor can use in 3s: its list of open sessions named no copy", "Grok Build named no copy in 3s", true},
+		"parents-folder": {"which Arbor does not accept", "its folder was refused: it is ", true},
+		"wrong-commit":   {"not at the snapshot's commit", "its folder was refused: it is not at the snapshot's commit", true},
+		"too-old":        {"", "Grok Build ended before it named a copy (is it too old?)", false},
 	} {
 		t.Run(mode, func(t *testing.T) {
 			g := newGKLive(t, mode)
@@ -239,7 +240,23 @@ func TestACopyThatCannotBeProvenIsStoppedAndNothingIsTyped(t *testing.T) {
 			if (err == nil) != want.left || want.left && !strings.Contains(msg.Err.Error(), "is left at "+path+"; grok worktree rm try-it takes it away") {
 				t.Errorf("the worktree: %v; told %q", err, msg.Err)
 			}
+			g.h.logs = nil
 			g.s.Update(msg)
+			if !strings.HasPrefix(g.h.notice, "Not branched: "+want.short) || len([]rune(g.h.notice)) > 160 || strings.Contains(g.h.notice, "grok worktree rm try-it takes it away") != want.left {
+				t.Errorf("notice of %d: %q", len([]rune(g.h.notice)), g.h.notice)
+			}
+			log := strings.Join(g.h.logs, "\n")
+			if want.left && !strings.Contains(log, "is left at "+path+"; grok worktree rm try-it takes it away") || !strings.Contains(log, "the message it did not get: try it") {
+				t.Errorf("log:\n%s", log)
+			}
+			for _, l := range g.h.logs {
+				if len([]rune(l)) > 300 {
+					t.Errorf("a log line of %d is cut: %s", len([]rune(l)), l)
+				}
+			}
+			if notes, err := g.h.ws.StartNotes(); err != nil || len(notes) != 0 {
+				t.Errorf("%d notes left, %v", len(notes), err)
+			}
 			if kids := g.h.tree.Children(g.parent.ID); len(kids) != 0 {
 				t.Errorf("recorded %+v", kids[0])
 			}

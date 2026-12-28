@@ -148,6 +148,11 @@ func (m *State) noted(ctx context.Context, n workspace.StartNote, first *FirstMe
 		case !taken:
 			return err, false
 		case tmuxdesk.StartedNothing(err):
+			if refused := copyRefusedIn(err); refused != nil {
+				refused.token = token
+				book.end(token, false)
+				return err, false
+			}
 			if ws.DropStartNote(token) == nil {
 				book.forget(token)
 				return err, false

@@ -136,3 +136,23 @@ func TestCloseStartsTheAgentAgainInItsMadeWorktreeAndProject(t *testing.T) {
 		g.inItsProject(t)
 	})
 }
+
+func TestCloseStopsItsAgentOnlyOnceAStartUnderWayIsThrough(t *testing.T) {
+	c := newGKCloseEnv(t)
+	c.ask(t)
+	done := gkScreen(t, "turn-wrapup-answer")
+	c.show(t, gkScreen(t, "turn-thinking"))
+	c.m.agents.Inner().StartingAgent = true
+	for i := 0; i < 3; i++ {
+		c.show(t, done)
+	}
+	if c.stops != 0 || len(c.starts) != 0 || c.m.closing.phase != closeWaiting || !strings.Contains(c.m.notice, "it is stopped once the agent that is starting now has started") {
+		t.Fatalf("stops %d, starts %v, phase %v, notice %q", c.stops, c.starts, c.m.closing.phase, c.m.notice)
+	}
+	c.m.agents.Inner().StartingAgent = false
+	c.show(t, done)
+	c.show(t, done)
+	if c.stops != 1 || len(c.starts) != 1 || c.m.closing.phase != closeNone {
+		t.Errorf("stops %d, starts %v, phase %v, notice %q", c.stops, c.starts, c.m.closing.phase, c.m.notice)
+	}
+}

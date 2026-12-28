@@ -329,7 +329,9 @@ That holds for every way Arbor starts an agent again: `w` on a paused agent,
 `R` and `w` on one stopped by a restart, `:restart` and `:close`. `:restart`
 judges and restarts each agent in its own project, without opening it, so an
 agent Arbor started there is stopped and started as its own and its record
-follows the new process. Like `w`, `:restart` watches each new process for a
+follows the new process. While another agent is still starting, `:restart`
+stops nothing and says so, and a `:close` whose wrap-up is done waits with its
+stop until that start is through. Like `w`, `:restart` watches each new process for a
 moment (about a second and a half per agent, one agent after another, so a
 `:restart` of ten agents takes about fifteen seconds longer): one that ends
 right after it started (its program exits at once, or a wrapper on PATH
