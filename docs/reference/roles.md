@@ -153,9 +153,9 @@ identity, `Tab` is a switch that stays on until you press it again or quit Arbor
 agent started while it is on, except one whose identity has `skip_permissions: true`, which gets
 no mark. A skip picked with `Tab` shows in the picker in the warning colour; the red `skip` tag
 there is for an identity's own skip. An agent that skips without
-that mark (an older Arbor started it, or `default_permissions = "skip"` did) and whose identity names
-a mode by now comes back without skip, in the identity's mode on Claude Code and in the program's own
-mode elsewhere. Arbor says so once, and later starts stay without it, also when the
+that mark (an older Arbor started it, `default_permissions = "skip"` did, or its identity had
+`skip_permissions: true` when it started) and whose identity names a mode by now
+comes back without skip, in the identity's mode on Claude Code and in the program's own mode elsewhere. Arbor says so once, and later starts stay without it, also when the
 identity names no mode any more: the agent then keeps the mode in its record, or asks. If its identity names no mode,
 or it has no identity, it keeps its skip. A skip you turned on yourself inside Claude Code, in a message
 sent after Arbor last started the agent, counts as your choice too, and gets the mark at the next start.
