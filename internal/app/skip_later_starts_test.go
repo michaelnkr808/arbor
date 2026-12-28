@@ -132,6 +132,39 @@ func TestASkipThatWasDroppedStaysAwayAtEveryLaterStart(t *testing.T) {
 	}
 }
 
+func TestADroppedSkipStaysAwayOnceTheIdentityNamesNoMode(t *testing.T) {
+	realProcesses(t)
+	for name, c := range map[string]struct {
+		change func(r *cutRig, n *tree.Node)
+		mode   string
+	}{
+		"its mode line taken out": {func(r *cutRig, _ *tree.Node) { r.identityNames("") }, "auto"},
+		"no identity":             {func(_ *cutRig, n *tree.Node) { n.AgentRole = "" }, "auto"},
+		"no mode in its record":   {func(r *cutRig, n *tree.Node) { r.identityNames(""); n.AgentPermission = "" }, "default"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			eachCutProgram(t, func(t *testing.T, r *cutRig) {
+				r.oldSkipIn("permission: auto\n", nil)
+				r.pressesW()
+				r.runsAs("w", false, "auto")
+				n := agentNamed(r.m.tree, "keen")
+				c.change(r, n)
+				st := r.m.agents.Inner().Started["keen"]
+				st.Role, st.Permission = n.AgentRole, n.AgentPermission
+				r.m.agents.Inner().Started["keen"] = st
+				r.m.persist()
+				for what, again := range []func(r *cutRig, what string) string{(*cutRig).restarts, (*cutRig).endsAndR, (*cutRig).restarts} {
+					start := "start " + strconv.Itoa(what+2)
+					if said := again(r, start); strings.Contains(said, droppedSkip) {
+						t.Errorf("%s says %q", start, said)
+					}
+					r.runsAs(start, false, c.mode)
+				}
+			})
+		})
+	}
+}
+
 func TestASkipThePersonTurnedOnInTheProgramStays(t *testing.T) {
 	realProcesses(t)
 	for _, identity := range []string{"permission: auto\n", ""} {

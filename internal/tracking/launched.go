@@ -1,6 +1,7 @@
 package tracking
 
 import (
+	"cmp"
 	"context"
 	"os"
 	"path/filepath"
@@ -219,13 +220,16 @@ func (a Again) unchosenSkip(n *tree.Node, l Left) Left {
 		l.Switched = true
 		return l
 	}
-	if n.AgentRole == "" || a.IdentityMode == nil {
-		return l
+	if n.AgentRole != "" && a.IdentityMode != nil {
+		l.Mode = common.CleanLine(a.IdentityMode(n.AgentRole), 20)
 	}
-	if l.Mode = common.CleanLine(a.IdentityMode(n.AgentRole), 20); l.Mode == "" {
+	if l.Mode == "" && n.SkipPermissions {
 		return l
 	}
 	l.Barred = true
+	if !n.SkipPermissions {
+		l.Mode = cmp.Or(l.Mode, n.AgentPermission)
+	}
 	if n.SkipPermissions && skip && (a.Mode != nil || permission == "") && programs.ByRuntime(n.AgentRuntime).Launch().SkipFlag != "" {
 		l.ModeOf = common.CleanLine(n.AgentRole, 20)
 	}
