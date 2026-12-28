@@ -388,7 +388,7 @@ says so and does nothing).
 
 If the start fails the agent stays paused and the notice says why. A resumed Claude Code agent
 gets back the model, identity, effort and extra flags Arbor recorded for it,
-and skips permission prompts only when it was started that way.
+and skips permission prompts only when it was started that way (see [when a skip is dropped](roles.md#one-identity-any-program)).
 
 **An agent in the project folder** (started with `^F` on the name question, so
 it has no worktree of its own) is paused the same way, minus the git part:

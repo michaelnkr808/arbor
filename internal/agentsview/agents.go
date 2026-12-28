@@ -1153,9 +1153,7 @@ func (m *State) sessionRow(f whoFacts, s claudecode.Session) Row {
 	if tmux != "" && s.State == claudecode.StateWorking && !blocked { // "quiet" must not overwrite "needs you (X blocked)"
 		m.markQuiet(&row, tmux) // agents_quiet.go
 	}
-	if tmux != "" && m.StartedWithSkip(tmux) {
-		row.Tag = "skip"
-	}
+	tagSkip(&row, m.sessionSkips(f, whom, s))
 	m.decorateRow(&row) // the session title (agents_title.go)
 	m.markTokens(&row)  // context size and cold mark (agents_tokens.go)
 	return row

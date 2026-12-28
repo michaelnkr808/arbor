@@ -18,7 +18,6 @@ import (
 	"syscall"
 
 	"github.com/michaelnkr808/arbor/internal/agentsview"
-	"github.com/michaelnkr808/arbor/internal/app"
 	"github.com/michaelnkr808/arbor/internal/claudecode"
 	"github.com/michaelnkr808/arbor/internal/keys"
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
@@ -165,13 +164,13 @@ func openListPoll(home string, stderr io.Writer) (*agentsview.Headless, error) {
 	userHome, _ := os.UserHomeDir()
 	open := reportProject(ws, root, userHome) // only which tree is the open one; the output order does not depend on it (sortListed)
 	var trees []agentsview.ProjectTree
+	saved := savedTrees{ws: ws}
 	for _, p := range projects {
-		t, err := app.OpenTree(ws.SessionPath(p.ID)) // reads; a missing file is an empty tree
+		pt, err := saved.read(p)
 		if err != nil {
 			fmt.Fprintf(stderr, "arbor list: left out the paused agents of %s: its saved session can't be read\n", p.Name)
 			continue
 		}
-		pt := agentsview.ProjectTree{ID: p.ID, Name: p.Name, Tree: t}
 		if p.ID == open.ID {
 			trees = append([]agentsview.ProjectTree{pt}, trees...) // the open project's first, as the Agents view has it
 		} else {

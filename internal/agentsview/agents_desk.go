@@ -624,9 +624,7 @@ func (m *State) unlistedRows() map[string][]Row {
 		case late:
 			row.Warn, row.Rank = true, RankNeedsYou
 		}
-		if st.Skip {
-			row.Tag = "skip"
-		}
+		tagSkip(&row, st.Skip && !st.Ended)
 		m.decorateRow(&row)
 		rows[id] = append(rows[id], row)
 	}

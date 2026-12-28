@@ -138,9 +138,11 @@ func openHeadless(configDir string) (*agentsview.Headless, error) {
 	if err != nil {
 		t = tree.NewManager("Root") // a damaged session file: list without its paused agents
 	}
+	saved := savedTrees{ws: ws}
 	return agentsview.NewHeadless(ws, agentsview.HeadlessConfig{
 		Project:    project,
 		Tree:       t,
+		SkipTrees:  saved.all,
 		UserHome:   userHome,
 		PollEvery:  settings.PollEvery(),
 		QuietAfter: settings.QuietAfter(),
