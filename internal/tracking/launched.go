@@ -1,12 +1,14 @@
 package tracking
 
 import (
+	"cmp"
 	"context"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/flagwords"
@@ -139,6 +141,8 @@ type Left struct {
 	Barred, Asks, Skipped      bool
 	MayRun                     bool
 	Model                      string
+	Mode, ModeOf               string
+	Switched                   bool
 }
 
 func (l Left) NewlyAsking() Left {
@@ -148,12 +152,14 @@ func (l Left) NewlyAsking() Left {
 	return l
 }
 
-func (l Left) None() bool { return l.Lost == "" && l.Identity == "" }
+func (l Left) None() bool { return l.Lost == "" && l.Identity == "" && l.ModeOf == "" }
 
 type Again struct {
 	PromptKept   func() bool
 	IdentityGone func(role string, k programs.Kind) bool
+	IdentityMode func(role string) string
 	Mode         func(skip bool, permission string) (bool, string)
+	ModeAt       func() time.Time
 	Fresh        bool
 }
 
@@ -180,20 +186,67 @@ func (a Again) lostIdentity(n *tree.Node) string {
 	return common.CleanLine(n.AgentRole, 20)
 }
 
+func (a Again) now(n *tree.Node) (skip bool, permission string) {
+	if a.Mode != nil {
+		return a.Mode(n.SkipPermissions, n.AgentPermission)
+	}
+	return n.SkipPermissions, n.AgentPermission
+}
+
+func startedByArbor(n *tree.Node) time.Time {
+	if n.Outside {
+		return time.Time{}
+	}
+	if at := ParseStart(n.Process.ClaudeStart); !at.IsZero() {
+		return at.Add(time.Second)
+	}
+	if n.Process.ProcAt > 0 {
+		return time.UnixMilli(n.Process.ProcAt)
+	}
+	return time.Time{}
+}
+
+func (a Again) switchedByHand(n *tree.Node) bool {
+	at := startedByArbor(n)
+	return at.IsZero() || a.ModeAt != nil && !a.ModeAt().Before(at)
+}
+
+func (a Again) unchosenSkip(n *tree.Node, l Left) Left {
+	skip, permission := a.now(n)
+	if !n.SkipPermissions && !skip || n.SkipPermissions && n.SkipChosen {
+		return l
+	}
+	if !n.SkipPermissions && a.switchedByHand(n) {
+		l.Switched = true
+		return l
+	}
+	if n.AgentRole != "" && a.IdentityMode != nil {
+		l.Mode = common.CleanLine(a.IdentityMode(n.AgentRole), 20)
+	}
+	if l.Mode == "" && n.SkipPermissions {
+		return l
+	}
+	l.Barred = true
+	if !n.SkipPermissions {
+		l.Mode = cmp.Or(l.Mode, n.AgentPermission)
+	}
+	if n.SkipPermissions && skip && (a.Mode != nil || permission == "") && programs.ByRuntime(n.AgentRuntime).Launch().SkipFlag != "" {
+		l.ModeOf = common.CleanLine(n.AgentRole, 20)
+	}
+	return l
+}
+
 func LeftOut(n *tree.Node, name string, a Again) Left {
 	l := Left{Name: name, Lost: LostNow(n), Identity: a.lostIdentity(n), MayRun: programs.ByRuntime(n.AgentRuntime).DefaultMayRun}
 	if PromptFileGone(n) && !a.kept() {
 		l.Lost = flagwords.Lost(l.Lost, promptFileFlag)
 	}
 	if l.Barred = l.Identity != "" || flagwords.Limits(flagwords.Lost(n.LaunchGone, l.Lost)); !l.Barred {
-		return l
+		return a.unchosenSkip(n, l)
 	}
-	skip, permission := n.SkipPermissions, n.AgentPermission
-	if a.Mode != nil {
-		skip, permission = a.Mode(skip, permission)
-	}
+	skip, permission := a.now(n)
 	l.Skipped = skip
-	_, permission = AskingMode(skip, permission)
+	_, permission = AskingMode(skip, permission, "")
 	k := programs.ByRuntime(n.AgentRuntime)
 	canAsk := slices.Contains(k.Launch().Permissions, ModeThatAsks)
 	without := a.Fresh && skip && !canAsk && k.Launch().SkipFlag != ""
@@ -208,11 +261,14 @@ func LeftOut(n *tree.Node, name string, a Again) Left {
 
 const ModeThatAsks = "default"
 
-func AskingMode(skip bool, permission string) (bool, string) {
-	if skip || permission == "" {
-		return false, ModeThatAsks
+func AskingMode(skip bool, permission, named string) (bool, string) {
+	switch {
+	case !skip && permission != "":
+		return false, permission
+	case named != "":
+		return false, named
 	}
-	return false, permission
+	return false, ModeThatAsks
 }
 
 const (
@@ -251,6 +307,9 @@ func (l Left) Words() string {
 	if l.Identity != "" {
 		said += ", without its " + l.Identity + " identity, which Arbor can't bring back"
 	}
+	if l.ModeOf != "" {
+		said += ", without skip: its " + l.ModeOf + " identity names " + l.Mode + " mode now"
+	}
 	switch {
 	case l.Asks:
 		return said + asksWords(l.MayRun)
@@ -269,7 +328,7 @@ func LeftList(all []Left) string {
 		}
 		return strings.ReplaceAll(names, " ", ", ")
 	}
-	var lost, identities, gone, goneMayRun, said []string
+	var lost, identities, unskipped, gone, goneMayRun, said []string
 	for _, l := range all {
 		if l.Model != "" {
 			said = append(said, l.Name+" "+l.Model)
@@ -280,6 +339,9 @@ func LeftList(all []Left) string {
 				what += asksWords(l.MayRun)
 			}
 			identities = append(identities, l.Name+" ("+what+")")
+		}
+		if l.ModeOf != "" {
+			unskipped = append(unskipped, l.Name+" ("+l.ModeOf+", "+l.Mode+")")
 		}
 		if l.Lost != "" {
 			what := flags(l.Lost)
@@ -305,6 +367,9 @@ func LeftList(all []Left) string {
 	case len(identities) > 1:
 		said = append(said, "without an identity Arbor can't bring back ("+IdentityWayOut+"): "+strings.Join(identities, ", "))
 	}
+	if len(unskipped) > 0 {
+		said = append(said, "without skip, because the identity names a mode now: "+strings.Join(unskipped, ", "))
+	}
 	if len(gone) > 0 {
 		said = append(said, askingSince+leftOutBefore+"flags: "+strings.Join(gone, ", "))
 	}
@@ -314,13 +379,13 @@ func LeftList(all []Left) string {
 	return strings.Join(said, "; ")
 }
 
-type noSkipKey struct{}
+type leftKey struct{}
 
-func StartAgainContext(ctx context.Context, barred bool) context.Context {
-	return context.WithValue(ctx, noSkipKey{}, barred)
+func StartAgainContext(ctx context.Context, l Left) context.Context {
+	return context.WithValue(ctx, leftKey{}, l)
 }
 
-func SkipBarredIn(ctx context.Context) bool {
-	barred, _ := ctx.Value(noSkipKey{}).(bool)
-	return barred
+func LeftIn(ctx context.Context) Left {
+	l, _ := ctx.Value(leftKey{}).(Left)
+	return l
 }

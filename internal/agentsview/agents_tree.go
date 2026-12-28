@@ -80,9 +80,10 @@ type TreeEntry struct {
 	StartedConv                 string
 	// What Arbor started it with, saved on its node for a restore: permission
 	// prompts skipped, the model ("" for the default) and the folder.
-	StartedSkip  bool
-	StartedModel string
-	StartedDir   string
+	StartedSkip       bool
+	StartedSkipChosen bool
+	StartedModel      string
+	StartedDir        string
 	// The identity it was started with and its effort and permission mode
 	// ("" for a plain start).
 	StartedRole, StartedEffort, StartedPermission string
@@ -173,7 +174,7 @@ func (m *State) TreeEntriesByProject() map[string][]TreeEntry {
 				st := m.agents.Started[w.journal]
 				e.StartedHere, e.StartedPane, e.StartedPID = true, st.Pane, st.PID
 				e.StartedStart, e.StartedServer, e.StartedConv = st.Start, st.Server, st.Conv
-				e.StartedModel, e.StartedDir, e.StartedSkip = st.Model, st.Dir, st.Skip
+				e.StartedModel, e.StartedDir, e.StartedSkip, e.StartedSkipChosen = st.Model, st.Dir, st.Skip, st.SkipChosen
 				e.StartedFrom = st.ModelFrom
 				e.StartedRole, e.StartedEffort, e.StartedPermission = st.Role, st.Effort, st.Permission
 				e.StartedFlags, e.StartedLost, e.StartedAsked = st.Flags, st.Lost, st.Asked
@@ -285,7 +286,7 @@ func (m *State) startedByKey(e *TreeEntry) {
 	}
 	e.StartedHere, e.StartedPane, e.StartedPID = true, st.Pane, st.PID
 	e.StartedStart, e.StartedServer = st.Start, st.Server
-	e.StartedModel, e.StartedDir, e.StartedSkip = st.Model, st.Dir, st.Skip
+	e.StartedModel, e.StartedDir, e.StartedSkip, e.StartedSkipChosen = st.Model, st.Dir, st.Skip, st.SkipChosen
 	e.StartedFrom = st.ModelFrom
 	e.StartedEffort, e.StartedAsked, e.StartedConv = st.Effort, st.Asked, st.Conv
 	e.StartedRole = st.Role

@@ -170,7 +170,7 @@ func TestCreateRoleVariantKeepsTheHeaderAndAddsAPlaceholder(t *testing.T) {
 		t.Fatalf("roles %+v problems %+v", roles, problems)
 	}
 	v, _ := FindRole(roles, "research lead")
-	if v.Kind != RoleAgent || v.Model != "opus" || v.Effort != "high" || v.Permission != "plan" || !v.SkipPermissions ||
+	if v.Kind != RoleAgent || v.Model != "opus" || v.Effort != "high" || v.Permission != "plan" || v.SkipPermissions ||
 		v.PromptFile != "~/.claude/lead-prompt.md" || v.Prompt != RoleVariantPlaceholder {
 		t.Errorf("variant = %+v", v)
 	}

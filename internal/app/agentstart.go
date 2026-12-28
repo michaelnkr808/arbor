@@ -94,10 +94,7 @@ func (m *Model) agentRole(name, program string) (workspace.Role, string) {
 	if err != nil {
 		return workspace.Role{}, "Could not read the identities: " + err.Error()
 	}
-	role, ok := workspace.FindRole(roles, name)
-	if !ok {
-		role, ok = m.ws.FindFormerRole(name)
-	}
+	role, ok := m.roleNamed(roles, name)
 	if !ok {
 		reason := "The identity " + common.CleanLine(name, 30) + " was not found (see the Identities page)"
 		if len(problems) > 0 {

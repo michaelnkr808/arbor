@@ -47,8 +47,9 @@ func (w *Workspace) BackupsDir() string { return filepath.Join(w.home, "backups"
 
 // SetRoleField changes one header field of a role file ("" removes an
 // optional line) and saves the file. It refuses, with a reason written for the
-// user, when the result would not load as a role. Only that one line changes:
-// the body and any other header line stay as they were. If the file is a
+// user, when the result would not load as a role. Only that one line changes,
+// except that a permission mode and skip_permissions take each other's line
+// out (settlePermission): the body and any other header line stay as they were. If the file is a
 // symlink, the file it points to is the one written, so the link survives.
 //
 // Another program on an agent identity's backend line also moves its plain
@@ -103,6 +104,11 @@ func (w *Workspace) SetRoleField(file, key, value string) (notice string, err er
 		}
 		kept = strings.TrimSpace(kept + note)
 	}
+	text, note, err := settlePermission(file, string(old), text, key, value)
+	if err != nil {
+		return "", err
+	}
+	kept = strings.TrimSpace(kept + note)
 	if text == string(old) {
 		return "", nil // nothing changed, so nothing to back up or write
 	}

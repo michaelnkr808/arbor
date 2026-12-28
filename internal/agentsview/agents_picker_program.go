@@ -441,6 +441,7 @@ func notInstalledReason(k programs.Kind) string {
 }
 
 func (m *State) notePickerBack(name string, c AgentChoice) {
+	m.starts.choose(name, c.skipChosen())
 	if c.from == nil {
 		return
 	}

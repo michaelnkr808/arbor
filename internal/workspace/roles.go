@@ -406,7 +406,7 @@ func parseRole(file, text string) (Role, error) {
 			return Role{}, err
 		}
 	}
-	return r, r.validate(seen)
+	return r.withOnePermission(), r.validate(seen)
 }
 
 // setField stores one header value on the role. The key is already checked.

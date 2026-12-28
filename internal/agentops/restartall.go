@@ -442,8 +442,13 @@ type ModeReader interface {
 	ModeAgain(id, dir string, skip bool, permission string) (bool, string)
 }
 
+type ModeTimer interface {
+	ModeAt(id, dir string) time.Time
+}
+
 type IdentityReader interface {
 	IdentityGone(role string, k programs.Kind) bool
+	IdentityMode(role string) string
 }
 
 func (m *State) LeftOut(n *tree.Node, name string) tracking.Left {
@@ -457,6 +462,12 @@ func (m *State) leftOutIn(n *tree.Node, name, id, dir string) tracking.Left {
 		}
 		return skip, permission
 	}
+	modeAt := func() time.Time {
+		if k, ok := m.host.(ModeTimer); ok {
+			return k.ModeAt(id, dir)
+		}
+		return time.Time{}
+	}
 	kept := func() bool {
 		ws := m.host.Workspace()
 		if ws == nil {
@@ -469,7 +480,13 @@ func (m *State) leftOutIn(n *tree.Node, name, id, dir string) tracking.Left {
 		r, ok := m.host.(IdentityReader)
 		return ok && r.IdentityGone(role, k)
 	}
-	return tracking.LeftOut(n, name, tracking.Again{PromptKept: kept, IdentityGone: gone, Mode: mode})
+	named := func(role string) string {
+		if r, ok := m.host.(IdentityReader); ok {
+			return r.IdentityMode(role)
+		}
+		return ""
+	}
+	return tracking.LeftOut(n, name, tracking.Again{PromptKept: kept, IdentityGone: gone, IdentityMode: named, Mode: mode, ModeAt: modeAt})
 }
 
 type ModeKeeper interface {
@@ -906,7 +923,7 @@ func (m *State) restartStep(i int) tea.Cmd {
 		ctx, cancel := context.WithTimeout(context.Background(), 4*foldTimeout)
 		defer cancel()
 		out := restartStepMsg{Index: i, Project: project, ClaimKey: it.Row.SessionID, WasState: wasState, WasStatus: wasStatus, Noted: noted}
-		ctx = tmuxdesk.WithReportSink(tracking.StartAgainContext(ctx, it.Left.Barred), &out.Report)
+		ctx = tmuxdesk.WithReportSink(tracking.StartAgainContext(ctx, it.Left), &out.Report)
 		ctx = tracking.WithHandover(ctx, handover, &out.Told)
 		if reported {
 			ctx = tmuxdesk.WithOldReport(tmuxdesk.WithReported(ctx, it.Row.SessionID), oldReport)

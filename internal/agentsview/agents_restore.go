@@ -828,7 +828,7 @@ func (m *State) NoteRestarted(spec RestoreSpec, res Restored) {
 	}
 	// Skip is the caller's, from this very agent's own node (spec.Skip), never
 	// from a record found by name: another agent may have left one under it.
-	skip := spec.Skip
+	skip, chosen := spec.Skip, false
 	old := tmuxdesk.SanitizeName(spec.Name)
 	asked := spec.AskedName // the node's, from every caller
 	if old != res.Name && res.Name == tmuxdesk.ClashPlainName(old, asked) {
@@ -846,11 +846,14 @@ func (m *State) NoteRestarted(spec RestoreSpec, res Restored) {
 		delete(m.agents.Started, old)
 	}
 	if g, ok := m.roles.takeGiven(res.Pane, res.PID); ok {
-		spec.Model, spec.ModelFrom = g.model, g.from
+		if g.from != "" {
+			spec.Model, spec.ModelFrom = g.model, g.from
+		}
+		spec.Permission, skip, chosen = g.modeOn(programs.ByRuntime(spec.Runtime), spec.Permission), g.skip, g.chosen
 		for _, t := range m.host.ProjectTrees() {
-			giveModel(t.Tree, res.Pane, res.PID, g)
+			giveStart(t.Tree, res.Pane, res.PID, g)
 		}
 	}
-	m.agents.Started[res.Name] = StartedAgent{At: time.Now(), Skip: skip, ProjectID: spec.ProjectID,
+	m.agents.Started[res.Name] = StartedAgent{At: time.Now(), Skip: skip, SkipChosen: chosen, ProjectID: spec.ProjectID,
 		Pane: res.Pane, PID: res.PID, Program: programOf(spec.Runtime), Model: spec.Model, ModelFrom: spec.ModelFrom, Dir: spec.Dir, Role: spec.Role, Effort: spec.Effort, Permission: spec.Permission, Flags: spec.Flags}
 }
