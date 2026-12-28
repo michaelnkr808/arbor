@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"slices"
 	"strings"
 	"unicode"
 
@@ -35,6 +36,17 @@ const replyPrompt = "> "
 
 const replyWrapsSize = 128 << 10
 
+var replyNewLine = key.NewBinding(key.WithKeys("ctrl+j", "alt+enter"))
+
+func EditsLine(k tea.KeyMsg) bool {
+	return slices.Contains([]tea.KeyType{
+		tea.KeyRunes, tea.KeySpace, tea.KeyBackspace, tea.KeyDelete, tea.KeyLeft, tea.KeyRight, tea.KeyUp, tea.KeyDown, tea.KeyHome, tea.KeyEnd,
+		tea.KeyCtrlA, tea.KeyCtrlE, tea.KeyCtrlH, tea.KeyCtrlK, tea.KeyCtrlU, tea.KeyCtrlW,
+	}, k.Type)
+}
+
+func EditsReply(k tea.KeyMsg) bool { return EditsLine(k) || key.Matches(k, replyNewLine) }
+
 // NewReplyArea is the editor of the reply box: no prompt or line numbers of
 // its own (RenderReplyBox draws those), no limits of its own (the caller caps
 // the text in characters), a cursor that does not blink, and Ctrl+J and
@@ -46,7 +58,7 @@ func NewReplyArea() textarea.Model {
 	in.CharLimit = 0
 	in.MaxHeight = 0
 	in.MaxWidth = 0
-	in.KeyMap.InsertNewline = key.NewBinding(key.WithKeys("ctrl+j", "alt+enter"))
+	in.KeyMap.InsertNewline = replyNewLine
 	in.Cursor.SetMode(cursor.CursorStatic)
 	return in
 }
