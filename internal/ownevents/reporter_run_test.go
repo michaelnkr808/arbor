@@ -57,7 +57,9 @@ func runReporter(t *testing.T, node string, events []sent) string {
 	t.Helper()
 	dir := t.TempDir()
 	for i := range events {
-		events[i].Created = int64(1000 + i)
+		if events[i].Created == 0 {
+			events[i].Created = int64(1000 + i)
+		}
 		if !events[i].noID {
 			events[i].ID = fmt.Sprintf("evt_%d", i)
 		}
@@ -110,6 +112,36 @@ func TestAHelpersStartIsKeptWhenTheFileIsShortened(t *testing.T) {
 	} {
 		if got, screen := decideAll(t, path, mine, began.Add(age)); got != want || screen != "" {
 			t.Errorf("after %v: got %+v, the screen decides because %q, want %+v", age, got, screen, want)
+		}
+	}
+}
+
+func TestAHelpersAnswerIsKeptWhenTheFileIsShortened(t *testing.T) {
+	node := nodeProgram(t)
+	answeredAt := time.UnixMilli(1003).Add(40 * time.Minute)
+	answered := answers(child, "per_1")
+	answered.Created = answeredAt.UnixMilli()
+	begun := []sent{makes(mine, ""), turn("started", mine), makes(child, mine), turn("started", child), asks(child, "per_1")}
+	for name, events := range map[string][]sent{
+		"answered before the shortening": append(append(begun[:5:5], answered), manyHelpers(mine)...),
+		"answered after the shortening":  append(append(begun[:5:5], manyHelpers(mine)...), answered),
+	} {
+		path := runReporter(t, node, append(events, turn("succeeded", mine)))
+		data, err := os.ReadFile(path)
+		if err != nil || strings.Contains(string(data), "\"ses_helper0\"") {
+			t.Fatalf("%s: the file was never shortened: %v", name, err)
+		}
+		if kept := strings.Contains(string(data), "per_1"); kept != strings.HasPrefix(name, "answered after") {
+			t.Errorf("%s: the file holds the question: %v", name, kept)
+		}
+		for age, want := range map[time.Duration]Said{
+			0:                               {State: Working},
+			helperCounts - time.Millisecond: {State: Working},
+			helperCounts:                    {State: Idle, SecondLook: true},
+		} {
+			if got, screen := decideAll(t, path, mine, answeredAt.Add(age)); got != want || screen != "" {
+				t.Errorf("%s, %v later: got %+v, the screen decides because %q, want %+v", name, age, got, screen, want)
+			}
 		}
 	}
 }

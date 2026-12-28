@@ -35,8 +35,9 @@ installed, only the bell rings. An event is one of:
   [Safety](safety.md)): that is taken as soon as it is said, without the
   second look. While a helper session of its own still works, the agent is
   working too, and once the helper is done the second look is back.
-  A helper counts for at most 30 minutes from the start of its turn, in case
-  its end is never reported; a question it asks counts until it is closed.
+  A helper counts for at most 30 minutes from the start of its turn or your
+  last answer to it, whichever is later, in case its end is never reported; a
+  question it asks counts until it is closed.
   A shell command you run yourself with `!` changes nothing here.
   Its screen decides, as below, for an agent you started yourself or an
   earlier Arbor started, before the first such line, once the OpenCode that

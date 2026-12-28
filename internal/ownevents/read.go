@@ -48,9 +48,9 @@ type line struct {
 }
 
 type session struct {
-	turn   Event
-	turnAt time.Time
-	asks   map[string]bool
+	turn     Event
+	goesOnAt time.Time
+	asks     map[string]bool
 }
 
 type Log struct {
@@ -116,7 +116,7 @@ func (l *Log) take(n line) bool {
 		return false
 	}
 	l.last = n.Session
-	s := l.sessions[n.Session]
+	s, at := l.sessions[n.Session], time.UnixMilli(n.At)
 	if s == nil {
 		s = &session{asks: map[string]bool{}}
 		l.sessions[n.Session] = s
@@ -129,13 +129,16 @@ func (l *Log) take(n line) bool {
 		l.parents[n.Session] = n.Parent
 		return plain.MatchString(n.Parent)
 	case Started, Finished, Failed, Stopped:
-		s.turn, s.turnAt = n.Event, time.UnixMilli(n.At)
+		s.turn, s.goesOnAt = n.Event, at
 		clear(s.asks)
 		return true
 	case Asked:
 		s.asks[n.ID] = true
 	case Answered:
 		delete(s.asks, n.ID)
+		if at.After(s.goesOnAt) {
+			s.goesOnAt = at
+		}
 	case Begin, Over:
 	}
 	return plain.MatchString(n.ID)

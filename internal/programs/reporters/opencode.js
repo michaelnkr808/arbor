@@ -6,7 +6,6 @@ const remembered = 500
 const endedKept = 50
 const parentsKept = 100
 const isID = (v) => typeof v === "string" && /^[A-Za-z0-9_-]{1,80}$/.test(v)
-const ends = ["finished", "failed", "stopped"]
 
 const reports = {
   "session.created": (d) => ({ event: "made", session: d.sessionID, parent: d.parentID }),
@@ -133,17 +132,24 @@ function writer(path) {
     if (size + Buffer.byteLength(line) > limit) return shorten(line, session)
     size += put(file, line)
   }
-  const remember = ({ event, session, parent, id }, line) => {
+  const remember = ({ event, session, parent, id }, line, at) => {
     const keep = (kept, key) => {
       kept.delete(key)
-      kept.set(key, { event, session, parent, line })
+      kept.set(key, { event, session, parent, line, at })
     }
     if (event === "made") {
       if (parent !== undefined) keep(parents, session)
       return
     }
     if (event === "asked") return keep(questions, session + " " + id)
-    if (event === "answered") return questions.delete(session + " " + id)
+    if (event === "answered") {
+      questions.delete(session + " " + id)
+      const turn = turns.get(session)
+      if (turn?.event === "started" && at > turn.at) {
+        turns.set(session, { ...turn, at, line: lineOf({ event: "started", session }, at) })
+      }
+      return
+    }
     for (const [key, k] of questions) if (k.session === session) questions.delete(key)
     keep(turns, session)
   }
@@ -173,7 +179,7 @@ function writer(path) {
         seen.add(e.id)
         if (seen.size > remembered) seen.delete(seen.values().next().value)
         const line = lineOf(report, e.created)
-        remember(report, line)
+        remember(report, line, e.created)
         append(line, report.session)
       })
     },

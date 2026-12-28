@@ -81,5 +81,5 @@ func Decide(l Log, err error, seen Seen) (said Said, screen string) {
 }
 
 func (s *session) helperCounts(now time.Time) bool {
-	return !s.turnAt.After(now) && now.Sub(s.turnAt) < helperCounts
+	return !s.goesOnAt.After(now) && now.Sub(s.goesOnAt) < helperCounts
 }

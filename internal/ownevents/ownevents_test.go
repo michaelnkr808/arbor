@@ -138,6 +138,7 @@ func TestAHelperCountsAsWorkingForHalfAnHour(t *testing.T) {
 	helper := row(0, reporterPID, Made, child, "", mine) + row(time.Hour, reporterPID, Started, child)
 	noStart := row(0, reporterPID, Made, child, "", mine) + fmt.Sprintf("{\"v\":1,\"pid\":%d,\"event\":\"started\",\"session\":%q}\n", reporterPID, child)
 	over := row(time.Hour, reporterPID, Finished, mine)
+	waited := row(time.Hour, reporterPID, Asked, child, "per_1") + row(100*time.Minute, reporterPID, Answered, child, "per_1")
 	for _, c := range []struct {
 		name string
 		file string
@@ -150,6 +151,9 @@ func TestAHelperCountsAsWorkingForHalfAnHour(t *testing.T) {
 		{"a start with no time", noStart + over, 0, Said{State: Idle, SecondLook: true}},
 		{"after it failed", helper + row(time.Hour, reporterPID, Failed, mine), 30 * time.Minute, Said{State: Idle, Failed: true, SecondLook: true}},
 		{"its open question goes on counting", helper + row(time.Hour, reporterPID, Asked, child, "per_1") + over, 48 * time.Hour, Said{State: Asking}},
+		{"answered after 40 minutes", helper + waited + over, 40 * time.Minute, Said{State: Working}},
+		{"just before 30 minutes after that answer", helper + waited + over, 70*time.Minute - time.Millisecond, Said{State: Working}},
+		{"30 minutes after that answer", helper + waited + over, 70 * time.Minute, Said{State: Idle, SecondLook: true}},
 		{"the turn of the session on show has no limit", helper, 48 * time.Hour, Said{State: Working}},
 		{"a newer turn of the helper counts from its own start", helper + over + row(2*time.Hour, reporterPID, Started, child), 80 * time.Minute, Said{State: Working}},
 	} {
