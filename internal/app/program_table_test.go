@@ -276,6 +276,7 @@ func featureCells() map[programs.Feature]ability {
 		programs.WorkerHelpers: {
 			yes: shown(byTest("internal/tmuxdesk.TestEveryProgramThatCanGetsTheWorkersAsItsOwnSubagents", claudeID, codexID, openCodeID, museID)),
 			no:  shown(byTest("internal/workspace.TestAWorkersPageGivesTheTablesWordsOnEveryProgram"))},
+		programs.OwnEvents: {yes: shown(byTest("internal/tmuxdesk.TestAnAgentThatCanReportGetsItsReporterAndAFileOfItsOwn", openCodeID)), no: notShown(onlyDocs)},
 	}
 }
 
