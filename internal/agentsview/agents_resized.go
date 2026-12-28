@@ -80,6 +80,9 @@ func steadyThroughResize(was, now []CodexPane) {
 }
 
 func cutRead(last, p CodexPane) bool {
+	if p.told {
+		return false
+	}
 	switch p.State {
 	case CodexStarting:
 		return last.State != ""

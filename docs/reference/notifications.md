@@ -30,7 +30,20 @@ installed, only the bell rings. An event is one of:
   ("<agent> needs you"), goes from working to idle and is still idle at the
   next poll ("<agent> finished"; the second look keeps a short pause between
   two steps from counting), or its session disappears after being seen
-  ("<agent> finished"). A screen Arbor can't read for up to three polls in a
+  ("<agent> finished"). An OpenCode agent Arbor started tells Arbor itself
+  when it works, asks, was answered, finished or failed (see
+  [Safety](safety.md)): that is taken as soon as it is said, without the
+  second look. While a helper session of its own still works, the agent is
+  working too, and once the helper is done the second look is back.
+  A helper counts for at most 30 minutes from the start of its turn or your
+  last answer to it, whichever is later, in case its end is never reported; a
+  question it asks counts until it is closed.
+  A shell command you run yourself with `!` changes nothing here.
+  Its screen decides, as below, for an agent you started yourself or an
+  earlier Arbor started, before the first such line, once the OpenCode that
+  wrote it is gone, for a line about another session than the one in the pane,
+  for OpenCode's free limit box, and always before Arbor types anything.
+  A screen Arbor can't read for up to three polls in a
   row keeps what it showed before, so a question that comes back after such
   a gap is not announced again, while one answered (working or idle seen in
   between) and then asked anew is. Arbor reads the session the pane shows:

@@ -227,6 +227,8 @@ type CodexPane struct {
 	byHand      bool
 	shown       string
 	shownFrom   string
+	unreported  bool
+	told        bool
 	report      string
 	proven      bool
 	runsConv    string
@@ -304,7 +306,7 @@ func paneResult(ctx context.Context, desk *tmuxdesk.Desk, ws *workspace.Workspac
 func (p *CodexPane) takeNote(program string, note tmuxdesk.ScreenNote) {
 	p.State, p.Model, p.Asks, p.NotIdle, p.Failed, p.Unread = CodexState(note.State), note.Model, note.Asks, note.NotIdle, note.Failed, note.Unread
 	p.Question = note.Question
-	p.Asked, p.said, p.level = note.Asked, note.Said, note.Level
+	p.Asked, p.said, p.level, p.unreported = note.Asked, note.Said, note.Level, note.Unreported
 	switch {
 	case note.State == "":
 		p.State, p.NotIdle = CodexStarting, unreadNotIdle(program)
@@ -336,7 +338,7 @@ func screenLook(program string) func(text string) tmuxdesk.ScreenNote {
 		if own := screenModels[programs.ByProgram(program).ID]; own != nil {
 			model = own(text)
 		}
-		note := tmuxdesk.ScreenNote{State: string(state), Model: model, Level: screenLevel(program, model, text), Rests: state == CodexIdle, NotIdle: screenNotIdle(program, text), Failed: screenFailed(program, state, text)}
+		note := tmuxdesk.ScreenNote{State: string(state), Model: model, Level: screenLevel(program, model, text), Rests: state == CodexIdle, NotIdle: screenNotIdle(program, text), Failed: screenFailed(program, state, text), Unreported: unreportedOnScreen(program, text)}
 		if asks := screenAsksOf(program); asks != nil && state == CodexNeedsYou {
 			note.Asks = asks(text)
 		}

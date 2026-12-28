@@ -40,6 +40,7 @@ const (
 	OwnCloseCommand
 	LeftoverWorktrees
 	WorkerHelpers
+	OwnEvents
 )
 
 var featureNames = map[Feature]string{
@@ -75,6 +76,7 @@ var featureNames = map[Feature]string{
 	OwnCloseCommand:      "your own /close command",
 	LeftoverWorktrees:    "leftover worktrees",
 	WorkerHelpers:        "your workers as its own subagents",
+	OwnEvents:            "reporting its own state to Arbor",
 }
 
 const programWord = "{program}"
@@ -112,6 +114,7 @@ const (
 	noOwnCloseCommand      = "Arbor hasn't built typing a /close command of yours into {program} yet: it types its own wrap-up message"
 	noLeftoverWorktrees    = "Arbor hasn't built listing the leftover worktrees of {program} yet"
 	noWorkerHelpers        = "Arbor hasn't built handing your workers to {program} as its own subagents yet; asking Arbor for the worker (arbor worker request) works there"
+	noOwnEvents            = "Arbor hasn't built having {program} report its own state yet"
 )
 
 var claudeCodeFeatures = map[Feature]Rule{
@@ -147,6 +150,7 @@ var claudeCodeFeatures = map[Feature]Rule{
 	OwnCloseCommand:      {Allowed: true},
 	LeftoverWorktrees:    {Allowed: true},
 	WorkerHelpers:        {Allowed: true},
+	OwnEvents:            {Reason: noOwnEvents},
 }
 
 var codexFeatures = map[Feature]Rule{
@@ -182,6 +186,7 @@ var codexFeatures = map[Feature]Rule{
 	OwnCloseCommand:      {Reason: noOwnCloseCommand},
 	LeftoverWorktrees:    {Reason: noLeftoverWorktrees},
 	WorkerHelpers:        {Allowed: true},
+	OwnEvents:            {Reason: noOwnEvents},
 }
 
 var openCodeFeatures = map[Feature]Rule{
@@ -217,6 +222,7 @@ var openCodeFeatures = map[Feature]Rule{
 	OwnCloseCommand:      {Reason: noOwnCloseCommand},
 	LeftoverWorktrees:    {Reason: noLeftoverWorktrees},
 	WorkerHelpers:        {Allowed: true},
+	OwnEvents:            {Allowed: true, Note: "only an agent Arbor started, and not while both OPENCODE_CONFIG and OPENCODE_CONFIG_CONTENT are set"},
 }
 
 var grokFeatures = map[Feature]Rule{
@@ -252,6 +258,7 @@ var grokFeatures = map[Feature]Rule{
 	OwnCloseCommand:      {Reason: noOwnCloseCommand},
 	LeftoverWorktrees:    {Reason: noLeftoverWorktrees},
 	WorkerHelpers:        {Reason: noWorkerHelpers},
+	OwnEvents:            {Reason: noOwnEvents},
 }
 
 var antigravityFeatures = map[Feature]Rule{
@@ -287,6 +294,7 @@ var antigravityFeatures = map[Feature]Rule{
 	OwnCloseCommand:      {Reason: noOwnCloseCommand},
 	LeftoverWorktrees:    {Reason: noLeftoverWorktrees},
 	WorkerHelpers:        {Reason: noWorkerHelpers},
+	OwnEvents:            {Reason: noOwnEvents},
 }
 
 var museFeatures = map[Feature]Rule{
@@ -322,6 +330,7 @@ var museFeatures = map[Feature]Rule{
 	OwnCloseCommand:      {Reason: noOwnCloseCommand},
 	LeftoverWorktrees:    {Reason: noLeftoverWorktrees},
 	WorkerHelpers:        {Allowed: true},
+	OwnEvents:            {Reason: noOwnEvents},
 }
 
 func Features() []Feature {

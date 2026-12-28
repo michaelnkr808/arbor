@@ -66,6 +66,7 @@ type Model struct {
 	restoreKeySeq int
 	syncEntries   map[string][]agentops.AgentEntry
 	prunesLater   bool
+	eventsPruned  bool
 	// track is the agent-tracking index (internal/tracking) and the switch
 	// that puts the lookups on it (tracking.go).
 	track trackState

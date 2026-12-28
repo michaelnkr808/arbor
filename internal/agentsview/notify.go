@@ -134,7 +134,7 @@ func (m *State) codexSeen() common.AgentSet {
 	}
 	for _, p := range slices.Concat(m.agents.OpenCodePanes, m.agents.BasicPanes) {
 		if k := programs.ByRuntime(p.Runtime); !claude[p.Name] && countsScreen(k) {
-			snap[k.RowKey(p.Name)] = common.AgentSnap{Name: common.CleanLine(p.Name, common.MaxTitleRunes), Tmux: p.Name, State: CodexAsState(p.State), Codex: true, Failed: p.Failed, Question: questionSeen(p), Unread: p.Unread || m.agents.PanesUnread}
+			snap[k.RowKey(p.Name)] = common.AgentSnap{Name: common.CleanLine(p.Name, common.MaxTitleRunes), Tmux: p.Name, State: CodexAsState(p.State), Codex: true, Failed: p.Failed, Question: questionSeen(p), Unread: p.Unread || m.agents.PanesUnread, Told: p.told}
 		}
 	}
 	return snap
@@ -261,7 +261,8 @@ type screenRead struct {
 
 // settleScreens evens out, in next, the states read from the screens of the
 // agents other than Codex (of Codex only a gap in a question that was read),
-// so a flicker says nothing:
+// so a flicker says nothing. A state the agent reported itself (Told) is
+// taken as it is. For the others:
 //   - a screen that reads nothing (a box half drawn, a dialog over the status
 //     row) keeps the state of the poll before for up to screenGapPolls polls
 //     in a row, so a question that comes back after a short gap is the same
@@ -278,6 +279,10 @@ func (n *notifyState) settleScreens(prev, next common.AgentSet) {
 			continue
 		}
 		last, read := n.Screens[id], screenRead{}
+		if now.Told {
+			reads[id] = screenRead{idle: now.State == claudecode.StateIdle}
+			continue
+		}
 		if now.State == stateStarting {
 			read.gap = last.gap + 1
 			if seen && read.gap <= screenGapPolls {

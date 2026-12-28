@@ -202,7 +202,20 @@ func (m *Model) pruneTurnReports() {
 	m.ws.PruneTurnReports(keep, time.Now().Add(-turnReportGrace))
 }
 
+func (m *Model) pruneOwnEvents() {
+	if m.eventsPruned {
+		return
+	}
+	agents, known := m.agents.OwnEventAgents()
+	if !known {
+		return
+	}
+	m.eventsPruned = true
+	m.ws.PruneOwnEvents(agents, time.Now().Add(-turnReportGrace))
+}
+
 func (m *Model) pruneAfterPoll() {
+	m.pruneOwnEvents()
 	if !m.prunesLater {
 		return
 	}

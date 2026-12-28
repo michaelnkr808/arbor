@@ -94,11 +94,5 @@ func withAttemptEnv(ctx context.Context, o StartOptions, session string) StartOp
 	if !ok {
 		return o
 	}
-	env := make(map[string]string, len(o.ExtraEnv)+1)
-	for k, v := range o.ExtraEnv {
-		env[k] = v
-	}
-	env[AttemptVariable] = token
-	o.ExtraEnv = env
-	return o
+	return o.withVariables(map[string]string{AttemptVariable: token})
 }
