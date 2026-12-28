@@ -242,8 +242,14 @@ y/n" and on `y` only forgets the agent: its row goes, and your shell and its
 session are left as they are. `R` (or `w`, which does the same) on that row starts the agent again
 (there is no pane to close): its own conversation, in a new session named like
 the held one with `-2`, and the notice says which session it runs as; the
-session with your shell is left as it is, and the old row goes. The daily log gets `Agent "<name>" started`, the name only. An agent an identity starts with `skip_permissions` shows a red `skip`
-tag in the picker and on its row for as long as it lives in this run of Arbor.
+session with your shell is left as it is, and the old row goes. The daily log gets `Agent "<name>" started`, the name only. An identity with `skip_permissions` shows a red `skip` tag in the picker. On an agent's row the
+same tag says that Arbor started this very process with its program's skip flag, whichever way skip was chosen (the
+identity, `Tab` on the picker or `default_permissions = "skip"`). It stays when Arbor is closed and
+opened again, and after a start again that keeps the skip; a start again that drops the skip drops the tag. The tag tells how the
+agent was started, not the mode it is in now: switching the mode inside the program neither adds nor removes it.
+An agent you started or continued yourself, also one Arbor had started before, has no tag, even when you gave it the
+skip flag, and neither has one whose start Arbor can't tell. On a very narrow row the tag gives way before the state
+word does. OpenCode has no skip flag, so its rows never have the tag.
 The AI key variables and the cloud switches are removed from the environment of
 every agent, so it uses its program's own login (your subscription). An OpenCode agent is the one
 exception: it runs on your own API keys, so its start removes none of them (see

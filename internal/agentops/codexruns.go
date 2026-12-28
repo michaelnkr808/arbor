@@ -279,7 +279,7 @@ func (m *State) pausedOwnerRuns(e AgentEntry, match tracking.Match, followed map
 	hit.Paused = false
 	delete(b.pausedAt, hit.ID)
 	delete(b.startedUnder, hit.ID)
-	tracking.WriteProcess(hit, tracking.Written{Pane: pane, At: time.Now()})
+	tracking.WriteFound(hit, tracking.Written{Pane: pane, At: time.Now()})
 	hit.ClaudeID, hit.LiveKey = e.ID, e.Key
 	_ = t.SetClaudeState(hit.ID, "", tree.StatusIdle)
 	m.host.LogEvent("Agent " + common.Quoted(agentName(hit)) + ": the codex in pane " + pane.ID + " of " + common.Quoted(pane.Session) + " resumes its conversation " + hit.ResumeID +

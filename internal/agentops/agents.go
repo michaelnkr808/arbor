@@ -783,7 +783,7 @@ func (m *State) learn(ix *tracking.Index, project string, n *tree.Node) bool {
 		return false
 	}
 	server, _ := m.host.TmuxServer()
-	tracking.Learn(n, p, server)
+	tracking.LearnAgain(n, p, server)
 	return true
 }
 
@@ -1263,9 +1263,9 @@ func (m *State) runsAgain(n *tree.Node, e AgentEntry) bool {
 	delete(m.book().pausedAt, n.ID)
 	delete(m.book().startedUnder, n.ID)
 	if e.Pane != "" {
-		tracking.WriteProcess(n, tracking.Written{Pane: tracking.Pane{Session: e.TmuxName, ID: e.Pane, First: tracking.Proc{PID: e.PanePID}}, At: time.Now()})
+		tracking.WriteFound(n, tracking.Written{Pane: tracking.Pane{Session: e.TmuxName, ID: e.Pane, First: tracking.Proc{PID: e.PanePID}}, At: time.Now()})
 	} else if pane, ok := m.paneResumes(n, e); ok {
-		tracking.WriteProcess(n, tracking.Written{Pane: pane, At: time.Now()})
+		tracking.WriteFound(n, tracking.Written{Pane: pane, At: time.Now()})
 	}
 	_ = m.host.Tree().SetClaudeState(n.ID, "", tree.StatusIdle)
 	m.host.LogEvent("Agent " + common.Quoted(agentName(n)) + " runs again under its own name: its paused record follows it")
@@ -1324,7 +1324,7 @@ func (m *State) followPane(n *tree.Node, e AgentEntry) bool {
 	if !ok {
 		return m.pauseLeftPane(n, e)
 	}
-	tracking.WriteProcess(n, tracking.Written{Pane: pane, At: time.Now()})
+	tracking.WriteFound(n, tracking.Written{Pane: pane, At: time.Now()})
 	m.host.LogEvent("Agent " + common.Quoted(agentName(n)) + ": the process its record held is gone and the " + programs.ByRuntime(n.AgentRuntime).Program + " in pane " + pane.ID + " of " + common.Quoted(pane.Session) +
 		" resumes its conversation " + n.ResumeID + ", so its record now holds that pane")
 	return true

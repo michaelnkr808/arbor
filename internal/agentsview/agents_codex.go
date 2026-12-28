@@ -470,7 +470,7 @@ func (m *State) basicRow(p CodexPane) Row {
 	if row.NeedsYou() {
 		row.Asks = p.Asks
 	}
-	m.tagSkip(&row, k, p.PaneID, 0)
+	tagSkip(&row, m.paneSkips(k, p))
 	m.markTokens(&row)
 	m.markScreenModel(&row, p)
 	markAsked(&row, p.Asked)
@@ -552,7 +552,7 @@ func (m *State) codexRow(p CodexPane) Row {
 	if p.State == CodexWorking {
 		m.markQuiet(&row, p.Name) // agents_quiet.go
 	}
-	m.tagSkip(&row, programs.ByRuntime(runtimeCodex), p.PaneID, 0)
+	tagSkip(&row, m.paneSkips(codexKind(), p))
 	m.decorateRow(&row)
 	m.markTokens(&row) // context size and cold mark (agents_tokens.go)
 	return row

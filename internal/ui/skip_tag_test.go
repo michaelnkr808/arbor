@@ -61,6 +61,33 @@ func TestANarrowSkippingRowKeepsStateThenTag(t *testing.T) {
 	}
 }
 
+func TestANestedSkippingRowNeverClipsItsState(t *testing.T) {
+	SetProgramLetters(false)
+	for _, k := range programs.All() {
+		for _, state := range []string{"idle", "asked?", "working"} {
+			for _, keep := range []bool{false, true} {
+				for _, fold := range []string{"", "▸"} {
+					for depth := 0; depth <= 8; depth++ {
+						for width := 20; width <= 40; width++ {
+							r := markedRow("encoder-sweep", state, badgeOf(k.ID, "opus"))
+							r.KeepState, r.Fold, r.Depth, r.Letter = keep, fold, depth, "OF"
+							plain := plainRow(r, width)
+							r.Tag = "skip"
+							got := plainRow(r, width)
+							if !strings.Contains(got, " skip") && got != plain {
+								t.Errorf("%s depth %d width %d: without room for the tag %q, want %q", k.Name, depth, width, got, plain)
+							}
+							if strings.HasSuffix(plain, " "+state) && !strings.HasSuffix(got, " "+state) {
+								t.Errorf("%s depth %d width %d: %q lost its state, was %q", k.Name, depth, width, got, plain)
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
 func TestTheSkipTagIsTheRedOfThePicker(t *testing.T) {
 	was := lipgloss.ColorProfile()
 	lipgloss.SetColorProfile(termenv.TrueColor)

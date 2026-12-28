@@ -181,14 +181,19 @@ func (m *State) projectGone(id string) bool {
 }
 
 func (m *State) recordHolds(p tmuxdesk.MarkedPane) bool {
-	for _, t := range m.host.ProjectTrees() {
+	return len(recordsAt(m.host.ProjectTrees(), p.Pane, p.PID)) > 0
+}
+
+func recordsAt(trees []ProjectTree, pane string, pid int) []*tree.Node {
+	var out []*tree.Node
+	for _, t := range trees {
 		for _, r := range t.Tree.State().Nodes {
-			if r.Process.TmuxPane == p.Pane && r.Process.TmuxPID == p.PID {
-				return true
+			if r.Process.TmuxPane == pane && r.Process.TmuxPID == pid {
+				out = append(out, r)
 			}
 		}
 	}
-	return false
+	return out
 }
 
 func (m *State) dropStart(n workspace.StartNote) bool {

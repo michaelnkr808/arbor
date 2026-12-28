@@ -471,22 +471,33 @@ func renderOneRow(r OneRow, width int) string {
 	}
 	fixed := 1 + ansi.StringWidth(ansi.Strip(lead)) + lw + 3 // margin, nesting, then letter, space, dot, space
 	nameRoom := width - fixed - ansi.StringWidth(right) - 2  // one column gap before the right-hand word, one of padding after
-	tag, tagW := OneLine(r.Tag), 0
-	if tag != "" {
-		tagW = 1 + ansi.StringWidth(tag)
-		nameRoom -= tagW
-	}
 	long := (r.KeepState || r.Ended) && r.Where == ""
-	if nameRoom < 6 && !long && (tag == "" || r.Where != "") { // too narrow for the right-hand word: the name matters more
-		right, nameRoom = "", width-fixed-1-tagW
-	}
 	foldW := 0
 	fold := ""
 	if r.Fold != "" { // an agent with branches under it
 		fold = r.Fold + " "
 		foldW = ansi.StringWidth(fold)
-		nameRoom -= foldW
 	}
+	tag, tagW := OneLine(r.Tag), 0
+	if tag != "" {
+		tagW = 1 + ansi.StringWidth(tag)
+		beside := width - fixed - foldW - tagW - 1
+		if r.Where == "" {
+			word := right
+			if first, _, timed := strings.Cut(right, " "); long && r.Warn && timed {
+				word = first
+			}
+			beside -= 1 + ansi.StringWidth(word)
+		}
+		if beside < 1 {
+			tag, tagW = "", 0
+		}
+		nameRoom -= tagW
+	}
+	if nameRoom < 6 && !long && (tag == "" || r.Where != "") { // too narrow for the right-hand word: the name matters more
+		right, nameRoom = "", width-fixed-1-tagW
+	}
+	nameRoom -= foldW
 	// The context size goes just before the right-hand word, and is the first
 	// thing cut: it stays only while the whole name still fits beside it.
 	ctxText := ""
