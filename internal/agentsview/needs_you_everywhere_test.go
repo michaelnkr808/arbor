@@ -1,10 +1,13 @@
 package agentsview
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/michaelnkr808/arbor/internal/claudecode"
 	"github.com/michaelnkr808/arbor/internal/programs"
+	"github.com/michaelnkr808/arbor/internal/tree"
+	"github.com/michaelnkr808/arbor/internal/workspace"
 )
 
 func needsBehindLine(t *testing.T, id string) (*State, string, Row) {
@@ -46,26 +49,81 @@ func TestAHeadingSaysSoWhenAWorkerBehindAClosedLineNeedsYou(t *testing.T) {
 	}
 }
 
-func TestTheCursorRestsOnAHiddenAgentThatNeedsYouAndFollowsItOnceAnswered(t *testing.T) {
-	for _, k := range programs.All() {
-		if k.IsClaudeCode() {
-			continue
+func stopsAsking(s *State) {
+	for i := range s.agents.Sessions {
+		s.agents.Sessions[i].State = claudecode.StateIdle
+	}
+	for _, list := range [][]CodexPane{s.agents.CodexPanes, s.agents.OpenCodePanes, s.agents.BasicPanes} {
+		for i := range list {
+			list[i].State = CodexIdle
 		}
+	}
+}
+
+func TestTheCursorRestsOnAHiddenAgentThatNeedsYouAndGoesToItsLineOnceAnswered(t *testing.T) {
+	for _, k := range programs.All() {
 		s, project, w := needsBehindLine(t, k.ID)
 		s.setFolded(project, false)
 		s.SetCursorKey(w.Key)
+		s.SettleCursor()
 		cursorOn(t, s, w.Key, k.ID+", while it needs you:")
 		if hasRow(s, w.Key) {
 			t.Fatalf("%s: resting on it opened the workers line", k.ID)
 		}
-		for _, list := range [][]CodexPane{s.agents.CodexPanes, s.agents.OpenCodePanes, s.agents.BasicPanes} {
-			for i := range list {
-				list[i].State = CodexIdle
-			}
+		stopsAsking(s)
+		s.SettleCursor()
+		line := arborWorkersKey("claude:boss")
+		if k.IsClaudeCode() {
+			line = arborWorkersKey("claude:spec1")
 		}
-		cursorOn(t, s, w.Key, k.ID+", once answered:")
-		if !hasRow(s, w.Key) {
-			t.Errorf("%s: the cursor is on a row nobody can see", k.ID)
+		cursorOn(t, s, line, k.ID+", once answered:")
+		if hasRow(s, w.Key) {
+			t.Errorf("%s: the workers line opened by itself", k.ID)
 		}
+		if s.CursorJumped("w") == "" {
+			t.Errorf("%s: a key aimed at the agent acts on its line at once", k.ID)
+		}
+	}
+}
+
+func TestFoldingTheProjectOfAHiddenAgentPutsTheCursorOnTheHeading(t *testing.T) {
+	for _, k := range programs.All() {
+		s, project, w := needsBehindLine(t, k.ID)
+		s.SetCursorKey(w.Key)
+		s.setFolded(project, true)
+		s.SettleCursor()
+		cursorOn(t, s, "head:"+project, k.ID)
+	}
+}
+
+func TestDeletingAHiddenAgentHandsTheCursorToItsNeighbour(t *testing.T) {
+	s, project, w := needsBehindLine(t, programs.IDClaudeCode)
+	s.SetCursorKey(w.Key)
+	s.RowDeleted(project, "", w.Key, "w1")
+	s.SettleCursor()
+	cursorOn(t, s, "claude:spec2", "after the delete")
+}
+
+func TestTheCursorGoesToRecentWhenAHiddenAgentHasEnded(t *testing.T) {
+	for _, k := range programs.All() {
+		s, project, w := needsBehindLine(t, k.ID)
+		tr := s.treeOf(project)
+		n, err := tr.AddAgentNode(tree.RootID, w.Name, tree.NodeAgent, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		n.AgentRuntime, n.Process.TmuxSession, n.LiveKey, n.ClaudeID = k.Runtime, w.TmuxName, w.Key, w.Key
+		s.SetCursorKey(w.Key)
+		s.SettleCursor()
+		cursorOn(t, s, w.Key, k.ID+", while it needs you:")
+		s.agents.Sessions = slices.DeleteFunc(slices.Clone(s.agents.Sessions), func(x claudecode.Session) bool { return programs.ClaudeKey(x.ID) == w.Key })
+		gone := func(p CodexPane) bool { return p.Name == w.Name }
+		s.agents.CodexPanes = slices.DeleteFunc(s.agents.CodexPanes, gone)
+		s.agents.OpenCodePanes = slices.DeleteFunc(s.agents.OpenCodePanes, gone)
+		s.agents.BasicPanes = slices.DeleteFunc(s.agents.BasicPanes, gone)
+		n.Status, n.EndedByYou = tree.StatusKilled, true
+		s.history.Today = []workspace.HistoryRecord{{Name: w.Name, ProjectID: project, Ended: s.HistoryNow(), HowItEnded: workspace.EndedVanished}}
+		s.SettleCursor()
+		cursorOn(t, s, "head:"+RecentKey, k.ID+", ended:")
 	}
 }

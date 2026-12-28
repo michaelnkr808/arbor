@@ -333,13 +333,16 @@ func (m *State) agentsFold(op string) {
 
 // PointAgentsAt moves the Agents cursor to the row with this key, if it is
 // listed.
-func (m *State) PointAgentsAt(key string) {
+func (m *State) PointAgentsAt(key string) { m.pointAt(key) }
+
+func (m *State) pointAt(key string) bool {
 	for i, r := range m.AgentRows() {
 		if r.Key == key {
 			m.agents.Cursor, m.agents.CursorKey = i, key
-			return
+			return true
 		}
 	}
+	return false
 }
 
 // agentsEnterHeading is enter on a project heading: it jumps to the agent in

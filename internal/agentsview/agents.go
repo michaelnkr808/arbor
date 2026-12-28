@@ -169,7 +169,7 @@ type agentsState struct {
 	PollErr  string                  // why the latest poll failed, "" when it worked
 
 	CursorKey string // which row the cursor is on (see rowKey)
-	hiddenKey string
+	hidden    hiddenCursor
 	NextUpKey string // the agent the next-up key last jumped to (agents_nextup.go)
 	NextUpIdx int    // its place in the jump order
 	// NextUpProject is the project the jump order puts first: the one the
@@ -235,7 +235,8 @@ type agentsState struct {
 	// kept once a poll has worked (CursorIndex). startAgent is the agent that
 	// row stood for when startAgentKey was its key: the start row follows that
 	// agent the way a moved cursor does. startJumped is true when the start
-	// row had nothing to follow and was picked again, until the mark has
+	// row had nothing to follow and was picked again, or the cursor went from
+	// a hidden agent to the row it is behind (jumpedTo), until the mark has
 	// been on screen there for cursorSettle (startShownAt: when a redraw
 	// first drew it, CursorShown): an acting key pressed before that is
 	// refused (CursorJumped).
@@ -244,6 +245,7 @@ type agentsState struct {
 	startAgentKey string
 	startJumped   bool
 	startShownAt  time.Time
+	jumpedTo      string
 	clock         func() time.Time // cursorSettle's clock; nil is the real one (SetClock)
 	// pendingNodes are worktree starts for a project that could not be locked
 	// when they ended; the next polls record them (recordWorktreeStart).
@@ -1174,7 +1176,8 @@ func (m *State) sessionRow(f whoFacts, s claudecode.Session) Row {
 // row, then as a starting one, then as its new session. The cursor follows
 // that agent, and only it (followAgent). An agent that ended has its line in
 // Recent: the cursor goes there (endedRow). The start row, before the user
-// has moved, follows its agent by the same rule (followAgentAnywhere).
+// has moved, follows its agent by the same rule (followAgentAnywhere). A
+// pinned agent the list hides has no row here: SettleCursor follows it.
 //
 // CursorIndex is deliberately not read-only, although views call it while
 // drawing: each call remembers which agent the cursor's row stands for, and
@@ -1189,6 +1192,9 @@ func (m *State) CursorIndex(rows []Row) int {
 		}
 	}
 	if a.CursorKey != "" {
+		if a.hidden.row.Key == a.CursorKey {
+			return -1
+		}
 		if a.cursorAgentKey == a.CursorKey {
 			if i := m.followAgentAnywhere(rows, a.cursorAgent); i >= 0 {
 				a.Cursor, a.CursorKey, a.cursorAgentKey = i, rows[i].Key, rows[i].Key
@@ -1234,7 +1240,7 @@ func (m *State) CursorIndex(rows []Row) int {
 	i := m.startRow(rows)
 	if i >= 0 && a.Polled {
 		if a.startKey != "" && a.startKey != rows[i].Key {
-			a.startJumped, a.startShownAt = true, time.Time{}
+			a.startJumped, a.startShownAt, a.jumpedTo = true, time.Time{}, ""
 		}
 		a.startKey = rows[i].Key
 		a.startAgent, a.startAgentKey = m.rememberAgent(rows[i], cursorAgentID{}, ""), rows[i].Key
@@ -1260,26 +1266,32 @@ func (m *State) rememberAgent(r Row, prev cursorAgentID, prevKey string) cursorA
 // parent a folded agent was merged into (foldedInto), or the Recent line of
 // an agent that ended (endedRow).
 func (m *State) followAgentAnywhere(rows []Row, id cursorAgentID) int {
-	i := m.followAgent(rows, id)
-	if i < 0 {
-		if parent, ok := m.foldedInto(id); ok {
-			i = m.followAgent(rows, parent)
-		}
-	}
+	i := m.followRunning(rows, id)
 	if i < 0 {
 		i = m.endedRow(rows, id)
 	}
 	return i
 }
 
+func (m *State) followRunning(rows []Row, id cursorAgentID) int {
+	i := m.followAgent(rows, id)
+	if i < 0 {
+		if parent, ok := m.foldedInto(id); ok {
+			i = m.followAgent(rows, parent)
+		}
+	}
+	return i
+}
+
 // CursorJumped says why an acting key (what) does nothing, "" when it may
-// act: before the owner has moved, the start row's agent went with nothing
-// to follow and the start row was picked again, and no redraw has shown the
-// mark on the new row yet. The key was aimed at what the screen showed, not
+// act: the cursor moved by itself, and no redraw has shown the mark on the
+// new row yet. That is so when, before the owner has moved, the start row's
+// agent went with nothing to follow and the start row was picked again, and
+// when a hidden agent's pinned row went (jumpToCover). The key was aimed at what the screen showed, not
 // at the row that took its place.
 func (m *State) CursorJumped(what string) string {
 	a := &m.agents
-	if a.CursorKey != "" || !a.startJumped {
+	if a.CursorKey != a.jumpedTo || !a.startJumped {
 		return ""
 	}
 	if !a.startShownAt.IsZero() && m.clockNow().Sub(a.startShownAt) >= cursorSettle {
@@ -1545,10 +1557,13 @@ func abs(n int) int {
 
 // CursorRow returns the row under the Agents cursor.
 func (m *State) CursorRow() (Row, bool) {
+	if h := m.agents.hidden.row; h.Key != "" && h.Key == m.agents.CursorKey {
+		return h, true
+	}
 	rows := m.AgentRows()
 	i := m.CursorIndex(rows)
 	if i < 0 {
-		return m.hiddenCursorRow()
+		return Row{}, false
 	}
 	return rows[i], true
 }

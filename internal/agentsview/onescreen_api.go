@@ -37,25 +37,14 @@ func (m *State) SetCursorKey(key string) {
 	if m.PointIfListed(key) {
 		return
 	}
-	for _, r := range m.PinnedRows() {
-		if r.Key == key {
-			m.agents.CursorKey, m.agents.hiddenKey = key, key
+	rows := m.InboxRows()
+	for _, r := range rows {
+		if r.Key == key && m.pinned(r) {
+			m.agents.CursorKey = key
+			m.hideCursor(rows, r)
 			return
 		}
 	}
-}
-
-func (m *State) hiddenCursorRow() (Row, bool) {
-	key := m.agents.CursorKey
-	if key == "" || key != m.agents.hiddenKey {
-		return Row{}, false
-	}
-	for _, r := range m.InboxRows() {
-		if r.Key == key {
-			return r, r.NeedsYou() && !m.underFold(r.ProjectID) || m.PointAtAgent(key)
-		}
-	}
-	return Row{}, false
 }
 
 // WidenPane and RestorePane make Arbor's own tmux pane wider while the one

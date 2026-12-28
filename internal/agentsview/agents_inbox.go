@@ -17,8 +17,10 @@ func (m *State) InboxRows() []Row { return m.agentRowsWith(false) }
 func (m *State) NeedsYouRows() []Row { return NeedYou(m.InboxRows()) }
 
 func (m *State) PinnedRows() []Row {
-	return slices.DeleteFunc(m.NeedsYouRows(), func(r Row) bool { return m.underFold(r.ProjectID) })
+	return slices.DeleteFunc(m.InboxRows(), func(r Row) bool { return !m.pinned(r) })
 }
+
+func (m *State) pinned(r Row) bool { return r.NeedsYou() && !m.underFold(r.ProjectID) }
 
 func NeedYou(rows []Row) []Row {
 	var out []Row
@@ -35,11 +37,7 @@ func NeedYou(rows []Row) []Row {
 // whether it did. The inbox's j and k use it, so looking through the inbox
 // never changes the list's folds.
 func (m *State) PointIfListed(key string) bool {
-	if key == "" {
-		return false
-	}
-	m.PointAgentsAt(key)
-	return m.agents.CursorKey == key
+	return key != "" && m.pointAt(key)
 }
 
 // PointAtAgent puts the Agents cursor on the row with this key the way W

@@ -150,6 +150,9 @@ func (m *State) moveCursorOff(key string) {
 		}
 	}
 	if at < 0 {
+		at = m.hiddenPlace(rows, key)
+	}
+	if at < 0 {
 		return
 	}
 	pick := func(from, step int) int {
