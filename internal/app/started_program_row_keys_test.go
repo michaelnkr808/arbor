@@ -57,6 +57,7 @@ func TestKeysOnARowOfAProgramWithoutThemGiveThatProgramsReasonBeforeTheListIsRea
 		}
 		if p.runtime == "grok" {
 			wants["w"] = "Arbor doesn't know which Grok Build session it is in: it was started without a session id of Arbor's (an older Arbor started it), so Arbor will not guess one"
+			wants["b"] = wants["w"]
 			wants["P"] = "Only an agent with its own worktree can do that"
 		}
 		if p.runtime == "opencode" {

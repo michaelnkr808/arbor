@@ -1333,6 +1333,19 @@ func GroupDigits(n int) string {
 	return s
 }
 
+func textProblem(k programs.Kind, text string) string {
+	if why := ReplyPrefixProblem(text); why != "" {
+		return why
+	}
+	switch {
+	case k.IsOpenCode():
+		return openCodeTextProblem(text)
+	case k.IsGrok():
+		return grokTextProblem(text)
+	}
+	return ""
+}
+
 // ReplyPrefixProblem says why text can't be sent as a reply because of its
 // first character, "" when it can. A leading "/", "!" or "#" would be taken by
 // the agent as a command, a shell escape or a memory note, not as a message.
@@ -1948,14 +1961,8 @@ func (d *Desk) pasteReply(ctx context.Context, t Target, program, text string, m
 	if text == "" {
 		return errors.New("nothing to send")
 	}
-	if why := ReplyPrefixProblem(text); why != "" {
-		return errors.New("the reply " + why)
-	}
 	k := programs.ByProgram(program)
-	if why := openCodeTextProblem(text); k.IsOpenCode() && why != "" {
-		return errors.New("the reply " + why)
-	}
-	if why := grokTextProblem(text); k.IsGrok() && why != "" {
+	if why := textProblem(k, text); why != "" {
 		return errors.New("the reply " + why)
 	}
 	pid, name, err := d.checkedAgent(ctx, t, k)

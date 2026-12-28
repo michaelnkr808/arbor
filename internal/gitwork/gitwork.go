@@ -109,7 +109,25 @@ func (g *Git) WorktreePath(projectID, slug string) (string, error) {
 // symlink-resolved path that was checked; git must run in exactly that path,
 // never in the raw one the caller gave (a raw "link/../x" means something
 // different to the kernel than to a lexical clean).
-func (g *Git) checkWorktree(p string) (string, error) {
+//
+// The one other folder it takes is a worktree an agent program made for a
+// branch of Arbor's (checkMade).
+func (g *Git) checkWorktree(ctx context.Context, p string) (string, error) {
+	own, err := g.checkOwn(p)
+	if !errors.Is(err, ErrOutsideHome) {
+		return own, err
+	}
+	m, madeErr := checkMade(ctx, p, "", "")
+	switch {
+	case madeErr == nil:
+		return m.path, nil
+	case InMadeRoot(p):
+		return "", madeErr
+	}
+	return "", err
+}
+
+func (g *Git) checkOwn(p string) (string, error) {
 	if !filepath.IsAbs(p) {
 		return "", ErrOutsideHome
 	}

@@ -445,6 +445,17 @@ func (h agentsHost) InProject(projectID string, fn func(t *tree.Manager, persist
 	})
 }
 
+func (h agentsHost) SessionToCopy(projectID string, n *tree.Node, was string) (id, why string, still func() string) {
+	s := h.m.storeOf(projectID)
+	switch {
+	case s == nil:
+		return "", "Arbor doesn't list that project any more", nil
+	case s.bad != nil:
+		return "", badWhy(s), nil
+	}
+	return s.engine.SessionToCopy(n, was)
+}
+
 func (h agentsHost) OpenClaudePrompt(stage agentsview.PromptStage, initial string) tea.Cmd {
 	return h.m.openClaudePrompt(stage, initial)
 }

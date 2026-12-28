@@ -79,6 +79,14 @@ type ImportEnv struct {
 	CodexHome      string
 	OpenCodeConfig string
 	XDGConfigHome  string
+	GrokHome       string
+}
+
+func (e ImportEnv) grokFile() string {
+	if e.GrokHome != "" {
+		return filepath.Join(e.GrokHome, "config.toml")
+	}
+	return filepath.Join(e.Home, ".grok", "config.toml")
 }
 
 func (e ImportEnv) configHome() string {
@@ -139,7 +147,7 @@ func ImportLookWithin(ctx context.Context, env ImportEnv, projects []workspace.P
 		c.codex(ImportPlace{Program: ProgramCodex, Path: path}, false)
 	}
 	if env.Home != "" {
-		c.codex(ImportPlace{Program: ProgramGrok, Path: filepath.Join(env.Home, ".grok", "config.toml")}, true)
+		c.codex(ImportPlace{Program: ProgramGrok, Path: env.grokFile()}, true)
 		c.claudeForm(ImportPlace{Program: ProgramAntigravity, Path: filepath.Join(env.Home, ".gemini", "config", "mcp_config.json")}, "mcpServers")
 	}
 	if home := env.configHome(); home != "" {

@@ -87,6 +87,7 @@ type AgentStartedMsg struct {
 	// Snapshot is the time an agent branch's snapshot was taken ("15:04:05"),
 	// and SnapWarn what the snapshot warned about; both are for the notice.
 	Snapshot, SnapWarn string
+	CopyAsked          string `json:",omitempty"`
 	// SpecialistRequest is the id of the approved request this agent was
 	// started for (agents_specialists.go), "" for any other start.
 	SpecialistRequest string

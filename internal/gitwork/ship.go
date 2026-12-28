@@ -24,7 +24,7 @@ func (g *Git) Push(ctx context.Context, worktree, remote, branch string) error {
 	if err := checkBranch(branch); err != nil {
 		return err
 	}
-	worktree, err := g.checkWorktree(worktree)
+	worktree, err := g.checkWorktree(ctx, worktree)
 	if err != nil {
 		return err
 	}
@@ -195,7 +195,7 @@ func prTitleText(title string) string {
 // prPlace checks the worktree, the repository and that the worktree is on the
 // head branch, and returns the checked worktree path.
 func (g *Git) prPlace(ctx context.Context, worktree, repo, head string) (string, error) {
-	worktree, err := g.checkWorktree(worktree)
+	worktree, err := g.checkWorktree(ctx, worktree)
 	if err != nil {
 		return "", err
 	}
@@ -225,7 +225,7 @@ func (g *Git) prPlace(ctx context.Context, worktree, repo, head string) (string,
 // url, url is not itself the name of a remote, and the repository's own
 // settings name no program for pushing.
 func (g *Git) PushTarget(ctx context.Context, worktree, remote, url string) error {
-	worktree, err := g.checkWorktree(worktree)
+	worktree, err := g.checkWorktree(ctx, worktree)
 	if err != nil {
 		return err
 	}

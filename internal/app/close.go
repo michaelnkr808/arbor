@@ -1281,7 +1281,7 @@ func (m *Model) closeUpdateOne(r *closeState, msg tea.Msg) (tea.Cmd, bool) {
 			return nil, true
 		}
 		r.busy = false
-		if msg.done && m.closeUnread(r) {
+		if msg.done && m.closeHeldUp(r) {
 			return nil, true
 		}
 		r.readSize = msg.size
@@ -1410,6 +1410,15 @@ func (m *Model) closeRow(r *closeState) (agentsview.RestartRow, bool) {
 func (m *Model) closeUnread(r *closeState) bool {
 	row, ok := m.closeRow(r)
 	return ok && row.Unread
+}
+
+func (m *Model) closeHeldUp(r *closeState) bool {
+	if m.agents.StartBusy() {
+		m.notice = "Closing " + r.shown() + ": " + r.ritual.shown() + " is done; it is stopped once the agent that is starting now has started"
+		r.said = m.notice
+		return true
+	}
+	return m.closeUnread(r)
 }
 
 // closeAuto lets a poll move a close on (closePollTick). Tests that drive the
