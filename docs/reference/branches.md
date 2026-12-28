@@ -375,7 +375,8 @@ says so and does nothing).
 `w` on a paused agent resumes it, with no question:
 
 1. If the worktree folder is missing (removed by hand, say), Arbor puts it back
-   at the same path from the branch (`git worktree add <path> <branch>`).
+   at the same path from the branch (`git worktree add <path> <branch>`), except
+   a Grok Build branch's (see above).
 2. It starts the agent again in that folder in tmux, continuing **its own**
    session, not a fork: `claude --resume <the session id saved at pause>`, or
    `codex resume <thread id> -C <folder> --no-daemon` (the thread is found from

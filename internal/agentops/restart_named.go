@@ -16,6 +16,10 @@ func (m *State) BeginRestartOne(key string) tea.Cmd {
 		m.host.SetNotice(m.paneRefusal())
 		return nil
 	}
+	if m.newStartUnderWay() {
+		m.host.SetNotice("Nothing was restarted: " + startUnderWay)
+		return nil
+	}
 	var rows []RestartRow
 	for _, r := range m.host.RestartRows() {
 		if r.Key == key {
