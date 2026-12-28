@@ -69,7 +69,7 @@ func TestRoleSuppliesModelEffortPermissionSkipAndPrompt(t *testing.T) {
 	}
 	promptCopy := e.ws.RolePath(".prompts/full.md")
 	want := tmuxdesk.StartOptions{
-		Model: "opus", Permission: "plan", SkipPermissions: true,
+		Model: "opus", Permission: "plan",
 		Args: []string{"--effort", "high"}, PromptFile: promptCopy,
 		ExtraEnv: map[string]string{"ARBOR_LEAD_PROMPT": promptCopy},
 	}

@@ -146,6 +146,8 @@ The picker's red `skip` tag is worked out from what would really start: an ident
 with `skip_permissions: true` and no `permission` line shows the tag on a program that has a skip
 flag. When the identity names a permission mode and the picker is on a program that takes none, the
 Permissions line shows what that program does and says that the mode reaches Claude Code only.
+`Tab` there still picks skip for that one agent: it starts with the skip flag alone, and skips again
+after `:restart`, `w` and `R` unless its conversation was last in another mode.
 
 In the `c` picker the order is: the default row ("<Identity or program> · <model> · <where>"), then the "Identity:", "Program:", "Model:", "Effort:", "Permissions:" and "Command" lines. The default row is the only line that starts an agent; the lines below it decide how. Every agent identity is in the Identity pop-up (picking one makes it the identity: the lines fill in "from <identity>" and Enter on the default row starts it), and last "New identity…" to make a new identity (see [Agents](agents.md)).
 

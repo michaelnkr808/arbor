@@ -828,7 +828,7 @@ func (m *State) NoteRestarted(spec RestoreSpec, res Restored) {
 	}
 	// Skip is the caller's, from this very agent's own node (spec.Skip), never
 	// from a record found by name: another agent may have left one under it.
-	skip := spec.Skip
+	skip := spec.Skip && spec.Permission == ""
 	old := tmuxdesk.SanitizeName(spec.Name)
 	asked := spec.AskedName // the node's, from every caller
 	if old != res.Name && res.Name == tmuxdesk.ClashPlainName(old, asked) {

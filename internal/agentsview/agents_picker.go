@@ -453,13 +453,10 @@ func (c AgentChoice) commandWord() string {
 		o.Dir = c.dir
 		return strings.Join(tmuxdesk.PickerProgramWords(o, c.Where == "new worktree"), " ")
 	}
-	if k, ok := c.identityProgram(); ok && k.Limited() {
-		if c.pickSkips() || c.roleSkips() {
-			return k.Program + " " + k.SkipFlag() + " …"
-		}
-		return k.Program + " …"
-	}
 	if k, ok := c.identityProgram(); ok {
+		if c.pickSkips() || c.roleSkips() {
+			return k.Program + " " + k.Launch().SkipFlag + " …"
+		}
 		return k.Program + " …"
 	}
 	words := []string{"claude"}
@@ -471,6 +468,8 @@ func (c AgentChoice) commandWord() string {
 	}
 	if c.PickSkip || c.rolePermsSkip() {
 		words = append(words, "--dangerously-skip-permissions")
+	} else if c.Identity != nil && c.identityOn().Permission != "" {
+		words = append(words, c.runKind().Launch().PermissionFlag, common.CleanLine(c.identityOn().Permission, 20))
 	}
 	return strings.Join(append(words, "…"), " ")
 }
@@ -519,13 +518,24 @@ func (m *State) pickerSkip() bool {
 	return m.host.DefaultSkipSetting()
 }
 
+func (p *agentPicker) namesMode() bool {
+	return p.Identity != nil && p.Identity.Role.Permission != ""
+}
+
+func (m *State) skipOn(p *agentPicker) bool {
+	if p.namesMode() {
+		return p.skipFor == p.Identity.identityName()
+	}
+	return m.pickerSkip()
+}
+
 // syncPicker puts the picker's own choices (Identity, Model, Effort and the
 // Permissions line) on every line, so the default row's label and the start
 // read them from the line. Call it after any of them changes.
 func (m *State) syncPicker(p *agentPicker) {
 	p.foldIdentityVariant()
 	p.fitEffort()
-	skip := m.pickerSkip()
+	skip := m.skipOn(p)
 	missing := p.runWord() != "" && m.programMissing(p.runWord())
 	refusal := m.programProblem(p)
 	for _, list := range [][]AgentChoice{p.Choices, p.Full} {
@@ -562,10 +572,18 @@ func (m *State) syncPicker(p *agentPicker) {
 
 // togglePickerSkip is Tab: switch ask and skip for the rest of this run of
 // Arbor (it is not saved; default_permissions is the only way to make skip
-// the starting point).
+// the starting point). On an identity that names a mode it switches for this
+// picker and that identity alone.
 func (m *State) togglePickerSkip(p *agentPicker) {
-	skip := !m.pickerSkip()
-	m.agents.PickerSkip = &skip
+	skip := !m.skipOn(p)
+	switch {
+	case !p.namesMode():
+		m.agents.PickerSkip = &skip
+	case skip:
+		p.skipFor = p.Identity.identityName()
+	default:
+		p.skipFor = ""
+	}
 	m.syncPicker(p)
 }
 
@@ -630,6 +648,7 @@ type agentPicker struct {
 	armInputs     int
 	armKey        string
 	armPasted     bool
+	skipFor       string
 }
 
 // agentPickerOpen reports whether the picker covers the app.
@@ -961,7 +980,7 @@ func (m *State) pickerEnter(p *agentPicker) tea.Cmd {
 	if p.onOpenCode() {
 		choice.Model = p.OCModel
 	}
-	choice.PickSkip = m.pickerSkip()
+	choice.PickSkip = m.skipOn(p)
 	choice.Flags, choice.FlagsFrom = p.Flags, p.FlagsFrom // the Command line's flags go with a role too (the identity's own copy never carried them)
 	if choice.startsKind().IsOpenCode() {
 		choice.from = p
@@ -1134,7 +1153,7 @@ func (m *State) agentOptions(c AgentChoice, name string) (tmuxdesk.StartOptions,
 		opts.ExtraFlags, problem = m.extraFlagWords(c.Flags)
 	}
 	if startsSkipping(pickerKind(opts.Program), c.PickSkip, false) { // the picker's Permissions line turns skip on for a role too; it never turns it off
-		opts.SkipPermissions = true
+		opts.SkipPermissions, opts.Permission = true, ""
 		if opts.Program == tmuxdesk.ProgramCodex {
 			opts.Sandbox = "" // the Codex bypass flag and --sandbox can't be given together
 		}
