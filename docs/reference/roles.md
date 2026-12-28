@@ -150,7 +150,9 @@ Permissions line shows what that program does and says that the mode reaches Cla
 after `:restart`, `w`, `R` and `:close` unless its conversation was last in another mode. Arbor
 keeps in the agent's record that you picked skip. On an identity that names no mode, and with no
 identity, `Tab` is a switch that stays on until you press it again or quit Arbor: the mark covers every
-agent started while it is on, and the picker shows `skip` in red then. An agent that skips without
+agent started while it is on, except one whose identity has `skip_permissions: true`, which gets
+no mark. A skip picked with `Tab` shows in the picker in the warning colour; the red `skip` tag
+there is for an identity's own skip. An agent that skips without
 that mark (an older Arbor started it, or `default_permissions = "skip"` did) and whose identity names
 a mode by now comes back without skip, in the identity's mode on Claude Code and in the program's own
 mode elsewhere. Arbor says so once, and later starts stay without it, also when the

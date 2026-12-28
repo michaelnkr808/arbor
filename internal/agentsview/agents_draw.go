@@ -5,6 +5,7 @@ import (
 
 	"github.com/michaelnkr808/arbor/internal/claudecode"
 	"github.com/michaelnkr808/arbor/internal/common"
+	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/tree"
 	"github.com/michaelnkr808/arbor/internal/ui"
 )
@@ -131,7 +132,7 @@ func (m *State) DetailFor(sel Selection) ui.ClaudeDetail {
 // session: no screen is drawn (Enter shows the
 // real terminal), and how to open it and get back.
 func (m *State) tmuxDetail(d ui.ClaudeDetail, s claudecode.Session, tmux string) ui.ClaudeDetail {
-	if m.StartedWithSkip(tmux) {
+	if m.runsSkipping(programs.ByID(programs.IDClaudeCode), tmux, m.agents.TmuxPanes[s.ID], m.agents.PanePIDs[s.ID]) {
 		d.State += ", permission prompts skipped"
 	}
 	d.Hint = m.tmuxHint()

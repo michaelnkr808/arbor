@@ -15,6 +15,7 @@ import (
 	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
+	"github.com/michaelnkr808/arbor/internal/tree"
 	"github.com/michaelnkr808/arbor/internal/ui"
 	"github.com/michaelnkr808/arbor/internal/workspace"
 )
@@ -401,6 +402,35 @@ func (m *State) StartedWithSkip(name string) bool {
 	return m.agents.Started[name].Skip
 }
 
+func (m *State) runsSkipping(k programs.Kind, name, pane string, pid int) bool {
+	if k.Launch().SkipFlag == "" {
+		return false
+	}
+	if st, ok := m.agents.Started[name]; ok && (st.Pane == "" || pane == "" || st.Pane == pane) {
+		return st.Skip
+	}
+	if m.host == nil {
+		return false
+	}
+	for _, p := range m.host.ProjectTrees() {
+		for _, n := range p.Tree.State().Nodes {
+			if n.Type != tree.NodeAgent || n.Process.TmuxSession != name || n.Paused || n.StoppedByRestart || n.EndedByYou || n.Status == tree.StatusKilled || n.Status == tree.StatusFolded {
+				continue
+			}
+			if pane != "" && n.Process.TmuxPane == pane && (pid <= 1 || n.Process.TmuxPID <= 1 || n.Process.TmuxPID == pid) {
+				return n.SkipPermissions
+			}
+		}
+	}
+	return false
+}
+
+func (m *State) tagSkip(row *Row, k programs.Kind, pane string, pid int) {
+	if m.runsSkipping(k, row.TmuxName, pane, pid) {
+		row.Tag = "skip"
+	}
+}
+
 // forgetGoneAgents drops the entries of started sessions that tmux no longer
 // has, so the tag and the "not listed" row live only as long as the agent.
 // live is nil when tmux could not be asked; then nothing is dropped. began is
@@ -624,9 +654,11 @@ func (m *State) unlistedRows() map[string][]Row {
 		case late:
 			row.Warn, row.Rank = true, RankNeedsYou
 		}
-		if st.Skip {
-			row.Tag = "skip"
+		k := programs.ByProgram(st.Program)
+		if !k.Known() {
+			k = programs.ByID(programs.IDClaudeCode)
 		}
+		m.tagSkip(&row, k, st.Pane, st.PID)
 		m.decorateRow(&row)
 		rows[id] = append(rows[id], row)
 	}

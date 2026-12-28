@@ -69,6 +69,7 @@ type OneRow struct {
 	Kind   OneKind
 	Letter string // the agent's letter; "" for a row without one
 	Name   string // the project, agent or note text
+	Tag    string
 	// Where is the project's name on a pinned row, drawn dim at the right where
 	// the state word goes on a normal row.
 	Where string
@@ -470,9 +471,14 @@ func renderOneRow(r OneRow, width int) string {
 	}
 	fixed := 1 + ansi.StringWidth(ansi.Strip(lead)) + lw + 3 // margin, nesting, then letter, space, dot, space
 	nameRoom := width - fixed - ansi.StringWidth(right) - 2  // one column gap before the right-hand word, one of padding after
+	tag, tagW := OneLine(r.Tag), 0
+	if tag != "" {
+		tagW = 1 + ansi.StringWidth(tag)
+		nameRoom -= tagW
+	}
 	long := (r.KeepState || r.Ended) && r.Where == ""
-	if nameRoom < 6 && !long { // too narrow for the right-hand word: the name matters more
-		right, nameRoom = "", width-fixed-1
+	if nameRoom < 6 && !long && (tag == "" || r.Where != "") { // too narrow for the right-hand word: the name matters more
+		right, nameRoom = "", width-fixed-1-tagW
 	}
 	foldW := 0
 	fold := ""
@@ -498,7 +504,7 @@ func renderOneRow(r OneRow, width int) string {
 		if gate < 6 {
 			gate = width - fixed - 1
 		}
-		gate -= foldW
+		gate -= foldW + tagW
 	} else {
 		takeContext()
 		gate = nameRoom
@@ -562,6 +568,13 @@ func renderOneRow(r OneRow, width int) string {
 			}
 		}
 		mark += badge
+	}
+	if tag != "" {
+		tone := ThemeKilled
+		if r.Faint {
+			tone = ThemeDim
+		}
+		mark = space + on(tone).Render(tag) + mark
 	}
 	name := SegmentCut(r.Name, max(1, nameRoom))
 	text := lead + on(letterColor).Render(letter) + space + on(dotColor).Render(dot) + space + on(ThemeDim).Render(fold) + on(nameColor).Render(name) + mark
