@@ -106,7 +106,7 @@ func TestVNoticeMatchesWhatTheVariantStartsWith(t *testing.T) {
 	if !strings.Contains(h.notice, "Replace the placeholder line") {
 		t.Errorf("prompt_file variant notice = %q", h.notice)
 	}
-	selectRow(t, s, "Crew worker")
+	selectRow(t, s, "Worker")
 	keysPress(s, h, "v")
 	s.RoleInput().SetValue("Fast worker")
 	keysPress(s, h, "enter")
@@ -117,7 +117,7 @@ func TestVNoticeMatchesWhatTheVariantStartsWith(t *testing.T) {
 
 func TestVOfABodyOnlyRoleCopiesItsBody(t *testing.T) {
 	s, h := identities(t)
-	selectRow(t, s, "Crew worker")
+	selectRow(t, s, "Worker")
 	keysPress(s, h, "v")
 	s.RoleInput().SetValue("Fast worker")
 	s.HandleKey(h, press("enter"))

@@ -322,7 +322,7 @@ func TestBuiltInRolesLoadAndAreWrittenOnce(t *testing.T) {
 		}
 	}
 	check("Lead", RoleAgent, "claudecode", "")
-	check("Worker", RoleHeadless, "claudecode", "sonnet")
+	check("Worker", RoleWorker, "claudecode", "sonnet")
 	check("Reviewer", RoleReview, "codex", "")
 	check("Fold", RoleHeadless, "claudecode", "haiku")
 	if byName["Lead"].PromptFile != lead {

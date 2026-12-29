@@ -9,7 +9,7 @@ func TestTheIdentitiesPageSaysAgentsKeepARenamedIdentityAndRefusesItsOldName(t *
 	s, h := identities(t)
 	writeTo(t, h.real.RolePath("reader.md"), "---\nname: Reader\nkind: agent\nbackend: codex\n---\nYou read.\n")
 	s.ShowIdentities(h)
-	selectRow(t, s, "Crew worker")
+	selectRow(t, s, "Worker")
 	keysPress(s, h, "r")
 	s.page.roles.input.SetValue("Helper")
 	keysPress(s, h, "enter")

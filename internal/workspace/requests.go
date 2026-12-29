@@ -398,8 +398,10 @@ func (w *Workspace) requestCraftAmong(name string, roles []Role, takes func(Role
 		return Role{}, fmt.Errorf("no identity is called %q; the identities are: %s", cleanOneLine(name, 40), names)
 	case notACraft(r.Name):
 		return Role{}, fmt.Errorf("%s is not an identity (Lead and Fold can't be asked for); the identities are: %s", r.Name, names)
+	case r.IsOff() && r.IsTheWorker():
+		return Role{}, workerIsOff(r)
 	case r.Kind == RoleWorker && !takes(r.Kind):
-		return Role{}, fmt.Errorf("%s is a worker: ask for it with arbor worker request; the identities are: %s", r.Name, names)
+		return Role{}, fmt.Errorf("%s is a worker, not one an agent starts as: ask for it with arbor worker request; the identities are: %s", r.Name, names)
 	case !takes(r.Kind):
 		return Role{}, fmt.Errorf("%s is a %s identity, not one an agent starts as; the identities are: %s", r.Name, r.Kind, names)
 	}
@@ -416,7 +418,7 @@ func ownerStartsOnly(r Role) error {
 func craftNames(roles []Role, takes func(RoleKind) bool) []string {
 	var out []string
 	for _, r := range roles {
-		if takes(r.Kind) && !notACraft(r.Name) {
+		if takes(r.Kind) && !notACraft(r.Name) && !(r.IsOff() && r.IsTheWorker()) {
 			out = append(out, r.Name)
 		}
 	}

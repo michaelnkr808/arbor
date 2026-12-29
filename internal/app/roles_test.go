@@ -80,7 +80,7 @@ func selectRole(t *testing.T, m *Model, name string) {
 	t.Helper()
 	shown := name
 	if strings.EqualFold(name, "worker") {
-		shown = "Crew worker" // the page's name for Arbor's worker role
+		shown = "Worker" // the page's name for Arbor's worker role
 	}
 	for i, row := range m.keys.RoleRows() { // rows sit in groups, not in the order the files load
 		if !row.Dim && strings.HasSuffix(row.Text, shown) {
@@ -95,7 +95,7 @@ func TestRolesTabListsTheBuiltInsWithKindBackendAndModel(t *testing.T) {
 	e := rolesEnv(t)
 	send(e.m, tea.WindowSizeMsg{Width: 120, Height: 40})
 	text := pageText(e.m)
-	for _, want := range []string{"Lead", "Crew worker", "Reviewer  codex", "Fold  haiku"} {
+	for _, want := range []string{"Lead", "Worker  ", "Reviewer  codex", "Fold  haiku"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("Roles tab lacks %q:\n%s", want, text)
 		}
@@ -120,7 +120,7 @@ func TestRoleDetailShowsTheHeaderAndFirstPromptLines(t *testing.T) {
 	}
 	selectRole(t, e.m, "Worker")
 	text = pageText(e.m)
-	for _, want := range []string{"Claude Code background job · sonnet", "You are a worker."} {
+	for _, want := range []string{"Off: each program uses its own helper", "You are a worker."} {
 		if !strings.Contains(text, want) {
 			t.Errorf("Worker detail lacks %q:\n%s", want, text)
 		}
@@ -259,7 +259,7 @@ func TestEOpensTheSelectedFileInTheEditorAndTheListReloads(t *testing.T) {
 	}
 	e.m.Update(settingsview.RoleEditedMsg{File: "worker.md"})
 	text := pageText(e.m)
-	if !strings.Contains(text, "Crew worker  codex") || !strings.Contains(text, "edited-model") || !strings.Contains(text, "Edited prompt.") {
+	if !strings.Contains(text, "Worker  codex") || !strings.Contains(text, "edited-model") || !strings.Contains(text, "Edited prompt.") {
 		t.Errorf("edit not shown:\n%s", text)
 	}
 	if got := e.m.keys.SelectedRole(); got.Role == nil || got.Role.Name != "Worker" {

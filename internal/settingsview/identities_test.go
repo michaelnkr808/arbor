@@ -113,7 +113,7 @@ func TestIdentitiesListShowsRolesThenClaudeCodeAgents(t *testing.T) {
 		texts = append(texts, r.Text)
 	}
 	got := strings.Join(texts, "|")
-	for _, want := range []string{"Lead", "Crew worker", "worker", "repo-helper", "broken.md: line 2 is not"} {
+	for _, want := range []string{"Lead", "Worker", "worker", "repo-helper", "broken.md: line 2 is not"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("rows lack %q: %s", want, got)
 		}
@@ -128,10 +128,10 @@ func TestIdentitiesListShowsRolesThenClaudeCodeAgents(t *testing.T) {
 		}
 		tags[r.Text] = r.Tag
 	}
-	if want := []string{"Agents", "Background jobs", "From Claude Code (read-only)"}; !reflect.DeepEqual(heads, want) {
+	if want := []string{"Agents", "Workers", "From Claude Code (read-only)"}; !reflect.DeepEqual(heads, want) {
 		t.Errorf("headings = %q, want %q", heads, want)
 	}
-	if tags["Crew worker"] != "sonnet" || tags["Lead"] != "" || tags["repo-helper"] != "repo" {
+	if tags["Worker"] != "sonnet" || tags["Lead"] != "" || tags["repo-helper"] != "repo" {
 		t.Errorf("tags = %q", tags)
 	}
 	// The bad agent file is marked bad and its reason is on the row.
@@ -272,7 +272,7 @@ func TestEOnAnAgentRowOpensTheRealFileInTheEditor(t *testing.T) {
 	if got := s.LastEdit().Args; got[len(got)-1] != filepath.Join(h.home, ".claude", "lead-prompt.md") {
 		t.Errorf("Lead should open its prompt_file, got %q", got)
 	}
-	selectRow(t, s, "Crew worker")
+	selectRow(t, s, "Worker")
 	keyCmd(s, h, "e")
 	if got := s.LastEdit().Args; got[len(got)-1] != h.real.RolePath("worker.md") {
 		t.Errorf("Worker should open its role file, got %q", got)
@@ -287,10 +287,10 @@ func keyCmd(s *State, h Host, name string) tea.Cmd {
 
 func TestRoleFormShowsEveryFieldAndEachFieldCanBeEdited(t *testing.T) {
 	s, h := identities(t)
-	selectRow(t, s, "Crew worker")
+	selectRow(t, s, "Worker")
 	text := detail(s, h)
 	// The list shows a readable summary: empty fields are left out.
-	for _, want := range []string{"Crew worker", "Claude Code background job · sonnet", "You are a worker.", "e opens the full prompt"} {
+	for _, want := range []string{"Worker", "Claude Code background job · sonnet", "You are a worker.", "e opens the full prompt"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("summary lacks %q:\n%s", want, text)
 		}
@@ -408,7 +408,7 @@ func TestRoleFormShowsEveryFieldAndEachFieldCanBeEdited(t *testing.T) {
 
 func TestAfterTheEditorBreaksTheRoleTheFormGoesBackToTheList(t *testing.T) {
 	s, h := identities(t)
-	selectRow(t, s, "Crew worker")
+	selectRow(t, s, "Worker")
 	keysPress(s, h, "enter")
 	if s.RoleMode() != RoleForm {
 		t.Fatal("the form should be open")
@@ -422,7 +422,7 @@ func TestAfterTheEditorBreaksTheRoleTheFormGoesBackToTheList(t *testing.T) {
 
 func TestRenamingARoleWarnsThatThePickerFindsRolesByName(t *testing.T) {
 	s, h := identities(t)
-	selectRow(t, s, "Crew worker")
+	selectRow(t, s, "Worker")
 	keysPress(s, h, "enter", "enter")
 	s.page.roles.input.SetValue("Helper")
 	keysPress(s, h, "enter")
@@ -455,7 +455,7 @@ func TestARoleLinkedOutsideHomeIsRefusedInTheForm(t *testing.T) {
 
 func TestARefusedEditShowsThePlainReasonAndWritesNothing(t *testing.T) {
 	s, h := identities(t)
-	selectRow(t, s, "Crew worker")
+	selectRow(t, s, "Worker")
 	before, _ := os.ReadFile(h.real.RolePath("worker.md"))
 	keysPress(s, h, "enter")
 	s.page.roles.formRow = 7 // prompt_file; a relative file must exist next to the roles
@@ -520,7 +520,7 @@ func TestNewRoleAsksForANameThenShowsItsForm(t *testing.T) {
 
 func TestDeleteAsksFirstAndEscLeavesTheForm(t *testing.T) {
 	s, h := identities(t)
-	selectRow(t, s, "Crew worker")
+	selectRow(t, s, "Worker")
 	keysPress(s, h, "d", "n")
 	if _, err := os.Stat(h.real.RolePath("worker.md")); err != nil {
 		t.Fatal("n should not delete")

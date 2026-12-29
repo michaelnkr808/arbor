@@ -157,7 +157,7 @@ func TestIdentitiesPageAt80And120(t *testing.T) {
 		view := e.m.View()
 		assertFits(t, view, size[0], size[1])
 		plain := ansi.Strip(view)
-		for _, want := range []string{"Agents", "Background jobs", "Reviews", "Crew worker  sonnet", "Be a lead.", "e opens the full prompt", "↵ edit", "e prompt", "n new"} {
+		for _, want := range []string{"Agents", "Background jobs", "Reviews", "Worker  off", "Be a lead.", "e opens the full prompt", "↵ edit", "e prompt", "n new"} {
 			if !strings.Contains(plain, want) {
 				t.Errorf("%dx%d: the page lacks %q:\n%s", size[0], size[1], want, plain)
 			}
@@ -237,9 +237,9 @@ func TestIdentitiesPageAt80ListIsNarrowAndItemsAreIndented(t *testing.T) {
 		if c := col(line, "Agents"); c >= 0 && head < 0 {
 			head = c
 		}
-		if c := col(line, "Crew worker"); c >= 0 && item < 0 {
+		if c := col(line, "Worker  "); c >= 0 && item < 0 {
 			item = c
-			rule = col(line[strings.Index(line, "Crew worker"):], "│")
+			rule = col(line[strings.Index(line, "Worker  "):], "│")
 			rule += item
 		}
 	}

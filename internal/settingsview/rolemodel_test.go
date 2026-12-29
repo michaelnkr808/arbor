@@ -27,7 +27,7 @@ func openPick(t *testing.T, s *State, h Host, role, key string) {
 
 func TestIdentityModelPopupListsTheSameModelsAsTheCPickerWithCursorOnNow(t *testing.T) {
 	s, h := identities(t)
-	openPick(t, s, h, "Crew worker", "model")
+	openPick(t, s, h, "Worker", "model")
 	want := append([]string{noneChoice}, keys.ClaudeModels...)
 	want = append(want, typeChoice)
 	if got := s.page.roles.choices; !slices.Equal(got, want) {
@@ -52,22 +52,22 @@ func TestIdentityModelPopupPickWritesNoneClearsAndCustomNameWorks(t *testing.T) 
 	path := h.real.RolePath("worker.md")
 	read := func() string { b, _ := os.ReadFile(path); return string(b) }
 
-	openPick(t, s, h, "Crew worker", "model")
+	openPick(t, s, h, "Worker", "model")
 	keysPress(s, h, "j", "enter") // sonnet -> opus
 	if !strings.Contains(read(), "model: opus\n") {
 		t.Errorf("pick did not write the field:\n%s", read())
 	}
-	openPick(t, s, h, "Crew worker", "model")
+	openPick(t, s, h, "Worker", "model")
 	keysPress(s, h, "k", "k", "enter") // opus -> sonnet -> (none)
 	if strings.Contains(read(), "model:") {
 		t.Errorf("(none) did not clear the field:\n%s", read())
 	}
-	openPick(t, s, h, "Crew worker", "model")
+	openPick(t, s, h, "Worker", "model")
 	keysPress(s, h, "esc")
 	if s.RoleMode() != RoleForm {
 		t.Errorf("Esc: mode = %v, want the form", s.RoleMode())
 	}
-	openPick(t, s, h, "Crew worker", "model")
+	openPick(t, s, h, "Worker", "model")
 	s.page.roles.pickAt = len(s.page.roles.choices) - 1
 	keysPress(s, h, "enter")
 	if s.RoleMode() != RoleText {
@@ -78,7 +78,7 @@ func TestIdentityModelPopupPickWritesNoneClearsAndCustomNameWorks(t *testing.T) 
 	if !strings.Contains(read(), "model: my-model-1\n") {
 		t.Errorf("custom name not written:\n%s", read())
 	}
-	openPick(t, s, h, "Crew worker", "model")
+	openPick(t, s, h, "Worker", "model")
 	if got := s.page.roles.choices[s.page.roles.pickAt]; got != "my-model-1" {
 		t.Errorf("cursor on %q, want the custom name", got)
 	}
@@ -87,7 +87,7 @@ func TestIdentityModelPopupPickWritesNoneClearsAndCustomNameWorks(t *testing.T) 
 func TestIdentityEffortPopupMatchesTheCPickerLevelsPlusNone(t *testing.T) {
 	s, h := identities(t)
 	path := h.real.RolePath("worker.md")
-	openPick(t, s, h, "Crew worker", "effort")
+	openPick(t, s, h, "Worker", "effort")
 	want := append([]string{noneChoice}, keys.AgentEffortLevels...)
 	if got := s.page.roles.choices; !slices.Equal(got, want) {
 		t.Fatalf("choices = %v, want %v", got, want)
@@ -102,7 +102,7 @@ func TestIdentityEffortPopupMatchesTheCPickerLevelsPlusNone(t *testing.T) {
 	if b, _ := os.ReadFile(path); !strings.Contains(string(b), "effort: medium\n") {
 		t.Errorf("effort not written:\n%s", b)
 	}
-	openPick(t, s, h, "Crew worker", "effort")
+	openPick(t, s, h, "Worker", "effort")
 	if got := s.page.roles.choices[s.page.roles.pickAt]; got != "medium" {
 		t.Errorf("cursor on %q, want medium", got)
 	}
@@ -129,7 +129,7 @@ func TestCodexRoleKeepsItsOwnModelList(t *testing.T) {
 func TestPickPopupLeavesNoOldHintBehindIt(t *testing.T) {
 	for _, key := range []string{"model", "effort", "permission", "skip_permissions"} {
 		s, h := identities(t)
-		openPick(t, s, h, "Crew worker", key)
+		openPick(t, s, h, "Worker", key)
 		text := detail(s, h)
 		for _, old := range []string{"↵ picks", "Esc cancels"} {
 			if strings.Contains(text, old) {

@@ -70,7 +70,7 @@ func TestAWorkersPageSaysHowEachProgramCallsItAndWhatIsNotUsed(t *testing.T) {
 	for _, row := range s.RoleRows() {
 		groups += row.Text + "\n"
 	}
-	if !strings.HasPrefix(groups, "Lead\nLit search\nOc one\nCrew worker\n") {
+	if !strings.HasPrefix(groups, "Lead\nWorker\nLit search\nOc one\n") {
 		t.Errorf("rows:\n%s", groups)
 	}
 }
