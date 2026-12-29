@@ -134,7 +134,7 @@ func (m *State) codexSeen() common.AgentSet {
 	}
 	for _, p := range slices.Concat(m.agents.OpenCodePanes, m.agents.BasicPanes) {
 		if k := programs.ByRuntime(p.Runtime); !claude[p.Name] && countsScreen(k) {
-			snap[k.RowKey(p.Name)] = common.AgentSnap{Name: common.CleanLine(p.Name, common.MaxTitleRunes), Tmux: p.Name, State: CodexAsState(p.State), Codex: true, Failed: p.Failed, Question: questionSeen(p), Unread: p.Unread || m.agents.PanesUnread, Told: p.told}
+			snap[k.RowKey(p.Name)] = common.AgentSnap{Name: common.CleanLine(p.Name, common.MaxTitleRunes), Tmux: p.Name, State: CodexAsState(p.State), Codex: true, Failed: p.Failed, Question: questionSeen(p), Unread: p.Unread || m.agents.PanesUnread, Told: p.told, Looked: p.looked, Ends: p.ends}
 		}
 	}
 	return snap
@@ -233,19 +233,28 @@ func DiffAgents(prev, next common.AgentSet) []common.AgentEvent {
 
 // diffCodex is diffAgents for one Codex agent: it needs you when it just
 // started asking for an approval or asks a different one, and it finished
-// when it went from working to idle (its answer is on screen).
+// when it went from working to idle (its answer is on screen) or reported the
+// end of a turn no poll saw it work on (hearEnds).
 func diffCodex(id string, was, now common.AgentSnap) []common.AgentEvent {
+	var events []common.AgentEvent
 	switch {
 	case now.State == claudecode.StateNeedsYou && (was.State != claudecode.StateNeedsYou || now.Another):
-		return []common.AgentEvent{{Kind: common.EventNeedsYou, Text: now.Name + " needs you", Name: now.Name, Tmux: now.Tmux, Key: id}}
+		events = append(events, common.AgentEvent{Kind: common.EventNeedsYou, Text: now.Name + " needs you", Name: now.Name, Tmux: now.Tmux, Key: id})
 	case now.State == claudecode.StateIdle && was.State == claudecode.StateWorking:
-		kind, text := common.EventFinished, now.Name+" finished"
-		if now.Failed {
-			kind, text = common.EventFailed, now.Name+" failed"
-		}
-		return []common.AgentEvent{{Kind: kind, Text: text, Name: now.Name, Tmux: now.Tmux, Key: id}}
+		events = append(events, turnEndEvent(id, now, now.Failed, now.Unseen))
 	}
-	return nil
+	for _, end := range now.Ends {
+		events = append(events, turnEndEvent(id, now, end.Failed, end.At))
+	}
+	return events
+}
+
+func turnEndEvent(id string, now common.AgentSnap, failed bool, unseen time.Time) common.AgentEvent {
+	kind, text := common.EventFinished, now.Name+" finished"
+	if failed {
+		kind, text = common.EventFailed, now.Name+" failed"
+	}
+	return common.AgentEvent{Kind: kind, Text: text, Name: now.Name, Tmux: now.Tmux, Key: id, Ended: unseen}
 }
 
 // screenGapPolls is how many polls in a row a screen may be unreadable before
@@ -483,6 +492,7 @@ func (m *State) screenEvents() []common.AgentEvent {
 	prev := m.notify.CodexPrev
 	m.notify.settleScreens(prev, next)
 	m.keepWorking(prev, next)
+	m.notify.hearEnds(prev, next)
 	settleQuestions(prev, next)
 	m.notify.Moves.before = prev
 	m.notify.CodexPrev = next

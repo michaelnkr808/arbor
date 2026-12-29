@@ -67,7 +67,7 @@ func (m *State) onlyReal(events []common.AgentEvent, msg ClaudePollMsg) []common
 		switch {
 		case ev.Tmux == "":
 		case ev.Kind == common.EventFinished && screen:
-			if greeting := m.takeGreeting(ev.Tmux, greeted); greeting || own[ev.Tmux] {
+			if greeting := m.takeGreeting(ev.Tmux, greeted); greeting || own[ev.Tmux] || !ev.Ended.IsZero() && s.closing[ev.Tmux] {
 				continue
 			}
 		case ev.Kind == common.EventEnded && died[ev.Tmux]:
