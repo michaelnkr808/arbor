@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"slices"
 	"sync"
 
@@ -14,8 +13,8 @@ import (
 
 var lastLeft struct {
 	sync.Mutex
-	by      map[string]map[string]workspace.HelperLeft
-	byFlags map[string][]workspace.HelperLeft
+	by    map[string]map[string]workspace.HelperLeft
+	flags map[string]StartOptions
 }
 
 func helperPrint(h workspace.HelperWorker) string {
@@ -40,42 +39,32 @@ func rememberLeft(k programs.Kind, left []workspace.HelperLeft) {
 	lastLeft.by[k.ID] = why
 }
 
-func (d *Desk) rememberOwnFromFlags(k programs.Kind, o StartOptions, left []workspace.HelperLeft) {
-	bare := o
-	bare.Args, bare.ExtraFlags = nil, nil
-	var found []workspace.HelperLeft
-	if len(o.Args)+len(o.ExtraFlags) > 0 {
-		home, homeErr := d.ownAtHome(k, bare)
-		here, hereErr := d.ownInProject(k, bare)
-		for _, l := range left {
-			if l.Own == "" || homeErr != nil || hereErr != nil {
-				continue
-			}
-			l.Native = slices.DeleteFunc(slices.Clone(l.Native), func(n string) bool { return home[n] != "" || here[n] != "" })
-			if len(l.Native) > 0 {
-				l.In = o.Dir
-				found = append(found, l)
-			}
-		}
-	}
+func rememberFlags(k programs.Kind, o StartOptions) {
 	lastLeft.Lock()
 	defer lastLeft.Unlock()
-	if lastLeft.byFlags == nil {
-		lastLeft.byFlags = map[string][]workspace.HelperLeft{}
+	delete(lastLeft.flags, k.ID)
+	if len(o.ExtraFlags) == 0 && len(valuesOf(k.Launch().Helpers.Own.DirFlag, o.Args)) == 0 {
+		return
 	}
-	lastLeft.byFlags[k.ID] = found
+	if lastLeft.flags == nil {
+		lastLeft.flags = map[string]StartOptions{}
+	}
+	lastLeft.flags[k.ID] = StartOptions{Program: k.Program, Dir: o.Dir, Args: slices.Clone(o.Args), ExtraFlags: slices.Clone(o.ExtraFlags)}
 }
 
-func ownFromFlags(k programs.Kind, h workspace.HelperWorker) []workspace.HelperLeft {
+func (d *Desk) keptByFlags(k programs.Kind, h workspace.HelperWorker) []workspace.HelperLeft {
 	lastLeft.Lock()
-	defer lastLeft.Unlock()
-	var out []workspace.HelperLeft
-	for _, l := range lastLeft.byFlags[k.ID] {
-		if _, err := os.Stat(l.Own); l.File == h.File && err == nil {
-			out = append(out, l)
-		}
+	o, ok := lastLeft.flags[k.ID]
+	lastLeft.Unlock()
+	if !ok {
+		return nil
 	}
-	return out
+	free, _ := d.withoutOwn(k, StartOptions{Program: o.Program, Dir: o.Dir}, []workspace.HelperWorker{h})
+	_, left := d.withoutOwn(k, o, free)
+	for i := range left {
+		left[i].In = o.Dir
+	}
+	return left
 }
 
 func leftLast(k programs.Kind, h workspace.HelperWorker) workspace.HelperLeft {
@@ -144,7 +133,7 @@ func (d *Desk) helperAnswer(ctx context.Context, k programs.Kind, projects []str
 		}
 		if inPlace(h) {
 			a.Kept = append(a.Kept, d.keptInProjects(k, h, projects)...)
-			a.Kept = append(a.Kept, ownFromFlags(k, h)...)
+			a.Kept = append(a.Kept, d.keptByFlags(k, h)...)
 		}
 		a.Calls[h.File] = h.Name
 	}

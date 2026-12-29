@@ -278,7 +278,7 @@ On Grok Build and Antigravity, asking Arbor for the worker still works.
 
 **Which worker wins.** A worker made for one program (`backend: codex`) goes before one for any program, on that program only. [The Worker](#the-worker) counts as one for any program. When two have an equal claim, neither is handed over, and Arbor names both. A worker made for one program that can't be handed over there, because its prompt file is missing or its prompt does not fit, leaves the place to the one for any program.
 
-**Yours always wins.** When you already have an agent of your own under one of these names, in the program's own folder in your home, in the project, in its settings files, or in its folder for the whole computer, Arbor hands over nothing under that name. The start says so with the file's path, and so does the worker's page; a file that only a start's own flags lead to (a folder you add with `--add-dir`, say) is on the page after that start, with the start's folder. On Codex, your own `worker` leaves `default` free, so only that one is taken.
+**Yours always wins.** When you already have an agent of your own under one of these names, in the program's own folder in your home, in the project, in its settings files, or in its folder for the whole computer, Arbor hands over nothing under that name. The start says so with the file's path, and so does the worker's page; a file that only a start's own flags lead to (a folder you add with `--add-dir`, say) is on the page after that start, with the start's folder, until a later start without that flag; the page looks at the file again each time. On Codex, your own `worker` leaves `default` free, so only that one is taken.
 
 Arbor looks where the program looks, through linked folders too:
 
