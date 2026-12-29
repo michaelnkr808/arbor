@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
@@ -14,6 +15,7 @@ import (
 	"github.com/michaelnkr808/arbor/internal/agentsview"
 	"github.com/michaelnkr808/arbor/internal/autopilot"
 	"github.com/michaelnkr808/arbor/internal/common"
+	"github.com/michaelnkr808/arbor/internal/logview"
 	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
 	"github.com/michaelnkr808/arbor/internal/tracking"
@@ -369,11 +371,17 @@ func (m *Model) closeCheckInProject(key, project, name string, lead bool, token 
 // "it" ("being closed in another window", "Arbor did not start it").
 func closeSkipWhy(why, name string) string {
 	why = strings.TrimPrefix(why, "Not closed: ")
+	if name != "" {
+		why = strings.ReplaceAll(why, common.Quoted(name), name)
+	}
 	why = strings.TrimPrefix(why, name+": ")
 	if rest, ok := strings.CutPrefix(why, name+" is "); ok {
 		why = rest
 	} else if rest, ok := strings.CutPrefix(why, name+" "); ok {
 		why = "it " + rest
+	}
+	if name != "" {
+		why = replaceWord(why, name+"'s", "its")
 	}
 	why = replaceWord(why, name, "it")
 	if why == "" {
@@ -452,7 +460,7 @@ func (m *Model) closeAllText(width, _ int) string {
 			out = append(out, dim("   "+common.Plural(b.workers, "crew worker")+": they belong to their leads"))
 		}
 		for _, s := range b.skipped {
-			wrap(dim, "  "+s.name+": "+common.CleanLine(s.why, 200))
+			wrap(dim, "  "+s.name+": "+ui.OneLine(s.why))
 		}
 	}
 	out = append(out, "", dim(" y closes   n cancels"))
@@ -749,7 +757,7 @@ func (m *Model) closeAllFinish() tea.Cmd {
 		release = append(release, m.closeAllRelease(it))
 	}
 	closed, endedStopped := 0, 0
-	var notClosed, notClosedNames, notStarted, ended, notes, startedNew, leftWhy []string
+	var notClosed, notClosedNames, notClosedWhys, notStarted, ended, notes, startedNew, leftWhy []string
 	var unsent []bool
 	var left, bare []closeLeft
 	var without []tracking.Left
@@ -777,6 +785,7 @@ func (m *Model) closeAllFinish() tea.Cmd {
 		default:
 			why := closeSkipWhy(it.result, it.name)
 			notClosed = append(notClosed, it.name+" ("+why+")")
+			notClosedWhys = append(notClosedWhys, why)
 			leftWhy = append(leftWhy, it.name+" ("+closeWhyShort(why)+")")
 			notClosedNames = append(notClosedNames, it.name)
 			unsent = append(unsent, it.boxText || closeBoxTextWhy(it.result))
@@ -784,11 +793,13 @@ func (m *Model) closeAllFinish() tea.Cmd {
 		}
 	}
 	for _, k := range b.skipped {
-		notClosed = append(notClosed, k.name+" ("+common.CleanLine(k.why, 200)+")")
-		leftWhy = append(leftWhy, k.name+" ("+closeWhyShort(common.CleanLine(k.why, 200))+")")
+		why := ui.OneLine(k.why)
+		notClosed = append(notClosed, k.name+" ("+why+")")
+		notClosedWhys = append(notClosedWhys, why)
+		leftWhy = append(leftWhy, k.name+" ("+closeWhyShort(why)+")")
 		notClosedNames = append(notClosedNames, k.name)
 		unsent = append(unsent, closeBoxTextWhy(k.why))
-		left = append(left, closeLeftOf(k.name, common.CleanLine(k.why, 200), unsent[len(unsent)-1]))
+		left = append(left, closeLeftOf(k.name, why, unsent[len(unsent)-1]))
 	}
 	all := len(b.items) + len(b.skipped)
 	head := fmt.Sprintf("Closed %d of %d agents of %s", closed, all, b.project)
@@ -843,11 +854,31 @@ func (m *Model) closeAllFinish() tea.Cmd {
 	project := m.nameOfProject(b.projectID)
 	_ = m.logEventIn(project, s)
 	if len([]rune(s)) > maxLogLine { // too long for one log line: each reason on its own
-		for _, why := range notClosed {
-			_ = m.logEventIn(project, "Close of "+common.Quoted(b.project)+": not closed: "+why)
+		for i, why := range notClosedWhys {
+			m.closeLogWhy(project, "Close of "+common.Quoted(b.project)+": not closed: "+notClosedNames[i], why)
 		}
 	}
 	return closeCmds(release...)
+}
+
+func (m *Model) closeLogWhy(project, who, why string) {
+	why = logview.MaskSecrets(ui.OneLine(why))
+	if whole := who + " (" + why + ")"; utf8.RuneCountInString(whole) <= maxLogLine {
+		_ = m.logEventIn(project, whole)
+		return
+	}
+	at, _ := closeRemedyAt(why)
+	for _, part := range []struct{ head, text string }{
+		{who + ": ", why[:at]},
+		{who + ", what to do: ", strings.TrimLeft(why[at:], ":;,. (")},
+	} {
+		if part.text == "" {
+			continue
+		}
+		for _, line := range ui.WrapText(part.text, maxLogLine-ansi.StringWidth(part.head)) {
+			_ = m.logEventIn(project, part.head+strings.TrimSpace(line))
+		}
+	}
 }
 
 // closeAllLineWidth is the widest a project's close's last notice is.

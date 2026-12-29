@@ -395,6 +395,8 @@ func (s *autopilotSender) SendCommand(ctx context.Context, t autopilot.Target, c
 	}
 	err := s.d.SlashCommand(ctx, tmuxdesk.Target{PaneID: t.Pane, Session: t.Session, PID: t.ClaudePID}, command)
 	switch {
+	case errors.Is(err, tmuxdesk.ErrEnterPressed):
+		return maybeSentError{cause: err}
 	case errors.Is(err, tmuxdesk.ErrCommandMenu):
 		s.setLeft(t.Pane, true)
 		return errCommandMenuLeft
