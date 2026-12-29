@@ -81,6 +81,7 @@ func (d *Desk) prepareHelpers(o *StartOptions, programPath string) {
 	if HelpersFor == nil || !k.Has(programs.WorkerHelpers) {
 		return
 	}
+	rememberFlags(k, *o)
 	given, left, err := d.helpersOf(*o, programPath, writeHelperFiles)
 	saidLeft(k, left)
 	if err == nil {
