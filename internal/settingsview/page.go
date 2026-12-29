@@ -957,7 +957,7 @@ func (s *State) CapturesKeys() bool {
 
 func (s *State) QuestionOpen() bool {
 	page := &s.page
-	return (page.tab == TabRoles && (page.roles.mode == RoleDelete || page.roles.mode == RoleKind)) || (page.tab == TabMCP && page.mcp.mode == mcpAsk)
+	return (page.tab == TabRoles && (page.roles.mode == RoleDelete || page.roles.mode == RoleKind || page.roles.mode == RoleTurn)) || (page.tab == TabMCP && page.mcp.mode == mcpAsk)
 }
 
 func (s *State) TypesText() bool {

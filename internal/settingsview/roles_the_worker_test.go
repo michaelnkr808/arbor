@@ -149,6 +149,9 @@ func TestAnEditedWorkerFileIsOfferedAndChangedOnlyOnYes(t *testing.T) {
 	if text := detail(s, h); !strings.Contains(text, "kind: headless becomes kind: worker") || !strings.Contains(text, "y/n") {
 		t.Errorf("no question:\n%s", text)
 	}
+	if !s.QuestionOpen() || !s.CapturesKeys() {
+		t.Error("the y/n is not guarded as a question")
+	}
 	keysPress(s, h, "n")
 	if after, _ := os.ReadFile(path); string(after) != string(before) || s.RoleMode() != RoleList {
 		t.Errorf("changed without a yes:\n%s", after)
