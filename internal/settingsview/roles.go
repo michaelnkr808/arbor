@@ -499,7 +499,7 @@ const identityPromptRows = 0 // 0: the prompt fills what is left of the pane
 func (s *State) identityDetail(h Host, width, height int) string {
 	tab := &s.page.roles
 	sel := s.SelectedRole()
-	d := ui.IdentityDetail{Keys: identityKeys, PromptRows: identityPromptRows, PromptHint: "e opens the full prompt"}
+	d := ui.IdentityDetail{Keys: identityKeys, PromptRows: identityPromptRows, PromptHint: "e opens the full prompt", MoreHint: "↵ shows"}
 	problem := tab.message
 	switch {
 	case sel.Role != nil:
@@ -565,6 +565,9 @@ func (s *State) identityDetail(h Host, width, height int) string {
 			}
 		}
 		if problem != "" {
+			if sel.NoWorker {
+				d.Lines = d.Lines[:1]
+			}
 			d.Lines = append(d.Lines, ui.PageLine{Text: problem, Style: ui.PageBad})
 		}
 		d.Prompt, d.PromptHint = nil, ""
@@ -702,7 +705,7 @@ func modeWords(mode string) string {
 func (s *State) roleFormLines(h Host, r workspace.Role) []ui.PageLine {
 	tab := &s.page.roles
 	if tab.isTheWorker(r) {
-		return s.workerFormLines(r, h.UserHome())
+		return s.workerFormLines(helperAnswers(h), r, h.UserHome())
 	}
 	var lines []ui.PageLine
 	keys := workspace.FieldKeysOf(r.Kind)
@@ -1453,12 +1456,14 @@ func nameTaken(err error, name string) string {
 	return why + ". Pick another name" + or
 }
 
+const giveAnother = ":close it, then i"
+
 func nameWhy(err error, name string) (why, or string) {
 	upper := func(s string) string { return strings.ToUpper(s[:1]) + s[1:] }
 	var former workspace.FormerNameError
 	if errors.As(err, &former) {
 		if former.Agent != "" {
-			return upper(former.Why()), ", or give that agent another identity (:close it, then i)"
+			return upper(former.Why()), ", or give that agent another identity (" + giveAnother + ")"
 		}
 		return "The identity " + common.CleanLine(former.Now, 30) + " was called " + common.CleanLine(name, 30) + " before, and agents may still have that name", ""
 	}

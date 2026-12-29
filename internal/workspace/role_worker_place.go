@@ -59,6 +59,8 @@ func workerIsOff(r Role) error {
 	return errors.New(name + " is off, so it is not one an agent starts as: the owner can turn it on, on Arbor's Identities page (Enter on " + name + ", in place of each program's own: yes)")
 }
 
+type WorkerHeldError struct{ FormerNameError }
+
 func (w *Workspace) CreateWorker() (name string, taken, err error) {
 	name = WorkerName
 	for n := 2; ; n++ {
@@ -67,6 +69,9 @@ func (w *Workspace) CreateWorker() (name string, taken, err error) {
 			return "", nil, err
 		}
 		err = w.createRoleFile(workerFile, name, text)
+		if held := (FormerNameError{}); name != WorkerName && errors.As(err, &held) && held.Agent != "" && !strings.EqualFold(held.Held, name) {
+			return "", nil, WorkerHeldError{held}
+		}
 		if !errors.Is(err, ErrRoleNameTaken) || n > maxWorkerNames {
 			return name, taken, err
 		}

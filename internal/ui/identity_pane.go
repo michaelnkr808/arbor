@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
@@ -32,6 +34,7 @@ type PageLine struct {
 	Label string
 	Text  string
 	Style PageStyle
+	Vital bool
 }
 
 // IdentityDetail is what the right pane of the Identities page shows.
@@ -49,6 +52,7 @@ type IdentityDetail struct {
 	Input    string
 	Question string
 	Focus    int
+	MoreHint string
 }
 
 // pageStyle is the lipgloss style of a PageStyle.
@@ -109,19 +113,59 @@ func keysLines(groups []string, width int) []string {
 	return lines
 }
 
+func pageRows(lines []PageLine, width int) int {
+	n := 0
+	for _, l := range lines {
+		n += len(renderPageLine(l, width))
+	}
+	return n
+}
+
+func vitalFirst(d IdentityDetail, width, room int) []PageLine {
+	last := -1
+	var before, vital []PageLine
+	for i, l := range d.Lines {
+		if l.Vital {
+			last, vital = i, append(vital, l)
+		}
+	}
+	if last < 0 || pageRows(d.Lines[:last+1], width) <= room {
+		return d.Lines
+	}
+	for _, l := range d.Lines[:last] {
+		if !l.Vital && l.Label+l.Text != "" {
+			before = append(before, l)
+		}
+	}
+	for pageRows(before, width)+pageRows(vital, width) > room {
+		i := slices.IndexFunc(before, func(l PageLine) bool { return l.Style != PageBad })
+		if i < 0 {
+			break
+		}
+		before = slices.Delete(before, i, i+1)
+	}
+	if pageRows(before, width)+pageRows(vital, width) <= room {
+		return slices.Concat(before, vital, d.Lines[last+1:])
+	}
+	more := func(n int) PageLine {
+		return PageLine{Text: "↓ " + strconv.Itoa(n) + " more, " + d.MoreHint, Style: PageDim}
+	}
+	out := before
+	for i, l := range vital {
+		next := append(slices.Clone(out), l)
+		if left := len(vital) - i - 1; left > 0 && pageRows(append(slices.Clone(next), more(left)), width) > room || left == 0 && pageRows(next, width) > room {
+			return append(out, more(len(vital)-i))
+		}
+		out = next
+	}
+	return out
+}
+
 // RenderIdentityDetail draws the summary from the top and the keys line (or the
 // question, or the text box) at the bottom of the pane. If the pane is too
 // short the lowest summary lines are the ones that go.
 func RenderIdentityDetail(d IdentityDetail, width, height int) string {
 	width = max(1, width)
-	var body []string
-	focusEnd := 0
-	for i, l := range d.Lines {
-		body = append(body, renderPageLine(l, width)...)
-		if i == d.Focus {
-			focusEnd = len(body)
-		}
-	}
 	footer := []string{""}
 	switch {
 	case d.Input != "":
@@ -136,6 +180,14 @@ func RenderIdentityDetail(d IdentityDetail, width, height int) string {
 		}
 	}
 	room := max(1, height-len(footer))
+	var body []string
+	focusEnd := 0
+	for i, l := range vitalFirst(d, width, room) {
+		body = append(body, renderPageLine(l, width)...)
+		if i == d.Focus {
+			focusEnd = len(body)
+		}
+	}
 	if len(d.Prompt) > 0 || d.PromptHint != "" {
 		// The prompt fills what is left of the pane, then the hint.
 		left := room - len(body) - 1 // the blank line before the prompt

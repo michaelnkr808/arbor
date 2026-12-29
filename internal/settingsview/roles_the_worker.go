@@ -85,14 +85,19 @@ func fieldLabel(key string) string {
 	return key
 }
 
-func (s *State) workerFormLines(r workspace.Role, userHome string) []ui.PageLine {
+func (s *State) workerFormLines(answers workspace.HelperAnswers, r workspace.Role, userHome string) []ui.PageLine {
 	tab := &s.page.roles
 	keys := workerFormKeys()
 	at := common.ClampTo(tab.formRow, len(keys))
 	var lines []ui.PageLine
+	program := ""
 	for i, key := range keys {
 		if key == "prompt_file" {
 			lines = append(lines, keepsLines()...)
+		}
+		if _, id, _ := strings.Cut(key, "."); id != "" && id != program {
+			program = id
+			lines = append(lines, ui.PageLine{Text: "  " + programs.ByID(id).Name + ": " + workspace.PlaceLine(answers, tab.roles, r, id, shownPath(userHome)), Style: ui.PageDim})
 		}
 		on, field := fieldOf(r, key)
 		value := orWord(roleFieldValue(on, field), "not set")
@@ -122,15 +127,19 @@ func offWords(roles []workspace.Role, r workspace.Role) string {
 	return "Off: each program uses its own helper"
 }
 
+func shownPath(userHome string) func(path string) string {
+	return func(path string) string { return common.CleanLine(common.DisplayPath(path, userHome), 200) }
+}
+
 func theWorkerLines(answers workspace.HelperAnswers, roles []workspace.Role, r workspace.Role, userHome string) []ui.PageLine {
 	state := offWords(roles, r)
 	if r.TakesPlace() {
 		state = "On: in place of each program's own helper"
 	}
 	lines := []ui.PageLine{{}, {Text: state}, {}}
-	show := func(path string) string { return common.CleanLine(common.DisplayPath(path, userHome), 200) }
+	show := shownPath(userHome)
 	for _, id := range workspace.RoleBackends() {
-		lines = append(lines, ui.PageLine{Label: programs.ByID(id).Name + ":", Text: workspace.PlaceLine(answers, roles, r, id, show)})
+		lines = append(lines, ui.PageLine{Label: programs.ByID(id).Name + ":", Text: workspace.PlaceLine(answers, roles, r, id, show), Vital: true})
 	}
 	return append(lines, ui.PageLine{}, ui.PageLine{Label: "When:", Text: common.CleanLine(r.When, workspace.MaxWhen)})
 }
@@ -166,6 +175,10 @@ func (s *State) makeWorker(h Host) {
 	name, taken, err := files.CreateWorker()
 	if err != nil {
 		tab.message = notMade(err, "worker.md", name)
+		if held := (workspace.WorkerHeldError{}); errors.As(err, &held) {
+			agent := common.CleanLine(held.Agent, 40)
+			tab.message = "Not made: the agent " + agent + " still has the identity " + common.CleanLine(held.Held, 40) + " on its record and would get this file. Give " + agent + " another identity (" + giveAnother + "), then press ↵ again"
+		}
 		return
 	}
 	s.reloadRoles(h, "")
