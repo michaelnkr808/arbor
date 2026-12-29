@@ -4,6 +4,7 @@ import (
 	"context"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -35,18 +36,42 @@ func EnableHelpers(ctx context.Context, ws *workspace.Workspace, userHome string
 	}()
 }
 
-func (m *State) checkHelpers() {
-	notes := tmuxdesk.TakeHelperNotes()
-	if len(notes) == 0 {
-		return
-	}
+func (m *State) checkHelpers(sent string) {
+	notes, now := tmuxdesk.TakeHelperNotes(), time.Now()
 	for _, note := range notes {
 		_ = m.host.LogEvent(note)
 	}
-	was := m.host.Notice()
-	if text := withReasons(was, common.CleanLine(notes[0], 300), len(notes)-1); text != was {
-		m.host.SetNotice(text)
+	if len(notes) > 0 {
+		h := heldNote{text: common.CleanLine(notes[0], 300), more: len(notes) - 1, at: now}
+		m.helperNotes = append(slices.DeleteFunc(m.helperNotes, func(o heldNote) bool { return o.text == h.text }), h)
 	}
+	kept := m.helperNotes[:0]
+	for _, h := range m.helperNotes {
+		over := now.Sub(h.at) >= helperReadTime
+		if !over || sent != "" && h.agent == sent {
+			m.host.SetNotice(withReasons(m.host.Notice(), h.text, h.more))
+		}
+		if !over || m.agents.typingFirst[h.agent] {
+			kept = append(kept, h)
+		}
+	}
+	m.helperNotes = kept
+}
+
+func (m *State) nameHelperNotes(agent string) {
+	m.checkHelpers("")
+	for i := range m.helperNotes {
+		m.helperNotes[i].agent = firstText(m.helperNotes[i].agent, agent)
+	}
+}
+
+const helperReadTime = 10 * time.Second
+
+type heldNote struct {
+	text  string
+	more  int
+	agent string
+	at    time.Time
 }
 
 const moreInLog = " more in the daily log"
@@ -94,13 +119,24 @@ func (m *State) lookAtWorkers() tea.Cmd {
 		return nil
 	}
 	t.workersLooking = true
-	desk := m.desk
+	desk, projects := m.desk, m.projectFolders()
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		answers := workspace.NewHelperAnswers(roles, desk.HelperAnswers(ctx))
+		answers := workspace.NewHelperAnswers(roles, desk.HelperAnswers(ctx, projects...))
 		return workersLookedMsg{stamp: stamp, answers: answers, list: workspace.WorkerList(roles, answers)}
 	}
+}
+
+func (m *State) projectFolders() []string {
+	var out []string
+	for _, p := range m.agents.Projects {
+		if filepath.IsAbs(p.Path) {
+			out = append(out, p.Path)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 func (m *State) workerList() string {

@@ -744,7 +744,7 @@ func (m *State) handlePoll(msg ClaudePollMsg) tea.Cmd {
 	m.EmitAgentEvents(events) // every listener hears all of this poll's events, once
 	m.checkHooks()            // a problem in hooks.json shows without waiting for an event (hooks.go)
 	m.checkMCP()              // a problem in mcp.json shows before the next start (mcp.go)
-	m.checkHelpers()
+	m.checkHelpers("")
 	m.tellMCPOld() // agents that keep an old MCP list, once (mcp_old.go)
 	m.notePollShape(msg)
 	m.alertWaiting(events)

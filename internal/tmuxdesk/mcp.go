@@ -602,69 +602,34 @@ func ownServerClash(program, label, name, file string) string {
 }
 
 func (d *Desk) ownMCPServers(program string, o *StartOptions) (map[string]string, string) {
-	var files []ownMCPFile
-	switch program {
-	case workspace.MCPMuse:
-		if cfg := os.Getenv("XDG_CONFIG_HOME"); filepath.IsAbs(cfg) {
-			files = append(files, ownMCPFile{path: filepath.Join(cfg, "muse", "settings.json"), names: museServerNames})
-		}
-		if home, err := os.UserHomeDir(); err == nil && home != "" {
-			files = append(files, ownMCPFile{path: filepath.Join(home, ".config", "muse", "settings.json"), names: museServerNames})
-		}
-		for _, p := range upToRepo(o.Dir, ".mcp.json") {
-			files = append(files, ownMCPFile{path: p, names: museServerNames})
-		}
-	case workspace.MCPCodex:
-		user := codexConfigPath(o.ExtraEnv["CODEX_HOME"], os.Getenv)
-		if user != "" {
-			files = append(files, ownMCPFile{path: user, names: codexServerNames}, ownMCPFile{path: filepath.Join(filepath.Dir(user), "managed_config.toml"), names: codexServerNames})
-		}
-		files = append(files, ownMCPFile{path: "/etc/codex/managed_config.toml", names: codexServerNames})
-		for _, p := range upToRepo(o.Dir, filepath.Join(".codex", "config.toml")) {
-			files = append(files, ownMCPFile{path: p, names: codexServerNames})
-		}
-	case workspace.MCPOpenCode:
-		cfg := os.Getenv("XDG_CONFIG_HOME")
-		if !filepath.IsAbs(cfg) {
-			cfg = ""
-			if home, err := os.UserHomeDir(); err == nil && filepath.IsAbs(home) {
-				cfg = filepath.Join(home, ".config")
-			}
-		}
-		if cfg != "" {
-			for _, n := range []string{"config.json", "opencode.json", "opencode.jsonc"} {
-				files = append(files, ownMCPFile{path: filepath.Join(cfg, "opencode", n), names: openCodeServerNames})
-			}
-		}
-		for _, p := range upToRepo(o.Dir, "opencode.json", "opencode.jsonc", filepath.Join(".opencode", "opencode.json"), filepath.Join(".opencode", "opencode.jsonc")) {
-			files = append(files, ownMCPFile{path: p, names: openCodeServerNames})
-		}
-		l := startKind(o.Program).Launch()
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		if l.ModelConfigEnv != "" {
-			if p, err := d.serverEnvValue(ctx, l.ModelConfigEnv); err == nil && filepath.IsAbs(p) {
-				files = append(files, ownMCPFile{path: p, names: openCodeServerNames})
-			}
-		}
-		if l.ConfigContentEnv != "" {
-			if inline, err := d.serverEnvValue(ctx, l.ConfigContentEnv); err == nil && strings.TrimSpace(inline) != "" {
-				files = append(files, ownMCPFile{path: l.ConfigContentEnv + " in tmux's environment", inline: []byte(inline), names: openCodeServerNames})
-			}
-		}
-	}
+	k, names := startKind(o.Program), map[string]func([]byte) ([]string, error){
+		workspace.MCPMuse:     museServerNames,
+		workspace.MCPCodex:    codexServerNames,
+		workspace.MCPOpenCode: openCodeServerNames,
+	}[program]
 	own := map[string]string{}
+	if names == nil {
+		return own, ""
+	}
 	seen := map[string]bool{}
-	for _, f := range files {
+	_, places := d.settingsPlaces(k, settingsSet(k, *o), o.Dir)
+	for _, f := range slices.Concat(places, d.projectSettings(k, *o), d.envSettings(k, o.Dir)) {
 		if seen[f.path] {
 			continue
 		}
-		seen[f.path] = true
-		names, err := f.read()
+		data, err := f.text()
+		var found []string
+		if err == nil && len(data) > 0 {
+			found, err = names(data)
+		}
+		if err != nil && f.extra {
+			continue
+		}
 		if err != nil {
 			return nil, "Arbor can't read " + f.path + " to check that " + startKind(o.Program).Name + " has no server of the same name: " + err.Error()
 		}
-		for _, n := range names {
+		seen[f.path] = true
+		for _, n := range found {
 			if own[n] == "" {
 				own[n] = f.path
 			}
@@ -673,15 +638,17 @@ func (d *Desk) ownMCPServers(program string, o *StartOptions) (map[string]string
 	return own, ""
 }
 
-type ownMCPFile struct {
+type ownFile struct {
 	path   string
+	base   string
 	inline []byte
-	names  func([]byte) ([]string, error)
+	err    error
+	extra  bool
 }
 
-func (f ownMCPFile) read() ([]string, error) {
-	if f.inline != nil {
-		return f.names(f.inline)
+func (f ownFile) text() ([]byte, error) {
+	if f.inline != nil || f.err != nil {
+		return f.inline, f.err
 	}
 	file, err := os.OpenFile(f.path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
@@ -704,22 +671,33 @@ func (f ownMCPFile) read() ([]string, error) {
 	if len(bytes.TrimSpace(data)) == 0 {
 		return nil, nil
 	}
-	return f.names(data)
+	return data, nil
 }
 
-func upToRepo(dir string, names ...string) []string {
+func foldersUp(dir string, above programs.Above) []string {
 	var out []string
 	if dir == "" || !filepath.IsAbs(dir) {
 		return nil
 	}
 	for d := filepath.Clean(dir); ; d = filepath.Dir(d) {
-		for _, n := range names {
-			out = append(out, filepath.Join(d, n))
+		out = append(out, d)
+		if above == programs.AboveNone || filepath.Dir(d) == d {
+			return out
 		}
-		if _, err := os.Lstat(filepath.Join(d, ".git")); err == nil || filepath.Dir(d) == d {
+		if _, err := os.Lstat(filepath.Join(d, ".git")); err == nil && above == programs.AboveToRepo {
 			return out
 		}
 	}
+}
+
+func eachIn(folders, names []string) []string {
+	var out []string
+	for _, folder := range folders {
+		for _, n := range names {
+			out = append(out, filepath.Join(folder, n))
+		}
+	}
+	return out
 }
 
 func museServerNames(data []byte) ([]string, error) {

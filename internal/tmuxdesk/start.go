@@ -467,7 +467,7 @@ func (d *Desk) startChecked(outer context.Context, o StartOptions, name, program
 	}
 	o = d.withOwnEvents(ctx, d.withMail(o, name), name, program)
 	args := startArgs(name, program, o)
-	record, watch := startMCPPrint(o, args) != "", o.helpersHeld().claude != ""
+	record, watch := startMCPPrint(o, args) != "", o.helpersHeld().sideloaded()
 	call := args
 	if record || watch {
 		// The record goes on the pane the start made, named by the id tmux

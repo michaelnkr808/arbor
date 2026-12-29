@@ -17,6 +17,12 @@ const RoleWorker RoleKind = "worker"
 
 const WhenKey = "when"
 
+const (
+	ReplacesKey = "replaces"
+	ReplacesOwn = "own"
+	ReplacesOff = "off"
+)
+
 const MaxWhen = 300
 
 const WhenPlaceholder = "PLACEHOLDER: say in one line when to use this worker"
@@ -29,6 +35,22 @@ func (r Role) WhenLeft() bool {
 
 func WhenRefusal(shortName string) string {
 	return shortName + ": say when to use this worker first (Settings, Identities, the when line)"
+}
+
+func (r Role) TakesPlace() bool { return r.Kind == RoleWorker && r.Replaces == ReplacesOwn }
+
+func (r Role) IsOff() bool { return r.Kind == RoleWorker && r.Replaces == ReplacesOff }
+
+func (r Role) checkReplaces(seen bool) error {
+	switch {
+	case !seen:
+		return nil
+	case r.Kind != RoleWorker:
+		return errors.New("replaces only applies to kind: worker")
+	case r.Replaces != ReplacesOwn && r.Replaces != ReplacesOff:
+		return fmt.Errorf("replaces is %s (in place of each program's own worker) or %s (handed to no agent); leave the line out for a worker beside the program's own", ReplacesOwn, ReplacesOff)
+	}
+	return nil
 }
 
 func (r Role) checkWhen(seen bool) error {
@@ -48,6 +70,9 @@ func (r Role) checkWhen(seen bool) error {
 }
 
 func (r Role) checkWorker(seen map[string]bool) error {
+	if err := r.checkReplaces(seen[ReplacesKey]); err != nil {
+		return err
+	}
 	if err := r.checkWhen(seen[WhenKey]); err != nil || r.Kind != RoleWorker {
 		return err
 	}
@@ -68,8 +93,15 @@ func settleWhen(file, old, text string, to RoleKind) (changed, notice string, er
 		text, err = replaceHeaderLine(text, WhenKey, WhenPlaceholder)
 		return text, "Saved kind. Now say when to use it, on the when line", err
 	}
-	text, err = replaceHeaderLine(text, WhenKey, "")
-	return text, "Saved kind. Its when line went, as only a worker has one (the old file is in backups/identities)", err
+	if text, err = replaceHeaderLine(text, WhenKey, ""); err != nil {
+		return text, "", err
+	}
+	went := "when line went, as only a worker has one"
+	if was.Replaces != "" {
+		went = "when and replaces lines went, as only a worker has them"
+	}
+	text, err = replaceHeaderLine(text, ReplacesKey, "")
+	return text, "Saved kind. Its " + went + " (the old file is in backups/identities)", err
 }
 
 func takesNoEffort(program string) bool {
@@ -112,7 +144,7 @@ func readyWorker(r Role) bool { return r.Kind == RoleWorker && !r.WhenLeft() && 
 func WorkerRoles(roles []Role) []Role {
 	var out []Role
 	for _, r := range roles {
-		if readyWorker(r) {
+		if readyWorker(r) && !r.IsOff() {
 			out = append(out, r)
 		}
 	}
@@ -139,7 +171,22 @@ func (w *Workspace) RequestWorkerRole(name string) (Role, error) {
 
 type HelperWorker struct {
 	File, Worker, Slug, Name, When, Prompt, Model, Effort string
+	Native                                                []string
 }
+
+func (h HelperWorker) Called() []string {
+	if len(h.Native) > 0 {
+		return h.Native
+	}
+	return []string{h.Name}
+}
+
+func (h HelperWorker) Under(native []string) HelperWorker {
+	h.Native, h.Name = native, nativeNames(native)
+	return h
+}
+
+func nativeNames(native []string) string { return programs.JoinNames(native, "and") }
 
 func HelperCall(program, worker string) string {
 	give, slug := programs.ByID(program).Launch().Helpers, roleSlug(worker)
@@ -165,12 +212,33 @@ func FieldKeysOf(kind RoleKind) []string {
 
 type HelperLeft struct {
 	File, Worker, Why, Print string
-	Broken                   bool
+	Broken, Filled           bool
+	Native                   []string
+	Own, In, Other           string
+	Spare                    *HelperWorker
+}
+
+func (l HelperLeft) Line(program string) string {
+	name, in := programs.ByID(program).Name, ""
+	if l.In != "" {
+		in = " in " + l.In
+	}
+	switch native := nativeNames(l.Native); {
+	case native == "" || l.Filled:
+		return name + " has no subagent for the worker " + l.Worker + ": " + l.Why
+	case l.Other != "":
+		return "On " + name + ", " + l.Other + " takes the place of its own " + native + " instead, as it is made for " + name
+	case l.Own != "":
+		return "On " + name + in + ", Arbor hands over nothing as " + native + ": you have your own (" + l.Own + "), and yours is kept"
+	default:
+		return name + in + " keeps its own " + native + ", not your worker " + l.Worker + ": " + l.Why
+	}
 }
 
 type HelperAnswer struct {
 	Calls map[string]string
 	Left  map[string]HelperLeft
+	Kept  []HelperLeft
 	None  string
 }
 
@@ -200,13 +268,65 @@ func left(r Role, why string) HelperLeft {
 	return HelperLeft{File: r.File, Worker: cleanOneLine(r.Name, 40), Why: why}
 }
 
+func leftOn(program string, r Role, why string) HelperLeft {
+	l := left(r, why)
+	if r.TakesPlace() {
+		l.Native = programs.ByID(program).Launch().Helpers.Native
+	}
+	return l
+}
+
+func placeTaker(roles []Role, program string) (taker string, out []HelperLeft) {
+	var all, made []Role
+	for _, r := range WorkerRoles(roles) {
+		if !r.TakesPlace() || !r.FitsProgram(program) {
+			continue
+		}
+		if all = append(all, r); r.Backend != "" {
+			made = append(made, r)
+		}
+	}
+	first := made
+	if len(first) == 0 {
+		first = all
+	}
+	for _, r := range all {
+		if len(first) == 1 {
+			if r.File != first[0].File {
+				l := leftOn(program, r, "")
+				l.Other = cleanOneLine(first[0].Name, 40)
+				out = append(out, l)
+			}
+			continue
+		}
+		var others []string
+		for _, o := range first {
+			if o.File != r.File {
+				others = append(others, cleanOneLine(o.Name, 40))
+			}
+		}
+		out = append(out, leftOn(program, r, "the same place is asked for by "+programs.JoinNames(others, "and")+" too, so none of them gets it"+AskingWorks))
+	}
+	if len(first) == 1 {
+		taker = first[0].File
+	}
+	return taker, out
+}
+
 func helperRoles(roles []Role, program string) (use []Role, out []HelperLeft) {
 	if !programs.ByID(program).Has(programs.WorkerHelpers) {
 		return nil, nil
 	}
 	give, taken := programs.ByID(program).Launch().Helpers, map[string]string{}
+	taker, out := placeTaker(roles, program)
 	for _, r := range WorkerRoles(roles) {
 		if !r.FitsProgram(program) {
+			continue
+		}
+		if r.TakesPlace() {
+			if r.File == taker {
+				use = append(use, r)
+			}
 			continue
 		}
 		name := HelperCall(program, r.Name)
@@ -233,19 +353,29 @@ func (w *Workspace) HelperWorkers(program, userHome string) (use []HelperWorker,
 	if err != nil {
 		return nil, []HelperLeft{{Worker: "of any name", Why: "the identities can't be read: " + cleanOneLine(err.Error(), 100)}}
 	}
-	fit, named := helperRoles(roles, program)
+	unfit := map[string]error{}
+	for _, r := range WorkerRoles(roles) {
+		if r.TakesPlace() && r.FitsProgram(program) && programs.ByID(program).Has(programs.WorkerHelpers) {
+			if _, err := workerPrompt(r, userHome); err != nil {
+				unfit[r.File] = err
+			}
+		}
+	}
+	fit, named := helperRoles(slices.DeleteFunc(slices.Clone(roles), func(r Role) bool { return unfit[r.File] != nil }), program)
 	broken := map[string]bool{}
 	for _, r := range WorkerRoles(roles) {
 		if !r.FitsProgram(program) {
 			continue
 		}
 		if err := promptFileProblem(r, userHome); err != nil {
-			l := left(r, err.Error())
+			l := leftOn(program, r, err.Error())
 			l.Broken, broken[r.File] = true, true
 			out = append(out, l)
+		} else if unfit[r.File] != nil {
+			out = append(out, leftOn(program, r, unfit[r.File].Error()))
 		}
 	}
-	for _, l := range named {
+	for _, l := range spared(roles, named, program, userHome) {
 		if !broken[l.File] {
 			out = append(out, l)
 		}
@@ -254,15 +384,52 @@ func (w *Workspace) HelperWorkers(program, userHome string) (use []HelperWorker,
 		if broken[r.File] {
 			continue
 		}
-		prompt, err := workerPrompt(r, userHome)
+		h, err := helperWorker(r, program, userHome)
 		if err != nil {
-			out = append(out, left(r, err.Error()))
+			out = append(out, leftOn(program, r, err.Error()))
 			continue
 		}
-		on := r.WorkerOn(program)
-		use = append(use, HelperWorker{File: r.File, Worker: cleanOneLine(r.Name, 40), Slug: roleSlug(r.Name), Name: HelperCall(program, r.Name), When: cleanOneLine(r.When, MaxWhen), Prompt: prompt, Model: on.Model, Effort: on.Effort})
+		use = append(use, h)
 	}
 	return use, out
+}
+
+func helperWorker(r Role, program, userHome string) (HelperWorker, error) {
+	prompt, err := workerPrompt(r, userHome)
+	if err != nil {
+		return HelperWorker{}, err
+	}
+	on := r.WorkerOn(program)
+	h := HelperWorker{File: r.File, Worker: cleanOneLine(r.Name, 40), Slug: roleSlug(r.Name), Name: HelperCall(program, r.Name), When: cleanOneLine(r.When, MaxWhen), Prompt: prompt, Model: on.Model, Effort: on.Effort}
+	if r.TakesPlace() {
+		h = h.Under(programs.ByID(program).Launch().Helpers.Native)
+	}
+	return h, nil
+}
+
+func spared(roles []Role, named []HelperLeft, program, userHome string) []HelperLeft {
+	only := -1
+	for i, l := range named {
+		if l.Other == "" {
+			continue
+		}
+		if only >= 0 {
+			return named
+		}
+		only = i
+	}
+	if only < 0 {
+		return named
+	}
+	for _, r := range roles {
+		if r.File != named[only].File {
+			continue
+		}
+		if h, err := helperWorker(r, program, userHome); err == nil {
+			named[only].Spare = &h
+		}
+	}
+	return named
 }
 
 func promptFilePath(r Role, userHome string) string {
@@ -358,15 +525,49 @@ func (a HelperAnswers) Broken(r Role) string {
 	return ""
 }
 
+func placeGaps(a HelperAnswers, r Role) []string {
+	var out []string
+	for _, id := range RoleBackends() {
+		if !r.FitsProgram(id) {
+			continue
+		}
+		k, on := programs.ByID(id), a.On[id]
+		give := k.Launch().Helpers
+		if !k.Has(programs.WorkerHelpers) {
+			out = append(out, k.Name+" keeps its own worker: "+give.Keeps+". Asking Arbor for this one works there.")
+			continue
+		}
+		if on.None != "" {
+			out = append(out, HelperLeft{Worker: cleanOneLine(r.Name, 40), Native: give.Native, Why: on.None}.Line(id)+".")
+			continue
+		}
+		for _, l := range on.Kept {
+			if l.File == r.File {
+				out = append(out, l.Line(id)+".")
+			}
+		}
+		if on.Calls[r.File] != "" && give.Copies != "" {
+			out = append(out, "On "+k.Name+", "+give.Copies+".")
+		}
+	}
+	return out
+}
+
 func HelperGaps(a HelperAnswers, r Role) []string {
 	if r.Kind != RoleWorker || !readyWorker(r) {
 		return nil
+	}
+	if r.IsOff() {
+		return []string{"It is off: each program uses its own worker, and no agent is handed this one. Asking Arbor for it by name works."}
 	}
 	if !a.Knows(r) {
 		return []string{"Arbor is checking which programs get it as a subagent."}
 	}
 	if why := a.Broken(r); why != "" {
 		return []string{"No program gets it as a subagent, and asking Arbor for it is refused: " + why + "."}
+	}
+	if r.TakesPlace() {
+		return placeGaps(a, r)
 	}
 	var out []string
 	switch {
