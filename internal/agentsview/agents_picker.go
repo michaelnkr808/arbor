@@ -783,10 +783,9 @@ func startsAsAgent(r workspace.Role) bool {
 func (m *State) BuildIdentities(roles []workspace.Role) []AgentChoice {
 	var out []AgentChoice
 	listed := map[int]bool{} // roles index -> a line was made for it
-	worker, _ := workspace.WorkerOf(roles)
 	for _, slot := range workspace.ArrangeRoles(roles) {
 		role := roles[slot.Index]
-		if !startsAsAgent(role) && (role.File != worker.File || !role.HasPlaceLine()) {
+		if !startsAsAgent(role) && (!role.IsTheWorker() || !role.HasPlaceLine()) {
 			continue
 		}
 		choice := roleChoice(role)

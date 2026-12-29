@@ -759,9 +759,8 @@ func (w *Workspace) Crafts() []Craft {
 		return nil
 	}
 	var out []Craft
-	worker, _ := WorkerOf(roles)
 	for _, r := range roles {
-		if (r.Kind == RoleAgent || r.Kind == RoleHeadless || r.IsOff() && r.File == worker.File) && !notACraft(r.Name) {
+		if (r.Kind == RoleAgent || r.Kind == RoleHeadless || r.IsOff() && r.IsTheWorker()) && !notACraft(r.Name) {
 			out = append(out, Craft{Name: CleanTeamName(r.Name), Path: w.RolePath(r.File)})
 		}
 	}

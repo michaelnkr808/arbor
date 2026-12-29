@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -12,6 +13,8 @@ import (
 const (
 	WorkerName = "Worker"
 	workerFile = "worker.md"
+
+	maxWorkerNames = 99
 )
 
 const oldStarterWorker = `---
@@ -27,39 +30,51 @@ func starterWorker() Role {
 	return r
 }
 
-func WorkerOf(roles []Role) (Role, bool) {
-	r, ok := FindRole(roles, WorkerName)
-	return r, ok && (r.Kind == RoleWorker || r.Kind == RoleHeadless)
-}
+func (r Role) IsTheWorker() bool { return r.File == workerFile && r.Kind == RoleWorker }
 
 func (r Role) HasPlaceLine() bool { return r.Kind == RoleWorker && r.Replaces != "" }
 
-func (r Role) isTheOne() bool { return r.HasPlaceLine() && strings.EqualFold(r.Name, WorkerName) }
-
 func (r Role) madeFor() string {
-	if r.TakesPlace() && r.isTheOne() {
+	if r.TakesPlace() && r.IsTheWorker() {
 		return ""
 	}
 	return r.Backend
 }
 
+func AtWorkerFile(roles []Role) (Role, bool) {
+	i := slices.IndexFunc(roles, func(r Role) bool { return r.File == workerFile })
+	if i < 0 {
+		return Role{}, false
+	}
+	return roles[i], true
+}
+
 func NoWorkerFile(roles []Role, problems []RoleProblem) bool {
-	_, found := FindRole(roles, WorkerName)
+	_, found := AtWorkerFile(roles)
 	return !found && !slices.ContainsFunc(problems, func(p RoleProblem) bool { return p.File == workerFile })
 }
 
-func NamedWorker(roles []Role) (Role, bool) {
-	r, found := FindRole(roles, WorkerName)
-	_, can := WorkerOf(roles)
-	return r, found && !can
+func workerIsOff(r Role) error {
+	name := cleanOneLine(r.Name, 40)
+	return errors.New(name + " is off, so it is not one an agent starts as: the owner can turn it on, on Arbor's Identities page (Enter on " + name + ", in place of each program's own: yes)")
 }
 
-func workerIsOff() error {
-	return errors.New(WorkerName + " is off, so it is not one an agent starts as: the owner can turn it on, on Arbor's Identities page (Enter on Worker, in place of each program's own: yes)")
-}
-
-func (w *Workspace) CreateWorker() error {
-	return w.createRoleFile(workerFile, WorkerName, exampleRoles[workerFile])
+func (w *Workspace) CreateWorker() (name string, taken, err error) {
+	name = WorkerName
+	for n := 2; ; n++ {
+		text, err := replaceHeaderLine(exampleRoles[workerFile], "name", name)
+		if err != nil {
+			return "", nil, err
+		}
+		err = w.createRoleFile(workerFile, name, text)
+		if !errors.Is(err, ErrRoleNameTaken) || n > maxWorkerNames {
+			return name, taken, err
+		}
+		if taken == nil {
+			taken = err
+		}
+		name = fmt.Sprintf("%s %d", WorkerName, n)
+	}
 }
 
 func (r Role) TurnChanges() []string {

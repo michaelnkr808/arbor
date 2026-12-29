@@ -223,6 +223,10 @@ func FindRole(roles []Role, name string) (Role, bool) {
 				return r, true
 			}
 		}
+		if r, ok := formerRole(roles, name); ok {
+			return r, true
+		}
+		name = "worker"
 	}
 	return formerRole(roles, name)
 }

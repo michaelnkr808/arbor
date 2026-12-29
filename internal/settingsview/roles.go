@@ -259,8 +259,8 @@ func (t *rolesTab) entries() []roleEntry {
 	workerFirst(visible, rootOf, workerAt)
 	var out []roleEntry
 	for _, g := range []identityGroup{groupAgents, groupWorkers, groupJobs, groupReviews} {
-		_, named := workspace.NamedWorker(t.roles)
-		if g == groupWorkers && t.canMakeWorker && (named || workspace.NoWorkerFile(t.roles, t.problems)) {
+		_, other := t.otherKind()
+		if g == groupWorkers && t.canMakeWorker && (other || workspace.NoWorkerFile(t.roles, t.problems)) {
 			out = append(out, roleEntry{group: g, kind: entryNoWorker, idx: -1, parent: -1})
 		}
 		for _, e := range visible {
@@ -1428,6 +1428,9 @@ func (s *State) renameRole(h Host, name string) {
 	ws := h.Workspace()
 	old := tab.renameOf
 	file := slug + ".md"
+	if slices.ContainsFunc(tab.roles, func(r workspace.Role) bool { return r.File == old && r.IsTheWorker() }) {
+		file = old
+	}
 	err := ws.RenameRole(old, file, name)
 	switch {
 	case errors.Is(err, workspace.ErrRoleExists):
@@ -1446,23 +1449,27 @@ func (s *State) renameRole(h Host, name string) {
 }
 
 func nameTaken(err error, name string) string {
+	why, or := nameWhy(err, name)
+	return why + ". Pick another name" + or
+}
+
+func nameWhy(err error, name string) (why, or string) {
+	upper := func(s string) string { return strings.ToUpper(s[:1]) + s[1:] }
 	var former workspace.FormerNameError
 	if errors.As(err, &former) {
 		if former.Agent != "" {
-			why := former.Why()
-			return strings.ToUpper(why[:1]) + why[1:] + ". Pick another name, or give that agent another identity (:close it, then i)"
+			return upper(former.Why()), ", or give that agent another identity (:close it, then i)"
 		}
-		return "The identity " + common.CleanLine(former.Now, 30) + " was called " + common.CleanLine(name, 30) + " before, and agents may still have that name. Pick another name"
+		return "The identity " + common.CleanLine(former.Now, 30) + " was called " + common.CleanLine(name, 30) + " before, and agents may still have that name", ""
 	}
 	var has workspace.RoleNameError
 	if errors.As(err, &has) {
 		if !strings.EqualFold(has.Name, has.By) {
-			why := has.Why()
-			return strings.ToUpper(why[:1]) + why[1:] + ". Pick another name"
+			return upper(has.Why()), ""
 		}
-		return "An identity is already called " + common.CleanLine(name, 30) + " (" + has.File + "). Pick another name"
+		return "An identity is already called " + common.CleanLine(name, 30) + " (" + has.File + ")", ""
 	}
-	return "An identity is already called " + common.CleanLine(name, 30) + ". Pick another name"
+	return "An identity is already called " + common.CleanLine(name, 30), ""
 }
 
 // variantParentName is the name of the role r is a variant of, "(missing)"

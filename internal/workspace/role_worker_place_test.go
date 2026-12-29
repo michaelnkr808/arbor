@@ -27,7 +27,7 @@ func starterHome(t *testing.T) *Workspace {
 func workerNow(t *testing.T, w *Workspace) Role {
 	t.Helper()
 	roles, problems, err := w.LoadRoles()
-	r, ok := WorkerOf(roles)
+	r, ok := AtWorkerFile(roles)
 	if err != nil || !ok || len(problems) != 0 {
 		t.Fatalf("%+v %v %v", roles, problems, err)
 	}
@@ -206,13 +206,13 @@ func TestTheOldNameFindsTheWorkerAndADeletedOneCanBeMadeAgain(t *testing.T) {
 	if roles, problems, _ = w.LoadRoles(); !NoWorkerFile(roles, problems) {
 		t.Fatal("a deleted worker came back by itself")
 	}
-	if err := w.CreateWorker(); err != nil {
-		t.Fatal(err)
+	if name, taken, err := w.CreateWorker(); err != nil || taken != nil || name != WorkerName {
+		t.Fatal(name, taken, err)
 	}
 	if r := workerNow(t, w); !r.IsOff() {
 		t.Errorf("%+v", r)
 	}
-	if err := w.CreateWorker(); err == nil {
+	if _, _, err := w.CreateWorker(); err == nil {
 		t.Error("made twice")
 	}
 }

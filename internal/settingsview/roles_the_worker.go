@@ -12,7 +12,7 @@ import (
 )
 
 type WorkerFiles interface {
-	CreateWorker() error
+	CreateWorker() (name string, taken, err error)
 	TurnIntoWorker(file string) (notice string, err error)
 }
 
@@ -26,12 +26,18 @@ const (
 	turnHint      = "This file is not the one Worker yet, which can take the place of each program's own helper. t turns it into that, and shows what would change first."
 )
 
-func (t *rolesTab) worker() (workspace.Role, bool) { return workspace.WorkerOf(t.roles) }
-
-func (t *rolesTab) isTheWorker(r workspace.Role) bool {
-	w, ok := t.worker()
-	return ok && w.File == r.File && r.HasPlaceLine()
+func (t *rolesTab) worker() (workspace.Role, bool) {
+	r, ok := workspace.AtWorkerFile(t.roles)
+	return r, ok && (r.IsTheWorker() || r.Kind == workspace.RoleHeadless)
 }
+
+func (t *rolesTab) otherKind() (workspace.Role, bool) {
+	r, found := workspace.AtWorkerFile(t.roles)
+	_, can := t.worker()
+	return r, found && !can
+}
+
+func (t *rolesTab) isTheWorker(r workspace.Role) bool { return r.IsTheWorker() && r.HasPlaceLine() }
 
 func (t *rolesTab) canTurn(r workspace.Role) bool {
 	w, ok := t.worker()
@@ -131,19 +137,19 @@ func theWorkerLines(answers workspace.HelperAnswers, roles []workspace.Role, r w
 
 func (t *rolesTab) noWorkerPane() (lines []ui.PageLine, key string) {
 	lines = []ui.PageLine{{Text: workspace.WorkerName, Style: ui.PageHead}, {}, {Text: offWords(t.roles, workspace.Role{})}}
-	named, ok := workspace.NamedWorker(t.roles)
+	other, ok := t.otherKind()
 	if !ok {
 		return append(lines, ui.PageLine{Text: "There is no file for the Worker. ↵ makes it, still off."}), "↵ make it"
 	}
 	return append(lines,
-		ui.PageLine{Text: "Your " + common.CleanLine(named.File, 40) + " has this name and is of kind " + string(named.Kind) + ", so it can't be the Worker that agents are handed."},
+		ui.PageLine{Text: "Your " + common.CleanLine(other.File, 40) + " is an identity of kind " + string(other.Kind) + ", so it can't be the Worker that agents are handed."},
 		ui.PageLine{Text: "t makes it the Worker, and shows what would change first. To keep it as it is too, make a variant of it before that (v on its own row)."}), "t make it the Worker"
 }
 
 func (t *rolesTab) toTurn(sel RoleRow) (workspace.Role, bool) {
 	if sel.NoWorker {
-		named, ok := workspace.NamedWorker(t.roles)
-		return named, ok && t.canMakeWorker
+		other, ok := t.otherKind()
+		return other, ok && t.canMakeWorker
 	}
 	if sel.Role == nil {
 		return workspace.Role{}, false
@@ -157,14 +163,19 @@ func (s *State) makeWorker(h Host) {
 	if !ok {
 		return
 	}
-	if err := files.CreateWorker(); err != nil {
-		tab.message = notMade(err, "worker.md", workspace.WorkerName)
+	name, taken, err := files.CreateWorker()
+	if err != nil {
+		tab.message = notMade(err, "worker.md", name)
 		return
 	}
 	s.reloadRoles(h, "")
 	if w, ok := tab.worker(); ok {
 		s.reloadRoles(h, w.File)
 		tab.mode, tab.formRow = RoleForm, 0
+	}
+	if taken != nil {
+		why, _ := nameWhy(taken, workspace.WorkerName)
+		h.Notice("The Worker is called " + name + " here. " + why)
 	}
 }
 
