@@ -316,10 +316,10 @@ func PageTitle(name, extra string, width int) string {
 	return ThemePad(ansi.Truncate(s, width, "…"), width, "")
 }
 
-// RenderPage draws a page's body under its title line: the text in a box
-// the whole width, height rows in all (the title line included).
 const PageBodyX, PageBodyY = 1, 2
 
+// RenderPage draws a page's body under its title line: the text in a box
+// the whole width, height rows in all (the title line included).
 func RenderPage(name, extra, text string, width, height int) string {
 	inner := max(1, width-2)
 	boxH := max(1, height-3)

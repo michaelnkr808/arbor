@@ -48,7 +48,6 @@ import (
 // runs again every pipelineEvery; a commit time is read again at most every
 // pipelineCommitEvery per work tree.
 
-// pipelineState is the page's own memory. It is never saved.
 type pipeClick struct {
 	aimed bool
 	box   string
@@ -67,6 +66,7 @@ func (h pipeHit) layout() string {
 	return h.page.Layout()
 }
 
+// pipelineState is the page's own memory. It is never saved.
 type pipelineState struct {
 	hit     pipeHit
 	click   pipeClick
