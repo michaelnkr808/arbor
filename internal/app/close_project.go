@@ -867,10 +867,10 @@ func (m *Model) closeLogWhy(project, who, why string) {
 		_ = m.logEventIn(project, whole)
 		return
 	}
-	before, _ := closeRemedy(why)
+	at, _ := closeRemedyAt(why)
 	for _, part := range []struct{ head, text string }{
-		{who + ": ", before},
-		{who + ", what to do: ", strings.TrimLeft(why[len(before):], ":;. (")},
+		{who + ": ", why[:at]},
+		{who + ", what to do: ", strings.TrimLeft(why[at:], ":;,. (")},
 	} {
 		if part.text == "" {
 			continue

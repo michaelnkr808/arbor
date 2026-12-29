@@ -15,58 +15,93 @@ import (
 
 const closeLeftReadOnHome = "Home (" + homeOpenKey + ") keeps this until you have read it there"
 
+const closeOnceSettled = "once that is settled, :close NAME"
+
 type closeLeft struct {
 	name, why, todo string
 }
 
 func closeLeftOf(name, why string, unsent bool) closeLeft {
 	l := closeLeft{name: name, why: closeWhyShort(why)}
+	_, todo := closeRemedy(closeWhyInner(why))
 	switch {
 	case unsent:
 		l.why, l.todo = "its box has unsent text", "send or clear it, then :close NAME"
 	case strings.Contains(why, ":close"):
-		if l.why, l.todo, _ = strings.Cut(why, "; "); l.todo == "" {
+		if l.why, l.todo, _ = strings.Cut(why, "; "); l.todo == "" || strings.HasPrefix(l.todo, "nothing was ") {
 			l.why, l.todo = closeRemedy(why)
 		}
 	case closeNeverSettles(why):
 		l.why = why
+	case todo != "":
+		l.todo = todo
 	case strings.Contains(l.why, "waiting for you"), strings.Contains(l.why, "waiting on a startup question"):
 		l.todo = "answer it, then :close NAME"
 	case strings.Contains(l.why, "working"):
 		l.todo = ":close NAME once it is idle"
 	default:
-		if _, l.todo = closeRemedy(closeWhyInner(why)); l.todo == "" {
-			l.todo = "once that is settled, :close NAME"
-		}
+		l.todo = closeOnceSettled
 	}
 	return l
 }
 
-var closeRemedies = []string{"quit it in ", "look at its pane", "send it yourself", "clear it ", "open the ", "answer it first", "enter opens it"}
+var closeRemedies = strings.Fields("quit look send clear open answer rename give pick start try wait run end press show Enter if w :autopilot")
 
-func closeRemedy(why string) (before, todo string) {
+func closeStartsRemedy(s string) bool {
+	word, _, ok := strings.Cut(s, " ")
+	return ok && slices.ContainsFunc(closeRemedies, func(r string) bool { return strings.EqualFold(r, word) })
+}
+
+func closeRemedyAt(why string) (at int, said string) {
+	if strings.HasPrefix(why, "try again ") {
+		said, _, _ = strings.Cut(why, ": ")
+		return 0, said
+	}
 	for i := range why {
-		for _, sep := range []string{"; ", ": ", ". ", " ("} {
+		for _, sep := range []string{"; ", ": ", ". ", " (", ", try again"} {
 			rest, ok := strings.CutPrefix(why[i:], sep)
-			if !ok || !slices.ContainsFunc(closeRemedies, func(r string) bool { return strings.HasPrefix(strings.ToLower(rest), r) }) {
+			if sep == ", try again" && ok {
+				rest = "try again" + rest
+			}
+			if !ok || !closeStartsRemedy(rest) {
 				continue
 			}
 			if sep == " (" {
 				rest, _, _ = strings.Cut(rest, ")")
+				return i, rest
 			}
 			rest, _, _ = strings.Cut(rest, "; ")
-			rest, _, _ = strings.Cut(rest, ". ")
-			rest = strings.TrimSuffix(rest, ", then try again")
-			if !strings.HasPrefix(rest, "Enter ") {
-				rest = strings.ToLower(rest[:1]) + rest[1:]
+			if end := strings.Index(rest, ". "); end >= 0 && !closeStartsRemedy(rest[end+2:]) {
+				rest = rest[:end]
 			}
-			if !slices.ContainsFunc([]string{":close", "close it again", "start it again"}, func(done string) bool { return strings.Contains(rest, done) }) {
-				rest += ", then :close NAME"
+			if strings.Count(rest, ")") > strings.Count(rest, "(") {
+				rest, _, _ = strings.Cut(rest, ")")
 			}
-			return why[:i], rest
+			return i, strings.TrimSuffix(rest, ", so it will not guess one")
 		}
 	}
-	return why, ""
+	return len(why), ""
+}
+
+func closeRemedy(why string) (before, todo string) {
+	at, todo := closeRemedyAt(why)
+	if todo == "" {
+		return why, ""
+	}
+	if before = why[:at]; at == 0 {
+		before = strings.TrimPrefix(why[len(todo):], ": ")
+	}
+	if strings.Count(before, "(") > strings.Count(before, ")") {
+		before += ")"
+	}
+	if !strings.HasPrefix(todo, "Enter ") {
+		todo = strings.ToLower(todo[:1]) + todo[1:]
+	}
+	todo = strings.ReplaceAll(todo, "try again", ":close NAME")
+	if !slices.ContainsFunc([]string{":close", "close it again", "start it again"}, func(done string) bool { return strings.Contains(todo, done) }) {
+		todo += ", then :close NAME"
+	}
+	return before, todo
 }
 
 func closeNeverSettles(why string) bool {
@@ -269,10 +304,16 @@ func (p *closePage) home(head, project, whole string, left []closeLeft, width in
 			said += "; and " + strconv.Itoa(more) + " more: a key shows them"
 		}
 		if lines := ui.WrapNote(said, width, closeAllNoteRows+1); len(lines) <= closeAllNoteRows && closeTodoFits(left[p.from:p.next], width) || p.next == p.from+1 {
-			return append(lines[:min(len(lines), closeAllNoteRows)], closeTodoLines(left[p.from:p.next], width, closeAllNoteRows)...)
+			rows := closeAllNoteRows
+			if p.next == p.from+1 {
+				rows = closeOneTodoRows
+			}
+			return append(lines[:min(len(lines), closeAllNoteRows)], closeTodoLines(left[p.from:p.next], width, rows)...)
 		}
 	}
 }
+
+const closeOneTodoRows = 12
 
 func closeTodoFits(left []closeLeft, width int) bool {
 	lines := closeTodoLines(left, width, closeAllNoteRows)

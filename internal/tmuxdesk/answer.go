@@ -2779,8 +2779,9 @@ var ErrCommandMenu = errors.New("Claude's command menu does not put it first, so
 // an agent that asks something is not waited for. Otherwise the error is
 // ErrLeftInBox (also ErrScreenChanged) when no Enter was pressed,
 // ErrCommandMenu for a menu that highlights something else, and
-// ErrEnterPressed for everything that goes wrong after the first Enter: the
-// command may have run. A cancelled ctx stops it before each Enter. Every
+// ErrEnterPressed for everything that goes wrong from the first Enter on, a
+// failed send of it too (tmux may have delivered it): the command may have
+// run. A cancelled ctx stops it before each Enter. Every
 // error once the command's keys were sent is also ErrPasteTried: it may have
 // been typed.
 func (d *Desk) SlashCommand(ctx context.Context, t Target, command string) error {
@@ -2856,8 +2857,10 @@ func (d *Desk) commandEnter(ctx context.Context, pane string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	_, err := d.tmux(ctx, d.Timeout, "send-keys", "-t", pane, "Enter")
-	return err
+	if _, err := d.tmux(ctx, d.Timeout, "send-keys", "-t", pane, "Enter"); err != nil {
+		return enterTried{err}
+	}
+	return nil
 }
 
 // commandScreen is what commandBox read of Claude's input box.
