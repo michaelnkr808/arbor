@@ -129,19 +129,8 @@ func TestAClickBesideThePipelineBoxesDoesNothing(t *testing.T) {
 	}
 }
 
-func TestPipelineClicksAreRefusedWhileABoxIsPickedUpOrSomethingIsTyped(t *testing.T) {
+func TestPipelineClicksAreRefusedWhileSomethingIsAskedOrTyped(t *testing.T) {
 	for name, hold := range map[string]func(t *testing.T, m *Model){
-		"picked up": func(t *testing.T, m *Model) {
-			team := pipeBoxIDs(t, m)
-			for _, n := range team {
-				m.pipe.box = n.ID
-				diaKey(m, "s")
-				if m.pipe.pick != "" {
-					return
-				}
-			}
-			t.Fatal("no box could be picked up")
-		},
 		"the : line": func(t *testing.T, m *Model) {
 			diaKey(m, ":")
 		},
@@ -171,6 +160,58 @@ func TestPipelineClicksAreRefusedWhileABoxIsPickedUpOrSomethingIsTyped(t *testin
 			if keys := leftClick(m, c[0], c[1]); len(keys) != 0 || m.pipe.box != was || m.pipe.pick != pick || m.one.overlay != overlay {
 				t.Fatalf("%s: a click at %v gave %v and selected %q", name, c, keys, m.pipe.box)
 			}
+		}
+	}
+}
+
+func pipePickUp(t *testing.T, m *Model) {
+	t.Helper()
+	for _, n := range pipeBoxIDs(t, m) {
+		m.pipe.box = n.ID
+		diaKey(m, "s")
+		if m.pipe.pick != "" {
+			m.View()
+			return
+		}
+	}
+	t.Fatal("no box could be picked up")
+}
+
+func TestWithAPipelineBoxPickedUpOnlyEscAndTheTitleAnswerAClick(t *testing.T) {
+	sc := pipeClickScene(t, 220, 40)
+	m := sc.m
+	before := m.View()
+	var newKeys [][2]int
+	for _, part := range []string{"d done list", "[ ] other", "] other"} {
+		x, y := cellOf(t, m, part)
+		newKeys = append(newKeys, [2]int{x, y})
+	}
+	pipePickUp(t, m)
+	was, pick := m.pipe.box, m.pipe.pick
+	unchanged := func(what string, keys []tea.KeyMsg) {
+		t.Helper()
+		if len(keys) != 0 || m.pipe.box != was || m.pipe.pick != pick || m.pipe.doneOpen || m.one.overlay != ovPipeline {
+			t.Fatalf("%s gave %v: box %q, picked %q", what, keys, m.pipe.box, m.pipe.pick)
+		}
+	}
+	for _, n := range pipeBoxIDs(t, m) {
+		x, y := pipeBoxCell(t, m, n.ID)
+		unchanged("a click on the box "+n.Name, leftClick(m, x, y))
+	}
+	after := m.frame
+	for _, c := range newKeys {
+		m.frame = before
+		unchanged("a click on a key still drawn from before the pick", leftClick(m, c[0], c[1]))
+	}
+	m.frame = after
+	for _, part := range []string{"Esc put it back", "arbor › "} {
+		if m.pipe.pick == "" {
+			pipePickUp(t, m)
+		}
+		x, y := cellOf(t, m, part)
+		keys := clickAndPress(m, x, y)
+		if len(keys) != 1 || keys[0].Type != tea.KeyEsc || m.pipe.pick != "" || m.one.overlay != ovPipeline {
+			t.Fatalf("a click on %q gave %v: picked %q\n%s", part, keys, m.pipe.pick, oneScreenText(m))
 		}
 	}
 }

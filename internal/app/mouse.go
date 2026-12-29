@@ -48,7 +48,7 @@ func (m *Model) mouseClick(x, y int) tea.Cmd {
 		if y == 0 && strings.HasPrefix(m.frameLine(0), " arbor › ") {
 			return sendKey(tea.KeyMsg{Type: tea.KeyEsc})
 		}
-		if m.onPipeline() {
+		if m.pipelineClicks() {
 			return m.clickPipeline(x, y)
 		}
 	case m.listClickable():
@@ -58,7 +58,7 @@ func (m *Model) mouseClick(x, y int) tea.Cmd {
 }
 
 var stopsMouse = keysOfKind(kindAsk).plus(ofRemote).plus(ofPicker).plus(ofReview).plus(ofPrompt).
-	with(holdPipelineSwap, holdLabel, holdFoldKey, holdDiffGone, holdLine, holdReply, holdNoteBox, holdDiffKeys, holdFoldPane)
+	with(holdLabel, holdFoldKey, holdDiffGone, holdLine, holdReply, holdNoteBox, holdDiffKeys, holdFoldPane)
 
 func (m *Model) mouseCalm() bool { return !m.anyHolds(stopsMouse) }
 
@@ -83,13 +83,15 @@ func (m *Model) onPipeline() bool {
 	return m.pageOpen() && m.one.overlay == ovPipeline && !m.helpOpen && !m.switcherOpen()
 }
 
+func (m *Model) pipelineClicks() bool { return m.onPipeline() && !m.holds(holdPipelineSwap) }
+
 func (m *Model) clickedHint(line string, x int) (tea.KeyMsg, bool) {
 	if m.statusMessage() != "" || m.pendingKeys() != "" || m.closeLine() != "" || m.agents.StatusNote() != "" {
 		return tea.KeyMsg{}, false
 	}
 	word := hintWordAt(line, x)
 	k, ok := clickKeys[word]
-	if !ok && m.onPipeline() {
+	if !ok && m.pipelineClicks() {
 		switch {
 		case word == "d":
 			k, ok = runeKey(word), true
