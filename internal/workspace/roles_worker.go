@@ -157,7 +157,10 @@ func (w *Workspace) RequestWorkerRole(name string) (Role, error) {
 		return Role{}, err
 	}
 	r, ok := FindRole(roles, strings.TrimSpace(name))
-	if !ok || r.Kind != RoleWorker || r.IsOff() && r.isTheOne() {
+	if ok && r.IsOff() && r.isTheOne() {
+		return Role{}, workerIsOff()
+	}
+	if !ok || r.Kind != RoleWorker {
 		return w.requestCraftAmong(name, slices.DeleteFunc(roles, func(r Role) bool { return r.Kind == RoleWorker && !readyWorker(r) }), RoleKind.startsAgents)
 	}
 	switch short := cleanOneLine(r.Name, 40); {

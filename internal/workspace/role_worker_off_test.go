@@ -50,6 +50,11 @@ func TestTheWorkerCanBeAskedForOnlyWhileItIsOn(t *testing.T) {
 			}
 		}
 	}
+	left := newWS(t)
+	writeRole(t, left, "worker.md", "---\nname: Worker\nkind: worker\nwhen: "+WhenPlaceholder+"\nreplaces: off\nbackend: codex\n---\nDo it.\n")
+	if _, err := left.RequestWorkerRole("Worker"); err == nil || !strings.Contains(err.Error(), "Worker is off") {
+		t.Errorf("not finished: %v", err)
+	}
 	if _, err := w.RequestWorkerRole("nobody"); err == nil || strings.Contains(err.Error(), "Worker") {
 		t.Errorf("the off Worker is offered: %v", err)
 	}
