@@ -317,6 +317,10 @@ func closeMaybeWhy(err error) string {
 		return "the agent ended as it went in, so it is on the shell's line in its pane"
 	case errors.Is(err, tmuxdesk.ErrEndedWhilePasting):
 		return "the agent ended as it went in, so the shell in its pane may have it"
+	case errors.Is(err, tmuxdesk.ErrStoppedAtShell):
+		return "the agent was stopped as it went in, so it is on the shell's line in its pane"
+	case errors.Is(err, tmuxdesk.ErrStoppedWhileTyping):
+		return "the agent was stopped as it went in, so the shell in its pane may have it"
 	case errors.Is(err, tmuxdesk.ErrPasteUnknown):
 		return "Arbor could not tell whether the agent still ran after it went in"
 	case errors.As(err, &failed):
