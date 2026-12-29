@@ -1475,10 +1475,16 @@ func (g segs) render(width int) string {
 	return b.String()
 }
 
+type outSpan struct {
+	id       string
+	from, to int
+}
+
 type outLine struct {
 	g     segs
 	id    string
 	marks []mark
+	spans []outSpan
 }
 
 func outChips(t pipeline.Team, id string) segs {
@@ -1570,19 +1576,21 @@ func renderTeamOutline(v TeamView, width, height int) []string {
 		}
 		g.add(" ── ", fcNeeds)
 		marks := []mark{{a: pipeline.YouID, from: 1, to: you - 1}, {a: n.ID, b: askWire, from: g.width() - 1, to: you}}
+		from := g.width()
 		g = append(g, outNodeName(n)...)
+		spans := []outSpan{{pipeline.YouID, 1, you - 1}, {n.ID, from, g.width()}}
 		g.add("  "+OneLine(e.Label), fcText)
 		id := ""
 		if len(asks) == 0 {
 			id = pipeline.YouID
 		}
-		asks = append(asks, outLine{g: g, id: id, marks: marks})
+		asks = append(asks, outLine{g: g, id: id, marks: marks, spans: spans})
 	}
 	if len(asks) == 0 {
 		var g segs
 		g.add(" ◇ you  ", fcDim)
 		g.add(youWords(v.Team, width-g.width()), fcDim)
-		asks = append(asks, outLine{g: g, id: pipeline.YouID})
+		asks = append(asks, outLine{g: g, id: pipeline.YouID, spans: []outSpan{{pipeline.YouID, 1, g.width()}}})
 	}
 	asks = append(asks, outLine{})
 	var team []outLine
@@ -1621,7 +1629,7 @@ func renderTeamOutline(v TeamView, width, height int) []string {
 		if a := shortAge(now, top.Since); a != "" {
 			g.add("  "+a, fcDim)
 		}
-		team = append(team, outLine{g: g, id: top.ID})
+		team = append(team, outLine{g: g, id: top.ID, spans: []outSpan{{top.ID, 1, g.width()}}})
 	}
 	for i, l := range lanes {
 		last := i == len(lanes)-1
@@ -1633,6 +1641,7 @@ func renderTeamOutline(v TeamView, width, height int) []string {
 		g := segs{{branch, fcBorder}}
 		g = append(g, label(e, l.head.ID)...)
 		marks := []mark{{a: top.ID, b: l.head.ID, from: 0, to: g.width() - 1}}
+		named := g.width()
 		g = append(g, outPickedName(v, l.head)...)
 		if l.head.Tone == pipeline.ToneNeeds {
 			g.add("  asks you", fcNeeds)
@@ -1642,8 +1651,9 @@ func renderTeamOutline(v TeamView, width, height int) []string {
 			g.add("  live", fcDim)
 		}
 		from := g.width()
+		spans := []outSpan{{l.head.ID, named, from}}
 		g = append(g, outChips(t, l.head.ID)...)
-		team = append(team, outLine{g: g, id: l.head.ID, marks: append(marks, chipMarks(steps, l.head.ID, from, g.width()-1)...)})
+		team = append(team, outLine{g: g, id: l.head.ID, marks: append(marks, chipMarks(steps, l.head.ID, from, g.width()-1)...), spans: spans})
 		for j, k := range l.kids {
 			kb := "    └"
 			if j < len(l.kids)-1 {
@@ -1653,6 +1663,7 @@ func renderTeamOutline(v TeamView, width, height int) []string {
 			kg := segs{{cont, fcBorder}, {kb, fcBorder}}
 			kg = append(kg, label(ke, k.ID)...)
 			marks := []mark{{a: l.head.ID, b: k.ID, from: 4, to: kg.width() - 1}}
+			named := kg.width()
 			kg = append(kg, outPickedName(v, k)...)
 			if k.Tone == pipeline.ToneNeeds {
 				kg.add("  asks you", fcNeeds)
@@ -1660,8 +1671,9 @@ func renderTeamOutline(v TeamView, width, height int) []string {
 				kg.add("  live", fcDim)
 			}
 			from := kg.width()
+			spans := []outSpan{{k.ID, named, from}}
 			kg = append(kg, outChips(t, k.ID)...)
-			team = append(team, outLine{g: kg, id: k.ID, marks: append(marks, chipMarks(steps, k.ID, from, kg.width()-1)...)})
+			team = append(team, outLine{g: kg, id: k.ID, marks: append(marks, chipMarks(steps, k.ID, from, kg.width()-1)...), spans: spans})
 		}
 	}
 	var tail []outLine
@@ -1670,6 +1682,7 @@ func renderTeamOutline(v TeamView, width, height int) []string {
 		var g segs
 		g.add(" ", fcText)
 		var marks []mark
+		var spans []outSpan
 		for i, s := range steps {
 			if i > 0 {
 				arrow := " ══ "
@@ -1687,6 +1700,7 @@ func renderTeamOutline(v TeamView, width, height int) []string {
 			if s.ID == v.Selected {
 				cls = fcSel
 			}
+			named := g.width()
 			g.add(s.Name, cls)
 			var nums []string
 			for _, it := range s.Items {
@@ -1698,6 +1712,7 @@ func renderTeamOutline(v TeamView, width, height int) []string {
 			if len(nums) > 0 {
 				g.add(" "+strings.Join(nums, " "), fcDim)
 			}
+			spans = append(spans, outSpan{s.ID, named, g.width()})
 		}
 		stepID := ""
 		for _, s := range steps {
@@ -1705,7 +1720,7 @@ func renderTeamOutline(v TeamView, width, height int) []string {
 				stepID = s.ID
 			}
 		}
-		tail = append(tail, outLine{g: g, id: stepID, marks: marks})
+		tail = append(tail, outLine{g: g, id: stepID, marks: marks, spans: spans})
 	}
 	var bottom []string
 	bottom = append(bottom, teamPanel(v, width, min(teamSaidLines, max(1, height/6)))...)

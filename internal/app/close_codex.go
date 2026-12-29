@@ -307,3 +307,24 @@ func codexItem(line []byte) (role, text string, ok bool) {
 func closePastedUnseen(err error) bool {
 	return errors.Is(err, tmuxdesk.ErrLeftInBox) && (errors.Is(err, tmuxdesk.ErrScreenChanged) || errors.Is(err, tmuxdesk.ErrPaneInMode))
 }
+
+func closeMaybeWhy(err error) string {
+	const running = "may be running there: "
+	var failed *tmuxdesk.Error
+	pressed := errors.Is(err, tmuxdesk.ErrEnterPressed)
+	switch {
+	case errors.Is(err, tmuxdesk.ErrTypedAtShell):
+		return "the agent ended as it went in, so it is on the shell's line in its pane"
+	case errors.Is(err, tmuxdesk.ErrEndedWhilePasting):
+		return "the agent ended as it went in, so the shell in its pane may have it"
+	case errors.Is(err, tmuxdesk.ErrPasteUnknown):
+		return "Arbor could not tell whether the agent still ran after it went in"
+	case errors.As(err, &failed):
+		return running + "tmux failed after it went in (" + common.CleanLine(failed.Error(), 120) + ")"
+	case pressed && errors.Is(err, tmuxdesk.ErrScreenChanged):
+		return running + "Arbor pressed Enter, but the screen did not show whether it ran"
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return running + "Arbor's typing was cut short after it went in"
+	}
+	return running + "Arbor could not see what became of it after it went in"
+}

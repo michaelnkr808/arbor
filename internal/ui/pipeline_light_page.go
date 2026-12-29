@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -47,6 +48,45 @@ func OnPage(row string) string {
 
 func (p *LightPage) begin(v TeamView, width, height int) {
 	*p = LightPage{team: v.Team, width: width, height: height, still: map[spot]fcell{}, lit: map[int]bool{}, paths: map[string][]spot{}, glide: LightsGlide()}
+}
+
+func (p *LightPage) BoxAt(x, y int) (string, bool) {
+	if y < 0 || y >= len(p.rows) || x < 0 || x >= p.width {
+		return "", false
+	}
+	switch {
+	case p.wide != nil:
+		for id, b := range p.wide.boxes {
+			if x >= b.x && x < b.x+b.w && y >= b.y && y < b.y+b.h {
+				return id, true
+			}
+		}
+	case p.out != nil && y < len(p.out.rows):
+		for _, s := range p.out.rows[y].spans {
+			if x >= s.from && x < s.to {
+				return s.id, true
+			}
+		}
+	}
+	return "", false
+}
+
+func (p *LightPage) Layout() string {
+	var b strings.Builder
+	b.WriteString(p.team.Project.ID)
+	switch {
+	case p.wide != nil:
+		for _, id := range slices.Sorted(maps.Keys(p.wide.boxes)) {
+			fmt.Fprint(&b, " ", id, p.wide.boxes[id])
+		}
+	case p.out != nil:
+		for y, l := range p.out.rows {
+			for _, s := range l.spans {
+				fmt.Fprint(&b, " ", y, s)
+			}
+		}
+	}
+	return b.String()
 }
 
 func (p *LightPage) Ready() bool { return p.wide != nil || p.out != nil }

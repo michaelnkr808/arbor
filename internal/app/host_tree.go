@@ -69,6 +69,7 @@ func (m *Model) treeQuit() { m.Shutdown() }
 func (m *Model) Shutdown() {
 	m.ownCmdsQuit() // first: the person's own commands still running end, each whole process group, whatever a later step waits on (owncmds.go)
 	m.quitTextsShutdown()
+	m.agents.SettleSignIn(quitHoldWait)
 	pauseWarn := m.pauseShutdown()                    // a pause under way ends as a paused record before Arbor goes (pause_project.go)
 	m.startsShutdown()                                // and a w resume under way as a resumed (or still paused) one (resume_quit.go)
 	m.reviewQuit()                                    // an open review stops with Arbor

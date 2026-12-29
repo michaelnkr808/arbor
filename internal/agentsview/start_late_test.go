@@ -3,6 +3,8 @@ package agentsview
 import (
 	"context"
 	"errors"
+	"fmt"
+	"math/rand"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -112,6 +114,9 @@ func TestAStartTmuxAnswersLateIsTakenBackWithNoKeyPressed(t *testing.T) {
 
 func TestAStartThatProvablyDoesNotRunIsStillAFailedStart(t *testing.T) {
 	eachCutStart(t, func(t *testing.T, r *cutStart) {
+		if r.k.IsMuse() {
+			r.id = fmt.Sprintf("0199aaaa-0000-4000-8000-%012d", rand.Int63n(1e12))
+		}
 		r.stopped(t, "keen")
 		real := r.s.desk.StartRecorded
 		r.s.SetBranchOps(realFolders{r.g, r.seen}, func(ctx context.Context, o tmuxdesk.StartOptions) (tmuxdesk.Started, error) {
@@ -159,6 +164,9 @@ func TestADamagedStartJournalIsSetAsideAndTheStartGoesOn(t *testing.T) {
 
 func TestANewAgentAskedUnderAPausedOnesNameIsNotThatAgent(t *testing.T) {
 	eachCutStart(t, func(t *testing.T, r *cutStart) {
+		if r.k.IsMuse() {
+			r.id = fmt.Sprintf("0199aaaa-0000-4000-8000-%012d", rand.Int63n(1e12))
+		}
 		r.stopped(t, "keen")
 		msg := r.s.startAgentWith(tmuxdesk.StartOptions{Program: r.k.Program, Name: "keen", Dir: r.alpha.Path}, r.alpha.ID, "", false, "")().(AgentStartedMsg)
 		if msg.Err != nil || msg.Name != "keen-2" {

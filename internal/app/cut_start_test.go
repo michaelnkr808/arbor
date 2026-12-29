@@ -25,7 +25,6 @@ import (
 const (
 	cutConv    = "0199aaaa-0000-4000-8000-000000000001"
 	cutNewConv = "0199bbbb-0000-4000-8000-000000000002"
-	cutSes     = "ses_000000000001abcdefghijklmn"
 	cutNewSes  = "ses_000000000002abcdefghijklmn"
 )
 
@@ -57,7 +56,7 @@ func newCutRig(t *testing.T, k programs.Kind, stand string) *cutRig {
 	t.Setenv("TMUX_PANE", "")
 	r := &cutRig{claudeEnv: newClaudeEnv(t), t: t, k: k, socket: fmt.Sprintf("arbor-cut-%d", rand.Intn(1_000_000)), conv: cutConv}
 	if k.IsOpenCode() {
-		r.conv = cutSes
+		r.conv = fmt.Sprintf("ses_%012dabcdefghijklmn", rand.Int63n(1e12))
 	}
 	home := r.userHome
 	t.Setenv("HOME", home)

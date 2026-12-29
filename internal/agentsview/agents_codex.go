@@ -229,6 +229,8 @@ type CodexPane struct {
 	shownFrom   string
 	unreported  bool
 	told        bool
+	looked      time.Time
+	ends        []common.TurnEnd
 	report      string
 	proven      bool
 	runsConv    string

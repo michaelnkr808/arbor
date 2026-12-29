@@ -1560,12 +1560,6 @@ func fileForm(st keys.Settings) string {
 	return string(data)
 }
 
-func (s *State) keepUpdateLook(next *keys.Settings) {
-	if saved, err := keys.LoadSettings(s.SettingsPath); err == nil && saved.FromFile {
-		next.UpdateLookOff = saved.UpdateLookOff
-	}
-}
-
 // pickerMemory is the Arbor home's memory of what the c picker last started
 // with (workspace.PickerMemory); a Workspace without one keeps none.
 type pickerMemory interface {

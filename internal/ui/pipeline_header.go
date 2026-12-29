@@ -74,20 +74,57 @@ func headerDoneLine(s pipeline.Status, width int, open bool) string {
 	return teamTitle(teamDoneTitleFor(s, rest, width), rest)
 }
 
+func teamDoneSpan(v PipelineStatusView, room int) (start, end int) {
+	start = min(max(0, v.DoneTop), max(0, len(v.Status.Done)-room))
+	return start, min(len(v.Status.Done), start+room)
+}
+
+func teamDoneMore(i, start, end, total int) (above, below bool) {
+	above = i == start && start > 0
+	return above, !above && i == end-1 && end < total
+}
+
+func PipelineDoneClicks(v PipelineStatusView, width, height int) []int {
+	room := PipelineDoneRoom(width, height)
+	start, end := teamDoneSpan(v, room)
+	tops := []int{-1}
+	for i := start; i < end; i++ {
+		top := -1
+		if above, _ := teamDoneMore(i, start, end, len(v.Status.Done)); !above {
+			if to := teamDoneTopFor(v, i, room); to != start {
+				top = to
+			}
+		}
+		tops = append(tops, top)
+	}
+	return tops
+}
+
+func teamDoneTopFor(v PipelineStatusView, row, room int) int {
+	current, _ := teamDoneSpan(v, room)
+	for v.DoneTop = row; v.DoneTop >= 0; v.DoneTop-- {
+		start, end := teamDoneSpan(v, room)
+		above, below := teamDoneMore(row, start, end, len(v.Status.Done))
+		if row >= start && row < end && !above && !below {
+			return start
+		}
+	}
+	return current
+}
+
 func teamDoneBody(v PipelineStatusView, width, room int) []string {
 	done := v.Status.Done
 	if len(done) == 0 {
 		return []string{ThemeOn(ThemeDim).Render(" Nothing done in this time yet.")}
 	}
-	start := min(max(0, v.DoneTop), max(0, len(done)-room))
-	end := min(len(done), start+room)
+	start, end := teamDoneSpan(v, room)
 	var out []string
 	for i := start; i < end; i++ {
 		line := teamDoneItem(v.Status, done[i], width)
-		switch {
-		case i == start && start > 0:
+		switch above, below := teamDoneMore(i, start, end, len(done)); {
+		case above:
 			line = ThemeOn(ThemeDim).Render(" ↑ " + strconv.Itoa(start+1) + " more")
-		case i == end-1 && end < len(done):
+		case below:
 			line = ThemeOn(ThemeDim).Render(" ↓ " + strconv.Itoa(len(done)-end+1) + " more")
 		}
 		out = append(out, line)

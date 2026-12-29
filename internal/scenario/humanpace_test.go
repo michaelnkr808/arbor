@@ -69,9 +69,12 @@ func TestAReplyTypedByHandRightAfterAResumeNeverRunsOnTheList(t *testing.T) {
 			typeByHand(d, pane, rest, gap)
 		}
 		d.Keys(pane, "Enter")
-		time.Sleep(300 * time.Millisecond)
-		s := d.Screen(pane)
-		b := bottomLine(s)
+		var s, b string
+		d.Wait("the bottom line after the reply "+text, Timeout, func() bool {
+			s = d.Screen(pane)
+			b = bottomLine(s)
+			return strings.Contains(s, "Name the agent") || strings.Contains(b, "y/n") || !strings.HasSuffix(b, "to go on")
+		})
 		switch {
 		case strings.Contains(s, "Name the agent") || strings.Contains(b, "y/n"):
 			t.Fatalf("try %d: the reply %q ran on the list: %q\n%s", try, text, b, d.Dump())
