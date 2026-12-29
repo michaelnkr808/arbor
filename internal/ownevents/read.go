@@ -131,8 +131,9 @@ func (l *Log) take(n line) bool {
 		l.parents[n.Session] = n.Parent
 		return plain.MatchString(n.Parent)
 	case Started, Finished, Failed, Stopped:
+		again := s.turn == n.Event && s.goesOnAt.Equal(at)
 		s.turn, s.goesOnAt = n.Event, at
-		if n.Event != Started {
+		if n.Event != Started && !again {
 			s.ends = append(s.ends, common.TurnEnd{At: at, Failed: n.Event == Failed, Stopped: n.Event == Stopped, HelperWorks: l.helperWorks(n.Session, at)})
 		}
 		clear(s.asks)

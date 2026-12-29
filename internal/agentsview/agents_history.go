@@ -420,10 +420,10 @@ func (m *State) HistoryListener(events []common.AgentEvent) {
 		if !f.Background {
 			continue // one of the owner's own terminals: Arbor keeps no record of those
 		}
+		if slices.ContainsFunc(events[i+1:], func(later common.AgentEvent) bool { return later.Key == ev.Key && !later.Ended.IsZero() }) {
+			continue
+		}
 		if !ev.Ended.IsZero() {
-			if slices.ContainsFunc(events[i+1:], func(later common.AgentEvent) bool { return later.Key == ev.Key }) {
-				continue
-			}
 			m.history.workedUntil(key, ev.Ended)
 		}
 		switch {

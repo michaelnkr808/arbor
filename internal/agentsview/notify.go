@@ -237,14 +237,14 @@ func DiffAgents(prev, next common.AgentSet) []common.AgentEvent {
 // end of a turn no poll saw it work on (hearEnds).
 func diffCodex(id string, was, now common.AgentSnap) []common.AgentEvent {
 	var events []common.AgentEvent
-	for _, end := range now.Ends {
-		events = append(events, turnEndEvent(id, now, end.Failed, end.At))
-	}
 	switch {
 	case now.State == claudecode.StateNeedsYou && (was.State != claudecode.StateNeedsYou || now.Another):
 		events = append(events, common.AgentEvent{Kind: common.EventNeedsYou, Text: now.Name + " needs you", Name: now.Name, Tmux: now.Tmux, Key: id})
 	case now.State == claudecode.StateIdle && was.State == claudecode.StateWorking:
-		events = append(events, turnEndEvent(id, now, now.Failed, time.Time{}))
+		events = append(events, turnEndEvent(id, now, now.Failed, now.Unseen))
+	}
+	for _, end := range now.Ends {
+		events = append(events, turnEndEvent(id, now, end.Failed, end.At))
 	}
 	return events
 }

@@ -56,7 +56,8 @@ installed, only the bell rings. An event is one of:
   between) and then asked anew is. Arbor reads the session the pane shows:
   if you switch OpenCode to another session in that pane while the first one
   works, Arbor can say "finished" for the first one and misses a question
-  from the hidden session until you switch back. After a shell command is
+  from the hidden session until you switch back; when the first one really
+  finished in the last 2 minutes, it says so again then. After a shell command is
   moved to the background inside OpenCode (ctrl+b) the session is idle, so
   Arbor says "finished" while that shell still runs, and may say it again
   when the shell ends and OpenCode wakes the session. A screen Arbor can't

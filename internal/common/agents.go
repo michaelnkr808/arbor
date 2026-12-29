@@ -61,6 +61,7 @@ type AgentSnap struct {
 	Looked   time.Time
 	Ends     []TurnEnd
 	Heard    time.Time
+	Unseen   time.Time
 }
 
 type TurnEnd struct {

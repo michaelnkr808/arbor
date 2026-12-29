@@ -28,6 +28,9 @@ func heardSince(was, now common.AgentSnap, rests bool) common.AgentSnap {
 	ends, watched := now.Ends, rests && was.State == claudecode.StateWorking
 	now.Ends, now.Heard = nil, was.Heard
 	finished := now.State == claudecode.StateIdle && was.State == claudecode.StateWorking
+	if finished || now.State == claudecode.StateWorking && !now.Told {
+		now.Unseen = was.Unseen
+	}
 	if now.State == claudecode.StateNeedsYou || finished && len(ends) == 0 {
 		if now.Looked.After(now.Heard) {
 			now.Heard = now.Looked
@@ -37,25 +40,35 @@ func heardSince(was, now common.AgentSnap, rests bool) common.AgentSnap {
 	fresh := slices.DeleteFunc(slices.Clone(ends), func(e common.TurnEnd) bool { return !e.At.After(was.Heard) })
 	if rests && !watched && len(fresh) > 0 {
 		if last := fresh[len(fresh)-1]; last.Failed && now.Looked.Sub(last.At) < failureRest {
-			fresh = fresh[:len(fresh)-1]
+			fresh, now.Looked = fresh[:len(fresh)-1], last.At.Add(-1)
 		}
 	}
 	if len(fresh) == 0 {
 		return now
 	}
 	now.Heard = fresh[len(fresh)-1].At
+	seen := -1
+	if watched {
+		seen = len(fresh) - 1
+		if first := slices.IndexFunc(fresh, func(e common.TurnEnd) bool { return !e.HelperWorks }); finished && first >= 0 {
+			seen, now.Failed = first, fresh[first].Failed
+		}
+	}
 	for i, e := range fresh {
 		last := rests && i == len(fresh)-1
 		switch {
-		case last && watched, e.Stopped:
+		case i == seen, e.Stopped:
 		case !e.At.After(was.Looked) && now.Looked.Sub(e.At) >= endCounts:
 		case !e.HelperWorks || last && now.Told:
 			now.Ends = append(now.Ends, e)
 		case last:
-			now.State = claudecode.StateWorking
+			now.State, now.Unseen = claudecode.StateWorking, e.At
 		}
 	}
 	return now
 }
 
-func (m *State) turnUnseen(key string) bool { return len(m.notify.CodexPrev[key].Ends) > 0 }
+func (m *State) turnUnseen(key string) bool {
+	now := m.notify.CodexPrev[key]
+	return len(now.Ends) > 0 || now.State == claudecode.StateIdle && !now.Unseen.IsZero()
+}
