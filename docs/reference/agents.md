@@ -664,8 +664,10 @@ kept." The agent is also marked ended by you, so a restart never offers it back
     "Deleted <name>. Only its agent process ended, your terminal is as it was."
   - Neither: no such process in front in the pane, more than one, or one behind
     a wrapper Arbor can't read. `d` ends nothing and says which.
-  - It is stopped but still holds the pane's terminal: `d` ends nothing and says
-    to continue it first, since a stopped process acts on no key and no SIGTERM.
+  - It runs below a shell and is stopped, but still holds the pane's terminal:
+    `d` ends nothing and says to continue it first, since a stopped process acts
+    on no key and no SIGTERM. An agent that is the pane's own process is still
+    asked about, and `y` ends its pane.
 
   At `y`, and once more after a `/exit` that did not work, Arbor proves the
   process again. When the agent has quit to its shell meanwhile, nothing is ended
@@ -1495,7 +1497,10 @@ sent or cleared the draft. While the agent's pane is in tmux's copy mode it wait
 too ("pane in copy mode (press q there)"): tmux would give the paste to the
 agent but keep `Enter` for copy mode. A reply you send yourself is refused there
 the same way, with nothing typed and your text given back, and so is a digit
-answer (copy mode would take the digit). Once the paste was
+answer (copy mode would take the digit). While the agent is stopped (Ctrl-Z,
+SIGSTOP) the message waits too ("NAME is stopped and reads nothing until it is
+continued") and goes once the agent is continued; a reply or a digit you send
+yourself is refused, with nothing typed. Once the paste was
 tried, anything short of a send (the look after it did not show the text, the
 paste step failed or timed out, Arbor quit in the middle) leaves the message as
 an unsent draft, dim: "may already have been sent, or may be in NAME's input
