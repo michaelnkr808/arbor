@@ -1381,7 +1381,7 @@ var ErrLeftInBox = errors.New("the text is in the agent's input box, unsent")
 // leftInBox is ErrLeftInBox with its cause. It is also ErrPasteTried.
 type leftInBox struct{ cause error }
 
-func (e leftInBox) Error() string   { return ErrLeftInBox.Error() + ": " + e.cause.Error() }
+func (e leftInBox) Error() string   { return ErrLeftInBox.Error() + ": " + whyOnly(e.cause) }
 func (e leftInBox) Unwrap() []error { return []error{ErrLeftInBox, ErrPasteTried, e.cause} }
 
 // ErrPasteTried is every error of a reply that came once the paste had been
@@ -1426,6 +1426,49 @@ type sendTried struct{ cause error }
 
 func (e sendTried) Error() string   { return e.cause.Error() }
 func (e sendTried) Unwrap() []error { return []error{ErrSendTried, e.cause} }
+
+var ErrArrowSent = errors.New("an arrow key went in, but Enter was not pressed")
+
+type arrowSent struct{ cause error }
+
+func (e arrowSent) Error() string { return ErrArrowSent.Error() + ": " + whyOnly(e.cause) }
+func (e arrowSent) Unwrap() error { return ErrArrowSent }
+
+func whyOnly(refusal error) string {
+	why, _, _ := strings.Cut(refusal.Error(), "; nothing was typed")
+	return why
+}
+
+func (d *Desk) moveThenEnter(ctx context.Context, t Target, g agentGuard, steps int, chosen func(screen string) bool) error {
+	key := "Down"
+	if steps < 0 {
+		key, steps = "Up", -steps
+	}
+	sent := 0
+	for ; sent < steps; sent++ {
+		if err := d.answerKey(ctx, t, g, key); err != nil {
+			return afterArrows(sent, err)
+		}
+	}
+	if !sleepCtx(ctx, d.EnterDelay) { // let the cursor move before looking
+		return afterArrows(sent, ctx.Err())
+	}
+	after, err := d.CapturePaneByID(ctx, t.PaneID, answerLines)
+	if err != nil {
+		return afterArrows(sent, err)
+	}
+	if !chosen(after) {
+		return ErrScreenChanged
+	}
+	return afterArrows(sent, d.answerKey(ctx, t, g, "Enter"))
+}
+
+func afterArrows(sent int, err error) error {
+	if err == nil || sent == 0 || errors.Is(err, ErrSendTried) {
+		return err
+	}
+	return arrowSent{err}
+}
 
 func (d *Desk) answerKey(ctx context.Context, t Target, g agentGuard, key string) error {
 	if err := ctx.Err(); err != nil {
@@ -3050,28 +3093,10 @@ func (d *Desk) answerStartup(ctx context.Context, t Target, want Prompt, n int, 
 	if got.Kind != PromptClaudeStartup || got.Block != want.Block {
 		return "", ErrScreenChanged
 	}
-	cur := startupCursor(cleanLines(screen))
-	for ; cur < n; cur++ {
-		if err := d.answerKey(ctx, t, g, "Down"); err != nil {
-			return "", err
-		}
-	}
-	for ; cur > n; cur-- {
-		if err := d.answerKey(ctx, t, g, "Up"); err != nil {
-			return "", err
-		}
-	}
-	if !sleepCtx(ctx, d.EnterDelay) { // let the cursor move before looking
-		return "", ctx.Err()
-	}
-	after, err := d.CapturePaneByID(ctx, t.PaneID, answerLines)
-	if err != nil {
-		return "", err
-	}
-	if p := ParsePrompt(after); p.Kind != PromptClaudeStartup || p.Block != want.Block || startupCursor(cleanLines(after)) != n {
-		return "", ErrScreenChanged
-	}
-	return label, d.answerKey(ctx, t, g, "Enter")
+	return label, d.moveThenEnter(ctx, t, g, n-startupCursor(cleanLines(screen)), func(after string) bool {
+		p := ParsePrompt(after)
+		return p.Kind == PromptClaudeStartup && p.Block == want.Block && startupCursor(cleanLines(after)) == n
+	})
 }
 
 // answerTrust chooses option n of the trust question (1 trust, 2 exit). As
@@ -3096,25 +3121,9 @@ func (d *Desk) answerTrust(ctx context.Context, t Target, want Prompt, n int, la
 	if !ok {
 		return "", ErrScreenChanged
 	}
-	key, steps := "Down", at[n]-at[cur]
-	if steps < 0 {
-		key, steps = "Up", -steps
-	}
-	for range steps {
-		if err := d.answerKey(ctx, t, g, key); err != nil {
-			return "", err
-		}
-	}
-	if !sleepCtx(ctx, d.EnterDelay) { // let the cursor move before looking
-		return "", ctx.Err()
-	}
-	after, err := d.CapturePaneByID(ctx, t.PaneID, answerLines)
-	if err != nil {
-		return "", err
-	}
-	_, now, _, ok := trustScreen(cleanLines(after))
-	if p := ParsePrompt(after); !ok || p.Kind != PromptClaudeTrust || p.Block != want.Block || now != n {
-		return "", ErrScreenChanged
-	}
-	return label, d.answerKey(ctx, t, g, "Enter")
+	return label, d.moveThenEnter(ctx, t, g, at[n]-at[cur], func(after string) bool {
+		_, now, _, ok := trustScreen(cleanLines(after))
+		p := ParsePrompt(after)
+		return ok && p.Kind == PromptClaudeTrust && p.Block == want.Block && now == n
+	})
 }

@@ -1428,6 +1428,8 @@ func answerFailure(what string, err error) string {
 		return "That pane isn't running the agent any more; nothing was typed"
 	case errors.Is(err, tmuxdesk.ErrProcessUnread):
 		return "Arbor couldn't check the agent's process just now; nothing was typed, try again in a moment"
+	case errors.Is(err, tmuxdesk.ErrArrowSent):
+		return "Could not " + what + ": " + common.CleanLine(err.Error(), 200)
 	case errors.Is(err, tmuxdesk.ErrSendTried) && errors.Is(err, context.Canceled):
 		return "Stopped while the key was being sent, so it may have reached the agent; look at the agent before answering again"
 	case errors.Is(err, tmuxdesk.ErrSendTried):

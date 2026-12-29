@@ -273,8 +273,12 @@ func TestNoKeyOfAStartQuestionGoesToTheShellWhenTheAgentEndsOrStops(t *testing.T
 					r := newKeysRig(t, bin, keysAgent{below: "its own name in front", tick: "1h", frames: frames})
 					p := r.question()
 					r.signalAt(nth, signal, false)
-					if label, err := r.d.AnswerChoice(context.Background(), r.target, p, n); !errors.Is(err, ErrNotAgent) || errors.Is(err, ErrSendTried) {
-						t.Errorf("label %q, err %v", label, err)
+					want, not := ErrNotAgent, ErrArrowSent
+					if nth == 2 {
+						want, not = not, want
+					}
+					if label, err := r.d.AnswerChoice(context.Background(), r.target, p, n); !errors.Is(err, want) || errors.Is(err, not) || errors.Is(err, ErrSendTried) {
+						t.Errorf("label %q, err %v, want %v", label, err, want)
 					}
 					if got := r.took(); got != took {
 						t.Errorf("the agent took %q, want %q", got, took)
