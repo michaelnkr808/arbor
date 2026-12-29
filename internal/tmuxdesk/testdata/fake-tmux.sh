@@ -42,9 +42,9 @@
 #                       (delivered) and then fails (exit 1)
 #   FAKE_TMUX_SLOW_ENTER a send-keys whose last key is Enter is logged and then
 #                       sleeps that many seconds (an Enter call that times out)
-#   an if-shell that guards an Enter runs the Enter: its send-keys is logged
-#                       as a call of its own, as tmux runs it, and
-#                       FAKE_TMUX_SLOW_ENTER and FAKE_TMUX_FAIL_ENTER apply to it
+#   an if-shell that guards a digit, a / command, Down, Up or Enter runs it: its
+#                       send-keys is logged as a call of its own, as tmux runs it, and
+#                       FAKE_TMUX_SLOW_ENTER and FAKE_TMUX_FAIL_ENTER apply to an Enter
 
 # Arbor puts -u (UTF-8 output) in front of every call; it is not part of the
 # command the tests look at.
@@ -137,15 +137,20 @@ case "$1" in
     ;;
   if-shell)
     case "$*" in
-      *"send-keys -t "*" -l -- "[1-9]*)
+      *"send-keys -t "*" -l -- "[1-9/]*)
         target=""; prev=""
         for a in "$@"; do
           if [ "$prev" = "-t" ] && [ -z "$target" ]; then target="$a"; fi
           prev="$a"
         done
-        digit=$(printf '%s' "$*" | sed -n 's/.*send-keys -t [^ ]* -l -- \([1-9]\).*/\1/p')
+        digit=$(printf '%s' "$*" | sed -n 's/.*send-keys -t [^ ]* -l -- \([1-9/][a-z]*\).*/\1/p')
         if [ -n "$FAKE_TMUX_LOG" ]; then
           printf 'send-keys\037-t\037%s\037-l\037--\037%s\n' "$target" "$digit" >> "$FAKE_TMUX_LOG"
+        fi
+        ;;
+      *"send-keys -t "*" Down"*|*"send-keys -t "*" Up"*)
+        if [ -n "$FAKE_TMUX_LOG" ]; then
+          printf '%s\n' "$*" | sed -n 's/.*\(send-keys -t [^ ]* [DU][a-z]*\).*/\1/p' | tr ' ' '\037' >> "$FAKE_TMUX_LOG"
         fi
         ;;
       *"send-keys -t "*" Enter"*)
