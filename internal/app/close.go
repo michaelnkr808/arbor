@@ -1183,11 +1183,19 @@ func (m *Model) closeUpdateOne(r *closeState, msg tea.Msg) (tea.Cmd, bool) {
 			release := m.closeClear(r)
 			m.notice = "Not closed: /close was left in " + name + "'s input box without Enter (the screen changed after it went in); send it yourself or clear the box. Arbor restarts nothing"
 			return release, true
-		case errors.Is(msg.err, autopilot.ErrMaybeSent) && closePastedUnseen(msg.err):
-			_ = m.closeLog(r, "Close of "+common.Quoted(r.shown())+" stopped: "+what+" was pasted, but Arbor could not see it in its box, so Enter was not pressed")
+		case errors.Is(msg.err, tmuxdesk.ErrPaneEnded):
+			ended := "ended while " + what + " went in, and its pane is gone: nothing is running there"
+			_ = m.closeLog(r, "Close of "+common.Quoted(r.shown())+" stopped: the agent "+ended)
 			r.maybeSent = true
 			release := m.closeClear(r)
-			m.notice = "Not closed: " + what + " was pasted into " + name + "'s input box, but Arbor could not see it there, so it did not press Enter. Look at " + name + "'s pane (send it yourself or clear the box) before you close it again; Arbor restarts nothing"
+			m.notice = "Not closed: " + name + ": the agent " + ended + "; " + closeStartsNew
+			return release, true
+		case errors.Is(msg.err, autopilot.ErrMaybeSent) && closePastedUnseen(msg.err):
+			went := r.ritual.went()
+			_ = m.closeLog(r, "Close of "+common.Quoted(r.shown())+" stopped: "+what+" was "+went+", but Arbor could not see it in its box, so Enter was not pressed")
+			r.maybeSent = true
+			release := m.closeClear(r)
+			m.notice = "Not closed: " + what + " was " + went + " into " + name + "'s input box, but Arbor could not see it there, so it did not press Enter. Look at " + name + "'s pane (send it yourself or clear the box) before you close it again; Arbor restarts nothing"
 			return release, true
 		case errors.Is(msg.err, autopilot.ErrMaybeSent):
 			_ = m.closeLog(r, "Close of "+common.Quoted(r.shown())+" stopped: "+what+" may have been typed, and "+closeMaybeWhy(msg.err))

@@ -1405,6 +1405,23 @@ type enterTried struct{ cause error }
 func (e enterTried) Error() string   { return ErrEnterPressed.Error() + ": " + e.cause.Error() }
 func (e enterTried) Unwrap() []error { return []error{ErrEnterPressed, e.cause} }
 
+var ErrPaneEnded = errors.New("the agent ended while the text went in, and its pane is gone")
+
+type paneEnded struct{ cause error }
+
+func (e paneEnded) Error() string   { return e.cause.Error() }
+func (e paneEnded) Unwrap() []error { return []error{ErrPaneEnded, e.cause} }
+
+func (d *Desk) paneEndedOr(ctx context.Context, pane string, err error) error {
+	if !errors.Is(err, ErrPasteTried) {
+		return err
+	}
+	if _, gone := d.PaneSession(ctx, pane); PaneGone(gone) {
+		return paneEnded{err}
+	}
+	return err
+}
+
 type sendTried struct{ cause error }
 
 func (e sendTried) Error() string   { return e.cause.Error() }
@@ -2001,7 +2018,7 @@ func (d *Desk) ReplyMessage(ctx context.Context, t Target, program, text string)
 		return d.Reply(ctx, t, program, text)
 	}
 	text, cut = CleanMessage(text)
-	return cut, d.pasteReply(ctx, t, program, text, programs.ByProgram(program).IsClaudeCode())
+	return cut, d.paneEndedOr(ctx, t.PaneID, d.pasteReply(ctx, t, program, text, programs.ByProgram(program).IsClaudeCode()))
 }
 
 // Reply types text into the target pane and presses Enter, as one pasted
@@ -2015,7 +2032,7 @@ func (d *Desk) ReplyMessage(ctx context.Context, t Target, program, text string)
 // (paste-buffer -p). cut says the text was shortened.
 func (d *Desk) Reply(ctx context.Context, t Target, program, text string) (cut bool, err error) {
 	text, cut = CleanReply(text)
-	return cut, d.pasteReply(ctx, t, program, text, false)
+	return cut, d.paneEndedOr(ctx, t.PaneID, d.pasteReply(ctx, t, program, text, false))
 }
 
 // pasteReply is the one way a reply is typed: the checks before, the paste,
@@ -2802,7 +2819,7 @@ func (d *Desk) SlashCommand(ctx context.Context, t Target, command string) error
 		return err
 	}
 	if err := d.slashTyped(ctx, t, command); err != nil {
-		return pasteTried{err}
+		return d.paneEndedOr(ctx, t.PaneID, pasteTried{err})
 	}
 	return nil
 }

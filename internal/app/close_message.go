@@ -58,6 +58,13 @@ func (c closeRitual) shown() string {
 	return closeWrapUpName
 }
 
+func (c closeRitual) went() string {
+	if c.command || c.text == "" {
+		return "typed"
+	}
+	return "pasted"
+}
+
 // its is what the owner's lines say of the close's own typing: "its /close"
 // or Arbor's wrap-up; Its starts a sentence with it.
 func (c closeRitual) its() string {

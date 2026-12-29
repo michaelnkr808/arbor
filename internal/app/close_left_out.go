@@ -15,7 +15,10 @@ import (
 
 const closeLeftReadOnHome = "Home (" + homeOpenKey + ") keeps this until you have read it there"
 
-const closeOnceSettled = "once that is settled, :close NAME"
+const (
+	closeOnceSettled = "once that is settled, :close NAME"
+	closeStartsNew   = "c starts a new agent"
+)
 
 type closeLeft struct {
 	name, why, todo string
@@ -31,6 +34,8 @@ func closeLeftOf(name, why string, unsent bool) closeLeft {
 		if l.why, l.todo, _ = strings.Cut(why, "; "); l.todo == "" || strings.HasPrefix(l.todo, "nothing was ") {
 			l.why, l.todo = closeRemedy(why)
 		}
+	case strings.HasSuffix(why, "; "+closeStartsNew):
+		l.todo = closeStartsNew
 	case closeNeverSettles(why):
 		l.why = why
 	case todo != "":
@@ -317,25 +322,41 @@ type closePage struct{ from, next int }
 func (p *closePage) home(head, project, whole string, left []closeLeft, width int) []string {
 	if lines := ui.WrapNote(whole, width, closeAllNoteRows+1); p.from == 0 && (len(lines) <= closeAllNoteRows && closeTodoFits(left, width) || len(left) == 0) {
 		p.next = len(left)
-		return append(lines[:min(len(lines), closeAllNoteRows)], closeTodoLines(left, width, closeAllNoteRows)...)
+		return append(ui.WrapNote(whole, width, closeAllNoteRows), closeTodoLines(left, width, closeAllNoteRows)...)
 	}
 	p.from = min(p.from, len(left)-1)
+	head += " in " + project + ": "
 	for p.next = len(left); ; p.next-- {
-		said := head + " in " + project + ": " + closeHomeGrouped(left[p.from:p.next])
+		rest := ""
 		if more := len(left) - p.next; more > 0 {
-			said += "; and " + strconv.Itoa(more) + " more: a key shows them"
+			rest = "; and " + strconv.Itoa(more) + " more: a key shows them"
 		}
-		if lines := ui.WrapNote(said, width, closeAllNoteRows+1); len(lines) <= closeAllNoteRows && closeTodoFits(left[p.from:p.next], width) || p.next == p.from+1 {
-			rows := closeAllNoteRows
-			if p.next == p.from+1 {
-				rows = closeOneTodoRows
-			}
-			return append(lines[:min(len(lines), closeAllNoteRows)], closeTodoLines(left[p.from:p.next], width, rows)...)
+		if p.next == p.from+1 {
+			return append(closeHomeOne(head, left[p.from], rest, width), closeTodoLines(left[p.from:p.next], width, closeOneTodoRows)...)
+		}
+		if lines := ui.WrapNote(head+closeHomeGrouped(left[p.from:p.next])+rest, width, closeAllNoteRows+1); len(lines) <= closeAllNoteRows && closeTodoFits(left[p.from:p.next], width) {
+			return append(lines, closeTodoLines(left[p.from:p.next], width, closeAllNoteRows)...)
 		}
 	}
 }
 
-const closeOneTodoRows = 12
+func closeHomeOne(head string, l closeLeft, rest string, width int) []string {
+	words := strings.Fields(l.why)
+	for n := len(words); ; n-- {
+		if n < len(words) {
+			l.why = strings.TrimRight(strings.Join(words[:n], " "), " ,;:.(") + "…"
+		}
+		said := head + closeHomeGrouped([]closeLeft{l}) + rest
+		if lines := ui.WrapNote(said, width, len(said)+2); len(lines) <= closeOneWhyRows || n == 0 {
+			return lines
+		}
+	}
+}
+
+const (
+	closeOneWhyRows  = 4
+	closeOneTodoRows = 12
+)
 
 func closeTodoFits(left []closeLeft, width int) bool {
 	lines := closeTodoLines(left, width, closeAllNoteRows)
