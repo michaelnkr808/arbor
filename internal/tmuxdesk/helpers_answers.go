@@ -103,7 +103,7 @@ func (d *Desk) helperAnswer(ctx context.Context, k programs.Kind, projects []str
 			}
 		}
 		if inPlace(h) {
-			a.Kept = append(a.Kept, keptInProjects(k, h, projects)...)
+			a.Kept = append(a.Kept, d.keptInProjects(k, h, projects)...)
 		}
 		a.Calls[h.File] = h.Name
 	}

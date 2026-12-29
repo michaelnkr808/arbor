@@ -480,7 +480,8 @@ var claudeCode = Kind{
 			Native: []string{"general-purpose"}, NativeFlag: "--agents",
 			Advice: "Set on Arbor's Identities page.",
 			Copies: "a fork stays a full copy of the agent that starts it",
-			Own:    OwnHelpers{Folders: []string{"agents"}, Projects: []string{".claude/agents"}, Above: AboveToRepo, Managed: ".claude/agents", DirFlag: "--add-dir"}},
+			Own: OwnHelpers{Folders: []string{"agents"}, Projects: []string{".claude/agents"}, Above: AboveToRepo, Checkout: true, Managed: ".claude/agents", DirFlag: "--add-dir",
+				DirFiles: []string{".claude/settings.local.json"}, DirKeys: []string{"permissions", "additionalDirectories"}}},
 		SkipFlag:        "--dangerously-skip-permissions",
 		PermissionFlag:  "--permission-mode",
 		Permissions:     []string{"default", "manual", "acceptEdits", "auto", "dontAsk", "plan"},
@@ -562,7 +563,9 @@ var codex = Kind{
 	},
 	settingsFolder: ".codex",
 	settingsAsSet:  true,
-	settingsFiles:  SettingsFiles{Own: []string{"config.toml", "managed_config.toml"}, Managed: []string{"/etc/codex/managed_config.toml"}, Project: []string{".codex/config.toml"}, Above: AboveToRepo},
+	settingsFiles: SettingsFiles{Own: []string{"config.toml", "managed_config.toml"}, Project: []string{".codex/config.toml"}, Above: AboveToRepo, RootKey: "project_root_markers",
+		System: SystemFolder{Mac: "/etc/codex", Linux: "/etc/codex"}, Preferences: Preferences{Domain: "com.openai.codex", Base64Key: "config_toml_base64"},
+		Delivered: Delivered{Files: []string{"cloud-config-bundle-cache.json", "managed-config-*.json"}, At: []string{"signed_payload", "bundle", "config_toml", "enterprise_managed"}, Text: "contents"}},
 }
 
 // openCode is the OpenCode CLI. It always runs with --standalone (a bare
@@ -620,7 +623,7 @@ var openCode = Kind{
 		Helpers: HelperGive{Way: HelpersSettings, Key: "agents", Prefix: "arbor-",
 			Native: []string{"general"},
 			Own: OwnHelpers{Folders: []string{"agents", "agent", "modes", "mode"}, Projects: []string{".opencode/agents", ".opencode/agent", ".opencode/modes", ".opencode/mode"},
-				Above: AboveToRoot, Keys: []string{"agents", "agent"}, FileNames: true}},
+				Above: AboveToRoot, Keys: []string{"agents", "agent", "mode"}, FileNames: true}},
 		ModelConfigEnv:   "OPENCODE_CONFIG",
 		PromptConfigKey:  "instructions",
 		ConfigContentEnv: "OPENCODE_CONFIG_CONTENT",
@@ -633,7 +636,9 @@ var openCode = Kind{
 	},
 	quit:           Quit{Typed: "/exit", Shows: "Exit the app", PickedByColour: true},
 	settingsFolder: ".config/opencode",
-	settingsFiles:  SettingsFiles{Own: []string{"config.json", "opencode.json", "opencode.jsonc"}, Project: []string{"opencode.json", "opencode.jsonc", ".opencode/opencode.json", ".opencode/opencode.jsonc"}, Above: AboveToRoot},
+	settingsFiles: SettingsFiles{Own: []string{"config.json", "opencode.json", "opencode.jsonc"}, Project: []string{"opencode.json", "opencode.jsonc", ".opencode/opencode.json", ".opencode/opencode.jsonc"}, Above: AboveToRoot,
+		FolderEnv: "OPENCODE_CONFIG_DIR", Overlays: "project", System: SystemFolder{Mac: "/Library/Application Support/opencode", Linux: "/etc/opencode"},
+		Preferences: Preferences{Domain: "ai.opencode.managed"}, Delivered: Delivered{Stored: "wellknown:", StoredKey: "config"}},
 }
 
 var grok = Kind{

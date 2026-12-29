@@ -1,6 +1,7 @@
 package tmuxdesk
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"syscall"
@@ -18,8 +20,12 @@ import (
 
 	"github.com/michaelnkr808/arbor/internal/claudeagents"
 	"github.com/michaelnkr808/arbor/internal/programs"
+	"github.com/michaelnkr808/arbor/internal/sqlread"
+	"github.com/michaelnkr808/arbor/internal/tokens"
 	"github.com/michaelnkr808/arbor/internal/workspace"
 )
+
+var systemRoot = "/"
 
 func settingsSet(k programs.Kind, o StartOptions) string {
 	name := k.Launch().ConfigDirEnv
@@ -44,24 +50,186 @@ func settingsHome(k programs.Kind, set string) string {
 	return ""
 }
 
-func homeSettings(k programs.Kind, homes []string) []ownFile {
-	var files []ownFile
+var errNotFull = errors.New("it is not a full path")
+
+func (d *Desk) envValue(name string) string {
+	if name == "" {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	v, _ := d.serverEnvValue(ctx, name)
+	return v
+}
+
+func (d *Desk) settingsPlaces(k programs.Kind, set string) (homes []string, files []ownFile) {
 	s := k.SettingsFiles()
+	if v := d.envValue(s.FolderEnv); filepath.IsAbs(v) {
+		set = v
+	} else if v != "" {
+		files = append(files, ownFile{path: s.FolderEnv + "=" + v, err: errNotFull})
+	}
+	homes = settingsHomes(k, set)
+	if s.Overlays != "" {
+		for _, home := range slices.Clone(homes) {
+			at := filepath.Join(home, s.Overlays)
+			entries, err := os.ReadDir(at)
+			if err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
+				files = append(files, ownFile{path: at, err: err})
+			}
+			for _, e := range entries {
+				homes = append(homes, filepath.Join(at, e.Name()))
+			}
+		}
+	}
+	if at := s.System.On(runtime.GOOS); at != "" {
+		homes = append(homes, filepath.Join(systemRoot, at))
+	}
 	for _, home := range homes {
 		for _, n := range s.Own {
 			files = append(files, ownFile{path: filepath.Join(home, n)})
 		}
 	}
-	for _, p := range s.Managed {
-		files = append(files, ownFile{path: p})
+	if s.Preferences.Domain != "" {
+		for _, p := range preferencePaths(s.Preferences.Domain) {
+			files = append(files, preferenceFile(p, s.Preferences.Base64Key, settingsHome(k, set)))
+		}
+	}
+	return homes, files
+}
+
+func deliveredSettings(k programs.Kind, homes []string) []ownFile {
+	var files []ownFile
+	s := k.SettingsFiles().Delivered
+	for _, home := range homes {
+		for _, name := range s.Files {
+			found, _ := filepath.Glob(filepath.Join(home, name))
+			for _, p := range found {
+				files = append(files, deliveredIn(p, s)...)
+			}
+		}
+	}
+	if s.Stored != "" {
+		files = append(files, storedSettings(s)...)
 	}
 	return files
 }
 
-func projectSettings(k programs.Kind, dir string) []ownFile {
+func deliveredIn(path string, s programs.Delivered) []ownFile {
+	data, err := ownFile{path: path}.text()
+	var doc any
+	if err == nil && len(data) > 0 {
+		err = json.Unmarshal(data, &doc)
+	}
+	if err != nil {
+		return []ownFile{{path: path, err: err}}
+	}
+	var files []ownFile
+	parts, _ := valueAt(doc, s.At).([]any)
+	for _, part := range parts {
+		if text, ok := valueAt(part, []string{s.Text}).(string); ok {
+			files = append(files, ownFile{path: path, inline: []byte(text)})
+		}
+	}
+	return files
+}
+
+func storedSettings(s programs.Delivered) []ownFile {
+	home, _ := os.UserHomeDir()
+	path := tokens.OpenCodeDB(home)
+	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	var files []ownFile
+	err := sqlread.Read(path, func(db *sqlread.DB) error {
+		files = nil
+		table, err := db.Table("kv")
+		if errors.Is(err, sqlread.ErrNoTable) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		key, value := table.Col("key"), table.Col("value")
+		var bad error
+		err = table.Rows(false, func(r *sqlread.Row) bool {
+			name, ok := r.Text(key)
+			if !ok || !strings.HasPrefix(name, s.Stored) {
+				return true
+			}
+			text, _ := r.Text(value)
+			var doc any
+			if bad = json.Unmarshal([]byte(text), &doc); bad != nil {
+				return false
+			}
+			docs, list := doc.([]any)
+			if !list {
+				docs = []any{valueAt(doc, []string{s.StoredKey})}
+			}
+			for _, one := range docs {
+				if settings, ok := one.(map[string]any); ok {
+					again, _ := json.Marshal(settings)
+					files = append(files, ownFile{path: path, inline: again})
+				}
+			}
+			return true
+		})
+		return errors.Join(err, bad)
+	})
+	if err != nil {
+		return []ownFile{{path: path, err: err}}
+	}
+	return files
+}
+
+func valueAt(doc any, keys []string) any {
+	for _, key := range keys {
+		table, _ := doc.(map[string]any)
+		doc = table[key]
+	}
+	return doc
+}
+
+func (d *Desk) projectFolders(k programs.Kind, above programs.Above, o StartOptions) []string {
+	key := k.SettingsFiles().RootKey
+	if key == "" {
+		return foldersUp(o.Dir, above)
+	}
+	homes, files := d.settingsPlaces(k, settingsSet(k, o))
+	var marked []string
+	set, all := false, foldersUp(o.Dir, programs.AboveToRoot)
+	for _, f := range append(files, deliveredSettings(k, homes)...) {
+		data, err := f.text()
+		if err != nil {
+			continue
+		}
+		doc, err := settingsDoc(data)
+		markers, ok := doc[key].([]any)
+		if err != nil || !ok {
+			continue
+		}
+		set = true
+		top := slices.IndexFunc(all, func(at string) bool {
+			return slices.ContainsFunc(markers, func(m any) bool {
+				name, _ := m.(string)
+				_, err := os.Lstat(filepath.Join(at, name))
+				return name != "" && err == nil
+			})
+		})
+		if up := all[:min(max(top, 0)+1, len(all))]; len(up) > len(marked) {
+			marked = up
+		}
+	}
+	if set {
+		return marked
+	}
+	return foldersUp(o.Dir, above)
+}
+
+func (d *Desk) projectSettings(k programs.Kind, o StartOptions) []ownFile {
 	var files []ownFile
 	s := k.SettingsFiles()
-	for _, p := range upFrom(dir, s.Above, s.Project...) {
+	for _, p := range eachIn(d.projectFolders(k, s.Above, o), s.Project) {
 		files = append(files, ownFile{path: p})
 	}
 	return files
@@ -70,22 +238,18 @@ func projectSettings(k programs.Kind, dir string) []ownFile {
 func (d *Desk) envSettings(k programs.Kind) []ownFile {
 	var files []ownFile
 	l := k.Launch()
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	if l.ModelConfigEnv != "" {
-		if p, err := d.serverEnvValue(ctx, l.ModelConfigEnv); err == nil && filepath.IsAbs(p) {
-			files = append(files, ownFile{path: p})
-		}
+	if p := d.envValue(l.ModelConfigEnv); filepath.IsAbs(p) {
+		files = append(files, ownFile{path: p})
+	} else if p != "" {
+		files = append(files, ownFile{path: l.ModelConfigEnv + "=" + p, err: errNotFull})
 	}
-	if l.ConfigContentEnv != "" {
-		if inline, err := d.serverEnvValue(ctx, l.ConfigContentEnv); err == nil && strings.TrimSpace(inline) != "" {
-			files = append(files, ownFile{path: l.ConfigContentEnv + " in tmux's environment", inline: []byte(inline)})
-		}
+	if inline := d.envValue(l.ConfigContentEnv); strings.TrimSpace(inline) != "" {
+		files = append(files, ownFile{path: l.ConfigContentEnv + " in tmux's environment", inline: []byte(inline)})
 	}
 	return files
 }
 
-func agentsUnder(data []byte, keys []string) (map[string]any, error) {
+func settingsDoc(data []byte) (map[string]any, error) {
 	var doc map[string]any
 	if len(data) == 0 {
 		return nil, nil
@@ -99,6 +263,14 @@ func agentsUnder(data []byte, keys []string) (map[string]any, error) {
 			return nil, err
 		}
 	}
+	return doc, nil
+}
+
+func agentsUnder(data []byte, keys []string) (map[string]any, error) {
+	doc, err := settingsDoc(data)
+	if err != nil || doc == nil {
+		return nil, err
+	}
 	agents := map[string]any{}
 	for _, key := range keys {
 		under, ok := doc[key].(map[string]any)
@@ -110,18 +282,14 @@ func agentsUnder(data []byte, keys []string) (map[string]any, error) {
 	return agents, nil
 }
 
-func agentsOwnFile(settings string, agent any, key string) string {
+func agentsOwnFile(settings ownFile, agent any, key string) string {
 	table, _ := agent.(map[string]any)
 	path, _ := table[key].(string)
-	if rest, ok := strings.CutPrefix(path, "~/"); ok {
-		if home, err := os.UserHomeDir(); err == nil {
-			return filepath.Join(home, rest)
-		}
-	}
+	path = underHome(path)
 	if path == "" || filepath.IsAbs(path) {
 		return path
 	}
-	return filepath.Join(filepath.Dir(settings), path)
+	return filepath.Join(cmp.Or(settings.base, filepath.Dir(settings.path)), path)
 }
 
 const mostOwnAgents = 2000
@@ -223,7 +391,7 @@ func ownAgents(k programs.Kind, settings []ownFile, folders []string) (map[strin
 			continue
 		}
 		for _, n := range names {
-			path := agentsOwnFile(f.path, agents[n], from.Own.FileKey)
+			path := agentsOwnFile(f, agents[n], from.Own.FileKey)
 			if path == "" {
 				continue
 			}
@@ -263,52 +431,127 @@ func ownAgents(k programs.Kind, settings []ownFile, folders []string) (map[strin
 }
 
 func (d *Desk) ownAtHome(k programs.Kind, o StartOptions) (map[string]string, error) {
-	own, set := k.Launch().Helpers.Own, settingsSet(k, o)
+	own, name, set := k.Launch().Helpers.Own, k.Launch().ConfigDirEnv, settingsSet(k, o)
+	home, _ := os.UserHomeDir()
+	at := k.SettingsFolderNamed(home, set)
 	env, flags := SplitEnvWords(o.ExtraFlags)
 	for _, w := range env {
-		if name, v, _ := strings.Cut(w, "="); name == k.Launch().ConfigDirEnv {
-			set = v
+		if n, v, _ := strings.Cut(w, "="); n == name {
+			set, at = v, v
 		}
 	}
-	home, _ := os.UserHomeDir()
-	if set != "" && !filepath.IsAbs(k.SettingsFolderNamed(home, set)) {
-		return nil, cantTell(k.Launch().ConfigDirEnv+"="+set, errors.New("it is not a full path"))
+	if set != "" && !filepath.IsAbs(at) {
+		return nil, cantTell(name+"="+set, errNotFull)
 	}
-	homes := k.SettingsFolders(home, set)
-	if len(homes) == 0 {
+	if len(settingsHomes(k, set)) == 0 {
 		return nil, cantTell(k.Name+"'s settings folder", errors.New("your home folder is not known"))
 	}
-	var settings []ownFile
+	homes, settings := d.settingsPlaces(k, set)
 	if len(own.Keys) > 0 {
-		settings = append(homeSettings(k, homes), d.envSettings(k)...)
+		settings = slices.Concat(settings, d.envSettings(k), deliveredSettings(k, homes))
 	}
-	var folders []string
-	for _, at := range homes {
-		for _, f := range own.Folders {
-			folders = append(folders, filepath.Join(at, f))
-		}
-	}
+	folders := eachIn(homes, own.Folders)
 	if own.Managed != "" {
 		for _, p := range workspace.ManagedMCPPaths {
 			folders = append(folders, filepath.Join(filepath.Dir(p), own.Managed))
 		}
 	}
-	for _, dir := range valuesOf(own.DirFlag, slices.Concat(o.Args, flags)) {
-		if !filepath.IsAbs(dir) {
-			dir = filepath.Join(o.Dir, dir)
+	added := valuesOf(own.DirFlag, slices.Concat(o.Args, flags))
+	return ownAgents(k, settings, append(folders, eachIn(fullPaths(o.Dir, added), own.Projects)...))
+}
+
+func fullPaths(from string, paths []string) []string {
+	out := slices.Clone(paths)
+	for i, p := range out {
+		if !filepath.IsAbs(p) {
+			out[i] = filepath.Join(from, p)
 		}
-		folders = append(folders, upFrom(dir, programs.AboveNone, own.Projects...)...)
+	}
+	return out
+}
+
+func (d *Desk) ownInProject(k programs.Kind, o StartOptions) (map[string]string, error) {
+	own := k.Launch().Helpers.Own
+	var settings []ownFile
+	if len(own.Keys) > 0 {
+		settings = d.projectSettings(k, o)
+	}
+	up := d.projectFolders(k, own.Above, o)
+	folders, lists := eachIn(up, own.Projects), eachIn(up, own.DirFiles)
+	if own.Checkout && len(up) > 0 {
+		root := up[len(up)-1]
+		main, err := mainCheckout(root)
+		if err != nil {
+			return nil, err
+		}
+		if main != "" {
+			lists = append(lists, eachIn([]string{main}, own.DirFiles)...)
+			for _, p := range own.Projects {
+				if info, err := os.Stat(filepath.Join(root, p)); err != nil || !info.IsDir() {
+					folders = append(folders, filepath.Join(main, p))
+				}
+			}
+		}
+	}
+	for _, list := range lists {
+		added, err := foldersListed(list, own.DirKeys)
+		if err != nil {
+			return nil, cantTell(list, err)
+		}
+		folders = append(folders, eachIn(fullPaths(o.Dir, added), own.Projects)...)
 	}
 	return ownAgents(k, settings, folders)
 }
 
-func ownInProject(k programs.Kind, dir string) (map[string]string, error) {
-	own := k.Launch().Helpers.Own
-	var settings []ownFile
-	if len(own.Keys) > 0 {
-		settings = projectSettings(k, dir)
+func mainCheckout(root string) (string, error) {
+	at := filepath.Join(root, ".git")
+	if info, err := os.Stat(at); err != nil || info.IsDir() {
+		return "", nil
 	}
-	return ownAgents(k, settings, upFrom(dir, own.Above, own.Projects...))
+	data, err := ownFile{path: at}.text()
+	if err != nil {
+		return "", cantTell(at, err)
+	}
+	named, _ := strings.CutPrefix(strings.TrimSpace(string(data)), "gitdir:")
+	if filepath.Base(filepath.Dir(strings.TrimSpace(named))) != "worktrees" {
+		return "", nil
+	}
+	_, common := worktreeGitDirs(root)
+	if common == "" {
+		return "", cantTell(at, errors.New("git does not find the checkout it belongs to"))
+	}
+	if filepath.Base(common) != ".git" {
+		return "", nil
+	}
+	return filepath.Dir(common), nil
+}
+
+func foldersListed(path string, keys []string) ([]string, error) {
+	data, err := ownFile{path: path}.text()
+	if err != nil || len(data) == 0 {
+		return nil, err
+	}
+	var doc any
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return nil, err
+	}
+	var out []string
+	listed, _ := valueAt(doc, keys).([]any)
+	for _, one := range listed {
+		if dir, _ := one.(string); dir != "" {
+			out = append(out, underHome(dir))
+		}
+	}
+	return out, nil
+}
+
+func underHome(path string) string {
+	if rest, ok := strings.CutPrefix(path, "~/"); ok {
+		if home, err := os.UserHomeDir(); err == nil {
+			return filepath.Join(home, rest)
+		}
+	}
+	return path
 }
 
 func valuesOf(flag string, words []string) []string {
@@ -338,7 +581,7 @@ func (d *Desk) withoutOwn(k programs.Kind, o StartOptions, workers []workspace.H
 		own, err := d.ownAtHome(k, o)
 		var here map[string]string
 		if err == nil {
-			here, err = ownInProject(k, o.Dir)
+			here, err = d.ownInProject(k, o)
 		}
 		if err != nil {
 			left = append(left, keptFor(h, err.Error()))
@@ -377,11 +620,11 @@ func keptFor(h workspace.HelperWorker, why string) workspace.HelperLeft {
 	return workspace.HelperLeft{File: h.File, Worker: h.Worker, Why: why, Native: h.Native}
 }
 
-func keptInProjects(k programs.Kind, h workspace.HelperWorker, dirs []string) []workspace.HelperLeft {
+func (d *Desk) keptInProjects(k programs.Kind, h workspace.HelperWorker, dirs []string) []workspace.HelperLeft {
 	var left []workspace.HelperLeft
 	said := map[string]bool{}
 	for _, dir := range dirs {
-		own, err := ownInProject(k, dir)
+		own, err := d.ownInProject(k, StartOptions{Program: k.Program, Dir: dir})
 		if err != nil {
 			l := keptFor(h, err.Error())
 			l.In = dir

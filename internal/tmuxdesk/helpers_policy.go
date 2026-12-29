@@ -2,7 +2,9 @@ package tmuxdesk
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"os/user"
@@ -17,8 +19,10 @@ import (
 
 const sideloadKey = "disableSideloadFlags"
 
-var managedPreferences = func() []string {
-	const dir, file = "/Library/Managed Preferences", "com.anthropic.claudecode.plist"
+var managedPreferences = func() []string { return preferencePaths("com.anthropic.claudecode") }
+
+func preferencePaths(domain string) []string {
+	dir, file := filepath.Join(systemRoot, "Library", "Managed Preferences"), domain+".plist"
 	paths := []string{filepath.Join(dir, file)}
 	if u, err := user.Current(); err == nil && u.Username != "" {
 		paths = append(paths, filepath.Join(dir, u.Username, file))
@@ -26,10 +30,35 @@ var managedPreferences = func() []string {
 	return paths
 }
 
-var preferenceSays = func(path, key string) bool {
+func plutil(words ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "/usr/bin/plutil", "-extract", key, "raw", "-o", "-", path).Output()
+	return exec.CommandContext(ctx, "/usr/bin/plutil", words...).Output()
+}
+
+func preferenceFile(path, base64Key, base string) ownFile {
+	f := ownFile{path: path, base: base}
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		return f
+	}
+	if _, f.err = plutil("-lint", path); f.err != nil {
+		return f
+	}
+	if base64Key == "" {
+		f.inline, f.err = plutil("-convert", "json", "-o", "-", path)
+		return f
+	}
+	text, err := plutil("-extract", base64Key, "raw", "-o", "-", path)
+	if err != nil {
+		f.inline = []byte{}
+		return f
+	}
+	f.inline, f.err = base64.StdEncoding.DecodeString(strings.TrimSpace(string(text)))
+	return f
+}
+
+var preferenceSays = func(path, key string) bool {
+	out, err := plutil("-extract", key, "raw", "-o", "-", path)
 	return err == nil && strings.TrimSpace(string(out)) == "true"
 }
 

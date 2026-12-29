@@ -612,7 +612,8 @@ func (d *Desk) ownMCPServers(program string, o *StartOptions) (map[string]string
 		return own, ""
 	}
 	seen := map[string]bool{}
-	for _, f := range slices.Concat(homeSettings(k, settingsHomes(k, settingsSet(k, *o))), projectSettings(k, o.Dir), d.envSettings(k)) {
+	_, places := d.settingsPlaces(k, settingsSet(k, *o))
+	for _, f := range slices.Concat(places, d.projectSettings(k, *o), d.envSettings(k)) {
 		if seen[f.path] {
 			continue
 		}
@@ -636,12 +637,14 @@ func (d *Desk) ownMCPServers(program string, o *StartOptions) (map[string]string
 
 type ownFile struct {
 	path   string
+	base   string
 	inline []byte
+	err    error
 }
 
 func (f ownFile) text() ([]byte, error) {
-	if f.inline != nil {
-		return f.inline, nil
+	if f.inline != nil || f.err != nil {
+		return f.inline, f.err
 	}
 	file, err := os.OpenFile(f.path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
@@ -667,15 +670,13 @@ func (f ownFile) text() ([]byte, error) {
 	return data, nil
 }
 
-func upFrom(dir string, above programs.Above, names ...string) []string {
+func foldersUp(dir string, above programs.Above) []string {
 	var out []string
 	if dir == "" || !filepath.IsAbs(dir) {
 		return nil
 	}
 	for d := filepath.Clean(dir); ; d = filepath.Dir(d) {
-		for _, n := range names {
-			out = append(out, filepath.Join(d, n))
-		}
+		out = append(out, d)
 		if above == programs.AboveNone || filepath.Dir(d) == d {
 			return out
 		}
@@ -683,6 +684,16 @@ func upFrom(dir string, above programs.Above, names ...string) []string {
 			return out
 		}
 	}
+}
+
+func eachIn(folders, names []string) []string {
+	var out []string
+	for _, folder := range folders {
+		for _, n := range names {
+			out = append(out, filepath.Join(folder, n))
+		}
+	}
+	return out
 }
 
 func museServerNames(data []byte) ([]string, error) {
