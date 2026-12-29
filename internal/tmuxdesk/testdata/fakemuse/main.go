@@ -11,6 +11,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"golang.org/x/sys/unix"
 )
 
 var (
@@ -31,17 +33,11 @@ func appendTo(name, line string) {
 }
 
 func size() (rows, cols int) {
-	c := exec.Command("stty", "size")
-	c.Stdin = os.Stdin
-	out, err := c.Output()
-	rows, cols = 24, 80
-	if err == nil {
-		if f := strings.Fields(string(out)); len(f) == 2 {
-			rows, _ = strconv.Atoi(f[0])
-			cols, _ = strconv.Atoi(f[1])
-		}
+	ws, err := unix.IoctlGetWinsize(int(os.Stdin.Fd()), unix.TIOCGWINSZ)
+	if err != nil {
+		return 24, 80
 	}
-	return rows, cols
+	return int(ws.Row), int(ws.Col)
 }
 
 func deaf() bool {
