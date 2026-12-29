@@ -34,7 +34,8 @@ type State struct {
 	// hooks are the person's event hooks (hooks.go).
 	hooks hooksState
 	// mcp is what the MCP list has put in the status bar (mcp.go).
-	mcp mcpNotice
+	mcp         mcpNotice
+	helperNotes []heldNote
 	// mcpOld is what the polls worked out about agents with an old MCP list
 	// (mcp_old.go).
 	mcpOld mcpOldState
