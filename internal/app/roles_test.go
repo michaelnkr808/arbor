@@ -95,7 +95,7 @@ func TestRolesTabListsTheBuiltInsWithKindBackendAndModel(t *testing.T) {
 	e := rolesEnv(t)
 	send(e.m, tea.WindowSizeMsg{Width: 120, Height: 40})
 	text := pageText(e.m)
-	for _, want := range []string{"Lead", "Worker", "Reviewer  codex", "Fold  haiku"} {
+	for _, want := range []string{"Lead", "Worker  ", "Reviewer  codex", "Fold  haiku"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("Roles tab lacks %q:\n%s", want, text)
 		}
