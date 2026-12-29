@@ -1957,9 +1957,6 @@ func (d *Desk) pressDigit(ctx context.Context, t Target, want Prompt, n, pid int
 	if got := ParsePromptFor(want.Program().Program, screen); got.Kind != want.Kind || got.Block != want.Block || want.Whole && !got.Whole {
 		return false, ErrScreenChanged
 	}
-	if err := d.readsKeys(ctx, t, want.Kind.program(), pid); err != nil {
-		return false, err
-	}
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
