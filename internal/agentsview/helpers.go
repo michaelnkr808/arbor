@@ -36,40 +36,41 @@ func EnableHelpers(ctx context.Context, ws *workspace.Workspace, userHome string
 	}()
 }
 
-func (m *State) checkHelpers() {
+func (m *State) checkHelpers(sent string) {
 	notes, now := tmuxdesk.TakeHelperNotes(), time.Now()
 	for _, note := range notes {
 		_ = m.host.LogEvent(note)
 	}
 	if len(notes) > 0 {
-		h := heldNote{text: common.CleanLine(notes[0], 300), more: len(notes) - 1}
+		h := heldNote{text: common.CleanLine(notes[0], 300), more: len(notes) - 1, at: now}
 		m.helperNotes = append(slices.DeleteFunc(m.helperNotes, func(o heldNote) bool { return o.text == h.text }), h)
 	}
 	kept := m.helperNotes[:0]
 	for _, h := range m.helperNotes {
-		was := m.host.Notice()
-		text := withReasons(was, h.text, h.more)
-		if text == was && !h.at.IsZero() {
-			h.shown += now.Sub(h.at)
+		over := now.Sub(h.at) >= helperReadTime
+		if !over || sent != "" && h.agent == sent {
+			m.host.SetNotice(withReasons(m.host.Notice(), h.text, h.more))
 		}
-		if h.shown >= helperReadTime && len(m.agents.typingFirst) == 0 {
-			continue
+		if !over || m.agents.typingFirst[h.agent] {
+			kept = append(kept, h)
 		}
-		if text != was {
-			m.host.SetNotice(text)
-		}
-		h.at = now
-		kept = append(kept, h)
 	}
 	m.helperNotes = kept
 }
 
-var helperReadTime = 10 * time.Second
+func (m *State) nameHelperNotes(agent string) {
+	m.checkHelpers("")
+	for i := range m.helperNotes {
+		m.helperNotes[i].agent = firstText(m.helperNotes[i].agent, agent)
+	}
+}
+
+const helperReadTime = 10 * time.Second
 
 type heldNote struct {
 	text  string
 	more  int
-	shown time.Duration
+	agent string
 	at    time.Time
 }
 
