@@ -59,6 +59,16 @@ func gkGit(t *testing.T, dir string, args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
+func gkAllGone(t *testing.T, dir string) {
+	t.Helper()
+	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if out, err := exec.Command("ps", "-A", "-ww", "-o", "args=").Output(); err == nil && !strings.Contains(string(out), dir) {
+			return
+		}
+	}
+	t.Errorf("a stand-in in %s still runs", dir)
+}
+
 func newGKLive(t *testing.T, mode string) *gkLive {
 	t.Helper()
 	t.Setenv("TMUX", "")
@@ -83,6 +93,7 @@ func newGKLive(t *testing.T, mode string) *gkLive {
 		gkGit(t, repo, "add", "-A")
 		gkGit(t, repo, "commit", "-q", "-m", text)
 	}
+	t.Cleanup(func() { gkAllGone(t, bin) })
 	_, socket, run := wTmux(t)
 	desk := tmuxdesk.New()
 	desk.Socket = socket

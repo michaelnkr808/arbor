@@ -106,6 +106,7 @@ func TestSIsTheLabelKeyOnceTheSignInNoticeIsGone(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			sc := mcpScene(t)
 			m := sc.m
+			t.Cleanup(func() { m.agents.SettleSignIn(quitHoldWait) })
 			m.agents.TellMCP()
 			if m.notice == "" {
 				t.Fatal("no sign-in notice")

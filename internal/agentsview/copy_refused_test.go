@@ -93,7 +93,9 @@ func TestQuittingWhileACopyIsMadeSaysWhatMayBeLeft(t *testing.T) {
 			}
 			t.Setenv("TMUX", "")
 			t.Setenv("TMUX_PANE", "")
-			t.Setenv("TMPDIR", t.TempDir())
+			temp := t.TempDir()
+			t.Setenv("TMPDIR", temp)
+			t.Cleanup(func() { gkAllGone(t, temp) })
 			t.Setenv(quitChildEnv, at)
 			child := exec.Command(os.Args[0], "-test.run=^TestQuitDuringACopyChild$")
 			out, runErr := child.CombinedOutput()
