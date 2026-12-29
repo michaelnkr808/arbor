@@ -111,12 +111,17 @@ func (b *closeBatch) turnsWords() string {
 	return "waits for " + strings.Join(parts, ", ") + " until " + until.Local().Format("15:04") + " at most"
 }
 
-func closeWhyShort(why string) string {
+func closeWhyInner(why string) string {
 	if inner, ok := strings.CutPrefix(why, "Arbor typed nothing into it ("); ok {
 		if end := strings.LastIndex(inner, "); "); end >= 0 {
-			why = inner[:end]
+			return inner[:end]
 		}
 	}
+	return why
+}
+
+func closeWhyShort(why string) string {
+	why, _ = closeRemedy(closeWhyInner(why))
 	short, _, _ := strings.Cut(why, "; ")
 	return short
 }

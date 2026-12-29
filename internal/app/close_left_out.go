@@ -25,7 +25,9 @@ func closeLeftOf(name, why string, unsent bool) closeLeft {
 	case unsent:
 		l.why, l.todo = "its box has unsent text", "send or clear it, then :close NAME"
 	case strings.Contains(why, ":close"):
-		l.why, l.todo, _ = strings.Cut(why, "; ")
+		if l.why, l.todo, _ = strings.Cut(why, "; "); l.todo == "" {
+			l.why, l.todo = closeRemedy(why)
+		}
 	case closeNeverSettles(why):
 		l.why = why
 	case strings.Contains(l.why, "waiting for you"), strings.Contains(l.why, "waiting on a startup question"):
@@ -33,9 +35,38 @@ func closeLeftOf(name, why string, unsent bool) closeLeft {
 	case strings.Contains(l.why, "working"):
 		l.todo = ":close NAME once it is idle"
 	default:
-		l.todo = "once that is settled, :close NAME"
+		if _, l.todo = closeRemedy(closeWhyInner(why)); l.todo == "" {
+			l.todo = "once that is settled, :close NAME"
+		}
 	}
 	return l
+}
+
+var closeRemedies = []string{"quit it in ", "look at its pane", "send it yourself", "clear it ", "open the ", "answer it first", "enter opens it"}
+
+func closeRemedy(why string) (before, todo string) {
+	for i := range why {
+		for _, sep := range []string{"; ", ": ", ". ", " ("} {
+			rest, ok := strings.CutPrefix(why[i:], sep)
+			if !ok || !slices.ContainsFunc(closeRemedies, func(r string) bool { return strings.HasPrefix(strings.ToLower(rest), r) }) {
+				continue
+			}
+			if sep == " (" {
+				rest, _, _ = strings.Cut(rest, ")")
+			}
+			rest, _, _ = strings.Cut(rest, "; ")
+			rest, _, _ = strings.Cut(rest, ". ")
+			rest = strings.TrimSuffix(rest, ", then try again")
+			if !strings.HasPrefix(rest, "Enter ") {
+				rest = strings.ToLower(rest[:1]) + rest[1:]
+			}
+			if !slices.ContainsFunc([]string{":close", "close it again", "start it again"}, func(done string) bool { return strings.Contains(rest, done) }) {
+				rest += ", then :close NAME"
+			}
+			return why[:i], rest
+		}
+	}
+	return why, ""
 }
 
 func closeNeverSettles(why string) bool {
@@ -227,7 +258,7 @@ func closeHomeWords(head, project string, left []closeLeft) string {
 type closePage struct{ from, next int }
 
 func (p *closePage) home(head, project, whole string, left []closeLeft, width int) []string {
-	if lines := ui.WrapNote(whole, width, closeAllNoteRows+1); p.from == 0 && (len(lines) <= closeAllNoteRows || len(left) == 0) {
+	if lines := ui.WrapNote(whole, width, closeAllNoteRows+1); p.from == 0 && (len(lines) <= closeAllNoteRows && closeTodoFits(left, width) || len(left) == 0) {
 		p.next = len(left)
 		return append(lines[:min(len(lines), closeAllNoteRows)], closeTodoLines(left, width, closeAllNoteRows)...)
 	}
@@ -237,10 +268,15 @@ func (p *closePage) home(head, project, whole string, left []closeLeft, width in
 		if more := len(left) - p.next; more > 0 {
 			said += "; and " + strconv.Itoa(more) + " more: a key shows them"
 		}
-		if lines := ui.WrapNote(said, width, closeAllNoteRows+1); len(lines) <= closeAllNoteRows || p.next == p.from+1 {
+		if lines := ui.WrapNote(said, width, closeAllNoteRows+1); len(lines) <= closeAllNoteRows && closeTodoFits(left[p.from:p.next], width) || p.next == p.from+1 {
 			return append(lines[:min(len(lines), closeAllNoteRows)], closeTodoLines(left[p.from:p.next], width, closeAllNoteRows)...)
 		}
 	}
+}
+
+func closeTodoFits(left []closeLeft, width int) bool {
+	lines := closeTodoLines(left, width, closeAllNoteRows)
+	return len(lines) == 0 || !strings.HasSuffix(lines[len(lines)-1], "…")
 }
 
 func closeHomeGrouped(left []closeLeft) string {

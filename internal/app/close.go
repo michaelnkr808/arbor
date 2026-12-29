@@ -1190,10 +1190,10 @@ func (m *Model) closeUpdateOne(r *closeState, msg tea.Msg) (tea.Cmd, bool) {
 			m.notice = "Not closed: " + what + " was pasted into " + name + "'s input box, but Arbor could not see it there, so it did not press Enter. Look at " + name + "'s pane (send it yourself or clear the box) before you close it again; Arbor restarts nothing"
 			return release, true
 		case errors.Is(msg.err, autopilot.ErrMaybeSent):
-			_ = m.closeLog(r, "Close of "+common.Quoted(r.shown())+" stopped: "+what+" may have been typed ("+common.CleanLine(msg.err.Error(), 120)+")")
+			_ = m.closeLog(r, "Close of "+common.Quoted(r.shown())+" stopped: "+what+" may have been typed, and "+closeMaybeWhy(msg.err))
 			r.maybeSent = true
 			release := m.closeClear(r)
-			m.notice = "Not closed: " + what + " may have been typed into " + name + ", and may be running there: tmux failed after it went in (" + common.CleanLine(msg.err.Error(), 80) + "). Look at " + name + "'s pane before you close it again; Arbor types nothing more and restarts nothing"
+			m.notice = "Not closed: " + what + " may have been typed into " + name + ", and " + closeMaybeWhy(msg.err) + ". Look at " + name + "'s pane before you close it again; Arbor types nothing more and restarts nothing"
 			return release, true
 		case !r.ritual.command && errors.Is(msg.err, errPasteLeft) && !errors.Is(msg.err, errBoxHeld):
 			_ = m.closeLog(r, "Close of "+common.Quoted(r.shown())+" stopped: "+what+" was left in its box without Enter")
