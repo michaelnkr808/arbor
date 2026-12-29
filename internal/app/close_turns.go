@@ -122,8 +122,8 @@ func closeWhyInner(why string) string {
 
 func closeWhyShort(why string) string {
 	why, _ = closeRemedy(closeWhyInner(why))
-	short, _, _ := strings.Cut(why, "; ")
-	return short
+	short, _, _ := strings.Cut(closeOutsideQuotes(why), "; ")
+	return why[:len(short)]
 }
 
 func closeAtWorkErr(err error) bool {

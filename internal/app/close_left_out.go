@@ -27,7 +27,7 @@ func closeLeftOf(name, why string, unsent bool) closeLeft {
 	switch {
 	case unsent:
 		l.why, l.todo = "its box has unsent text", "send or clear it, then :close NAME"
-	case strings.Contains(why, ":close"):
+	case strings.Contains(closeOutsideQuotes(why), ":close"):
 		if l.why, l.todo, _ = strings.Cut(why, "; "); l.todo == "" || strings.HasPrefix(l.todo, "nothing was ") {
 			l.why, l.todo = closeRemedy(why)
 		}
@@ -52,23 +52,44 @@ func closeStartsRemedy(s string) bool {
 	return ok && slices.ContainsFunc(closeRemedies, func(r string) bool { return strings.EqualFold(r, word) })
 }
 
-func closeRemedyAt(why string) (at int, said string) {
-	if strings.HasPrefix(why, "try again ") {
-		said, _, _ = strings.Cut(why, ": ")
-		return 0, said
+func closeOutsideQuotes(s string) string {
+	out := []byte(s)
+	for i := 0; i < len(s); i++ {
+		if s[i] != '"' {
+			continue
+		}
+		quoted, err := strconv.QuotedPrefix(s[i:])
+		if err != nil {
+			continue
+		}
+		for j := i + 1; j < i+len(quoted)-1; j++ {
+			out[j] = 'x'
+		}
+		i += len(quoted) - 1
 	}
-	for i := range why {
+	return string(out)
+}
+
+func closeRemedyAt(why string) (at int, said string) {
+	plain := closeOutsideQuotes(why)
+	if strings.HasPrefix(plain, "try again ") {
+		said, _, _ = strings.Cut(plain, ": ")
+		return 0, why[:len(said)]
+	}
+	for i := range plain {
 		for _, sep := range []string{"; ", ": ", ". ", " (", ", try again"} {
-			rest, ok := strings.CutPrefix(why[i:], sep)
+			rest, ok := strings.CutPrefix(plain[i:], sep)
+			from := i + len(sep)
 			if sep == ", try again" && ok {
-				rest = "try again" + rest
+				from = i + len(", ")
+				rest = plain[from:]
 			}
 			if !ok || !closeStartsRemedy(rest) {
 				continue
 			}
 			if sep == " (" {
 				rest, _, _ = strings.Cut(rest, ")")
-				return i, rest
+				return i, why[from : from+len(rest)]
 			}
 			rest, _, _ = strings.Cut(rest, "; ")
 			if end := strings.Index(rest, ". "); end >= 0 && !closeStartsRemedy(rest[end+2:]) {
@@ -77,7 +98,8 @@ func closeRemedyAt(why string) (at int, said string) {
 			if strings.Count(rest, ")") > strings.Count(rest, "(") {
 				rest, _, _ = strings.Cut(rest, ")")
 			}
-			return i, strings.TrimSuffix(rest, ", so it will not guess one")
+			rest = strings.TrimSuffix(rest, ", so it will not guess one")
+			return i, why[from : from+len(rest)]
 		}
 	}
 	return len(why), ""
@@ -91,7 +113,7 @@ func closeRemedy(why string) (before, todo string) {
 	if before = why[:at]; at == 0 {
 		before = strings.TrimPrefix(why[len(todo):], ": ")
 	}
-	if strings.Count(before, "(") > strings.Count(before, ")") {
+	if plain := closeOutsideQuotes(before); strings.Count(plain, "(") > strings.Count(plain, ")") {
 		before += ")"
 	}
 	if !strings.HasPrefix(todo, "Enter ") {
