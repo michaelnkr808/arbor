@@ -55,7 +55,7 @@ func NamedWorker(roles []Role) (Role, bool) {
 }
 
 func workerIsOff() error {
-	return errors.New(WorkerName + " is off, so no agent can be started as it: the owner turns it on on Arbor's Identities page, in the Worker's form (in place of each program's own: yes)")
+	return errors.New(WorkerName + " is off, so it is not one an agent starts as: the owner can turn it on, on Arbor's Identities page (Enter on Worker, in place of each program's own: yes)")
 }
 
 func (w *Workspace) CreateWorker() error {
