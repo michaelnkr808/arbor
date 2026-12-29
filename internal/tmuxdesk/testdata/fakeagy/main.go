@@ -11,10 +11,10 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 	"unicode/utf8"
-
-	"golang.org/x/sys/unix"
+	"unsafe"
 )
 
 var (
@@ -67,11 +67,12 @@ func remember() {
 }
 
 func size() (rows, cols int) {
-	ws, err := unix.IoctlGetWinsize(int(os.Stdin.Fd()), unix.TIOCGWINSZ)
-	if err != nil {
+	var ws struct{ row, col, x, y uint16 }
+	_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, os.Stdin.Fd(), uintptr(syscall.TIOCGWINSZ), uintptr(unsafe.Pointer(&ws)))
+	if errno != 0 {
 		return 24, 80
 	}
-	return int(ws.Row), int(ws.Col)
+	return int(ws.row), int(ws.col)
 }
 
 func working() bool {
