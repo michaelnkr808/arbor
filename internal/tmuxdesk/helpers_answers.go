@@ -74,6 +74,11 @@ func (d *Desk) helperAnswer(ctx context.Context, k programs.Kind, projects []str
 		a.None = err.Error()
 	}
 	for _, l := range left {
+		if l.Spare != nil {
+			if last := leftLast(k, *l.Spare); last.Why != "" {
+				l = last
+			}
+		}
 		if len(l.Native) > 0 && !l.Broken {
 			a.Kept = append(a.Kept, l)
 			continue

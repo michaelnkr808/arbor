@@ -602,35 +602,30 @@ func ownServerClash(program, label, name, file string) string {
 }
 
 func (d *Desk) ownMCPServers(program string, o *StartOptions) (map[string]string, string) {
-	var files []ownFile
-	switch program {
-	case workspace.MCPMuse:
-		if cfg := os.Getenv("XDG_CONFIG_HOME"); filepath.IsAbs(cfg) {
-			files = append(files, ownFile{path: filepath.Join(cfg, "muse", "settings.json"), names: museServerNames})
-		}
-		if home, err := os.UserHomeDir(); err == nil && home != "" {
-			files = append(files, ownFile{path: filepath.Join(home, ".config", "muse", "settings.json"), names: museServerNames})
-		}
-		for _, p := range upToRepo(o.Dir, ".mcp.json") {
-			files = append(files, ownFile{path: p, names: museServerNames})
-		}
-	case workspace.MCPCodex:
-		files = d.ownSettings(startKind(o.Program), o.Dir, codexServerNames)
-	case workspace.MCPOpenCode:
-		files = d.ownSettings(startKind(o.Program), o.Dir, openCodeServerNames)
-	}
+	k, names := startKind(o.Program), map[string]func([]byte) ([]string, error){
+		workspace.MCPMuse:     museServerNames,
+		workspace.MCPCodex:    codexServerNames,
+		workspace.MCPOpenCode: openCodeServerNames,
+	}[program]
 	own := map[string]string{}
+	if names == nil {
+		return own, ""
+	}
 	seen := map[string]bool{}
-	for _, f := range files {
+	for _, f := range slices.Concat(homeSettings(k, settingsHomes(k, settingsSet(k, *o))), projectSettings(k, o.Dir), d.envSettings(k)) {
 		if seen[f.path] {
 			continue
 		}
 		seen[f.path] = true
-		names, err := f.read()
+		data, err := f.text()
+		var found []string
+		if err == nil && len(data) > 0 {
+			found, err = names(data)
+		}
 		if err != nil {
 			return nil, "Arbor can't read " + f.path + " to check that " + startKind(o.Program).Name + " has no server of the same name: " + err.Error()
 		}
-		for _, n := range names {
+		for _, n := range found {
 			if own[n] == "" {
 				own[n] = f.path
 			}
@@ -642,12 +637,11 @@ func (d *Desk) ownMCPServers(program string, o *StartOptions) (map[string]string
 type ownFile struct {
 	path   string
 	inline []byte
-	names  func([]byte) ([]string, error)
 }
 
-func (f ownFile) read() ([]string, error) {
+func (f ownFile) text() ([]byte, error) {
 	if f.inline != nil {
-		return f.names(f.inline)
+		return f.inline, nil
 	}
 	file, err := os.OpenFile(f.path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
@@ -670,11 +664,7 @@ func (f ownFile) read() ([]string, error) {
 	if len(bytes.TrimSpace(data)) == 0 {
 		return nil, nil
 	}
-	return f.names(data)
-}
-
-func upToRepo(dir string, names ...string) []string {
-	return upFrom(dir, programs.AboveToRepo, names...)
+	return data, nil
 }
 
 func upFrom(dir string, above programs.Above, names ...string) []string {

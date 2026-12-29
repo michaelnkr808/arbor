@@ -215,23 +215,23 @@ type HelperLeft struct {
 	Broken                   bool
 	Native                   []string
 	Own, In, Other           string
+	Spare                    *HelperWorker
 }
 
 func (l HelperLeft) Line(program string) string {
-	name := programs.ByID(program).Name
+	name, in := programs.ByID(program).Name, ""
+	if l.In != "" {
+		in = " in " + l.In
+	}
 	switch native := nativeNames(l.Native); {
 	case native == "":
 		return name + " has no subagent for the worker " + l.Worker + ": " + l.Why
 	case l.Other != "":
 		return "On " + name + ", " + l.Other + " takes the place of its own " + native + " instead, as it is made for " + name
 	case l.Own != "":
-		in := ""
-		if l.In != "" {
-			in = " in " + l.In
-		}
 		return "On " + name + in + ", Arbor hands over nothing as " + native + ": you have your own (" + l.Own + "), and yours is kept"
 	default:
-		return name + " keeps its own " + native + ", not your worker " + l.Worker + ": " + l.Why
+		return name + in + " keeps its own " + native + ", not your worker " + l.Worker + ": " + l.Why
 	}
 }
 
@@ -353,7 +353,15 @@ func (w *Workspace) HelperWorkers(program, userHome string) (use []HelperWorker,
 	if err != nil {
 		return nil, []HelperLeft{{Worker: "of any name", Why: "the identities can't be read: " + cleanOneLine(err.Error(), 100)}}
 	}
-	fit, named := helperRoles(roles, program)
+	unfit := map[string]error{}
+	for _, r := range WorkerRoles(roles) {
+		if r.TakesPlace() && r.FitsProgram(program) && programs.ByID(program).Has(programs.WorkerHelpers) {
+			if _, err := workerPrompt(r, userHome); err != nil {
+				unfit[r.File] = err
+			}
+		}
+	}
+	fit, named := helperRoles(slices.DeleteFunc(slices.Clone(roles), func(r Role) bool { return unfit[r.File] != nil }), program)
 	broken := map[string]bool{}
 	for _, r := range WorkerRoles(roles) {
 		if !r.FitsProgram(program) {
@@ -363,9 +371,11 @@ func (w *Workspace) HelperWorkers(program, userHome string) (use []HelperWorker,
 			l := leftOn(program, r, err.Error())
 			l.Broken, broken[r.File] = true, true
 			out = append(out, l)
+		} else if unfit[r.File] != nil {
+			out = append(out, leftOn(program, r, unfit[r.File].Error()))
 		}
 	}
-	for _, l := range named {
+	for _, l := range spared(roles, named, program, userHome) {
 		if !broken[l.File] {
 			out = append(out, l)
 		}
@@ -374,19 +384,52 @@ func (w *Workspace) HelperWorkers(program, userHome string) (use []HelperWorker,
 		if broken[r.File] {
 			continue
 		}
-		prompt, err := workerPrompt(r, userHome)
+		h, err := helperWorker(r, program, userHome)
 		if err != nil {
 			out = append(out, leftOn(program, r, err.Error()))
 			continue
 		}
-		on := r.WorkerOn(program)
-		h := HelperWorker{File: r.File, Worker: cleanOneLine(r.Name, 40), Slug: roleSlug(r.Name), Name: HelperCall(program, r.Name), When: cleanOneLine(r.When, MaxWhen), Prompt: prompt, Model: on.Model, Effort: on.Effort}
-		if r.TakesPlace() {
-			h = h.Under(programs.ByID(program).Launch().Helpers.Native)
-		}
 		use = append(use, h)
 	}
 	return use, out
+}
+
+func helperWorker(r Role, program, userHome string) (HelperWorker, error) {
+	prompt, err := workerPrompt(r, userHome)
+	if err != nil {
+		return HelperWorker{}, err
+	}
+	on := r.WorkerOn(program)
+	h := HelperWorker{File: r.File, Worker: cleanOneLine(r.Name, 40), Slug: roleSlug(r.Name), Name: HelperCall(program, r.Name), When: cleanOneLine(r.When, MaxWhen), Prompt: prompt, Model: on.Model, Effort: on.Effort}
+	if r.TakesPlace() {
+		h = h.Under(programs.ByID(program).Launch().Helpers.Native)
+	}
+	return h, nil
+}
+
+func spared(roles []Role, named []HelperLeft, program, userHome string) []HelperLeft {
+	only := -1
+	for i, l := range named {
+		if l.Other == "" {
+			continue
+		}
+		if only >= 0 {
+			return named
+		}
+		only = i
+	}
+	if only < 0 {
+		return named
+	}
+	for _, r := range roles {
+		if r.File != named[only].File {
+			continue
+		}
+		if h, err := helperWorker(r, program, userHome); err == nil {
+			named[only].Spare = &h
+		}
+	}
+	return named
 }
 
 func promptFilePath(r Role, userHome string) string {

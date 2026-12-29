@@ -108,8 +108,21 @@ type placeFiles func(files map[string][]byte) (string, error)
 func (d *Desk) helpersOf(o StartOptions, programPath string, place placeFiles) (helpersGiven, []workspace.HelperLeft, error) {
 	k := startKind(o.Program)
 	workers, left := HelpersFor(k.ID)
-	workers, kept := d.withoutOwn(k, o, workers)
-	left = append(left, kept...)
+	given, more, err := d.handWorkers(k, workers, o, programPath, place)
+	taker := slices.IndexFunc(workers, inPlace)
+	spare := slices.IndexFunc(left, func(l workspace.HelperLeft) bool { return l.Spare != nil })
+	if err != nil || taker < 0 || spare < 0 || slices.ContainsFunc(given.workers, inPlace) {
+		return given, append(left, more...), err
+	}
+	missed := slices.DeleteFunc(more, func(l workspace.HelperLeft) bool { return l.File != workers[taker].File })
+	workers = slices.Clone(workers)
+	workers[taker] = *left[spare].Spare
+	given, more, err = d.handWorkers(k, workers, o, programPath, place)
+	return given, slices.Concat(slices.Delete(left, spare, spare+1), missed, more), err
+}
+
+func (d *Desk) handWorkers(k programs.Kind, workers []workspace.HelperWorker, o StartOptions, programPath string, place placeFiles) (helpersGiven, []workspace.HelperLeft, error) {
+	workers, left := d.withoutOwn(k, o, workers)
 	if len(workers) == 0 {
 		return helpersGiven{}, left, nil
 	}
@@ -151,7 +164,11 @@ func noneFor(workers []workspace.HelperWorker, err error) []workspace.HelperLeft
 func (d *Desk) nativeHelpers(k programs.Kind, workers []workspace.HelperWorker, o StartOptions, programPath string, base helpersGiven) (helpersGiven, []workspace.HelperLeft, error) {
 	flag := k.Launch().Helpers.NativeFlag
 	if slices.ContainsFunc(o.ExtraFlags, func(w string) bool { return w == flag || strings.HasPrefix(w, flag+"=") }) {
-		return base, nil, errors.New("your own start flags already have " + flag)
+		var left []workspace.HelperLeft
+		for _, h := range workers {
+			left = append(left, leftOut(h, "your own start flags already have "+flag))
+		}
+		return base, left, nil
 	}
 	if err := d.sideloadProblem(flag); err != nil {
 		return base, nil, err
@@ -612,15 +629,9 @@ func (o StartOptions) helperArgs() []string { return o.helpersHeld().args }
 
 func (o StartOptions) helperOpenCode() map[string]any { return o.helpersHeld().openCode }
 
-var claudeConfigHome = func() string {
-	if dir := os.Getenv("CLAUDE_CONFIG_DIR"); filepath.IsAbs(dir) {
-		return dir
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return ""
-	}
-	return filepath.Join(home, ".claude")
+func claudeConfigHome() string {
+	k := startKind(ProgramClaude)
+	return settingsHome(k, settingsSet(k, StartOptions{}))
 }
 
 func claudeOwnPlugin(name string) bool {

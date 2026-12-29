@@ -256,11 +256,15 @@ Each program comes with a general helper of its own, which its agents use when t
 
 On Grok Build and Antigravity, asking Arbor for the worker still works.
 
-**Which worker wins.** A worker made for one program (`backend: codex`) goes before one for any program, on that program only. When two have an equal claim, neither is handed over, and Arbor names both.
+**Which worker wins.** A worker made for one program (`backend: codex`) goes before one for any program, on that program only. When two have an equal claim, neither is handed over, and Arbor names both. A worker made for one program that can't be handed over there, because its prompt file is missing or its prompt does not fit, leaves the place to the one for any program.
 
-**Yours always wins.** When you already have an agent of your own under one of these names, in the program's own folder in your home, in the project, or in its settings file, Arbor hands over nothing under that name. The start says so with the file's path, and so does the worker's page. On Codex, your own `worker` leaves `default` free, so only that one is taken. If Arbor can't read the settings it has to look in, it hands over nothing and says which file.
+**Yours always wins.** When you already have an agent of your own under one of these names, in the program's own folder in your home, in the project, or in its settings file, Arbor hands over nothing under that name. The start says so with the file's path, and so does the worker's page. On Codex, your own `worker` leaves `default` free, so only that one is taken.
 
-**When Claude Code keeps its own.** That happens when your own start flags already have `--agents`, when this Claude Code has no such flag, when your organization turned it off, or when the prompt does not fit on the command line, which holds about 8000 characters in all. The start and the page say which. Your other workers are still handed over where they can be.
+Arbor looks where the program looks: through linked folders, in OpenCode's `agent`, `mode` and `modes` folders as well as `agents`, in every `opencode.json`, `opencode.jsonc` and `.opencode` folder from the project up to the top of the disk, and in the file a Codex role names as its `config_file`. An agent file with no `name` counts under its file name on OpenCode only.
+
+If Arbor can't tell whether you have your own, it hands over nothing and says which file or folder it could not read. That is so for a settings or agent file it can't open, one over 1 MB, a header it can't make sense of, a link that leads nowhere, a folder with more than 2000 agents or folders in it, and a `CODEX_HOME` or `CLAUDE_CONFIG_DIR` that is not a full path.
+
+**When Claude Code keeps its own.** That happens when your own start flags already have `--agents`, when this Claude Code has no such flag, when your organization turned it off, or when the prompt does not fit on the command line, which holds about 8000 characters in all. The start says which, and so does the page. The page knows your own start flags only from the last Claude Code start since Arbor was opened. Your other workers are still handed over where they can be.
 
 **What it doesn't catch.** A full copy of an agent stays a copy. On Codex a lead often gives a helper the whole conversation (`fork_turns "all"`), and that helper is the lead again, not your worker. Arbor's description of the worker asks Codex to leave `fork_turns` at `"none"`, but Codex decides. A fork in Claude Code is a copy in the same way.
 

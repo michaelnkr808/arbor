@@ -154,12 +154,14 @@ type HelperGive struct {
 }
 
 type OwnHelpers struct {
-	Folder  string
-	Project string
-	Above   Above
-	Managed string
-	DirFlag string
-	Keys    []string
+	Folders   []string
+	Projects  []string
+	Above     Above
+	Managed   string
+	DirFlag   string
+	Keys      []string
+	FileKey   string
+	FileNames bool
 }
 
 type Above int
@@ -172,11 +174,13 @@ const (
 
 type SettingsFiles struct {
 	Own, Managed, Project []string
+	Above                 Above
 }
 
 func (k Kind) SettingsFiles() SettingsFiles {
 	s := k.settingsFiles
-	return SettingsFiles{Own: slices.Clone(s.Own), Managed: slices.Clone(s.Managed), Project: slices.Clone(s.Project)}
+	s.Own, s.Managed, s.Project = slices.Clone(s.Own), slices.Clone(s.Managed), slices.Clone(s.Project)
+	return s
 }
 
 func (g HelperGive) Given() bool { return g.Way != 0 }
@@ -297,6 +301,8 @@ func (k Kind) Launch() Launch {
 	l.NewSession = slices.Clone(l.NewSession)
 	l.FirstTurn = slices.Clone(l.FirstTurn)
 	l.Helpers.Native = slices.Clone(l.Helpers.Native)
+	l.Helpers.Own.Folders = slices.Clone(l.Helpers.Own.Folders)
+	l.Helpers.Own.Projects = slices.Clone(l.Helpers.Own.Projects)
 	l.Helpers.Own.Keys = slices.Clone(l.Helpers.Own.Keys)
 	l.Models.List = slices.Clone(k.modelsArgs)
 	l.Models.Fixed = slices.Clone(l.Models.Fixed)
