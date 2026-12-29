@@ -35,7 +35,8 @@ installed, only the bell rings. An event is one of:
   [Safety](safety.md)): that is taken as soon as it is said, without the
   second look. A turn so short that no look saw the agent work is told of too,
   once, as "finished" or "failed", but not one that ended before Arbor first
-  saw the agent, one you stopped, or a helper session's. A failure less than a
+  saw the agent, one you stopped, a helper session's, or one followed by a
+  question before the next look (then only "needs you"). A failure less than a
   second old waits for the next look, in case OpenCode opens its free limit box:
   then Arbor says "needs you" instead. When Arbor can't use the report for a
   while (it can't tell which session the pane shows, say), such a turn is still
