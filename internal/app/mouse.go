@@ -218,11 +218,10 @@ func (m *Model) clickPipeline(x, y int) tea.Cmd {
 	aim := pipeClick{aimed: true}
 	switch {
 	case m.pipe.doneOpen:
-		row := hit.top + y - 1
-		if x < 0 || y < 1 || y > hit.rows || row == m.pipe.doneTop {
+		if x < 0 || y < 0 || y >= len(hit.done) || hit.done[y] < 0 {
 			return nil
 		}
-		key, aim.row = runeKey("j"), row
+		key, aim.row = runeKey("j"), hit.done[y]
 	case hit.page != nil:
 		id, on := hit.page.BoxAt(x, y)
 		if team, _, _, ok := m.pipelineTeam(); !on || !ok || team.Index(id) < 0 {

@@ -1,12 +1,16 @@
 package app
 
 import (
+	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
 
+	"github.com/michaelnkr808/arbor/internal/crew"
 	"github.com/michaelnkr808/arbor/internal/pipeline"
 	"github.com/michaelnkr808/arbor/internal/ui"
 )
@@ -308,27 +312,87 @@ func TestTheTitleGoesBackFromTheWholeTextAndTheTextDoesNothing(t *testing.T) {
 	}
 }
 
-func TestAClickOnARowOfTheDoneListMovesToIt(t *testing.T) {
-	sc := pipeClickScene(t, 140, 7)
+func pipeDoneScene(t *testing.T) *keyScene {
+	t.Helper()
+	sc := pipeClickScene(t, 140, 12)
 	m := sc.m
 	lead := m.agents.Inner().Crews["ag000001"]
-	for i := range lead.Workers {
-		lead.Workers[i].Report = lead.Workers[2].Report
+	kept := append([]crew.Worker(nil), lead.Workers...)
+	for i := range 20 {
+		w := kept[2]
+		w.ID = "done" + strconv.Itoa(i)
+		w.Description = fmt.Sprintf("chore-%02d", i)
+		w.Report.At = m.oneNow().Add(-time.Duration(i+1) * time.Second)
+		lead.Workers = append(lead.Workers, w)
 	}
 	m.agents.Inner().Crews["ag000001"] = lead
 	diaKey(m, "d")
 	m.View()
+	return sc
+}
+
+func pipeDoneRead(m *Model) []string {
+	lines := strings.Split(ansi.Strip(m.View()), "\n")
+	return lines[ui.PageBodyY+1 : ui.PageBodyY+len(m.pipe.hit.done)]
+}
+
+func pipeDoneRowOf(t *testing.T, m *Model, text string) int {
+	t.Helper()
+	for i, l := range pipeDoneRead(m) {
+		if strings.Contains(l, text) {
+			return i
+		}
+	}
+	return -1
+}
+
+func TestAClickOnARowOfTheDoneListLeavesItTheFirstRowThatCanBeRead(t *testing.T) {
+	sc := pipeDoneScene(t)
+	m := sc.m
 	done := m.pipelineShownStatus().Done
-	if len(done) <= m.pipe.hit.rows || m.pipe.hit.rows < 2 {
-		t.Fatalf("%d done in %d rows: nothing to move to\n%s", len(done), m.pipe.hit.rows, strings.TrimSpace(oneScreenText(m)))
+	rows := len(m.pipe.hit.done) - 1
+	if rows < 4 || len(done) <= 2*rows {
+		t.Fatalf("%d done in %d rows: the list does not scroll enough\n%s", len(done), rows, oneScreenText(m))
 	}
-	leftClick(m, 10, ui.PageBodyY+2)
-	if m.pipe.doneTop != 1 || !m.pipe.doneOpen {
-		t.Fatalf("a click on the second row left the list at %d", m.pipe.doneTop)
+	for _, at := range []int{0, len(done) / 2, len(done) - 1} {
+		text := done[at].Text
+		diaKey(m, "g")
+		for pipeDoneRowOf(t, m, text) < 0 {
+			was := m.pipe.doneTop
+			if diaKey(m, "j"); m.pipe.doneTop == was {
+				t.Fatalf("row %d %q never came into view\n%s", at, text, oneScreenText(m))
+			}
+		}
+		leftClick(m, 10, ui.PageBodyY+1+pipeDoneRowOf(t, m, text))
+		got := pipeDoneRowOf(t, m, text)
+		first := 0
+		if strings.Contains(pipeDoneRead(m)[0], "↑ ") {
+			first = 1
+		}
+		last := at > len(done)-rows
+		if got < 0 || got != first && !last {
+			t.Fatalf("after a click row %d %q is on line %d, want %d\n%s", at, text, got, first, oneScreenText(m))
+		}
+		top := m.pipe.doneTop
+		if leftClick(m, 10, ui.PageBodyY+1+got); m.pipe.doneTop != top {
+			t.Fatalf("a second click on %q moved the list from %d to %d", text, top, m.pipe.doneTop)
+		}
+		if first == 1 {
+			if leftClick(m, 10, ui.PageBodyY+1); m.pipe.doneTop != top {
+				t.Fatalf("a click on the line above %q moved the list from %d to %d", text, top, m.pipe.doneTop)
+			}
+		}
 	}
+	diaKey(m, "g")
 	m.View()
-	leftClick(m, 10, ui.PageBodyY)
-	if m.pipe.doneTop != 1 {
+	third := done[2].Text
+	leftClick(m, 10, ui.PageBodyY+3)
+	if m.pipe.doneTop != 1 || !m.pipe.doneOpen || pipeDoneRowOf(t, m, third) != 1 {
+		t.Fatalf("a click on the third row left the list at %d\n%s", m.pipe.doneTop, oneScreenText(m))
+	}
+	diaKey(m, "g")
+	m.View()
+	if leftClick(m, 10, ui.PageBodyY); m.pipe.doneTop != 0 {
 		t.Fatalf("a click on the count line moved to %d", m.pipe.doneTop)
 	}
 }

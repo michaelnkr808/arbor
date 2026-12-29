@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -55,13 +56,13 @@ type pipeClick struct {
 }
 
 type pipeHit struct {
-	page      *ui.LightPage
-	top, rows int
+	page *ui.LightPage
+	done []int
 }
 
 func (h pipeHit) layout() string {
 	if h.page == nil {
-		return "done " + strconv.Itoa(h.top) + " " + strconv.Itoa(h.rows)
+		return "done " + fmt.Sprint(h.done)
 	}
 	return h.page.Layout()
 }
@@ -942,7 +943,7 @@ func (m *Model) pipelineText(width, height int) string {
 	sv := ui.PipelineStatusView{Status: m.pipelineShownStatus(), DoneOpen: m.pipe.doneOpen, DoneTop: m.pipe.doneTop}
 	if m.pipe.doneOpen {
 		m.pipe.doneRoom = ui.PipelineDoneRoom(width, height)
-		m.pipe.hit.top, m.pipe.hit.rows = ui.PipelineDoneShown(sv, width, height)
+		m.pipe.hit.done = ui.PipelineDoneClicks(sv, width, height)
 		return strings.Join(ui.RenderPipelineDone(sv, width, height), "\n")
 	}
 	t, _, _, ok := m.pipelineTeam()
