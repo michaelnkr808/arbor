@@ -1,6 +1,8 @@
 package common
 
 import (
+	"time"
+
 	"github.com/michaelnkr808/arbor/internal/claudecode"
 )
 
@@ -34,6 +36,7 @@ type AgentEvent struct {
 	// Worker is the blocked worker's name, for EventBlocked only.
 	Worker string
 	Moved  bool
+	Ended  time.Time
 }
 
 // AgentListener is a function that wants to know what happened to the agents.
@@ -55,6 +58,16 @@ type AgentSnap struct {
 	Another  bool
 	Unread   bool
 	Told     bool
+	Looked   time.Time
+	Ends     []TurnEnd
+	Heard    time.Time
+}
+
+type TurnEnd struct {
+	At          time.Time
+	Failed      bool
+	Stopped     bool
+	HelperWorks bool
 }
 
 // AgentSet maps a session id to what was seen of it.

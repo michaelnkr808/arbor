@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"time"
 
+	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/workspace"
 )
 
@@ -51,6 +52,7 @@ type session struct {
 	turn     Event
 	goesOnAt time.Time
 	asks     map[string]bool
+	ends     []common.TurnEnd
 }
 
 type Log struct {
@@ -130,6 +132,9 @@ func (l *Log) take(n line) bool {
 		return plain.MatchString(n.Parent)
 	case Started, Finished, Failed, Stopped:
 		s.turn, s.goesOnAt = n.Event, at
+		if n.Event != Started {
+			s.ends = append(s.ends, common.TurnEnd{At: at, Failed: n.Event == Failed, Stopped: n.Event == Stopped, HelperWorks: l.helperWorks(n.Session, at)})
+		}
 		clear(s.asks)
 		return true
 	case Asked:

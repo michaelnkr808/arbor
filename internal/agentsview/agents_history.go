@@ -3,6 +3,7 @@ package agentsview
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -124,12 +125,7 @@ func (m *State) rememberHistory() {
 	h.Known = now
 	for key, f := range h.Known {
 		if f.Working {
-			delete(h.Recorded, key)
-			delete(h.RecordedProcess, key)
-			if h.WorkingSeen == nil {
-				h.WorkingSeen = map[string]time.Time{}
-			}
-			h.WorkingSeen[key] = m.HistoryNow()
+			h.workedUntil(key, m.HistoryNow())
 		}
 	}
 }
@@ -403,7 +399,7 @@ func (m *State) endedHow(f agentFacts) string {
 func (m *State) HistoryListener(events []common.AgentEvent) {
 	m.CaptureVerdict()
 	var now map[string]agentFacts
-	for _, ev := range events {
+	for i, ev := range events {
 		if ev.Kind != common.EventFinished && ev.Kind != common.EventEnded && ev.Kind != common.EventFailed {
 			continue
 		}
@@ -424,6 +420,12 @@ func (m *State) HistoryListener(events []common.AgentEvent) {
 		if !f.Background {
 			continue // one of the owner's own terminals: Arbor keeps no record of those
 		}
+		if !ev.Ended.IsZero() {
+			if slices.ContainsFunc(events[i+1:], func(later common.AgentEvent) bool { return later.Key == ev.Key }) {
+				continue
+			}
+			m.history.workedUntil(key, ev.Ended)
+		}
 		switch {
 		case ev.Kind == common.EventFinished:
 			m.writeRecord(key, f, workspace.EndedFinished)
@@ -439,6 +441,15 @@ func (m *State) HistoryListener(events []common.AgentEvent) {
 			m.history.Ends[key] = PendingEnd{facts: f, poll: m.agents.Polls}
 		}
 	}
+}
+
+func (h *historyState) workedUntil(key string, at time.Time) {
+	delete(h.Recorded, key)
+	delete(h.RecordedProcess, key)
+	if h.WorkingSeen == nil {
+		h.WorkingSeen = map[string]time.Time{}
+	}
+	h.WorkingSeen[key] = at
 }
 
 // writeRecord queues the record of one agent, unless it already has one for

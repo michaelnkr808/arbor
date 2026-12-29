@@ -58,6 +58,7 @@ const (
 type turnSeen struct {
 	Key, Name, Dir string
 	Read           turnRead
+	Unseen         bool
 }
 
 type turnEdge struct {
@@ -137,7 +138,11 @@ func (m *State) turnReads(msg ClaudePollMsg) []turnSeen {
 	add(msg.Codex.Ok, a.CodexPanes, true)
 	add(msg.OpenCode.Ok, a.OpenCodePanes, false)
 	add(msg.Basic.Ok, a.BasicPanes, false)
-	return turnReadsOf(m.agentRowsWith(false), msg.Err != nil || a.EmptyPolls > 0, panes, m.agentDir)
+	seen := turnReadsOf(m.agentRowsWith(false), msg.Err != nil || a.EmptyPolls > 0, panes, m.agentDir)
+	for i := range seen {
+		seen[i].Unseen = m.turnUnseen(seen[i].Key)
+	}
+	return seen
 }
 
 func turnReadsOf(rows []Row, claudeUnread bool, panes map[string]turnRead, dirOf func(Row) string) []turnSeen {
@@ -193,13 +198,19 @@ func (ag turnAgents) step(seen []turnSeen, at time.Time) []turnEdge {
 		case turnWorking:
 			a.idle = 0
 			if !a.open {
-				a.open, a.working, a.unreadMost = true, 0, 0
-				edges = append(edges, turnEdge{Key: s.Key, Name: a.name, Dir: a.dir, Edge: workspace.TurnEdgeStart, At: at, Fresh: fresh})
+				edges = append(edges, a.begin(s.Key, at, fresh))
 			}
 			a.working++
 		case turnNeedsYou:
 			a.idle = 0
 		case turnIdle:
+			if !a.open && s.Unseen {
+				start := a.begin(s.Key, at, false)
+				a.working = 1
+				end := a.close(s.Key, at)
+				end.Unclear = true
+				edges = append(edges, start, end)
+			}
 			if a.open {
 				a.idle++
 				if a.idle >= turnIdleReads {
@@ -243,6 +254,11 @@ func (a *turnAgent) endUnread(at time.Time) {
 		}
 	}
 	a.unread, a.lastRead = 0, at
+}
+
+func (a *turnAgent) begin(key string, at time.Time, fresh bool) turnEdge {
+	a.open, a.working, a.unreadMost = true, 0, 0
+	return turnEdge{Key: key, Name: a.name, Dir: a.dir, Edge: workspace.TurnEdgeStart, At: at, Fresh: fresh}
 }
 
 func (a *turnAgent) close(key string, at time.Time) turnEdge {

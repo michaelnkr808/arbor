@@ -33,7 +33,13 @@ installed, only the bell rings. An event is one of:
   ("<agent> finished"). An OpenCode agent Arbor started tells Arbor itself
   when it works, asks, was answered, finished or failed (see
   [Safety](safety.md)): that is taken as soon as it is said, without the
-  second look. While a helper session of its own still works, the agent is
+  second look. A turn so short that no look saw the agent work is told of too,
+  once, as "finished" or "failed", but not one that ended before Arbor first
+  saw the agent, one you stopped, or a helper session's. A failure less than a
+  second old waits for the next look, in case OpenCode opens its free limit box:
+  then Arbor says "needs you" instead. When Arbor can't use the report for a
+  while (it can't tell which session the pane shows, say), such a turn is still
+  told of if it ended less than 2 minutes before Arbor can again. While a helper session of its own still works, the agent is
   working too, and once the helper is done the second look is back.
   A helper counts for at most 30 minutes from the start of its turn or your
   last answer to it, whichever is later, in case its end is never reported; a
