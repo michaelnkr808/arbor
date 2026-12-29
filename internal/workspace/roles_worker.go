@@ -212,7 +212,7 @@ func FieldKeysOf(kind RoleKind) []string {
 
 type HelperLeft struct {
 	File, Worker, Why, Print string
-	Broken                   bool
+	Broken, Filled           bool
 	Native                   []string
 	Own, In, Other           string
 	Spare                    *HelperWorker
@@ -224,7 +224,7 @@ func (l HelperLeft) Line(program string) string {
 		in = " in " + l.In
 	}
 	switch native := nativeNames(l.Native); {
-	case native == "":
+	case native == "" || l.Filled:
 		return name + " has no subagent for the worker " + l.Worker + ": " + l.Why
 	case l.Other != "":
 		return "On " + name + ", " + l.Other + " takes the place of its own " + native + " instead, as it is made for " + name

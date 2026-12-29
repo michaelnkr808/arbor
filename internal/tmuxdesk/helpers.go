@@ -112,13 +112,35 @@ func (d *Desk) helpersOf(o StartOptions, programPath string, place placeFiles) (
 	taker := slices.IndexFunc(workers, inPlace)
 	spare := slices.IndexFunc(left, func(l workspace.HelperLeft) bool { return l.Spare != nil })
 	if err != nil || taker < 0 || spare < 0 || slices.ContainsFunc(given.workers, inPlace) {
-		return given, append(left, more...), err
+		return given, filled(given, append(left, more...)), err
 	}
 	missed := slices.DeleteFunc(more, func(l workspace.HelperLeft) bool { return l.File != workers[taker].File })
 	workers = slices.Clone(workers)
 	workers[taker] = *left[spare].Spare
 	given, more, err = d.handWorkers(k, workers, o, programPath, place)
-	return given, slices.Concat(slices.Delete(left, spare, spare+1), missed, more), err
+	return given, filled(given, slices.Concat(slices.Delete(left, spare, spare+1), missed, more)), err
+}
+
+func filled(given helpersGiven, left []workspace.HelperLeft) []workspace.HelperLeft {
+	by := map[string][]string{}
+	for _, h := range given.workers {
+		for _, n := range h.Native {
+			by[n] = append(by[n], h.File)
+		}
+	}
+	for _, l := range left {
+		if l.Own != "" {
+			for _, n := range l.Native {
+				by[n] = append(by[n], l.File)
+			}
+		}
+	}
+	for i, l := range left {
+		left[i].Filled = l.Own == "" && l.Other == "" && slices.ContainsFunc(l.Native, func(n string) bool {
+			return slices.ContainsFunc(by[n], func(file string) bool { return file != l.File })
+		})
+	}
+	return left
 }
 
 func (d *Desk) handWorkers(k programs.Kind, workers []workspace.HelperWorker, o StartOptions, programPath string, place placeFiles) (helpersGiven, []workspace.HelperLeft, error) {

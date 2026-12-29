@@ -37,17 +37,40 @@ func EnableHelpers(ctx context.Context, ws *workspace.Workspace, userHome string
 }
 
 func (m *State) checkHelpers() {
-	notes := tmuxdesk.TakeHelperNotes()
-	if len(notes) == 0 {
-		return
-	}
+	notes, now := tmuxdesk.TakeHelperNotes(), time.Now()
 	for _, note := range notes {
 		_ = m.host.LogEvent(note)
 	}
-	was := m.host.Notice()
-	if text := withReasons(was, common.CleanLine(notes[0], 300), len(notes)-1); text != was {
-		m.host.SetNotice(text)
+	if len(notes) > 0 {
+		h := heldNote{text: common.CleanLine(notes[0], 300), more: len(notes) - 1}
+		m.helperNotes = append(slices.DeleteFunc(m.helperNotes, func(o heldNote) bool { return o.text == h.text }), h)
 	}
+	kept := m.helperNotes[:0]
+	for _, h := range m.helperNotes {
+		was := m.host.Notice()
+		text := withReasons(was, h.text, h.more)
+		if text == was && !h.at.IsZero() {
+			h.shown += now.Sub(h.at)
+		}
+		if h.shown >= helperReadTime && len(m.agents.typingFirst) == 0 {
+			continue
+		}
+		if text != was {
+			m.host.SetNotice(text)
+		}
+		h.at = now
+		kept = append(kept, h)
+	}
+	m.helperNotes = kept
+}
+
+var helperReadTime = 10 * time.Second
+
+type heldNote struct {
+	text  string
+	more  int
+	shown time.Duration
+	at    time.Time
 }
 
 const moreInLog = " more in the daily log"

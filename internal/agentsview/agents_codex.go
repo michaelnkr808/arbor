@@ -697,8 +697,11 @@ func (m *State) sendFirstMessageCmd(session, text string, cut bool, linesCut str
 // HandlePromptSent says how typing the role prompt went. The log gets nothing
 // (the prompt is never logged).
 func (m *State) HandlePromptSent(msg PromptSentMsg) tea.Cmd {
-	delete(m.agents.typingFirst, msg.Name)
-	defer func() { m.addToNotice(msg.PickNote) }()
+	defer func() {
+		m.addToNotice(msg.PickNote)
+		m.checkHelpers()
+		delete(m.agents.typingFirst, msg.Name)
+	}()
 	name := common.CleanLine(msg.Name, noticeNameRunes)
 	what := "the identity prompt"
 	if msg.Task {
