@@ -13,7 +13,8 @@ import (
 
 var lastLeft struct {
 	sync.Mutex
-	by map[string]map[string]workspace.HelperLeft
+	by    map[string]map[string]workspace.HelperLeft
+	flags map[string]StartOptions
 }
 
 func helperPrint(h workspace.HelperWorker) string {
@@ -36,6 +37,34 @@ func rememberLeft(k programs.Kind, left []workspace.HelperLeft) {
 		lastLeft.by = map[string]map[string]workspace.HelperLeft{}
 	}
 	lastLeft.by[k.ID] = why
+}
+
+func rememberFlags(k programs.Kind, o StartOptions) {
+	lastLeft.Lock()
+	defer lastLeft.Unlock()
+	delete(lastLeft.flags, k.ID)
+	if len(o.ExtraFlags) == 0 && len(valuesOf(k.Launch().Helpers.Own.DirFlag, o.Args)) == 0 {
+		return
+	}
+	if lastLeft.flags == nil {
+		lastLeft.flags = map[string]StartOptions{}
+	}
+	lastLeft.flags[k.ID] = StartOptions{Program: k.Program, Dir: o.Dir, Args: slices.Clone(o.Args), ExtraFlags: slices.Clone(o.ExtraFlags)}
+}
+
+func (d *Desk) keptByFlags(k programs.Kind, h workspace.HelperWorker) []workspace.HelperLeft {
+	lastLeft.Lock()
+	o, ok := lastLeft.flags[k.ID]
+	lastLeft.Unlock()
+	if !ok {
+		return nil
+	}
+	free, _ := d.withoutOwn(k, StartOptions{Program: o.Program, Dir: o.Dir}, []workspace.HelperWorker{h})
+	_, left := d.withoutOwn(k, o, free)
+	for i := range left {
+		left[i].In = o.Dir
+	}
+	return left
 }
 
 func leftLast(k programs.Kind, h workspace.HelperWorker) workspace.HelperLeft {
@@ -104,6 +133,7 @@ func (d *Desk) helperAnswer(ctx context.Context, k programs.Kind, projects []str
 		}
 		if inPlace(h) {
 			a.Kept = append(a.Kept, d.keptInProjects(k, h, projects)...)
+			a.Kept = append(a.Kept, d.keptByFlags(k, h)...)
 		}
 		a.Calls[h.File] = h.Name
 	}
