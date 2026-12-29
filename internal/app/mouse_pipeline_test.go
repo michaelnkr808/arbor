@@ -291,3 +291,36 @@ func TestAClickOnARowOfTheDoneListMovesToIt(t *testing.T) {
 		t.Fatalf("a click on the count line moved to %d", m.pipe.doneTop)
 	}
 }
+
+func TestAClickOnABoxThatJustVanishedChangesNothing(t *testing.T) {
+	sc := pipeClickScene(t, 140, 40)
+	m := sc.m
+	gone := ""
+	for _, n := range pipeBoxIDs(t, m) {
+		if n.Name == "second" {
+			gone = n.ID
+		}
+	}
+	x, y := pipeBoxCell(t, m, gone)
+	m.pipe.left = "ghost"
+	lead := m.agents.Inner().Crews["ag000001"]
+	kept := lead.Workers[:0:0]
+	for _, w := range lead.Workers {
+		if w.Description != "second" {
+			kept = append(kept, w)
+		}
+	}
+	lead.Workers = kept
+	m.agents.Inner().Crews["ag000001"] = lead
+	if team, _, _, _ := m.pipelineTeam(); gone == "" || team.Index(gone) >= 0 {
+		t.Fatalf("the box %q did not vanish", gone)
+	}
+	was, notice := m.pipe.box, m.notice
+	if keys := leftClick(m, x, y); len(keys) != 0 || m.pipe.box != was || m.pipe.left != "ghost" || m.notice != notice {
+		t.Fatalf("a click on a vanished box gave %v: box %q, left %q, notice %q", keys, m.pipe.box, m.pipe.left, m.notice)
+	}
+	diaKey(m, "enter")
+	if !strings.Contains(m.notice, "ghost left; pick an agent") {
+		t.Fatalf("Enter after it was not refused: %q", m.notice)
+	}
+}

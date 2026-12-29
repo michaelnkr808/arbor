@@ -1049,10 +1049,8 @@ func (m *Model) pipelineKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 			m.notice = "Marked as looked at: DONE counts from " + now.Format("15:04") + " now"
 		}
 	case "j", "down":
-		if i := t.Index(m.pipe.click.box); m.pipe.click.box != "" {
-			if i >= 0 {
-				pick(i)
-			}
+		if m.pipe.click.box != "" {
+			pick(t.Index(m.pipe.click.box))
 			break
 		}
 		pick(at + 1)

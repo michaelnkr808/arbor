@@ -223,7 +223,7 @@ func (m *Model) clickPipeline(x, y int) tea.Cmd {
 		key, aim.row = runeKey("j"), row
 	case hit.page != nil:
 		id, on := hit.page.BoxAt(x, y)
-		if !on {
+		if team, _, _, ok := m.pipelineTeam(); !on || !ok || team.Index(id) < 0 {
 			return nil
 		}
 		if id == m.pipe.box && m.pipe.left == "" {
