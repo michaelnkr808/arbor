@@ -124,7 +124,7 @@ case "$*" in
 	echo key >> '%[1]s/keys'
 	if [ "$(wc -l < '%[1]s/keys')" -eq %[2]d ]; then
 		%[3]s
-		kill -%[4]s -- %[5]s
+		kill -s %[4]s -- %[5]s
 		n=0
 		while [ $n -lt 200 ]; do
 			case "$(ps -o stat= -p %[6]d)" in *+*) break ;; esac
