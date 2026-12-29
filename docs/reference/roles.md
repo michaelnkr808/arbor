@@ -29,6 +29,7 @@ The header keys are lowercase and each may appear once:
 | `name` | Shown in lists and used to find the identity by name (matched ignoring case). Optional; the file name is used without it. Two identities may not share a name. |
 | `kind` | Required: `agent` (a long-lived agent in its own tmux session), `headless` (a one-shot or resumable turn), `review` (reviews a diff) or `worker` (does one task when your lead, a specialist or an agent's own program calls for it; see [Workers](#workers)). |
 | `when` | Required for `worker`, and only for it: one line, at most 300 characters, saying when to use the worker. Every agent that can ask for the worker reads it. |
+| `replaces` | Only for `worker`, and you can leave it out. `own`: the worker takes the place of each program's own general helper (see [In place of a program's own worker](#in-place-of-a-programs-own-worker)). `off`: the worker is kept but handed to no agent. With no line it is an extra worker beside the program's own. |
 | `backend` | The program the identity starts on by default: `claudecode`, `codex`, `opencode` (OpenCode), `grok` (Grok Build), `antigravity` (Antigravity) or `muse` (Muse Code); `opencode` can also be `kind: review` or `kind: headless` (see [Providers](providers.md#jobs-on-opencode)), and the last three are `kind: agent` only. An identity file from an older Arbor that names `anthropic`, `openrouter`, `custom` or `gemini` still loads, but no job runs on it (see below). Required for `headless` and `review`. An `agent` identity may leave it out or write `backend: any` (the Identities page's Program line offers it for agent identities as "any program" and saves `backend: any`; the list and the details say "any program"): it then has no program of its own, so the picker opens with its Program line blank and refuses to start until you pick a program there (see [One identity, any program](#one-identity-any-program)). An agent identity is never locked to its backend: see [One identity, any program](#one-identity-any-program). |
 | `model`, `effort` | Optional. The model and the reasoning effort for that backend. An identity with `backend: any` (or none) names them per program instead. |
 | `model.PROGRAM`, `effort.PROGRAM` | Optional, `agent` and `worker` kinds only. The model and effort to use when the identity starts on that program, for example `model.codex: gpt-5.5` and `effort.codex: high`. PROGRAM is one of the backend words above. Each line is checked the way the picker checks that program's Model and Effort lines (a provider/model name for OpenCode, which takes no effort; any well-formed name for Grok Build, Antigravity and Muse Code, as under other… in the picker; no model of another program's family on Claude Code or Codex, such as `opus` on a `model.codex` line; an effort only from that program's own levels), and a bad one makes the file one that can't be used. A line for the identity's own backend takes the place of its plain `model` or `effort`: the Identities page shows and edits that value, and saving there turns it into the plain line. |
@@ -240,9 +241,34 @@ What a program can't take is said, not dropped: OpenCode takes no effort, Grok B
 
 **When your organization turned `--plugin-dir` off.** Claude Code's managed setting is `disableSideloadFlags`, and with it Claude Code ends at once when it is given the flag. Before each start Arbor looks for it, only reading, in the managed settings files, in the settings your organization's server sent (`remote-settings.json` in the Claude Code folder) and, on a Mac, in the configuration profile's files in `/Library/Managed Preferences`. Arbor can't see it when a policy helper program or a gateway of your organization's gives it, or before Claude Code has fetched the server's settings for the first time. Then the first agent ends right after its start. Arbor sees Claude Code's message in its pane, the notice says so, and for a day every start goes without the workers and says why: start that agent again and it stays. After that day Arbor tries once more. The same setting turns `--mcp-config` off, which Arbor uses only when it hands a start MCP servers; an agent that is handed some still ends there, whether you saved a worker or not.
 
-To keep Arbor's workers out of your Claude Code agents, put `"enabledPlugins": {"arbor@inline": false}` in your Claude Code settings.
+#### In place of a program's own worker
 
-Changing a file's `kind` to `worker` adds a `when` line for you to fill in; changing it away takes the line out. The notice says so both times.
+Each program comes with a general helper of its own, which its agents use when they hand work out without naming anyone. A worker with `replaces: own` takes that helper's place, so your prompt, model and effort are used instead. Arbor hands it over under the program's own name for it, and not a second time under an `arbor` name:
+
+| Program | The names it takes | How |
+| --- | --- | --- |
+| Claude Code | `general-purpose` | `--agents`, on its command line; your other workers stay in the plugin folder |
+| Codex | `default` and `worker` | one file for each, as for other workers |
+| OpenCode | `general` | the settings file Arbor hands it |
+| Muse Code | `general-purpose` and `workflow-subagent` | `--agents`, on its command line |
+| Grok Build | none: it keeps its own. It reads agents only from `~/.grok/agents` and a project's `.grok/agents`, which are not Arbor's to write in, and takes none on the command line of a start you can type in. | |
+| Antigravity | none: it keeps its own. It reads agents from `~/.gemini/config/agents` and a project's `.agents/agents`, which are not Arbor's to write in, and Arbor hasn't found another way to hand one over yet. | |
+
+On Grok Build and Antigravity, asking Arbor for the worker still works.
+
+**Which worker wins.** A worker made for one program (`backend: codex`) goes before one for any program, on that program only. When two have an equal claim, neither is handed over, and Arbor names both.
+
+**Yours always wins.** When you already have an agent of your own under one of these names, in the program's own folder in your home, in the project, or in its settings file, Arbor hands over nothing under that name. The start says so with the file's path, and so does the worker's page. On Codex, your own `worker` leaves `default` free, so only that one is taken. If Arbor can't read the settings it has to look in, it hands over nothing and says which file.
+
+**When Claude Code keeps its own.** That happens when your own start flags already have `--agents`, when this Claude Code has no such flag, when your organization turned it off, or when the prompt does not fit on the command line, which holds about 8000 characters in all. The start and the page say which. Your other workers are still handed over where they can be.
+
+**What it doesn't catch.** A full copy of an agent stays a copy. On Codex a lead often gives a helper the whole conversation (`fork_turns "all"`), and that helper is the lead again, not your worker. Arbor's description of the worker asks Codex to leave `fork_turns` at `"none"`, but Codex decides. A fork in Claude Code is a copy in the same way.
+
+With `replaces: off` the worker is in no list and no agent is handed it, so every program uses its own. You can still ask Arbor for it by name. A variant of a worker does not copy its `replaces` line, and running agents keep the worker they started with until they are started again.
+
+To keep Arbor's workers out of your Claude Code agents, put `"enabledPlugins": {"arbor@inline": false}` in your Claude Code settings. That does not stop a worker with `replaces: own`; for that one, use `replaces: off`.
+
+Changing a file's `kind` to `worker` adds a `when` line for you to fill in; changing it away takes that line and a `replaces` line out. The notice says so both times.
 
 ### Variants
 
