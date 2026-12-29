@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	tea "github.com/charmbracelet/bubbletea"
+
 	"github.com/michaelnkr808/arbor/internal/filelock"
 	"github.com/michaelnkr808/arbor/internal/mcpview"
 	"github.com/michaelnkr808/arbor/internal/workspace"
@@ -60,5 +62,31 @@ func TestAQuitWaitsForTheSignInNoticeToBeSavedAndWritesNothingAfter(t *testing.T
 		if _, has := now[path]; !has {
 			t.Errorf("%s was taken away after the quit", path)
 		}
+	}
+}
+
+func TestAQuitKeyOnTheSignInNoticeSavesItAsToldAndASignalDoesNot(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		stop func(*Model)
+		told bool
+	}{
+		{"q", func(m *Model) { press(m, "q") }, true},
+		{"ctrl+c", func(m *Model) { send(m, tea.KeyMsg{Type: tea.KeyCtrlC}) }, true},
+		{"signal", func(m *Model) { m.Shutdown() }, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			sc := mcpScene(t)
+			m, home := sc.m, sc.m.ws.Home()
+			m.agents.TellMCP()
+			if _, open := m.agents.MCPSignInPending(); !open || m.notice == "" {
+				t.Fatal("no sign-in notice")
+			}
+			c.stop(m)
+			m.Shutdown()
+			if got := mcpview.LoadSignIn(home).WasTold(workspace.MCPClaude, "gh"); got != c.told {
+				t.Errorf("after %s the notice is saved as told: %v, want %v", c.name, got, c.told)
+			}
+		})
 	}
 }
