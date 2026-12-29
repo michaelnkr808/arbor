@@ -185,7 +185,7 @@ func TestNoKeyOfACommandGoesToTheShellWhenTheAgentEndsOrStops(t *testing.T) {
 		}{
 			{"before the command", "KILL", 1, "", []error{ErrNotAgent}, []error{ErrPasteTried}},
 			{"before the command", "STOP", 1, "", []error{ErrNotAgent}, []error{ErrPasteTried}},
-			{"before Enter", "KILL", 2, "/close", []error{ErrEndedWhilePasting, ErrPasteTried}, []error{ErrEnterPressed, ErrLeftInBox}},
+			{"before Enter", "KILL", 2, "/close", []error{ErrEndedInBox, ErrPasteTried}, []error{ErrEnterPressed, ErrLeftInBox}},
 			{"before Enter", "STOP", 2, "/close", []error{ErrLeftInBox, ErrPasteTried}, []error{ErrEnterPressed}},
 			{"between the Enters", "KILL", 3, "/close\r", []error{ErrEnterPressed, ErrEndedWhilePasting}, []error{ErrLeftInBox}},
 			{"between the Enters", "STOP", 3, "/close\r", []error{ErrEnterPressed, ErrScreenChanged}, []error{ErrLeftInBox}},
@@ -213,15 +213,37 @@ func TestNoKeyOfACommandGoesToTheShellWhenTheAgentEndsOrStops(t *testing.T) {
 	})
 }
 
+func TestAReplySeenInTheBoxIsSaidToBeThereWhenTheAgentEndsOrStopsBeforeItsEnter(t *testing.T) {
+	bin := buildFrames(t)
+	frames := []string{slashIdle, "hello there", strings.Replace(slashPlain, "/close", "hello there", 1), "\r", slashRunning}
+	eachBelow(t, func(t *testing.T, below string) {
+		for signal, want := range map[string]error{"KILL": ErrEndedInBox, "STOP": ErrLeftInBox} {
+			t.Run(signal, func(t *testing.T) {
+				r := newKeysRig(t, bin, keysAgent{below: below, tick: "1h", frames: frames})
+				r.signalAt(1, signal, false)
+				_, err := r.d.Reply(context.Background(), r.target, ProgramClaude, "hello there")
+				if !errors.Is(err, want) || !errors.Is(err, ErrPasteTried) || signal == "STOP" && errors.Is(err, ErrEndedWhilePasting) {
+					t.Errorf("err = %v, want %v", err, want)
+				}
+				if got := r.took(); got != "hello there" {
+					t.Errorf("the agent took %q", got)
+				}
+				r.shellLine("")
+			})
+		}
+	})
+}
+
 func TestACommandThatReachedTheShellsLineGetsNoEnterAndIsSaid(t *testing.T) {
 	bin := buildFrames(t)
 	eachBelow(t, func(t *testing.T, below string) {
 		for signal, want := range map[string]error{"KILL": ErrTypedAtShell, "STOP": ErrStoppedAtShell} {
+			stopped := signal == "STOP"
 			t.Run(signal, func(t *testing.T) {
 				r := newKeysRig(t, bin, keysAgent{below: below, tick: "1h", deaf: true, frames: []string{slashIdle}})
 				r.signalAt(1, signal, true)
 				err := r.d.SlashCommand(context.Background(), r.target, "/close")
-				if !errors.Is(err, want) || !errors.Is(err, ErrPasteTried) || errors.Is(err, ErrLeftInBox) || errors.Is(err, ErrEnterPressed) {
+				if !errors.Is(err, want) || errors.Is(err, ErrStoppedAtShell) != stopped || !errors.Is(err, ErrPasteTried) || errors.Is(err, ErrLeftInBox) || errors.Is(err, ErrEnterPressed) {
 					t.Errorf("err = %v, want %v", err, want)
 				}
 				r.shellLine("/close")

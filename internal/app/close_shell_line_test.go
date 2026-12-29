@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -47,13 +48,24 @@ func TestACloseSaysWhereItsCommandWentWhenTheAgentEndedAsItWasTyped(t *testing.T
 	}
 }
 
-func TestACloseSaysTheAgentWasStoppedAsItsCommandWasTyped(t *testing.T) {
-	for cause, said := range map[error]string{
-		tmuxdesk.ErrStoppedAtShell:     "the agent was stopped as it went in, so it is on the shell's line in its pane",
-		tmuxdesk.ErrStoppedWhileTyping: "the agent was stopped as it went in, so the shell in its pane may have it",
+func TestACloseSaysWhatIsKnownWhenTheAgentEndedOrStopped(t *testing.T) {
+	for _, c := range []struct {
+		cause         error
+		said, pressed string
+	}{
+		{tmuxdesk.ErrTypedAtShell, "the agent ended as it went in, so it is on the shell's line in its pane", "Arbor pressed Enter, but the agent ended, and it is on the shell's line in its pane"},
+		{tmuxdesk.ErrEndedWhilePasting, "the agent ended as it went in, so the shell in its pane may have it", "Arbor pressed Enter, but the agent ended before the screen showed whether it ran"},
+		{tmuxdesk.ErrEndedInBox, "the agent ended with it in its input box, before Arbor pressed Enter", "Arbor pressed Enter, but the agent ended before the screen showed whether it ran"},
+		{tmuxdesk.ErrStoppedAtShell, "the agent was stopped as it went in, so it is on the shell's line in its pane", "Arbor pressed Enter, but the agent was stopped, and it is on the shell's line in its pane"},
+		{tmuxdesk.ErrStoppedWhileTyping, "the agent was stopped as it went in, so the shell in its pane may have it", ""},
+		{tmuxdesk.ErrPasteUnknown, "Arbor could not tell whether the agent still ran after it went in", "Arbor pressed Enter, but could not tell whether the agent still ran after that"},
+		{context.Canceled, "may be running there: Arbor's typing was cut short after it went in", "may be running there: Arbor pressed Enter, and was cut short before the screen showed whether it ran"},
 	} {
-		if got := closeMaybeWhy(maybeSentError{cause: cause}); got != said {
-			t.Errorf("%v: %q, want %q", cause, got, said)
+		if got := closeMaybeWhy(maybeSentError{cause: c.cause}); got != c.said {
+			t.Errorf("%v: %q, want %q", c.cause, got, c.said)
+		}
+		if got := closeMaybeWhy(maybeSentError{cause: fmt.Errorf("%w: %w", tmuxdesk.ErrEnterPressed, c.cause)}); c.pressed != "" && got != c.pressed {
+			t.Errorf("%v, Enter pressed: %q, want %q", c.cause, got, c.pressed)
 		}
 	}
 }
