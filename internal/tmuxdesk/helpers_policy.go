@@ -37,7 +37,7 @@ func plutil(words ...string) ([]byte, error) {
 }
 
 func preferenceFile(path, base64Key, base string) ownFile {
-	f := ownFile{path: path, base: base}
+	f := ownFile{path: path, base: base, extra: true}
 	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
 		return f
 	}

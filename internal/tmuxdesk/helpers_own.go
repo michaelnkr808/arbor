@@ -62,33 +62,30 @@ func (d *Desk) envValue(name string) string {
 	return v
 }
 
-func (d *Desk) settingsPlaces(k programs.Kind, set string) (homes []string, files []ownFile) {
+func (d *Desk) envFile(name, dir string) (f ownFile, set bool) {
+	v := d.envValue(name)
+	f = ownFile{path: fullPaths(dir, []string{v})[0], extra: !filepath.IsAbs(v)}
+	if !filepath.IsAbs(f.path) {
+		f.path, f.err = name+"="+v, errNotFull
+	}
+	return f, v != ""
+}
+
+func (d *Desk) settingsPlaces(k programs.Kind, set, dir string) (homes []string, files []ownFile) {
 	s := k.SettingsFiles()
-	if v := d.envValue(s.FolderEnv); filepath.IsAbs(v) {
-		set = v
-	} else if v != "" {
-		files = append(files, ownFile{path: s.FolderEnv + "=" + v, err: errNotFull})
+	usual := settingsHomes(k, set)
+	if f, ok := d.envFile(s.FolderEnv, dir); ok && f.err == nil {
+		set = f.path
+	} else if ok {
+		files = append(files, f)
 	}
 	homes = settingsHomes(k, set)
-	if s.Overlays != "" {
-		for _, home := range slices.Clone(homes) {
-			at := filepath.Join(home, s.Overlays)
-			entries, err := os.ReadDir(at)
-			if err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
-				files = append(files, ownFile{path: at, err: err})
-			}
-			for _, e := range entries {
-				homes = append(homes, filepath.Join(at, e.Name()))
-			}
-		}
-	}
+	files = append(files, settingsIn(homes, s.Own, usual)...)
 	if at := s.System.On(runtime.GOOS); at != "" {
-		homes = append(homes, filepath.Join(systemRoot, at))
-	}
-	for _, home := range homes {
-		for _, n := range s.Own {
-			files = append(files, ownFile{path: filepath.Join(home, n)})
-		}
+		at = filepath.Join(systemRoot, at)
+		homes = append(homes, at)
+		files = append(files, settingsIn([]string{at}, s.Managed, []string{at})...)
+		files = append(files, settingsIn([]string{at}, s.Own, usual)...)
 	}
 	if s.Preferences.Domain != "" {
 		for _, p := range preferencePaths(s.Preferences.Domain) {
@@ -96,6 +93,34 @@ func (d *Desk) settingsPlaces(k programs.Kind, set string) (homes []string, file
 		}
 	}
 	return homes, files
+}
+
+func settingsIn(homes, names, usual []string) []ownFile {
+	var files []ownFile
+	for _, home := range homes {
+		for _, n := range names {
+			files = append(files, ownFile{path: filepath.Join(home, n), extra: !slices.Contains(usual, home)})
+		}
+	}
+	return files
+}
+
+func overlaysIn(k programs.Kind, homes []string) (more []string, files []ownFile) {
+	s := k.SettingsFiles()
+	if s.Overlays == "" {
+		return nil, nil
+	}
+	for _, home := range homes {
+		at := filepath.Join(home, s.Overlays)
+		entries, err := os.ReadDir(at)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
+			files = append(files, ownFile{path: at, err: err})
+		}
+		for _, e := range entries {
+			more = append(more, filepath.Join(at, e.Name()))
+		}
+	}
+	return more, append(files, settingsIn(more, s.Own, nil)...)
 }
 
 func deliveredSettings(k programs.Kind, homes []string) []ownFile {
@@ -195,7 +220,7 @@ func (d *Desk) projectFolders(k programs.Kind, above programs.Above, o StartOpti
 	if key == "" {
 		return foldersUp(o.Dir, above)
 	}
-	homes, files := d.settingsPlaces(k, settingsSet(k, o))
+	homes, files := d.settingsPlaces(k, settingsSet(k, o), o.Dir)
 	var marked []string
 	set, all := false, foldersUp(o.Dir, programs.AboveToRoot)
 	for _, f := range append(files, deliveredSettings(k, homes)...) {
@@ -227,21 +252,15 @@ func (d *Desk) projectFolders(k programs.Kind, above programs.Above, o StartOpti
 }
 
 func (d *Desk) projectSettings(k programs.Kind, o StartOptions) []ownFile {
-	var files []ownFile
 	s := k.SettingsFiles()
-	for _, p := range eachIn(d.projectFolders(k, s.Above, o), s.Project) {
-		files = append(files, ownFile{path: p})
-	}
-	return files
+	return settingsIn(d.projectFolders(k, s.Above, o), s.Project, foldersUp(o.Dir, programs.AboveToRepo))
 }
 
-func (d *Desk) envSettings(k programs.Kind) []ownFile {
+func (d *Desk) envSettings(k programs.Kind, dir string) []ownFile {
 	var files []ownFile
 	l := k.Launch()
-	if p := d.envValue(l.ModelConfigEnv); filepath.IsAbs(p) {
-		files = append(files, ownFile{path: p})
-	} else if p != "" {
-		files = append(files, ownFile{path: l.ModelConfigEnv + "=" + p, err: errNotFull})
+	if f, ok := d.envFile(l.ModelConfigEnv, dir); ok {
+		files = append(files, f)
 	}
 	if inline := d.envValue(l.ConfigContentEnv); strings.TrimSpace(inline) != "" {
 		files = append(files, ownFile{path: l.ConfigContentEnv + " in tmux's environment", inline: []byte(inline)})
@@ -446,9 +465,11 @@ func (d *Desk) ownAtHome(k programs.Kind, o StartOptions) (map[string]string, er
 	if len(settingsHomes(k, set)) == 0 {
 		return nil, cantTell(k.Name+"'s settings folder", errors.New("your home folder is not known"))
 	}
-	homes, settings := d.settingsPlaces(k, set)
+	homes, settings := d.settingsPlaces(k, set, o.Dir)
+	overlays, more := overlaysIn(k, homes)
+	homes, settings = append(homes, overlays...), append(settings, more...)
 	if len(own.Keys) > 0 {
-		settings = slices.Concat(settings, d.envSettings(k), deliveredSettings(k, homes))
+		settings = slices.Concat(settings, d.envSettings(k, o.Dir), deliveredSettings(k, homes))
 	}
 	folders := eachIn(homes, own.Folders)
 	if own.Managed != "" {

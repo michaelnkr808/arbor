@@ -104,7 +104,17 @@ A key never goes on the line:
 
 A server a program can't take is left out of that program's start, and the status bar says so ("Codex was not handed the MCP server NAME: why") and so does the agent's right pane. The reasons: the name is not one Arbor hands on; Grok's names must start with a letter or `_`; an `sse` server for Codex; its headers come from a command (`headersHelper`); its address holds a `${...}` the program won't fill, or what looks like a secret (put the token in a header as `${VAR}`); a header written out in full. Fields that are Claude Code's own are not handed on: `oauth`, `alwaysLoad`, and for OpenCode the `timeout`, whose meaning there is another one.
 
-Your own server wins. When the program's own settings already have a server of the same name (Codex's `config.toml` and managed settings and a project's `.codex/config.toml`; OpenCode's `opencode.json` and `opencode.jsonc`; Muse's `settings.json` and a `.mcp.json`), Arbor hands none under that name and says so: "your own Codex settings have a server called NAME (FILE), and yours is kept". Muse refuses to start when it is given a name twice, so for Muse the same happens, and the note says that. While Arbor can't read one of those files, it hands none of the list to that start and says why.
+Your own server wins. When the program's own settings already have a server of the same name (the files are listed below), Arbor hands none under that name and says so: "your own Codex settings have a server called NAME (FILE), and yours is kept". Muse refuses to start when it is given a name twice, so for Muse the same happens, and the note says that.
+
+Where Arbor looks for them:
+
+- **Codex:** `config.toml` and `managed_config.toml` in `~/.codex` (or `CODEX_HOME`) and in `/etc/codex`, `.codex/config.toml` from the project up to its top, and the Mac's managed preferences.
+- **OpenCode:** `opencode.json` and `opencode.jsonc` in `~/.config/opencode` (in the folder `OPENCODE_CONFIG_DIR` names instead, when tmux has it set), in `/Library/Application Support/opencode` on a Mac or `/etc/opencode` on Linux, and in every folder and its `.opencode` from the project up to the top of the disk; `config.json` in your own folder and the computer's; the file `OPENCODE_CONFIG` names and the text in `OPENCODE_CONFIG_CONTENT`; and the Mac's managed preferences. A path in one of these settings that is not a full one starts at the agent's folder, as it does for OpenCode.
+- **Muse Code:** `settings.json` in `~/.config/muse` (and under `XDG_CONFIG_HOME`), and `.mcp.json` from the project up to the top of its repository.
+
+It does not look at servers your organization sends through the copy Codex keeps in its folder or OpenCode in its database, nor in OpenCode's `project` folders, which may belong to another project.
+
+When Arbor can't read one of your usual files, it hands none of the list to that start and says why. Those are the ones in the program's own folder in your home, in the project up to the top of its repository, `/etc/codex/managed_config.toml`, a full path in `OPENCODE_CONFIG`, and `OPENCODE_CONFIG_CONTENT`. It passes over any other file in the list that it can't read, and hands your servers as if that file were not there.
 
 ## Grok and Antigravity
 

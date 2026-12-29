@@ -563,7 +563,7 @@ var codex = Kind{
 	},
 	settingsFolder: ".codex",
 	settingsAsSet:  true,
-	settingsFiles: SettingsFiles{Own: []string{"config.toml", "managed_config.toml"}, Project: []string{".codex/config.toml"}, Above: AboveToRepo, RootKey: "project_root_markers",
+	settingsFiles: SettingsFiles{Own: []string{"config.toml", "managed_config.toml"}, Managed: []string{"managed_config.toml"}, Project: []string{".codex/config.toml"}, Above: AboveToRepo, RootKey: "project_root_markers",
 		System: SystemFolder{Mac: "/etc/codex", Linux: "/etc/codex"}, Preferences: Preferences{Domain: "com.openai.codex", Base64Key: "config_toml_base64"},
 		Delivered: Delivered{Files: []string{"cloud-config-bundle-cache.json", "managed-config-*.json"}, At: []string{"signed_payload", "bundle", "config_toml", "enterprise_managed"}, Text: "contents"}},
 }

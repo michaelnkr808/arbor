@@ -612,20 +612,23 @@ func (d *Desk) ownMCPServers(program string, o *StartOptions) (map[string]string
 		return own, ""
 	}
 	seen := map[string]bool{}
-	_, places := d.settingsPlaces(k, settingsSet(k, *o))
-	for _, f := range slices.Concat(places, d.projectSettings(k, *o), d.envSettings(k)) {
+	_, places := d.settingsPlaces(k, settingsSet(k, *o), o.Dir)
+	for _, f := range slices.Concat(places, d.projectSettings(k, *o), d.envSettings(k, o.Dir)) {
 		if seen[f.path] {
 			continue
 		}
-		seen[f.path] = true
 		data, err := f.text()
 		var found []string
 		if err == nil && len(data) > 0 {
 			found, err = names(data)
 		}
+		if err != nil && f.extra {
+			continue
+		}
 		if err != nil {
 			return nil, "Arbor can't read " + f.path + " to check that " + startKind(o.Program).Name + " has no server of the same name: " + err.Error()
 		}
+		seen[f.path] = true
 		for _, n := range found {
 			if own[n] == "" {
 				own[n] = f.path
@@ -640,6 +643,7 @@ type ownFile struct {
 	base   string
 	inline []byte
 	err    error
+	extra  bool
 }
 
 func (f ownFile) text() ([]byte, error) {

@@ -1,6 +1,7 @@
 package tmuxdesk
 
 import (
+	"context"
 	"encoding/base64"
 	"os"
 	"path/filepath"
@@ -133,17 +134,97 @@ func tmuxEnvironment(t *testing.T, d *Desk, name, value string) {
 	t.Cleanup(func() { d.TmuxBin = was })
 }
 
-func TestARelativeOpenCodeSettingHandsOverNothing(t *testing.T) {
-	for _, name := range []string{"OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR"} {
-		for _, value := range []string{"mine", "~/mine"} {
+func TestARelativeOpenCodeSettingIsReadFromTheStartFolder(t *testing.T) {
+	const theirs = "{\"agent\": {\"general\": {}}, \"mcp\": {\"papers\": {}}}"
+	for name, file := range map[string]string{"OPENCODE_CONFIG": "", "OPENCODE_CONFIG_DIR": "opencode.json"} {
+		for _, value := range []string{"conf/mine", "~/mine"} {
 			d, dir := systemRig(t)
 			tmuxEnvironment(t, d, name, value)
-			wantHanded(t, d, "opencode", dir, nil, name+"="+value)
-			own, why := d.ownMCPServers(workspace.MCPOpenCode, &StartOptions{Program: ProgramOpenCode, Dir: dir})
-			if len(own) != 0 || !strings.Contains(why, name+"="+value) {
-				t.Errorf("the MCP check found %q %q", own, why)
+			path := filepath.Join(dir, value, file)
+			start := func(want []string, named string) {
+				t.Helper()
+				ResetHelperNotes()
+				got := handedNames(t, d, "opencode", StartOptions{Dir: dir})
+				if notes := strings.Join(TakeHelperNotes(), "\n"); !slices.Equal(got, want) && len(got)+len(want) > 0 || !strings.Contains(notes, named) || named == "" && notes != "" {
+					t.Errorf("%s=%s: handed %q, notes %q", name, value, got, notes)
+				}
+			}
+			writeOwn(t, filepath.Join(dir, "a.txt"), "a")
+			start([]string{"general"}, "")
+			mcpFinds(t, d, "opencode", dir, "")
+			writeOwn(t, path, theirs)
+			start(nil, path)
+			mcpFinds(t, d, "opencode", dir, path)
+			writeOwn(t, path, "{")
+			start(nil, path)
+			mcpFinds(t, d, "opencode", dir, "")
+			var page []string
+			for _, l := range d.HelperAnswers(context.Background(), dir)["opencode"].Kept {
+				page = append(page, l.Line("opencode"))
+			}
+			if !strings.Contains(strings.Join(page, "\n"), name+"="+value) {
+				t.Errorf("the page says %q", page)
 			}
 		}
+	}
+}
+
+func TestAnotherProjectsOpenCodeFolderWithholdsNoServer(t *testing.T) {
+	for _, text := range []string{"{\"mcp\": {\"papers\": {}}}", "{"} {
+		d, dir := systemRig(t)
+		writeOwn(t, filepath.Join(os.Getenv("HOME"), ".config", "opencode", "project", "abc123", "opencode.json"), text)
+		mcpFinds(t, d, "opencode", dir, "")
+	}
+}
+
+func TestOnlyABrokenFileOfThePersonsUsualSettingsWithholdsTheServers(t *testing.T) {
+	usual := func(folder, name string) func(string) string {
+		return func(string) string { return filepath.Join(os.Getenv("HOME"), folder, name) }
+	}
+	system := func(id, name string) func(string) string {
+		return func(string) string { return inSystem(id, name) }
+	}
+	inProject := func(name string) func(string) string {
+		return func(dir string) string { return filepath.Join(dir, name) }
+	}
+	for what, c := range map[string]struct {
+		id       string
+		at       func(dir string) string
+		withheld bool
+	}{
+		"codex's own":              {"codex", usual(".codex", "config.toml"), true},
+		"codex's project's":        {"codex", inProject(".codex/config.toml"), true},
+		"codex's managed file":     {"codex", system("codex", "managed_config.toml"), true},
+		"codex's system file":      {"codex", system("codex", "config.toml"), false},
+		"opencode's own":           {"opencode", usual(".config/opencode", "opencode.json"), true},
+		"opencode's project's":     {"opencode", inProject("opencode.json"), true},
+		"opencode's system file":   {"opencode", system("opencode", "opencode.json"), false},
+		"one above the repository": {"opencode", inProject("../opencode.json"), false},
+	} {
+		t.Run(what, func(t *testing.T) {
+			d, _ := systemRig(t)
+			dir := repoIn(t, filepath.Join(t.TempDir(), "repo"))
+			path := c.at(dir)
+			writeOwn(t, path, "{")
+			k := programs.ByID(c.id)
+			program := map[string]string{"codex": workspace.MCPCodex, "opencode": workspace.MCPOpenCode}[c.id]
+			if _, why := d.ownMCPServers(program, &StartOptions{Program: k.Program, Dir: dir}); (why != "") != c.withheld || c.withheld && !strings.Contains(why, path) {
+				t.Errorf("the MCP check says %q", why)
+			}
+		})
+	}
+	d, dir := systemRig(t)
+	given := t.TempDir()
+	tmuxEnvironment(t, d, "OPENCODE_CONFIG_DIR", given)
+	writeOwn(t, filepath.Join(given, "opencode.json"), "{")
+	mcpFinds(t, d, "opencode", dir, "")
+	if _, err := os.Stat("/usr/bin/plutil"); err != nil {
+		return
+	}
+	for id, domain := range map[string]string{"codex": "com.openai.codex", "opencode": "ai.opencode.managed"} {
+		d, dir := systemRig(t)
+		writeOwn(t, filepath.Join(systemRoot, "Library", "Managed Preferences", domain+".plist"), "not one")
+		mcpFinds(t, d, id, dir, "")
 	}
 }
 

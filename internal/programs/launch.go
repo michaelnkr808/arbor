@@ -176,14 +176,14 @@ const (
 )
 
 type SettingsFiles struct {
-	Own, Project []string
-	Above        Above
-	RootKey      string
-	FolderEnv    string
-	Overlays     string
-	System       SystemFolder
-	Preferences  Preferences
-	Delivered    Delivered
+	Own, Managed, Project []string
+	Above                 Above
+	RootKey               string
+	FolderEnv             string
+	Overlays              string
+	System                SystemFolder
+	Preferences           Preferences
+	Delivered             Delivered
 }
 
 type SystemFolder struct{ Mac, Linux string }
@@ -210,7 +210,7 @@ type Delivered struct {
 
 func (k Kind) SettingsFiles() SettingsFiles {
 	s := k.settingsFiles
-	s.Own, s.Project = slices.Clone(s.Own), slices.Clone(s.Project)
+	s.Own, s.Managed, s.Project = slices.Clone(s.Own), slices.Clone(s.Managed), slices.Clone(s.Project)
 	s.Delivered.Files, s.Delivered.At = slices.Clone(s.Delivered.Files), slices.Clone(s.Delivered.At)
 	return s
 }
