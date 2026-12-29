@@ -180,10 +180,8 @@ field gets its default.
 
 **The list's width.** On the one screen `<` and `>` change the list's share of
 the window (a percent, 20 to 60) and save it as `list_width` in `settings.json`;
-absent means 35. The Identities page shows Arbor's own worker identity as **Crew
-worker** (the identity is still found as `worker`, so anything that names it keeps
-working) and puts Claude Code's agents under a **From Claude Code
-(read-only)** heading.
+absent means 35. The Identities page puts Claude Code's agents under a **From
+Claude Code (read-only)** heading.
 
 ## Upgrading from a pre-release build
 

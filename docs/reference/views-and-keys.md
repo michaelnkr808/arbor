@@ -11,7 +11,7 @@ Arbor has one screen: a list of every project and its agents on the left, the ag
 | `~` or `:home` | Home (see [Home and the Guide](#home-and-the-guide)) |
 | `:guide` | the Guide, a short plain-words guide (see [Home and the Guide](#home-and-the-guide)) |
 | `,` | the Settings page: Agents, Theme, Alerts, Autopilot, MCP and Advanced (`{` `}` jump between sections, `/` searches its settings) |
-| `:identities` | The Identities page (who does which job; Home has a row for it) |
+| `:identities` | The Identities page (who does which job; Home has a row for it). Its first row under Workers is the [Worker](roles.md#the-worker), on or off: `Enter` sets whether it takes the place of each program's own helper, and its model and effort on each. On a Worker file you edited in an older Arbor, `t` turns it into that, after a `y/n` |
 | `:mcp` | the Settings page on its MCP tab: Arbor's MCP servers and, read only, the ones each program keeps in its own files (see [MCP servers](mcp.md#the-mcp-tab-in-arbor)) |
 | `:project` | the Projects page: `Enter` goes to a project on the list, `c` starts an agent in it, `a` adds, `r` renames, `d` removes (`:project <name>` goes to that project on the list, `:project add <path>` adds a folder) |
 | `:machines` | the other computers whose agents the list shows, and how each is doing (see [Machines](machines.md)) |
