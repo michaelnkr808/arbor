@@ -33,7 +33,14 @@ installed, only the bell rings. An event is one of:
   ("<agent> finished"). An OpenCode agent Arbor started tells Arbor itself
   when it works, asks, was answered, finished or failed (see
   [Safety](safety.md)): that is taken as soon as it is said, without the
-  second look. While a helper session of its own still works, the agent is
+  second look. A turn so short that no look saw the agent work is told of too,
+  once, as "finished" or "failed", but not one that ended before Arbor first
+  saw the agent, one you stopped, a helper session's, or one followed by a
+  question before the next look (then only "needs you"). A failure less than a
+  second old waits for the next look, in case OpenCode opens its free limit box:
+  then Arbor says "needs you" instead. When Arbor can't use the report for a
+  while (it can't tell which session the pane shows, say), such a turn is still
+  told of if it ended less than 2 minutes before Arbor can again. While a helper session of its own still works, the agent is
   working too, and once the helper is done the second look is back.
   A helper counts for at most 30 minutes from the start of its turn or your
   last answer to it, whichever is later, in case its end is never reported; a
@@ -50,7 +57,8 @@ installed, only the bell rings. An event is one of:
   between) and then asked anew is. Arbor reads the session the pane shows:
   if you switch OpenCode to another session in that pane while the first one
   works, Arbor can say "finished" for the first one and misses a question
-  from the hidden session until you switch back. After a shell command is
+  from the hidden session until you switch back; when the first one really
+  finished in the last 2 minutes, it says so again then. After a shell command is
   moved to the background inside OpenCode (ctrl+b) the session is idle, so
   Arbor says "finished" while that shell still runs, and may say it again
   when the shell ends and OpenCode wakes the session. A screen Arbor can't

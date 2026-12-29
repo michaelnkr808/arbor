@@ -1389,6 +1389,7 @@ func (m *State) HandleAgentStarted(msg AgentStartedMsg) tea.Cmd {
 		}
 	}
 	m.remoteStarted(msg)
+	m.nameHelperNotes(msg.Name)
 	if msg.FirstMessage != "" {
 		if m.agents.typingFirst == nil {
 			m.agents.typingFirst = map[string]bool{}

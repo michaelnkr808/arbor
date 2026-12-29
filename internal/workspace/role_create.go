@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -103,14 +104,15 @@ func (w *Workspace) CreateRoleVariant(srcFile, file, name string) error {
 
 // variantText builds a variant's file: the new name, a variant_of line naming
 // the role it was made from, the source's other header lines (comments, blank
-// lines and the source's own variant_of are left behind), then the body.
+// lines and the source's own variant_of and replaces are left behind), then
+// the body.
 func variantText(header []string, name, parent, body string) string {
 	var b strings.Builder
 	b.WriteString("---\nname: " + name + "\n" + VariantOfKey + ": " + parent + "\n")
 	for _, line := range header {
 		line = strings.TrimSpace(line)
 		key, _, _ := strings.Cut(line, ":")
-		if line == "" || strings.HasPrefix(line, "#") || strings.TrimSpace(key) == "name" || strings.TrimSpace(key) == VariantOfKey {
+		if line == "" || strings.HasPrefix(line, "#") || slices.Contains([]string{"name", VariantOfKey, ReplacesKey}, strings.TrimSpace(key)) {
 			continue
 		}
 		b.WriteString(line + "\n")

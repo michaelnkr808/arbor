@@ -1398,6 +1398,30 @@ func (e pasteTried) Unwrap() []error { return []error{ErrPasteTried, e.cause} }
 
 var ErrSendTried = errors.New("the key send was tried; the key may have reached the agent")
 
+var ErrEnterPressed = errors.New("Enter was pressed, and the screen did not show whether it ran")
+
+type enterTried struct{ cause error }
+
+func (e enterTried) Error() string   { return ErrEnterPressed.Error() + ": " + e.cause.Error() }
+func (e enterTried) Unwrap() []error { return []error{ErrEnterPressed, e.cause} }
+
+var ErrPaneEnded = errors.New("the agent ended while the text went in, and its pane is gone")
+
+type paneEnded struct{ cause error }
+
+func (e paneEnded) Error() string   { return e.cause.Error() }
+func (e paneEnded) Unwrap() []error { return []error{ErrPaneEnded, e.cause} }
+
+func (d *Desk) paneEndedOr(ctx context.Context, pane string, err error) error {
+	if !errors.Is(err, ErrPasteTried) {
+		return err
+	}
+	if _, gone := d.PaneSession(ctx, pane); PaneGone(gone) {
+		return paneEnded{err}
+	}
+	return err
+}
+
 type sendTried struct{ cause error }
 
 func (e sendTried) Error() string   { return e.cause.Error() }
@@ -1957,9 +1981,6 @@ func (d *Desk) pressDigit(ctx context.Context, t Target, want Prompt, n, pid int
 	if got := ParsePromptFor(want.Program().Program, screen); got.Kind != want.Kind || got.Block != want.Block || want.Whole && !got.Whole {
 		return false, ErrScreenChanged
 	}
-	if err := d.readsKeys(ctx, t, want.Kind.program(), pid); err != nil {
-		return false, err
-	}
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
@@ -1994,7 +2015,7 @@ func (d *Desk) ReplyMessage(ctx context.Context, t Target, program, text string)
 		return d.Reply(ctx, t, program, text)
 	}
 	text, cut = CleanMessage(text)
-	return cut, d.pasteReply(ctx, t, program, text, programs.ByProgram(program).IsClaudeCode())
+	return cut, d.paneEndedOr(ctx, t.PaneID, d.pasteReply(ctx, t, program, text, programs.ByProgram(program).IsClaudeCode()))
 }
 
 // Reply types text into the target pane and presses Enter, as one pasted
@@ -2008,7 +2029,7 @@ func (d *Desk) ReplyMessage(ctx context.Context, t Target, program, text string)
 // (paste-buffer -p). cut says the text was shortened.
 func (d *Desk) Reply(ctx context.Context, t Target, program, text string) (cut bool, err error) {
 	text, cut = CleanReply(text)
-	return cut, d.pasteReply(ctx, t, program, text, false)
+	return cut, d.paneEndedOr(ctx, t.PaneID, d.pasteReply(ctx, t, program, text, false))
 }
 
 // pasteReply is the one way a reply is typed: the checks before, the paste,
@@ -2239,11 +2260,15 @@ const lookAgainTimes = 5
 // that is, false when none was, or as soon as a read is not atRest (the
 // agent works or asks: no later read may send). last is the last screen read.
 func (d *Desk) lookAgain(ctx context.Context, g agentGuard, shown, atRest func(string) bool) (ok bool, last string, err error) {
+	return d.lookUntil(ctx, func() (string, error) { return d.captureWith(ctx, g.pane, g.look, g.look, g.token) }, shown, atRest)
+}
+
+func (d *Desk) lookUntil(ctx context.Context, read func() (string, error), shown, atRest func(string) bool) (ok bool, last string, err error) {
 	if !sleepCtx(ctx, d.EnterDelay) { // let the paste land before looking
 		return false, "", ctx.Err()
 	}
 	for i := 1; ; i++ {
-		after, err := d.captureWith(ctx, g.pane, g.look, g.look, g.token)
+		after, err := read()
 		if err != nil {
 			return false, last, err
 		}
@@ -2760,13 +2785,19 @@ var ErrCommandMenu = errors.New("Claude's command menu does not put it first, so
 // command itself (with another row highlighted, Enter would pick that one).
 // With the menu open, that Enter only completes the command (Claude Code
 // 2.1 then shows the line as "/close  [mode]", the skill's argument hint, and
-// the menu closes), so the screen is read once more: while the input line
+// the menu closes), so the screen is read again: while the input line
 // still holds the command alone, with no menu and no work going on, a second
 // Enter runs it; an agent at work or an empty box by then (the first Enter
-// ran it) gets no more keys. Otherwise the command is left in the box and the error is
-// ErrScreenChanged, or ErrCommandMenu for a menu that highlights something
-// else. A cancelled ctx stops it before each Enter. Every error once the
-// command's keys were sent is also ErrPasteTried: it may have been typed.
+// ran it) gets no more keys. Both looks are repeated for about 2 s
+// (lookUntil), as the look after a paste is, while the screen shows neither;
+// an agent that asks something is not waited for. Otherwise the error is
+// ErrLeftInBox (also ErrScreenChanged) when no Enter was pressed,
+// ErrCommandMenu for a menu that highlights something else, and
+// ErrEnterPressed for everything that goes wrong from the first Enter on, a
+// failed send of it too (tmux may have delivered it): the command may have
+// run. A cancelled ctx stops it before each Enter. Every
+// error once the command's keys were sent is also ErrPasteTried: it may have
+// been typed.
 func (d *Desk) SlashCommand(ctx context.Context, t Target, command string) error {
 	if !slashCommands[command] {
 		return errors.New(strconv.Quote(command) + " is not a command Arbor types")
@@ -2785,7 +2816,7 @@ func (d *Desk) SlashCommand(ctx context.Context, t Target, command string) error
 		return err
 	}
 	if err := d.slashTyped(ctx, t, command); err != nil {
-		return pasteTried{err}
+		return d.paneEndedOr(ctx, t.PaneID, pasteTried{err})
 	}
 	return nil
 }
@@ -2794,34 +2825,54 @@ func (d *Desk) slashTyped(ctx context.Context, t Target, command string) error {
 	if _, err := d.tmux(ctx, d.Timeout, "send-keys", "-t", t.PaneID, "-l", "--", command); err != nil {
 		return err
 	}
-	for enter := 1; enter <= 2; enter++ {
-		if !sleepCtx(ctx, d.EnterDelay) { // let the keys land before looking
-			return ctx.Err()
-		}
-		after, err := d.CapturePaneByID(ctx, t.PaneID, answerLines)
-		if err != nil {
-			return err
-		}
-		box := commandBox(after, command)
-		switch {
-		case enter == 2 && (box.working || box.empty):
-			return nil // the first Enter ran it (it works, or the box is empty)
-		case !box.shown:
-			return ErrScreenChanged
-		case !box.menuOK:
-			return ErrCommandMenu
-		case enter == 2 && box.menu:
-			return ErrScreenChanged // still a menu after its completion
-		}
-		if err := ctx.Err(); err != nil { // cancelled meanwhile: no Enter
-			return err
-		}
-		if _, err := d.tmux(ctx, d.Timeout, "send-keys", "-t", t.PaneID, "Enter"); err != nil {
-			return err
-		}
-		if !box.menu {
-			return nil // no menu: that Enter ran it
-		}
+	box, err := d.commandLook(ctx, t.PaneID, command, func(b commandScreen) bool { return b.shown })
+	switch {
+	case err != nil:
+		return err
+	case !box.shown:
+		return leftInBox{ErrScreenChanged}
+	case !box.menuOK:
+		return ErrCommandMenu
+	}
+	if err := d.commandEnter(ctx, t.PaneID); err != nil || !box.menu {
+		return err
+	}
+	ran := func(b commandScreen) bool { return b.working || b.empty }
+	box, err = d.commandLook(ctx, t.PaneID, command, func(b commandScreen) bool { return ran(b) || b.shown && !b.menu })
+	switch {
+	case err != nil:
+		return enterTried{err}
+	case ran(box):
+		return nil
+	case !box.shown || box.menu:
+		return enterTried{ErrScreenChanged}
+	}
+	if err := d.commandEnter(ctx, t.PaneID); err != nil {
+		return enterTried{err}
+	}
+	return nil
+}
+
+func (d *Desk) commandLook(ctx context.Context, pane, command string, done func(commandScreen) bool) (commandScreen, error) {
+	var box commandScreen
+	_, _, err := d.lookUntil(ctx, func() (string, error) { return d.CapturePaneStyled(ctx, pane, answerLines) },
+		func(styled string) bool {
+			box = commandBox(plainOf(styled), command)
+			if typed, found := ClaudeInputText(styled); found && typed == "" && !box.working && !box.asks {
+				box.empty, box.shown = true, false
+			}
+			return done(box)
+		},
+		func(string) bool { return !box.working && !box.asks })
+	return box, err
+}
+
+func (d *Desk) commandEnter(ctx context.Context, pane string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if _, err := d.tmux(ctx, d.Timeout, "send-keys", "-t", pane, "Enter"); err != nil {
+		return enterTried{err}
 	}
 	return nil
 }
@@ -2831,6 +2882,7 @@ type commandScreen struct {
 	shown   bool // the input line holds exactly the command (and maybe its argument hint), nothing asks, nothing works
 	empty   bool // the input line is empty
 	working bool // the agent works
+	asks    bool // a question is on screen
 	menu    bool // the command menu is open
 	menuOK  bool // no menu, or its highlighted row is the command
 }
@@ -2847,6 +2899,7 @@ func commandBox(screen, command string) commandScreen {
 	var out commandScreen
 	switch ParsePrompt(screen).Kind {
 	case PromptRefused, PromptClaudePermission, PromptCodexApproval, PromptClaudeStartup, PromptClaudeTrust, PromptClaudeChoice:
+		out.asks = true
 		return out
 	case PromptNone, PromptGrokApproval:
 	}

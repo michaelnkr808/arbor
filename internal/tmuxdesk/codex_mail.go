@@ -66,7 +66,7 @@ func freshMailDir(dir string) error {
 }
 
 func codexSandboxOf(o StartOptions) (roots []string, own bool) {
-	user := codexConfigPath(o.ExtraEnv["CODEX_HOME"], os.Getenv)
+	user := codexConfigPath(o)
 	if codexOtherLayers(user, o.Dir) {
 		return nil, true
 	}
@@ -101,16 +101,9 @@ func codexOtherLayers(user, dir string) bool {
 	}
 }
 
-func codexConfigPath(codexHome string, getenv func(string) string) string {
-	home := codexHome
-	if home == "" {
-		home = getenv("CODEX_HOME")
-	}
-	if home == "" {
-		if h := getenv("HOME"); h != "" {
-			home = filepath.Join(h, ".codex")
-		}
-	}
+func codexConfigPath(o StartOptions) string {
+	k := startKind(ProgramCodex)
+	home := settingsHome(k, settingsSet(k, o))
 	if home == "" {
 		return ""
 	}

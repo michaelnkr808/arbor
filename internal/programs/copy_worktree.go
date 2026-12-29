@@ -49,17 +49,46 @@ func filledIn(words []string, name, ref, id string) []string {
 }
 
 func (k Kind) SettingsFolder(home string) string {
-	if dir := k.SettingsFolderSet(home); dir != "" {
-		return dir
+	if dirs := k.SettingsFolders(home, k.settingsSet()); len(dirs) > 0 {
+		return dirs[0]
 	}
-	return filepath.Join(home, k.settingsFolder)
+	return k.settingsFolder
+}
+
+func (k Kind) SettingsFolders(home, set string) []string {
+	dir := k.SettingsFolderNamed(home, set)
+	if rest, ok := strings.CutPrefix(k.settingsFolder, ".config/"); ok && dir == "" {
+		if config := os.Getenv("XDG_CONFIG_HOME"); filepath.IsAbs(config) {
+			dir = filepath.Join(config, rest)
+		}
+	}
+	plain := filepath.Join(home, k.settingsFolder)
+	switch {
+	case home == "" && dir == "":
+		return nil
+	case dir == "":
+		return []string{plain}
+	case k.settingsPlain && home != "" && dir != plain:
+		return []string{dir, plain}
+	}
+	return []string{dir}
 }
 
 func (k Kind) SettingsFolderSet(home string) string {
+	return k.SettingsFolderNamed(home, k.settingsSet())
+}
+
+func (k Kind) settingsSet() string {
 	if k.launch.ConfigDirEnv == "" {
 		return ""
 	}
-	dir := os.Getenv(k.launch.ConfigDirEnv)
+	return os.Getenv(k.launch.ConfigDirEnv)
+}
+
+func (k Kind) SettingsFolderNamed(home, dir string) string {
+	if k.settingsAsSet {
+		return dir
+	}
 	switch {
 	case dir == "~":
 		dir = home

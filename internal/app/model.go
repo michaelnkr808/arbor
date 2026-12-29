@@ -804,6 +804,7 @@ func (m *Model) cursorRow() int {
 // quit stops all work, saves the session and tells
 // Bubbletea to exit.
 func (m *Model) quit() (tea.Model, tea.Cmd) {
+	m.agents.CheckSignInOffer(m.notice)
 	release := m.closeQuit() // closes under way stop; their claims go back before the quit (close_quit.go)
 	m.agentsQuit()           // end the polling loop; the Claude sessions keep running
 	m.autopilotQuit()        // give back the autopilot's runner lock; the run stays on disk

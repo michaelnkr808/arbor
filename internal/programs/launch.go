@@ -145,6 +145,74 @@ type HelperGive struct {
 	Flag, Key   string
 	Prefix      string
 	LettersOnly bool
+	Native      []string
+	NativeFlag  string
+	Advice      string
+	Copies      string
+	Keeps       string
+	Own         OwnHelpers
+}
+
+type OwnHelpers struct {
+	Folders   []string
+	Projects  []string
+	Above     Above
+	Managed   string
+	DirFlag   string
+	Checkout  bool
+	DirFiles  []string
+	DirKeys   []string
+	Keys      []string
+	FileKey   string
+	FileNames bool
+}
+
+type Above int
+
+const (
+	AboveNone Above = iota
+	AboveToRepo
+	AboveToRoot
+)
+
+type SettingsFiles struct {
+	Own, Managed, Project []string
+	Above                 Above
+	RootKey               string
+	FolderEnv             string
+	Overlays              string
+	System                SystemFolder
+	Preferences           Preferences
+	Delivered             Delivered
+}
+
+type SystemFolder struct{ Mac, Linux string }
+
+func (s SystemFolder) On(goos string) string {
+	switch goos {
+	case "darwin":
+		return s.Mac
+	case "linux":
+		return s.Linux
+	}
+	return ""
+}
+
+type Preferences struct{ Domain, Base64Key string }
+
+type Delivered struct {
+	Files     []string
+	At        []string
+	Text      string
+	Stored    string
+	StoredKey string
+}
+
+func (k Kind) SettingsFiles() SettingsFiles {
+	s := k.settingsFiles
+	s.Own, s.Managed, s.Project = slices.Clone(s.Own), slices.Clone(s.Managed), slices.Clone(s.Project)
+	s.Delivered.Files, s.Delivered.At = slices.Clone(s.Delivered.Files), slices.Clone(s.Delivered.At)
+	return s
 }
 
 func (g HelperGive) Given() bool { return g.Way != 0 }
@@ -264,6 +332,12 @@ func (k Kind) Launch() Launch {
 	l.Fork = slices.Clone(l.Fork)
 	l.NewSession = slices.Clone(l.NewSession)
 	l.FirstTurn = slices.Clone(l.FirstTurn)
+	l.Helpers.Native = slices.Clone(l.Helpers.Native)
+	l.Helpers.Own.Folders = slices.Clone(l.Helpers.Own.Folders)
+	l.Helpers.Own.Projects = slices.Clone(l.Helpers.Own.Projects)
+	l.Helpers.Own.Keys = slices.Clone(l.Helpers.Own.Keys)
+	l.Helpers.Own.DirFiles = slices.Clone(l.Helpers.Own.DirFiles)
+	l.Helpers.Own.DirKeys = slices.Clone(l.Helpers.Own.DirKeys)
 	l.Models.List = slices.Clone(k.modelsArgs)
 	l.Models.Fixed = slices.Clone(l.Models.Fixed)
 	return l

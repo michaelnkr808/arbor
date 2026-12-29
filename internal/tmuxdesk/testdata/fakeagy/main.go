@@ -11,8 +11,10 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 	"unicode/utf8"
+	"unsafe"
 )
 
 var (
@@ -65,17 +67,12 @@ func remember() {
 }
 
 func size() (rows, cols int) {
-	c := exec.Command("stty", "size")
-	c.Stdin = os.Stdin
-	out, err := c.Output()
-	rows, cols = 24, 80
-	if err == nil {
-		if f := strings.Fields(string(out)); len(f) == 2 {
-			rows, _ = strconv.Atoi(f[0])
-			cols, _ = strconv.Atoi(f[1])
-		}
+	var ws struct{ row, col, x, y uint16 }
+	_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, os.Stdin.Fd(), uintptr(syscall.TIOCGWINSZ), uintptr(unsafe.Pointer(&ws)))
+	if errno != 0 {
+		return 24, 80
 	}
-	return rows, cols
+	return int(ws.row), int(ws.col)
 }
 
 func working() bool {

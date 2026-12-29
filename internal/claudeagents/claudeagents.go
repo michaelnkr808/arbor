@@ -142,11 +142,84 @@ var keyLine = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_-]*):(?:[ \t]+(.*))?$`)
 // on indented lines, "- item" lists and | or > blocks. It is not a full YAML
 // parser; anything it can't make sense of is an error with a plain reason.
 func ParseFrontmatter(text string) (fields []Field, body string, err error) {
-	text = strings.TrimPrefix(text, "\xef\xbb\xbf") // a byte-order mark some editors add
+	h, err := readHeader(text)
+	if err != nil {
+		return nil, "", err
+	}
+	for _, f := range h.fields {
+		fields = append(fields, Field{Key: f.key, Value: clip(f.value, maxValueRunes)})
+	}
+	return fields, h.body, nil
+}
+
+func DeclaredName(text string) (string, error) {
+	h, err := readHeader(text)
+	if errors.Is(err, errNoHeader) && !dashesOpen(text) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if h.endIndented {
+		return "", errors.New("the --- line that ends its header is indented")
+	}
+	name := ""
+	for _, f := range h.fields {
+		if f.open {
+			return "", fmt.Errorf("%s: a bracket is opened but never closed", f.key)
+		}
+		if f.key == "name" {
+			if name, err = plainName(f.pieces); err != nil {
+				return "", err
+			}
+		}
+	}
+	return name, nil
+}
+
+func dashesOpen(text string) bool {
+	text = strings.TrimPrefix(text, byteOrderMark)
+	return strings.HasPrefix(text, "---") && !strings.HasPrefix(text, "----")
+}
+
+func plainName(pieces []string) (string, error) {
+	for len(pieces) > 1 && withoutComment(pieces[0]) == "" {
+		pieces = pieces[1:]
+	}
+	first := withoutComment(pieces[0])
+	switch first {
+	case "", "~", "null", "Null", "NULL":
+		return "", nil
+	}
+	if strings.ContainsAny(first[:1], "&*!@%[{`") || first[0] == '"' && strings.Contains(strings.Join(pieces, " "), "\\") {
+		return "", errors.New("its name is written in a way Arbor doesn't read")
+	}
+	value, err := joinValue(pieces)
+	return strings.TrimSpace(value), err
+}
+
+const byteOrderMark = "\xef\xbb\xbf"
+
+var errNoHeader = errors.New("no --- header at the top of the file")
+
+type headerField struct {
+	key, value string
+	pieces     []string
+	open       bool
+}
+
+type header struct {
+	fields      []headerField
+	body        string
+	endIndented bool
+}
+
+func readHeader(text string) (header, error) {
+	text = strings.TrimPrefix(text, byteOrderMark)
 	text = strings.ReplaceAll(text, "\r\n", "\n")
 	lines := strings.Split(text, "\n")
 	if strings.TrimSpace(lines[0]) != "---" {
-		return nil, "", errors.New("no --- header at the top of the file")
+		return header{}, errNoHeader
 	}
 	end := -1
 	for i := 1; i < len(lines); i++ {
@@ -156,11 +229,9 @@ func ParseFrontmatter(text string) (fields []Field, body string, err error) {
 		}
 	}
 	if end < 0 {
-		return nil, "", errors.New("the header is missing its closing --- line")
+		return header{}, errors.New("the header is missing its closing --- line")
 	}
-	body = strings.Join(lines[end+1:], "\n")
-
-	var parts [][]string // for each field, the raw value pieces
+	h := header{body: strings.Join(lines[end+1:], "\n"), endIndented: !strings.HasPrefix(lines[end], "---")}
 	seen := map[string]bool{}
 	for i := 1; i < end; i++ {
 		raw := lines[i]
@@ -169,47 +240,120 @@ func ParseFrontmatter(text string) (fields []Field, body string, err error) {
 		case strings.TrimSpace(line) == "" || strings.HasPrefix(strings.TrimSpace(line), "#"):
 			continue
 		case strings.HasPrefix(line, "\t"):
-			return nil, "", fmt.Errorf("line %d is indented with a tab (YAML wants spaces)", i+1)
+			return header{}, fmt.Errorf("line %d is indented with a tab (YAML wants spaces)", i+1)
 		case strings.HasPrefix(line, " ") || strings.HasPrefix(line, "-"):
 			// A continuation of the key above, or a list item.
-			if len(fields) == 0 {
-				return nil, "", fmt.Errorf("line %d is indented but no key comes before it", i+1)
+			if len(h.fields) == 0 {
+				return header{}, fmt.Errorf("line %d is indented but no key comes before it", i+1)
 			}
-			parts[len(parts)-1] = append(parts[len(parts)-1], strings.TrimSpace(line))
+			last := &h.fields[len(h.fields)-1]
+			last.pieces = append(last.pieces, strings.TrimSpace(line))
 			continue
 		}
 		m := keyLine.FindStringSubmatch(line)
 		if m == nil {
-			return nil, "", fmt.Errorf("line %d is not \"key: value\": %s", i+1, clip(line, 40))
+			return header{}, fmt.Errorf("line %d is not \"key: value\": %s", i+1, clip(line, 40))
 		}
 		if seen[m[1]] {
-			return nil, "", fmt.Errorf("the key %q appears twice", m[1])
+			return header{}, fmt.Errorf("the key %q appears twice", m[1])
 		}
 		seen[m[1]] = true
-		fields = append(fields, Field{Key: m[1]})
-		parts = append(parts, []string{strings.TrimSpace(m[2])})
-	}
-	for i := range fields {
-		value, err := joinValue(parts[i])
-		if err != nil {
-			return nil, "", fmt.Errorf("%s: %w", fields[i].Key, err)
+		f := headerField{key: m[1], pieces: []string{strings.TrimSpace(m[2])}}
+		if strings.HasPrefix(f.pieces[0], "[") || strings.HasPrefix(f.pieces[0], "{") {
+			more, closed := untilClosed(f.pieces[0], lines[i+1:end])
+			if f.open = !closed; closed {
+				f.pieces = append(f.pieces, more...)
+				i += len(more)
+			}
 		}
-		fields[i].Value = clip(value, maxValueRunes)
+		h.fields = append(h.fields, f)
 	}
-	return fields, body, nil
+	for i, f := range h.fields {
+		value, err := joinValue(f.pieces)
+		if err != nil {
+			return header{}, fmt.Errorf("%s: %w", f.key, err)
+		}
+		h.fields[i].value = value
+	}
+	return h, nil
 }
+
+func untilClosed(first string, lines []string) (more []string, closed bool) {
+	depth := openBrackets(first)
+	for _, line := range lines {
+		if depth <= 0 {
+			break
+		}
+		more = append(more, strings.TrimSpace(line))
+		depth += openBrackets(line)
+	}
+	return more, depth <= 0
+}
+
+func openBrackets(text string) int {
+	depth := 0
+	unquoted(withoutComment(text), func(_ int, c byte) bool {
+		switch c {
+		case '[', '{':
+			depth++
+		case ']', '}':
+			depth--
+		}
+		return true
+	})
+	return depth
+}
+
+func withoutComment(text string) string {
+	text = strings.TrimSpace(text)
+	unquoted(text, func(i int, c byte) bool {
+		if c != '#' || i > 0 && text[i-1] != ' ' && text[i-1] != '\t' {
+			return true
+		}
+		text = strings.TrimSpace(text[:i])
+		return false
+	})
+	return text
+}
+
+func unquoted(text string, each func(i int, c byte) bool) {
+	for i := 0; i < len(text); i++ {
+		if (text[i] == '"' || text[i] == '\'') && (i == 0 || strings.IndexByte(" \t[{,", text[i-1]) >= 0) {
+			if n := quoteEnd(text[i:]); n > 0 {
+				i += n
+				continue
+			}
+		}
+		if !each(i, text[i]) {
+			return
+		}
+	}
+}
+
+func quoteEnd(text string) int {
+	for i := 1; i < len(text); i++ {
+		switch {
+		case text[0] == '"' && text[i] == '\\', text[0] == '\'' && strings.HasPrefix(text[i:], "''"):
+			i++
+		case text[i] == text[0]:
+			return i
+		}
+	}
+	return -1
+}
+
+var blockStart = regexp.MustCompile(`^[|>][+-]?[1-9]?[+-]?$`)
 
 // joinValue turns the pieces of one value into one line of text.
 func joinValue(pieces []string) (string, error) {
-	first := pieces[0]
-	rest := pieces[1:]
+	first := withoutComment(pieces[0])
 	// A block (| or >): the indented lines are the text.
-	if first == "|" || first == ">" || first == "|-" || first == ">-" || first == "|+" || first == ">+" {
-		return strings.Join(rest, " "), nil
+	if blockStart.MatchString(first) {
+		return strings.Join(pieces[1:], " "), nil
 	}
 	if first != "" && (first[0] == '"' || first[0] == '\'') {
 		quote := first[:1]
-		all := strings.Join(pieces, " ") // a quoted value may run over several lines
+		all := withoutComment(strings.Join(pieces, " ")) // a quoted value may run over several lines
 		if len(all) < 2 || !strings.HasSuffix(all, quote) {
 			return "", errors.New("a quote is opened but never closed")
 		}
@@ -220,6 +364,12 @@ func joinValue(pieces []string) (string, error) {
 			inner = strings.ReplaceAll(inner, "''", "'")
 		}
 		return inner, nil
+	}
+	var rest []string
+	for _, p := range pieces[1:] {
+		if p = withoutComment(p); p != "" {
+			rest = append(rest, p)
+		}
 	}
 	if len(rest) == 0 {
 		return first, nil

@@ -104,9 +104,9 @@ func (m *State) followsEnded(n *tree.Node) string {
 	}
 	for _, e := range m.host.ProjectAgents() {
 		if e.Key == agentKey(n) && listsOther(n, e) {
-			return "Arbor's record of " + common.Quoted(agentName(n)) + " is of an earlier start under that name, whose process (" + strconv.Itoa(n.Process.TmuxPID) +
-				") has ended, and Arbor can't prove it started the one running there now (" + strconv.Itoa(listedProcess(e)) +
-				"), so it can't tell which conversation that one is in: quit it in its own pane, then start it again from Arbor"
+			return "Arbor's record of " + common.Quoted(agentName(n)) + " is of an earlier start under that name (process " + strconv.Itoa(n.Process.TmuxPID) +
+				", ended), and Arbor can't prove it started the one there now (process " + strconv.Itoa(listedProcess(e)) +
+				"), so it can't tell which conversation that is: quit it in its own pane, then start it again from Arbor"
 		}
 	}
 	return ""

@@ -100,8 +100,8 @@ const VariantOfKey = "variant_of"
 const ExtraFlagsKey = "extra_flags"
 
 // roleHeaderKeys are the keys a role file's header may use: the form's keys,
-// variant_of, extra_flags and when.
-var roleHeaderKeys = append(slices.Clone(roleKeys), VariantOfKey, ExtraFlagsKey, WhenKey)
+// variant_of, extra_flags, when and replaces.
+var roleHeaderKeys = append(slices.Clone(roleKeys), VariantOfKey, ExtraFlagsKey, WhenKey, ReplacesKey)
 
 // Role is a job loaded from roles/*.md.
 type Role struct {
@@ -128,6 +128,7 @@ type Role struct {
 	// Only for a Claude Code agent.
 	ExtraFlags string
 	When       string
+	Replaces   string
 	Models     map[string]string
 	Efforts    map[string]string
 	// Prompt is the body of the file: the system prompt when there is no
@@ -437,6 +438,8 @@ func (r *Role) setField(key, value string) error {
 		r.ExtraFlags = value
 	case WhenKey:
 		r.When = value
+	case ReplacesKey:
+		r.Replaces = value
 	case "skip_permissions":
 		return parseBool(key, value, &r.SkipPermissions)
 	}

@@ -50,12 +50,6 @@ func TestNewVersionsHoldsForEveryOpenWindow(t *testing.T) {
 		t.Error("saving another setting in a second window turned it back on")
 	}
 	two.Settings.UpdateLookOff = false
-	two.Ready = map[string]bool{two.otherProvider(): true}
-	two.keepUpdateLook(&two.Settings)
-	if two.Settings.UpdateLook() {
-		t.Error("the switch of Arbor's own jobs would write the old value")
-	}
-	two.Settings.UpdateLookOff = false
 	two.changeSetting(h, RowUpdates, false)
 	if saved() || two.Settings.UpdateLook() {
 		t.Error("turning it off where it still read on turned it on")

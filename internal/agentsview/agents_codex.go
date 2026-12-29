@@ -229,6 +229,8 @@ type CodexPane struct {
 	shownFrom   string
 	unreported  bool
 	told        bool
+	looked      time.Time
+	ends        []common.TurnEnd
 	report      string
 	proven      bool
 	runsConv    string
@@ -698,7 +700,10 @@ func (m *State) sendFirstMessageCmd(session, text string, cut bool, linesCut str
 // (the prompt is never logged).
 func (m *State) HandlePromptSent(msg PromptSentMsg) tea.Cmd {
 	delete(m.agents.typingFirst, msg.Name)
-	defer func() { m.addToNotice(msg.PickNote) }()
+	defer func() {
+		m.addToNotice(msg.PickNote)
+		m.checkHelpers(msg.Name)
+	}()
 	name := common.CleanLine(msg.Name, noticeNameRunes)
 	what := "the identity prompt"
 	if msg.Task {

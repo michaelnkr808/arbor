@@ -140,7 +140,10 @@ func startNamed(ctx context.Context, start starter, opts tmuxdesk.StartOptions) 
 	return st, err
 }
 
-func (m *State) branchStart() starter { return m.notedNew(m.newStart()) }
+func (m *State) branchStart() starter {
+	m.helperNotes = nil
+	return m.notedNew(m.newStart())
+}
 
 func (m *State) newStart() starter {
 	if m.agents.startFn != nil {

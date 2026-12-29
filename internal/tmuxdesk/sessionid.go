@@ -84,14 +84,12 @@ func (d *Desk) KnowsSessionID(ctx context.Context) bool {
 	return s.known
 }
 
-var pluginDirFlag = regexp.MustCompile(`(?m)^\s*(-\S+,\s*)?--plugin-dir\b`)
-
-func (d *Desk) knowsPluginDir(ctx context.Context) bool {
+func (d *Desk) knowsFlag(ctx context.Context, flag string) bool {
 	d.KnowsSessionID(ctx)
 	s := &sessionIDCheck
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return pluginDirFlag.Match(s.help)
+	return regexp.MustCompile(`(?m)^\s*(-\S+,\s*)?` + regexp.QuoteMeta(flag) + `(\s|=|$)`).Match(s.help)
 }
 
 // TakeSessionIDNote is the daily log's line about the check, once: "" when

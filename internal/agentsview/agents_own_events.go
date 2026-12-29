@@ -31,6 +31,7 @@ func takeOwnEvents(ctx context.Context, desk *tmuxdesk.Desk, ws *workspace.Works
 		if !programs.ByRuntime(p.Runtime).Reporter().Set() {
 			continue
 		}
+		p.looked = now()
 		l, err := ownevents.Read(ws.OwnEventsPath(p.Name))
 		if errors.Is(err, os.ErrNotExist) {
 			continue
@@ -46,6 +47,7 @@ func takeOwnEvents(ctx context.Context, desk *tmuxdesk.Desk, ws *workspace.Works
 		said, screen := ownevents.Decide(l, err, ownevents.Seen{Session: session, Now: now(), Runs: runsIn(p.proc, parents), ScreenOnly: p.unreported})
 		if screen == "" {
 			p.takeSaid(said)
+			p.ends = l.Ends(session)
 		}
 	}
 }

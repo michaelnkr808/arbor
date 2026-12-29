@@ -113,7 +113,8 @@ function writer(path) {
   const shorten = (line, session) => {
     forgetOld(session)
     const state = [parents, turns, questions].flatMap((kept) => [...kept.values()])
-    const text = lineOf({ event: "begin" }, Date.now()) + state.map((k) => k.line).join("") + line
+    const kept = state.map((k) => k.line).filter((l) => l !== line)
+    const text = lineOf({ event: "begin" }, Date.now()) + kept.join("") + line
     if (Buffer.byteLength(text) > limit / 2) return giveUp()
     const next = path + ".new"
     rmSync(next, { force: true })
