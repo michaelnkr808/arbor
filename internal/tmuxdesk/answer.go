@@ -1513,6 +1513,16 @@ func (d *Desk) checkTarget(ctx context.Context, t Target, k programs.Kind) error
 }
 
 func (d *Desk) checkedAgent(ctx context.Context, t Target, k programs.Kind) (pid int, current string, err error) {
+	if pid, current, err = d.agentIn(ctx, t, k); err == nil {
+		err = d.readsKeys(ctx, t, k, pid)
+	}
+	if err != nil {
+		return 0, "", err
+	}
+	return pid, current, nil
+}
+
+func (d *Desk) agentIn(ctx context.Context, t Target, k programs.Kind) (pid int, current string, err error) {
 	if !k.Allows(programs.Reply) || !k.IsClaudeCode() && !k.IsCodex() && !k.IsAntigravity() && !k.IsOpenCode() && !k.IsGrok() && !k.IsMuse() {
 		return 0, "", ErrNotAgent
 	}
@@ -1611,8 +1621,13 @@ func (d *Desk) checkedAgent(ctx context.Context, t Target, k programs.Kind) (pid
 	// Below a shell, the agent (the one claude below it, when the target is
 	// the shell) is never the shell itself, its command line is still
 	// claude's, and it is in the terminal's foreground process group.
-	if isShell && (pid == panePID || !d.runsClaude(ctx, pid) || !d.foregroundIn(ctx, pid, t.PaneID)) {
-		return 0, "", ErrNotAgent
+	if isShell {
+		if pid == panePID || !d.runsClaude(ctx, pid) {
+			return 0, "", ErrNotAgent
+		}
+		if holds, _, err := d.holdsTerminal(ctx, pid, t.PaneID); err != nil || !holds {
+			return 0, "", ErrNotAgent
+		}
 	}
 	if err := d.showsParked(ctx, t.PaneID, pid); err != nil {
 		return 0, "", err
@@ -1739,7 +1754,8 @@ func isClaudeArgs(line string) bool { return ClaudeAt(strings.Fields(line)) >= 0
 
 // foregroundIn reports whether process pid is in the foreground process group
 // of the terminal of pane: its process group is the terminal's foreground
-// process group, and its terminal is the pane's. It is the proof checkTarget asks for
+// process group, its terminal is the pane's, and it is not stopped: a stopped
+// program can keep the terminal and reads no key. It is the proof checkTarget asks for
 // when tmux names a shell as the pane's program but the agent runs below it,
 // as when a script ("zsh launch.sh") runs claude without exec: tmux names the
 // leader of the foreground group, the script's shell, while claude is in that
@@ -1753,43 +1769,93 @@ func (d *Desk) foregroundIn(ctx context.Context, pid int, pane string) bool {
 }
 
 func (d *Desk) frontIn(ctx context.Context, pid int, pane string) (bool, error) {
+	holds, stopped, err := d.holdsTerminal(ctx, pid, pane)
+	if err == nil && holds && stopped {
+		return false, ErrStoppedInFront
+	}
+	return holds, err
+}
+
+func (d *Desk) holdsTerminal(ctx context.Context, pid int, pane string) (holds, stopped bool, err error) {
 	if d.ReadJob == nil {
-		return false, ErrProcessUnread
+		return false, false, ErrProcessUnread
 	}
 	out, err := d.tmux(ctx, d.Timeout, "display-message", "-p", "-t", pane, "#{pane_id}\t#{pane_tty}")
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	id, tty, _ := strings.Cut(strings.TrimRight(out, "\n"), "\t")
 	if id != pane || !strings.HasPrefix(tty, "/dev/") {
-		return false, ErrProcessUnread
+		return false, false, ErrProcessUnread
 	}
 	job, err := d.ReadJob(ctx, pid)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
-	return job.PGID > 1 && job.PGID == job.TPGID && job.TTY != "" && "/dev/"+strings.TrimPrefix(job.TTY, "/dev/") == tty, nil
+	holds = job.PGID > 1 && job.PGID == job.TPGID && job.TTY != "" && "/dev/"+strings.TrimPrefix(job.TTY, "/dev/") == tty
+	return holds, job.Stopped, nil
 }
 
 // Job is how a process stands on its terminal: its process group, the
 // terminal's foreground process group (0 or less when it has no terminal),
-// and the terminal's name as ps prints it ("ttys012", "pts/3").
+// the terminal's name as ps prints it ("ttys012", "pts/3"), and whether the
+// process is stopped (SIGSTOP, Ctrl-Z).
 type Job struct {
 	PGID, TPGID int
 	TTY         string
+	Stopped     bool
 }
 
-// psJob reads one process's Job with one ps call.
+// psJob reads one process's Job with ps.
 func (d *Desk) psJob(ctx context.Context, pid int) (Job, error) {
 	ctx, cancel := context.WithTimeout(ctx, d.Timeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "ps", "-o", "pgid=,tpgid=,tty=", "-p", strconv.Itoa(pid))
-	cmd.Env = cleanEnv()
-	out, err := cmd.Output()
-	if err != nil {
-		return Job{}, fmt.Errorf("ps: %w", err)
+	ps := func(args ...string) (string, error) {
+		cmd := exec.CommandContext(ctx, "ps", args...)
+		cmd.Env = cleanEnv()
+		out, err := cmd.Output()
+		if err != nil {
+			return "", fmt.Errorf("ps: %w", err)
+		}
+		return string(out), nil
 	}
-	return parseJob(string(out))
+	out, err := ps("-o", "stat=,pgid=,tpgid=,tty=", "-p", strconv.Itoa(pid))
+	if err != nil {
+		return Job{}, err
+	}
+	state, rest, _ := strings.Cut(strings.TrimSpace(out), " ")
+	job, err := parseJob(rest)
+	if err != nil {
+		return Job{}, err
+	}
+	job.Stopped = strings.HasPrefix(state, "T")
+	if strings.HasPrefix(state, "D") && job.PGID > 1 && job.PGID == job.TPGID {
+		if group, err := ps("-ww", "-o", "pid=,ppid=,pgid=,stat=,args=", "-t", job.TTY); err == nil {
+			job.Stopped = stoppedStartingChild(group, pid)
+		}
+	}
+	return job, nil
+}
+
+func stoppedStartingChild(out string, pid int) bool {
+	type process struct{ parent, group, state, args string }
+	all := map[string]process{}
+	for _, line := range strings.Split(out, "\n") {
+		if f := strings.Fields(line); len(f) > 4 {
+			all[f[0]] = process{f[1], f[2], f[3], strings.Join(f[4:], " ")}
+		}
+	}
+	own := strconv.Itoa(pid)
+	self, listed := all[own]
+	if !listed || !strings.HasPrefix(self.state, "D") {
+		return false
+	}
+	for _, p := range all {
+		if p.parent == own && p.group == self.group && p.args == self.args && strings.HasPrefix(p.state, "T") {
+			return true
+		}
+	}
+	return false
 }
 
 // parseJob reads the "pgid tpgid tty" line of psJob.
@@ -1856,9 +1922,6 @@ func (d *Desk) AnswerChoice(ctx context.Context, t Target, want Prompt, n int) (
 		return d.answerTrust(ctx, t, want, n, label)
 	}
 	pid, name, err := d.checkedAgent(ctx, t, want.Kind.program())
-	if err == nil {
-		err = d.recordInFront(ctx, t)
-	}
 	if err != nil {
 		return "", err
 	}
@@ -1894,7 +1957,7 @@ func (d *Desk) pressDigit(ctx context.Context, t Target, want Prompt, n, pid int
 	if got := ParsePromptFor(want.Program().Program, screen); got.Kind != want.Kind || got.Block != want.Block || want.Whole && !got.Whole {
 		return false, ErrScreenChanged
 	}
-	if err := d.recordInFront(ctx, t); err != nil {
+	if err := d.readsKeys(ctx, t, want.Kind.program(), pid); err != nil {
 		return false, err
 	}
 	if err := ctx.Err(); err != nil {
@@ -1966,9 +2029,6 @@ func (d *Desk) pasteReply(ctx context.Context, t Target, program, text string, m
 		return errors.New("the reply " + why)
 	}
 	pid, name, err := d.checkedAgent(ctx, t, k)
-	if err == nil {
-		err = d.recordInFront(ctx, t)
-	}
 	if err != nil {
 		return err
 	}
@@ -2063,7 +2123,7 @@ func (d *Desk) pasteReply(ctx context.Context, t Target, program, text string, m
 			return ErrBoxNotEmpty
 		}
 	}
-	if err := d.recordInFront(ctx, t); err != nil {
+	if err := d.readsKeys(ctx, t, k, pid); err != nil {
 		return err
 	}
 	if f, ok := ctx.Value(beforePasteKey{}).(func() error); ok && f != nil {

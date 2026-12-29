@@ -311,7 +311,9 @@ func (d *Desk) TypeFirstMessage(ctx context.Context, t Target, text string) erro
 	if e := FirstMessageTooLong(ProgramCodex, text); e != nil {
 		return e
 	}
-	if _, _, err := d.checkedAgent(ctx, t, programs.ByProgram(ProgramCodex)); err != nil {
+	k := programs.ByProgram(ProgramCodex)
+	pid, _, err := d.checkedAgent(ctx, t, k)
+	if err != nil {
 		return err
 	}
 	if in, err := d.PaneInMode(ctx, t.PaneID); err != nil {
@@ -332,7 +334,7 @@ func (d *Desk) TypeFirstMessage(ctx context.Context, t Target, text string) erro
 	case typed != "":
 		return ErrBoxNotEmpty
 	}
-	if err := d.recordInFront(ctx, t); err != nil {
+	if err := d.readsKeys(ctx, t, k, pid); err != nil {
 		return err
 	}
 	if err := beforePaste(ctx); err != nil {

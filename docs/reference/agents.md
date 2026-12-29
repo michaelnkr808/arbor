@@ -664,6 +664,8 @@ kept." The agent is also marked ended by you, so a restart never offers it back
     "Deleted <name>. Only its agent process ended, your terminal is as it was."
   - Neither: no such process in front in the pane, more than one, or one behind
     a wrapper Arbor can't read. `d` ends nothing and says which.
+  - It is stopped but still holds the pane's terminal: `d` ends nothing and says
+    to continue it first, since a stopped process acts on no key and no SIGTERM.
 
   At `y`, and once more after a `/exit` that did not work, Arbor proves the
   process again. When the agent has quit to its shell meanwhile, nothing is ended

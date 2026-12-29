@@ -1420,6 +1420,8 @@ func answerFailure(what string, err error) string {
 		return "Nothing was typed: the agent's input box already holds text; open the agent and send or clear it"
 	case errors.Is(err, errReplyBusy):
 		return "Another Arbor window is typing into an agent; nothing was typed, try again in a moment"
+	case errors.Is(err, tmuxdesk.ErrStoppedInFront):
+		return "The agent in that pane is stopped and reads nothing until it is continued; nothing was typed"
 	case errors.Is(err, tmuxdesk.ErrOtherInFront):
 		return "The program in front in that pane is not the agent Arbor has on record; nothing was typed"
 	case errors.Is(err, tmuxdesk.ErrNotAgent):
