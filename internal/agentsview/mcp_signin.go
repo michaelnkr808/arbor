@@ -172,6 +172,18 @@ func (m *State) endSignInOffer(told bool) {
 	}()
 }
 
+func (m *State) SettleSignIn(limit time.Duration) {
+	saved := make(chan struct{})
+	go func() {
+		m.mcpOld.signIn.saves.Wait()
+		close(saved)
+	}()
+	select {
+	case <-saved:
+	case <-time.After(limit):
+	}
+}
+
 func signInNotice(program string, names []string) string {
 	shown := make([]string, len(names))
 	for i, n := range names {
