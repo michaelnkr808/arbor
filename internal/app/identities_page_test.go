@@ -237,9 +237,9 @@ func TestIdentitiesPageAt80ListIsNarrowAndItemsAreIndented(t *testing.T) {
 		if c := col(line, "Agents"); c >= 0 && head < 0 {
 			head = c
 		}
-		if c := col(line, "Crew worker"); c >= 0 && item < 0 {
+		if c := col(line, "Worker  "); c >= 0 && item < 0 {
 			item = c
-			rule = col(line[strings.Index(line, "Crew worker"):], "│")
+			rule = col(line[strings.Index(line, "Worker  "):], "│")
 			rule += item
 		}
 	}

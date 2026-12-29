@@ -43,6 +43,9 @@ func workerLines(answers workspace.HelperAnswers, r workspace.Role) []ui.PageLin
 
 func (s *State) formKeys() []string {
 	if sel := s.SelectedRole(); sel.Role != nil {
+		if s.page.roles.isTheWorker(*sel.Role) {
+			return workerFormKeys()
+		}
 		return workspace.FieldKeysOf(sel.Role.Kind)
 	}
 	return workspace.RoleFieldKeys()

@@ -751,16 +751,17 @@ func readLeadPrompt(path string) (text string, cut bool, err error) {
 // Craft is an identity a lead can start a worker with.
 type Craft struct{ Name, Path string }
 
-// Crafts are the identities of kind agent or headless, by name, with the
-// path of each file. A role folder that can't be read gives none.
+// Crafts are the identities of kind agent or headless, and the Worker while
+// it is off, by name, with the path of each file. A role folder that can't be read gives none.
 func (w *Workspace) Crafts() []Craft {
 	roles, _, err := w.LoadRoles()
 	if err != nil {
 		return nil
 	}
 	var out []Craft
+	worker, _ := WorkerOf(roles)
 	for _, r := range roles {
-		if (r.Kind == RoleAgent || r.Kind == RoleHeadless) && !notACraft(r.Name) {
+		if (r.Kind == RoleAgent || r.Kind == RoleHeadless || r.IsOff() && r.File == worker.File) && !notACraft(r.Name) {
 			out = append(out, Craft{Name: CleanTeamName(r.Name), Path: w.RolePath(r.File)})
 		}
 	}

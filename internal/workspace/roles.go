@@ -215,9 +215,8 @@ func FindRole(roles []Role, name string) (Role, bool) {
 			return r, true
 		}
 	}
-	// The one screen shows Arbor's worker role as "Crew worker"; either name
-	// finds the role called "worker", so files written with the old name
-	// keep working.
+	// An older Arbor showed the Worker as "Crew worker"; either name finds the
+	// role called "worker", so files written with the old name keep working.
 	if strings.EqualFold(name, "crew worker") {
 		for _, r := range roles {
 			if strings.EqualFold(r.Name, "worker") {
@@ -662,7 +661,9 @@ backend: claudecode
 ` + StarterLeadPrompt,
 	"worker.md": `---
 name: Worker
-kind: headless
+kind: worker
+when: any task worth handing over: a search, research, an edit, a test run or a longer piece of work
+replaces: off
 backend: claudecode
 model: sonnet
 ---
@@ -767,7 +768,11 @@ func (w *Workspace) WriteRoleExamples(leadPromptFile string) (bool, error) {
 		}
 		wrote = true
 	}
-	return wrote, w.saveOfferedRoles(offered)
+	renewed, err := w.renewStarterWorker()
+	if err != nil {
+		return wrote, err
+	}
+	return wrote || renewed, w.saveOfferedRoles(offered)
 }
 
 // offeredRoles reads the list of built-in roles already offered. A missing

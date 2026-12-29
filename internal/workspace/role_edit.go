@@ -61,10 +61,8 @@ func (w *Workspace) BackupsDir() string { return filepath.Join(w.home, "backups"
 // kept for the old program, or old backups that could not be tidied; that is
 // never a failed save.
 func (w *Workspace) SetRoleField(file, key, value string) (notice string, err error) {
-	if file == "" || filepath.Base(file) != file || !strings.HasSuffix(file, ".md") {
-		return "", fmt.Errorf("%q is not an identity file name", file)
-	}
-	if !slices.Contains(roleKeys, key) && key != WhenKey && key != ReplacesKey {
+	_, _, perProgram := programKey(key)
+	if !slices.Contains(roleKeys, key) && key != WhenKey && key != ReplacesKey && !perProgram {
 		return "", fmt.Errorf("%q is not an identity setting", key)
 	}
 	value = strings.TrimSpace(value)
@@ -73,6 +71,38 @@ func (w *Workspace) SetRoleField(file, key, value string) (notice string, err er
 	}
 	if key == "name" && value == "" {
 		return "", errors.New("name can't be empty")
+	}
+	return w.changeRole(file, key == "name", func(old string) (text, kept string, err error) {
+		key := ownLineKey(file, old, key)
+		if text, kept, err = settleProgramLines(file, old, key, value); err != nil {
+			return "", "", err
+		}
+		if text, err = replaceHeaderLine(text, key, value); err != nil {
+			return "", "", err
+		}
+		if key == "kind" {
+			var note string
+			if text, note, err = settleWhen(file, old, text, RoleKind(value)); err != nil {
+				return "", "", err
+			}
+			kept = strings.TrimSpace(kept + note)
+		}
+		text, note, err := settlePermission(file, old, text, key, value)
+		return text, strings.TrimSpace(kept + note), err
+	})
+}
+
+func ownLineKey(file, text, key string) string {
+	field, program, ok := programKey(key)
+	if role, err := parseRole(file, text); ok && err == nil && role.Kind.startsAgents() && role.Backend == program {
+		return field
+	}
+	return key
+}
+
+func (w *Workspace) changeRole(file string, rename bool, change func(old string) (text, kept string, err error)) (notice string, err error) {
+	if file == "" || filepath.Base(file) != file || !strings.HasSuffix(file, ".md") {
+		return "", fmt.Errorf("%q is not an identity file name", file)
 	}
 	// Follow a symlink first: the temp file and the rename must happen next to
 	// the real file, or the link would be replaced by a plain file. A link
@@ -89,26 +119,10 @@ func (w *Workspace) SetRoleField(file, key, value string) (notice string, err er
 	if err != nil {
 		return "", fmt.Errorf("could not read %s: %w", file, err)
 	}
-	text, kept := string(old), ""
-	if text, kept, err = settleProgramLines(file, text, key, value); err != nil {
-		return "", err
-	}
-	text, err = replaceHeaderLine(text, key, value)
+	text, kept, err := change(string(old))
 	if err != nil {
 		return "", err
 	}
-	if key == "kind" {
-		var note string
-		if text, note, err = settleWhen(file, string(old), text, RoleKind(value)); err != nil {
-			return "", err
-		}
-		kept = strings.TrimSpace(kept + note)
-	}
-	text, note, err := settlePermission(file, string(old), text, key, value)
-	if err != nil {
-		return "", err
-	}
-	kept = strings.TrimSpace(kept + note)
 	if text == string(old) {
 		return "", nil // nothing changed, so nothing to back up or write
 	}
@@ -124,7 +138,7 @@ func (w *Workspace) SetRoleField(file, key, value string) (notice string, err er
 		return "", err
 	}
 	was, err := w.loadRole(file)
-	renamed := key == "name" && err == nil
+	renamed := rename && err == nil
 	// Back up, then write, then tidy. Nothing is deleted unless the write worked.
 	if err := w.backupRole(file, old); err != nil {
 		return "", err

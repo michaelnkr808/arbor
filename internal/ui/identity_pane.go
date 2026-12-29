@@ -48,6 +48,9 @@ type IdentityDetail struct {
 	// Input is the text box while one is open; Question replaces the keys.
 	Input    string
 	Question string
+	// Focus is the index in Lines of the line that must stay on screen, the
+	// row a form's cursor is on. 0 keeps the top.
+	Focus int
 }
 
 // pageStyle is the lipgloss style of a PageStyle.
@@ -114,8 +117,12 @@ func keysLines(groups []string, width int) []string {
 func RenderIdentityDetail(d IdentityDetail, width, height int) string {
 	width = max(1, width)
 	var body []string
-	for _, l := range d.Lines {
+	focusEnd := 0
+	for i, l := range d.Lines {
 		body = append(body, renderPageLine(l, width)...)
+		if i == d.Focus {
+			focusEnd = len(body)
+		}
 	}
 	footer := []string{""}
 	switch {
@@ -156,6 +163,7 @@ func RenderIdentityDetail(d IdentityDetail, width, height int) string {
 		}
 	}
 	if len(body) > room {
+		body = body[max(0, focusEnd-room):]
 		body = body[:room]
 	}
 	for len(body) < room {

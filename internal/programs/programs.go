@@ -688,8 +688,9 @@ var grok = Kind{
 		Lead:         yesIf(leadNote, "agentsview/agents_lead.go SetProjectLead; app/leadkeep.go leadRows, leadUsable; app/close_grok.go SendGrok"),
 	},
 	launch: Launch{
-		Order:          []Part{PartSkip, PartModel, PartEffort, PartPromptArg},
-		Helpers:        HelperGive{Keeps: "it reads agents only from ~/.grok/agents and a project's .grok/agents, which are not Arbor's to write in, and takes none on the command line of a start you can type in"},
+		Order: []Part{PartSkip, PartModel, PartEffort, PartPromptArg},
+		Helpers: HelperGive{Keeps: "it reads agents only from ~/.grok/agents and a project's .grok/agents, which are not Arbor's to write in, and takes none on the command line of a start you can type in",
+			KeepsBrief: "it reads agents only from folders Arbor never writes in"},
 		PermissionFlag: "--permission-mode",
 		Permissions:    []string{"default", "acceptEdits", "auto", "dontAsk", "plan"},
 		ModelFlag:      "--model",
@@ -760,7 +761,8 @@ var antigravity = Kind{
 		Lead:         yesIf(leadNote, "agentsview/agents_lead.go SetProjectLead; app/leadkeep.go leadRows, leadUsable; app/close_agy.go SendAntigravity"),
 	},
 	launch: Launch{
-		Helpers:        HelperGive{Keeps: "it reads agents from ~/.gemini/config/agents and a project's .agents/agents, which are not Arbor's to write in, and Arbor hasn't found another way to hand one over yet"},
+		Helpers: HelperGive{Keeps: "it reads agents from ~/.gemini/config/agents and a project's .agents/agents, which are not Arbor's to write in, and Arbor hasn't found another way to hand one over yet",
+			KeepsBrief: "Arbor hasn't found a way to hand it one yet"},
 		Order:          []Part{PartSkip, PartModel, PartEffort, PartPromptArg},
 		PermissionFlag: "--mode",
 		Permissions:    []string{"accept-edits", "auto", "plan"},

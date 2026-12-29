@@ -399,7 +399,7 @@ func (w *Workspace) requestCraftAmong(name string, roles []Role, takes func(Role
 	case notACraft(r.Name):
 		return Role{}, fmt.Errorf("%s is not an identity (Lead and Fold can't be asked for); the identities are: %s", r.Name, names)
 	case r.Kind == RoleWorker && !takes(r.Kind):
-		return Role{}, fmt.Errorf("%s is a worker: ask for it with arbor worker request; the identities are: %s", r.Name, names)
+		return Role{}, fmt.Errorf("%s is a worker, not one an agent starts as: ask for it with arbor worker request; the identities are: %s", r.Name, names)
 	case !takes(r.Kind):
 		return Role{}, fmt.Errorf("%s is a %s identity, not one an agent starts as; the identities are: %s", r.Name, r.Kind, names)
 	}

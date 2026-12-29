@@ -20,6 +20,10 @@ var ErrRoleExists = errors.New("identity file already exists")
 // cleans the name and makes the file name from it. A roles folder that is a
 // link outside Arbor's home is refused.
 func (w *Workspace) CreateRole(file, name string, kind RoleKind) error {
+	return w.createRoleFile(file, name, RoleTemplate(name, kind))
+}
+
+func (w *Workspace) createRoleFile(file, name, text string) error {
 	if err := w.ensureDirInsideHome(w.RolesDir()); err != nil {
 		return err
 	}
@@ -37,7 +41,7 @@ func (w *Workspace) CreateRole(file, name string, kind RoleKind) error {
 	if err != nil {
 		return fmt.Errorf("make %s: %w", file, err)
 	}
-	_, werr := f.WriteString(RoleTemplate(name, kind))
+	_, werr := f.WriteString(text)
 	if cerr := f.Close(); werr == nil {
 		werr = cerr
 	}

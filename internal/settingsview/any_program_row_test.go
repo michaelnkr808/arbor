@@ -43,7 +43,7 @@ func TestTheProgramLineOffersAnyProgramForAnAgentIdentityAndSavesBackendAny(t *t
 
 func TestTheProgramLineOffersNoAnyProgramForAHeadlessIdentity(t *testing.T) {
 	s, h := identities(t)
-	openPick(t, s, h, "Crew worker", "backend")
+	openPick(t, s, h, "Worker", "backend")
 	if slices.Contains(s.page.roles.choices, "any program") {
 		t.Errorf("a headless identity was offered %q: %v", "any program", s.page.roles.choices)
 	}

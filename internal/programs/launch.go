@@ -150,6 +150,7 @@ type HelperGive struct {
 	Advice      string
 	Copies      string
 	Keeps       string
+	KeepsBrief  string
 	Own         OwnHelpers
 }
 

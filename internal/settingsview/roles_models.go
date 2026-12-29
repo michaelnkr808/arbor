@@ -56,11 +56,15 @@ func (s *State) handleRoleLists(msg RoleListsMsg) {
 	delete(tab.reading, msg.ID)
 	tab.lists[msg.ID] = msg.Lists
 	sel := s.SelectedRole()
-	if tab.mode != RolePick || sel.Role == nil || programs.ByID(sel.Role.Backend).ID != msg.ID || tab.editKey != "model" && tab.editKey != "effort" {
+	if tab.mode != RolePick || sel.Role == nil {
+		return
+	}
+	r, field := fieldOf(*sel.Role, tab.editKey)
+	if programs.ByID(r.Backend).ID != msg.ID || field != "model" && field != "effort" {
 		return
 	}
 	keep := tab.choices[common.ClampTo(tab.pickAt, len(tab.choices))]
-	tab.choices = s.fieldChoices(*sel.Role, tab.editKey)
+	tab.choices = s.fieldChoices(r, field)
 	tab.pickAt = max(0, slices.Index(tab.choices, keep))
 }
 
@@ -131,6 +135,9 @@ func (s *State) listsNote(r workspace.Role, key string) string {
 func roleHint(r workspace.Role, key string) string {
 	if r.Backend == "" && (r.Kind == workspace.RoleAgent || r.Kind == workspace.RoleWorker) && (key == "model" || key == "effort") {
 		return "one line for each program, in the file (e): " + key + ".codex, " + key + ".grok and so on"
+	}
+	if key == workspace.ReplacesKey {
+		return inPlaceHint
 	}
 	if key == "effort" {
 		levels := effortChoices(r)

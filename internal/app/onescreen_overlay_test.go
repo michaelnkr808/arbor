@@ -264,12 +264,12 @@ func TestOneScreenIdentitiesAreCleanedUp(t *testing.T) {
 	}
 	colon(m, "identities")
 	text := oneScreenText(m)
-	for _, want := range []string{"Crew worker", "From Claude Code (read-only)", "Background jobs"} {
+	for _, want := range []string{"Worker", "From Claude Code (read-only)", "Background jobs"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the Identities panel lacks %q:\n%s", want, text)
 		}
 	}
-	if strings.Index(text, "From Claude Code (read-only)") < strings.Index(text, "Crew worker") {
+	if strings.Index(text, "From Claude Code (read-only)") < strings.Index(text, "Worker") {
 		t.Errorf("the heading is not above the Claude Code agents:\n%s", text)
 	}
 	roles, _, err := sc.ws.LoadRoles()
