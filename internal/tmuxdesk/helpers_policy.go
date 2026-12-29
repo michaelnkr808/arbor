@@ -85,12 +85,24 @@ func refusedLately(folder string, now time.Time) bool {
 }
 
 func rememberRefused(folder string) error {
-	return os.WriteFile(filepath.Join(folder, refusedFile), []byte("Claude Code refused --plugin-dir\n"), 0o600)
+	if err := os.MkdirAll(folder, 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(folder, refusedFile), []byte("Claude Code refused --plugin-dir or --agents\n"), 0o600)
 }
 
-func saysSideloadOff(screen string) bool {
+func sideloadRefused(screen string) string {
 	text := strings.Join(strings.Fields(screen), "")
-	return strings.Contains(text, sideloadKey) && strings.Contains(text, "--plugin-dir")
+	if !strings.Contains(text, sideloadKey) {
+		return ""
+	}
+	give := startKind(ProgramClaude).Launch().Helpers
+	for _, flag := range []string{give.Flag, give.NativeFlag} {
+		if strings.Contains(text, flag) {
+			return flag
+		}
+	}
+	return ""
 }
 
 var (
@@ -101,7 +113,7 @@ var (
 const helperWatchOption = "@arbor-helper-watch"
 
 func (d *Desk) watchHelpers(o StartOptions, pane string) {
-	if o.helpersHeld().claude == "" || !paneIDRe.MatchString(pane) || helperWatch <= 0 {
+	if !o.helpersHeld().sideloaded() || !paneIDRe.MatchString(pane) || helperWatch <= 0 {
 		return
 	}
 	folder, within, gap := HelpersDir, helperWatch, helperWatchGap
@@ -204,10 +216,11 @@ func (d *Desk) followHelperStart(pane, folder, mark string, end time.Time, gap t
 }
 
 func (d *Desk) helperStartEnded(ctx context.Context, pane, folder, mark string) {
-	if screen, err := d.tmux(ctx, d.Timeout, "capture-pane", "-p", "-J", "-t", pane, "-S", "-50"); err == nil && saysSideloadOff(screen) {
-		why := "Claude Code did not start: your organization turned --plugin-dir off (disableSideloadFlags), which is how Arbor hands it your workers. Start the agent again: for a day it starts without them"
+	screen, err := d.tmux(ctx, d.Timeout, "capture-pane", "-p", "-J", "-t", pane, "-S", "-50")
+	if flag := sideloadRefused(screen); err == nil && flag != "" {
+		why := "Claude Code did not start: your organization turned " + flag + " off (disableSideloadFlags), which is how Arbor hands it your workers. Start the agent again: for a day it starts without them"
 		if err := rememberRefused(folder); err != nil {
-			why = "Claude Code did not start: your organization turned --plugin-dir off (disableSideloadFlags), and Arbor could not keep a note of it (" + err.Error() + ")"
+			why = "Claude Code did not start: your organization turned " + flag + " off (disableSideloadFlags), and Arbor could not keep a note of it (" + err.Error() + ")"
 		}
 		noteHelpersFirst(why)
 	}

@@ -52,6 +52,11 @@ func (k Kind) SettingsFolder(home string) string {
 	if dir := k.SettingsFolderSet(home); dir != "" {
 		return dir
 	}
+	if rest, ok := strings.CutPrefix(k.settingsFolder, ".config/"); ok {
+		if config := os.Getenv("XDG_CONFIG_HOME"); filepath.IsAbs(config) {
+			return filepath.Join(config, rest)
+		}
+	}
 	return filepath.Join(home, k.settingsFolder)
 }
 

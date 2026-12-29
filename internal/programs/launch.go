@@ -145,6 +145,38 @@ type HelperGive struct {
 	Flag, Key   string
 	Prefix      string
 	LettersOnly bool
+	Native      []string
+	NativeFlag  string
+	Advice      string
+	Copies      string
+	Keeps       string
+	Own         OwnHelpers
+}
+
+type OwnHelpers struct {
+	Folder  string
+	Project string
+	Above   Above
+	Managed string
+	DirFlag string
+	Keys    []string
+}
+
+type Above int
+
+const (
+	AboveNone Above = iota
+	AboveToRepo
+	AboveToRoot
+)
+
+type SettingsFiles struct {
+	Own, Managed, Project []string
+}
+
+func (k Kind) SettingsFiles() SettingsFiles {
+	s := k.settingsFiles
+	return SettingsFiles{Own: slices.Clone(s.Own), Managed: slices.Clone(s.Managed), Project: slices.Clone(s.Project)}
 }
 
 func (g HelperGive) Given() bool { return g.Way != 0 }
@@ -264,6 +296,8 @@ func (k Kind) Launch() Launch {
 	l.Fork = slices.Clone(l.Fork)
 	l.NewSession = slices.Clone(l.NewSession)
 	l.FirstTurn = slices.Clone(l.FirstTurn)
+	l.Helpers.Native = slices.Clone(l.Helpers.Native)
+	l.Helpers.Own.Keys = slices.Clone(l.Helpers.Own.Keys)
 	l.Models.List = slices.Clone(k.modelsArgs)
 	l.Models.Fixed = slices.Clone(l.Models.Fixed)
 	return l

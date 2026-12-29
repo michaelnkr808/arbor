@@ -20,7 +20,11 @@ func helperAnswers(h Host) workspace.HelperAnswers {
 func workerLines(answers workspace.HelperAnswers, r workspace.Role) []ui.PageLine {
 	lines := []ui.PageLine{{Label: "When:", Text: common.CleanLine(r.When, workspace.MaxWhen)}}
 	if calls := workspace.HelperCalls(answers, r); calls != "" {
-		lines = append(lines, ui.PageLine{Label: "As a subagent:", Text: calls})
+		label := "As a subagent:"
+		if r.TakesPlace() {
+			label = "In place of:"
+		}
+		lines = append(lines, ui.PageLine{Label: label, Text: calls})
 	}
 	for _, gap := range workspace.HelperGaps(answers, r) {
 		lines = append(lines, ui.PageLine{Text: gap, Style: ui.PageDim})

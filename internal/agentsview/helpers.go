@@ -4,6 +4,7 @@ import (
 	"context"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -94,13 +95,24 @@ func (m *State) lookAtWorkers() tea.Cmd {
 		return nil
 	}
 	t.workersLooking = true
-	desk := m.desk
+	desk, projects := m.desk, m.projectFolders()
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		answers := workspace.NewHelperAnswers(roles, desk.HelperAnswers(ctx))
+		answers := workspace.NewHelperAnswers(roles, desk.HelperAnswers(ctx, projects...))
 		return workersLookedMsg{stamp: stamp, answers: answers, list: workspace.WorkerList(roles, answers)}
 	}
+}
+
+func (m *State) projectFolders() []string {
+	var out []string
+	for _, p := range m.agents.Projects {
+		if filepath.IsAbs(p.Path) {
+			out = append(out, p.Path)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 func (m *State) workerList() string {

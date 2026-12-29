@@ -64,7 +64,7 @@ func (w *Workspace) SetRoleField(file, key, value string) (notice string, err er
 	if file == "" || filepath.Base(file) != file || !strings.HasSuffix(file, ".md") {
 		return "", fmt.Errorf("%q is not an identity file name", file)
 	}
-	if !slices.Contains(roleKeys, key) && key != WhenKey {
+	if !slices.Contains(roleKeys, key) && key != WhenKey && key != ReplacesKey {
 		return "", fmt.Errorf("%q is not an identity setting", key)
 	}
 	value = strings.TrimSpace(value)

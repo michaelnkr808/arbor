@@ -258,6 +258,7 @@ type Kind struct {
 	quit          Quit
 
 	settingsFolder string
+	settingsFiles  SettingsFiles
 	copyWorktree   CopyWorktree
 }
 
@@ -472,8 +473,12 @@ var claudeCode = Kind{
 		Lead:         yes("agentsview/agents_lead.go SetProjectLead; app/leadkeep.go leadRows, leadUsable; app/autopilot.go Send"),
 	},
 	launch: Launch{
-		Order:           []Part{PartSkip, PartPermission, PartModel, PartPromptFile},
-		Helpers:         HelperGive{Way: HelpersPlugin, Flag: "--plugin-dir", Prefix: "arbor:"},
+		Order: []Part{PartSkip, PartPermission, PartModel, PartPromptFile},
+		Helpers: HelperGive{Way: HelpersPlugin, Flag: "--plugin-dir", Prefix: "arbor:",
+			Native: []string{"general-purpose"}, NativeFlag: "--agents",
+			Advice: "Set on Arbor's Identities page.",
+			Copies: "a fork stays a full copy of the agent that starts it",
+			Own:    OwnHelpers{Folder: "agents", Project: ".claude/agents", Above: AboveToRepo, Managed: ".claude/agents", DirFlag: "--add-dir"}},
 		SkipFlag:        "--dangerously-skip-permissions",
 		PermissionFlag:  "--permission-mode",
 		Permissions:     []string{"default", "manual", "acceptEdits", "auto", "dontAsk", "plan"},
@@ -488,6 +493,7 @@ var claudeCode = Kind{
 		StripOnlyShared: true,
 		Models:          Models{Fixed: []string{"sonnet", "opus", "fable", "haiku"}, Default: "sonnet", Family: []string{"claude-"}},
 	},
+	settingsFolder: ".claude",
 }
 
 // codex is the Codex CLI. Its row is what Arbor does today.
@@ -530,8 +536,12 @@ var codex = Kind{
 		Lead: yesIf(leadNote, "agentsview/agents_lead.go SetProjectLead; app/leadkeep.go leadRows, leadUsable; app/autopilot.go Send, codexText"),
 	},
 	launch: Launch{
-		Order:           []Part{PartModel, PartEffort, PartSandbox, PartSkip},
-		Helpers:         HelperGive{Way: HelpersFiles, Flag: "-c", Key: "agents", Prefix: "arbor-"},
+		Order: []Part{PartModel, PartEffort, PartSandbox, PartSkip},
+		Helpers: HelperGive{Way: HelpersFiles, Flag: "-c", Key: "agents", Prefix: "arbor-",
+			Native: []string{"default", "worker"},
+			Advice: "Give each one files of its own. Leave fork_turns at \"none\" for work you hand it: with \"all\" you get a full copy of yourself, not this worker.",
+			Copies: "a helper that is given the whole conversation (fork_turns \"all\") stays a full copy of the agent that starts it",
+			Own:    OwnHelpers{Folder: "agents", Project: ".codex/agents", Above: AboveToRepo, Keys: []string{"agents"}}},
 		SkipFlag:        "--dangerously-bypass-approvals-and-sandbox",
 		SandboxFlag:     "--sandbox",
 		Sandboxes:       []string{"read-only", "workspace-write", "danger-full-access"},
@@ -548,6 +558,8 @@ var codex = Kind{
 		ReportKey:       "notify",
 		Models:          Models{Family: []string{"gpt-", "codex-"}},
 	},
+	settingsFolder: ".codex",
+	settingsFiles:  SettingsFiles{Own: []string{"config.toml", "managed_config.toml"}, Managed: []string{"/etc/codex/managed_config.toml"}, Project: []string{".codex/config.toml"}},
 }
 
 // openCode is the OpenCode CLI. It always runs with --standalone (a bare
@@ -601,8 +613,10 @@ var openCode = Kind{
 	},
 	modelCheck: openCodeModelProblem,
 	launch: Launch{
-		Fixed:            []string{"--standalone"},
-		Helpers:          HelperGive{Way: HelpersSettings, Key: "agents", Prefix: "arbor-"},
+		Fixed: []string{"--standalone"},
+		Helpers: HelperGive{Way: HelpersSettings, Key: "agents", Prefix: "arbor-",
+			Native: []string{"general"},
+			Own:    OwnHelpers{Folder: "agents", Project: ".opencode/agents", Above: AboveToRoot, Keys: []string{"agents", "agent"}}},
 		ModelConfigEnv:   "OPENCODE_CONFIG",
 		PromptConfigKey:  "instructions",
 		ConfigContentEnv: "OPENCODE_CONFIG_CONTENT",
@@ -613,7 +627,9 @@ var openCode = Kind{
 		FirstTurn:        []string{"--prompt"},
 		Export:           []string{"session", "export", "--standalone", WordID},
 	},
-	quit: Quit{Typed: "/exit", Shows: "Exit the app", PickedByColour: true},
+	quit:           Quit{Typed: "/exit", Shows: "Exit the app", PickedByColour: true},
+	settingsFolder: ".config/opencode",
+	settingsFiles:  SettingsFiles{Own: []string{"config.json", "opencode.json", "opencode.jsonc"}, Project: []string{"opencode.json", "opencode.jsonc", ".opencode/opencode.json", ".opencode/opencode.jsonc"}},
 }
 
 var grok = Kind{
@@ -664,6 +680,7 @@ var grok = Kind{
 	},
 	launch: Launch{
 		Order:          []Part{PartSkip, PartModel, PartEffort, PartPromptArg},
+		Helpers:        HelperGive{Keeps: "it reads agents only from ~/.grok/agents and a project's .grok/agents, which are not Arbor's to write in, and takes none on the command line of a start you can type in"},
 		PermissionFlag: "--permission-mode",
 		Permissions:    []string{"default", "acceptEdits", "auto", "dontAsk", "plan"},
 		ModelFlag:      "--model",
@@ -734,6 +751,7 @@ var antigravity = Kind{
 		Lead:         yesIf(leadNote, "agentsview/agents_lead.go SetProjectLead; app/leadkeep.go leadRows, leadUsable; app/close_agy.go SendAntigravity"),
 	},
 	launch: Launch{
+		Helpers:        HelperGive{Keeps: "it reads agents from ~/.gemini/config/agents and a project's .agents/agents, which are not Arbor's to write in, and Arbor hasn't found another way to hand one over yet"},
 		Order:          []Part{PartSkip, PartModel, PartEffort, PartPromptArg},
 		PermissionFlag: "--mode",
 		Permissions:    []string{"accept-edits", "auto", "plan"},
@@ -791,8 +809,10 @@ var muse = Kind{
 		Lead:         yesIf(leadNote, "agentsview/agents_lead.go SetProjectLead; app/leadkeep.go leadRows, leadUsable; app/close_muse.go SendMuse"),
 	},
 	launch: Launch{
-		Order:          []Part{PartSkip, PartModel, PartEffort, PartPromptArg},
-		Helpers:        HelperGive{Way: HelpersJSON, Flag: "--agents", Prefix: "arbor-", LettersOnly: true},
+		Order: []Part{PartSkip, PartModel, PartEffort, PartPromptArg},
+		Helpers: HelperGive{Way: HelpersJSON, Flag: "--agents", Prefix: "arbor-", LettersOnly: true,
+			Native: []string{"general-purpose", "workflow-subagent"},
+			Own:    OwnHelpers{Folder: "agents", Project: ".agents/agents"}},
 		PermissionFlag: "--approval-mode",
 		Permissions:    []string{"untrusted", "on-request"},
 		ModelFlag:      "--model",
@@ -803,7 +823,8 @@ var muse = Kind{
 		PromptLines:    true,
 		Resume:         []string{"resume", WordID},
 	},
-	quit: Quit{Typed: "/exit", Shows: "Quit when idle", PickedByColour: true, OnlyIdle: true},
+	quit:           Quit{Typed: "/exit", Shows: "Quit when idle", PickedByColour: true, OnlyIdle: true},
+	settingsFolder: ".config/muse",
 }
 
 func (k Kind) IsMuse() bool { return k.ID == IDMuse }

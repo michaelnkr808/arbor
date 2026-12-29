@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 
 	"github.com/michaelnkr808/arbor/internal/programs"
@@ -12,44 +13,49 @@ import (
 
 var lastLeft struct {
 	sync.Mutex
-	by map[string]map[string]string
+	by map[string]map[string]workspace.HelperLeft
 }
 
-func helperPrint(h workspace.HelperWorker) string { return fmt.Sprintf("%+v", h) }
+func helperPrint(h workspace.HelperWorker) string {
+	if inPlace(h) {
+		h = h.Under(nil)
+	}
+	return fmt.Sprintf("%+v", h)
+}
 
 func rememberLeft(k programs.Kind, left []workspace.HelperLeft) {
-	why := map[string]string{}
+	why := map[string]workspace.HelperLeft{}
 	for _, l := range left {
 		if l.Print != "" {
-			why[l.Print] = l.Why
+			why[l.Print] = l
 		}
 	}
 	lastLeft.Lock()
 	defer lastLeft.Unlock()
 	if lastLeft.by == nil {
-		lastLeft.by = map[string]map[string]string{}
+		lastLeft.by = map[string]map[string]workspace.HelperLeft{}
 	}
 	lastLeft.by[k.ID] = why
 }
 
-func leftLast(k programs.Kind, h workspace.HelperWorker) string {
+func leftLast(k programs.Kind, h workspace.HelperWorker) workspace.HelperLeft {
 	lastLeft.Lock()
 	defer lastLeft.Unlock()
 	return lastLeft.by[k.ID][helperPrint(h)]
 }
 
-func (d *Desk) HelperAnswers(ctx context.Context) map[string]workspace.HelperAnswer {
+func (d *Desk) HelperAnswers(ctx context.Context, projects ...string) map[string]workspace.HelperAnswer {
 	if HelpersFor == nil {
 		return nil
 	}
 	out := map[string]workspace.HelperAnswer{}
 	for _, id := range workspace.RoleBackends() {
-		out[id] = d.helperAnswer(ctx, programs.ByID(id))
+		out[id] = d.helperAnswer(ctx, programs.ByID(id), projects)
 	}
 	return out
 }
 
-func (d *Desk) helperAnswer(ctx context.Context, k programs.Kind) workspace.HelperAnswer {
+func (d *Desk) helperAnswer(ctx context.Context, k programs.Kind, projects []string) workspace.HelperAnswer {
 	a := workspace.HelperAnswer{Calls: map[string]string{}, Left: map[string]workspace.HelperLeft{}}
 	o := StartOptions{Program: k.Program}
 	var given helpersGiven
@@ -68,15 +74,31 @@ func (d *Desk) helperAnswer(ctx context.Context, k programs.Kind) workspace.Help
 		a.None = err.Error()
 	}
 	for _, l := range left {
+		if len(l.Native) > 0 && !l.Broken {
+			a.Kept = append(a.Kept, l)
+			continue
+		}
 		a.Left[l.File] = l
 	}
 	if err != nil {
 		return a
 	}
 	for _, h := range given.workers {
-		if why := leftLast(k, h); why != "" {
-			a.Left[h.File] = leftOut(h, why)
+		last := leftLast(k, h)
+		switch {
+		case last.Why == "":
+		case !inPlace(h):
+			a.Left[h.File] = leftOut(h, last.Why)
 			continue
+		default:
+			a.Kept = append(slices.DeleteFunc(a.Kept, func(l workspace.HelperLeft) bool { return l.Print == last.Print }), last)
+			h = h.Under(slices.DeleteFunc(slices.Clone(h.Native), func(n string) bool { return slices.Contains(last.Native, n) }))
+			if !inPlace(h) {
+				continue
+			}
+		}
+		if inPlace(h) {
+			a.Kept = append(a.Kept, keptInProjects(k, h, projects)...)
 		}
 		a.Calls[h.File] = h.Name
 	}

@@ -602,56 +602,22 @@ func ownServerClash(program, label, name, file string) string {
 }
 
 func (d *Desk) ownMCPServers(program string, o *StartOptions) (map[string]string, string) {
-	var files []ownMCPFile
+	var files []ownFile
 	switch program {
 	case workspace.MCPMuse:
 		if cfg := os.Getenv("XDG_CONFIG_HOME"); filepath.IsAbs(cfg) {
-			files = append(files, ownMCPFile{path: filepath.Join(cfg, "muse", "settings.json"), names: museServerNames})
+			files = append(files, ownFile{path: filepath.Join(cfg, "muse", "settings.json"), names: museServerNames})
 		}
 		if home, err := os.UserHomeDir(); err == nil && home != "" {
-			files = append(files, ownMCPFile{path: filepath.Join(home, ".config", "muse", "settings.json"), names: museServerNames})
+			files = append(files, ownFile{path: filepath.Join(home, ".config", "muse", "settings.json"), names: museServerNames})
 		}
 		for _, p := range upToRepo(o.Dir, ".mcp.json") {
-			files = append(files, ownMCPFile{path: p, names: museServerNames})
+			files = append(files, ownFile{path: p, names: museServerNames})
 		}
 	case workspace.MCPCodex:
-		user := codexConfigPath(o.ExtraEnv["CODEX_HOME"], os.Getenv)
-		if user != "" {
-			files = append(files, ownMCPFile{path: user, names: codexServerNames}, ownMCPFile{path: filepath.Join(filepath.Dir(user), "managed_config.toml"), names: codexServerNames})
-		}
-		files = append(files, ownMCPFile{path: "/etc/codex/managed_config.toml", names: codexServerNames})
-		for _, p := range upToRepo(o.Dir, filepath.Join(".codex", "config.toml")) {
-			files = append(files, ownMCPFile{path: p, names: codexServerNames})
-		}
+		files = d.ownSettings(startKind(o.Program), o.Dir, codexServerNames)
 	case workspace.MCPOpenCode:
-		cfg := os.Getenv("XDG_CONFIG_HOME")
-		if !filepath.IsAbs(cfg) {
-			cfg = ""
-			if home, err := os.UserHomeDir(); err == nil && filepath.IsAbs(home) {
-				cfg = filepath.Join(home, ".config")
-			}
-		}
-		if cfg != "" {
-			for _, n := range []string{"config.json", "opencode.json", "opencode.jsonc"} {
-				files = append(files, ownMCPFile{path: filepath.Join(cfg, "opencode", n), names: openCodeServerNames})
-			}
-		}
-		for _, p := range upToRepo(o.Dir, "opencode.json", "opencode.jsonc", filepath.Join(".opencode", "opencode.json"), filepath.Join(".opencode", "opencode.jsonc")) {
-			files = append(files, ownMCPFile{path: p, names: openCodeServerNames})
-		}
-		l := startKind(o.Program).Launch()
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		if l.ModelConfigEnv != "" {
-			if p, err := d.serverEnvValue(ctx, l.ModelConfigEnv); err == nil && filepath.IsAbs(p) {
-				files = append(files, ownMCPFile{path: p, names: openCodeServerNames})
-			}
-		}
-		if l.ConfigContentEnv != "" {
-			if inline, err := d.serverEnvValue(ctx, l.ConfigContentEnv); err == nil && strings.TrimSpace(inline) != "" {
-				files = append(files, ownMCPFile{path: l.ConfigContentEnv + " in tmux's environment", inline: []byte(inline), names: openCodeServerNames})
-			}
-		}
+		files = d.ownSettings(startKind(o.Program), o.Dir, openCodeServerNames)
 	}
 	own := map[string]string{}
 	seen := map[string]bool{}
@@ -673,13 +639,13 @@ func (d *Desk) ownMCPServers(program string, o *StartOptions) (map[string]string
 	return own, ""
 }
 
-type ownMCPFile struct {
+type ownFile struct {
 	path   string
 	inline []byte
 	names  func([]byte) ([]string, error)
 }
 
-func (f ownMCPFile) read() ([]string, error) {
+func (f ownFile) read() ([]string, error) {
 	if f.inline != nil {
 		return f.names(f.inline)
 	}
@@ -708,6 +674,10 @@ func (f ownMCPFile) read() ([]string, error) {
 }
 
 func upToRepo(dir string, names ...string) []string {
+	return upFrom(dir, programs.AboveToRepo, names...)
+}
+
+func upFrom(dir string, above programs.Above, names ...string) []string {
 	var out []string
 	if dir == "" || !filepath.IsAbs(dir) {
 		return nil
@@ -716,7 +686,10 @@ func upToRepo(dir string, names ...string) []string {
 		for _, n := range names {
 			out = append(out, filepath.Join(d, n))
 		}
-		if _, err := os.Lstat(filepath.Join(d, ".git")); err == nil || filepath.Dir(d) == d {
+		if above == programs.AboveNone || filepath.Dir(d) == d {
+			return out
+		}
+		if _, err := os.Lstat(filepath.Join(d, ".git")); err == nil && above == programs.AboveToRepo {
 			return out
 		}
 	}

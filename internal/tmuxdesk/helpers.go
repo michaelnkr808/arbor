@@ -32,6 +32,7 @@ const maxHelperDescription = 4096
 type helpersGiven struct {
 	workers  []workspace.HelperWorker
 	claude   string
+	native   []string
 	args     []string
 	openCode map[string]any
 }
@@ -96,7 +97,9 @@ func (d *Desk) prepareHelpers(o *StartOptions, programPath string) {
 
 func saidLeft(k programs.Kind, left []workspace.HelperLeft) {
 	for _, l := range left {
-		noteHelpers(k.Name + " has no subagent for the worker " + l.Worker + ": " + l.Why)
+		if l.Other == "" {
+			noteHelpers(l.Line(k.ID))
+		}
 	}
 }
 
@@ -105,9 +108,70 @@ type placeFiles func(files map[string][]byte) (string, error)
 func (d *Desk) helpersOf(o StartOptions, programPath string, place placeFiles) (helpersGiven, []workspace.HelperLeft, error) {
 	k := startKind(o.Program)
 	workers, left := HelpersFor(k.ID)
+	workers, kept := d.withoutOwn(k, o, workers)
+	left = append(left, kept...)
 	if len(workers) == 0 {
 		return helpersGiven{}, left, nil
 	}
+	native := slices.ContainsFunc(workers, inPlace)
+	if k.Launch().Helpers.NativeFlag == "" || !native {
+		given, more, err := d.handOver(k, workers, o, programPath, place)
+		if err != nil && native {
+			return helpersGiven{}, append(left, noneFor(workers, err)...), nil
+		}
+		return given, append(left, more...), err
+	}
+	var given helpersGiven
+	if others := slices.DeleteFunc(slices.Clone(workers), inPlace); len(others) > 0 {
+		var more []workspace.HelperLeft
+		var err error
+		if given, more, err = d.handOver(k, others, o, programPath, place); err != nil {
+			given, more = helpersGiven{}, noneFor(others, err)
+		}
+		left = append(left, more...)
+	}
+	mine := slices.DeleteFunc(slices.Clone(workers), func(h workspace.HelperWorker) bool { return !inPlace(h) })
+	with, more, err := d.nativeHelpers(k, mine, o, programPath, given)
+	if err != nil {
+		return given, append(left, noneFor(mine, err)...), nil
+	}
+	return with, append(left, more...), nil
+}
+
+func inPlace(h workspace.HelperWorker) bool { return len(h.Native) > 0 }
+
+func noneFor(workers []workspace.HelperWorker, err error) []workspace.HelperLeft {
+	var left []workspace.HelperLeft
+	for _, h := range workers {
+		left = append(left, keptFor(h, err.Error()))
+	}
+	return left
+}
+
+func (d *Desk) nativeHelpers(k programs.Kind, workers []workspace.HelperWorker, o StartOptions, programPath string, base helpersGiven) (helpersGiven, []workspace.HelperLeft, error) {
+	flag := k.Launch().Helpers.NativeFlag
+	if slices.ContainsFunc(o.ExtraFlags, func(w string) bool { return w == flag || strings.HasPrefix(w, flag+"=") }) {
+		return base, nil, errors.New("your own start flags already have " + flag)
+	}
+	if err := d.sideloadProblem(flag); err != nil {
+		return base, nil, err
+	}
+	return jsonHelpers(k, workers, o, programPath, base, func(given *helpersGiven, text string) { given.native = []string{flag, text} })
+}
+
+func (d *Desk) sideloadProblem(flag string) error {
+	switch {
+	case !d.knowsFlag(context.Background(), flag):
+		return errors.New("Arbor could not find " + flag + " in this Claude Code's help, and a newer one has it")
+	case claudeSideloadOff():
+		return errors.New("your organization's Claude Code settings turn " + flag + " off (disableSideloadFlags)")
+	case refusedLately(HelpersDir, time.Now()):
+		return errors.New(strings.ReplaceAll(refusedWhy, "--plugin-dir", flag))
+	}
+	return nil
+}
+
+func (d *Desk) handOver(k programs.Kind, workers []workspace.HelperWorker, o StartOptions, programPath string, place placeFiles) (helpersGiven, []workspace.HelperLeft, error) {
 	given, more, err := helpersGiven{}, []workspace.HelperLeft(nil), errors.New("Arbor knows no way to hand them over")
 	switch give := k.Launch().Helpers; give.Way {
 	case programs.HelpersPlugin:
@@ -115,18 +179,25 @@ func (d *Desk) helpersOf(o StartOptions, programPath string, place placeFiles) (
 	case programs.HelpersFiles:
 		given, err = fileHelpers(give, workers, place)
 	case programs.HelpersSettings:
-		given = settingsHelpers(workers)
+		given = settingsHelpers(give, workers)
 		err = nil
 		if !filepath.IsAbs(d.OpenCodeConfigDir) {
 			err = errors.New("Arbor's folder for OpenCode settings is not known")
 		}
 	case programs.HelpersJSON:
-		given, more, err = jsonHelpers(k, workers, o, programPath)
+		given, more, err = jsonHelpers(k, workers, o, programPath, helpersGiven{}, func(given *helpersGiven, text string) { given.args = []string{give.Flag, text} })
 	}
 	if err != nil {
-		return helpersGiven{}, left, err
+		return helpersGiven{}, nil, err
 	}
-	return given, append(left, more...), nil
+	return given, more, nil
+}
+
+func told(give programs.HelperGive, h workspace.HelperWorker) string {
+	if !inPlace(h) || give.Advice == "" {
+		return h.When
+	}
+	return strings.TrimRight(h.When, ".") + ". " + give.Advice
 }
 
 func (o *StartOptions) giveHelpers(h *helpersGiven) {
@@ -149,14 +220,8 @@ func (o StartOptions) helpersHeld() helpersGiven {
 }
 
 func (d *Desk) pluginHelpers(give programs.HelperGive, workers []workspace.HelperWorker, place placeFiles) (helpersGiven, error) {
-	if !d.knowsPluginDir(context.Background()) {
-		return helpersGiven{}, errors.New("Arbor could not find --plugin-dir in this Claude Code's help, and a newer one has it")
-	}
-	if claudeSideloadOff() {
-		return helpersGiven{}, errors.New("your organization's Claude Code settings turn --plugin-dir off (disableSideloadFlags)")
-	}
-	if refusedLately(HelpersDir, time.Now()) {
-		return helpersGiven{}, errors.New(refusedWhy)
+	if err := d.sideloadProblem(give.Flag); err != nil {
+		return helpersGiven{}, err
 	}
 	plugin := strings.TrimSuffix(give.Prefix, ":")
 	if claudeOwnPlugin(plugin) {
@@ -189,14 +254,16 @@ func (d *Desk) pluginHelpers(give programs.HelperGive, workers []workspace.Helpe
 func fileHelpers(give programs.HelperGive, workers []workspace.HelperWorker, place placeFiles) (helpersGiven, error) {
 	files := map[string][]byte{}
 	for _, h := range workers {
-		text := "name = " + tomlText(h.Name) + "\ndescription = " + tomlText(h.When) + "\n"
+		text := "description = " + tomlText(told(give, h)) + "\n"
 		if h.Model != "" {
 			text += "model = " + tomlText(h.Model) + "\n"
 		}
 		if h.Effort != "" {
 			text += "model_reasoning_effort = " + tomlText(h.Effort) + "\n"
 		}
-		files[h.Name+".toml"] = []byte(text + "developer_instructions = " + tomlText(h.Prompt) + "\n")
+		for _, name := range h.Called() {
+			files[name+".toml"] = []byte("name = " + tomlText(name) + "\n" + text + "developer_instructions = " + tomlText(h.Prompt) + "\n")
+		}
 	}
 	dir, err := place(files)
 	if err != nil {
@@ -204,19 +271,23 @@ func fileHelpers(give programs.HelperGive, workers []workspace.HelperWorker, pla
 	}
 	given := helpersGiven{workers: workers}
 	for _, h := range workers {
-		given.args = append(given.args, give.Flag, give.Key+"."+h.Name+".config_file="+tomlText(filepath.Join(dir, h.Name+".toml")))
+		for _, name := range h.Called() {
+			given.args = append(given.args, give.Flag, give.Key+"."+name+".config_file="+tomlText(filepath.Join(dir, name+".toml")))
+		}
 	}
 	return given, nil
 }
 
-func settingsHelpers(workers []workspace.HelperWorker) helpersGiven {
+func settingsHelpers(give programs.HelperGive, workers []workspace.HelperWorker) helpersGiven {
 	given := helpersGiven{workers: workers, openCode: map[string]any{}}
 	for _, h := range workers {
-		agent := map[string]any{"description": h.When, "mode": "subagent", "system": h.Prompt}
+		agent := map[string]any{"description": told(give, h), "mode": "subagent", "system": h.Prompt}
 		if provider, model, ok := strings.Cut(h.Model, "/"); ok {
 			agent["model"] = map[string]string{"providerID": provider, "model": model}
 		}
-		given.openCode[h.Name] = agent
+		for _, name := range h.Called() {
+			given.openCode[name] = agent
+		}
 	}
 	return given
 }
@@ -231,44 +302,61 @@ func lineFits(o StartOptions, programPath string) bool {
 }
 
 func leftOut(h workspace.HelperWorker, why string) workspace.HelperLeft {
-	return workspace.HelperLeft{File: h.File, Worker: h.Worker, Why: why, Print: helperPrint(h)}
+	return workspace.HelperLeft{File: h.File, Worker: h.Worker, Why: why, Print: helperPrint(h), Native: h.Native}
 }
 
-func jsonHelpers(k programs.Kind, workers []workspace.HelperWorker, o StartOptions, programPath string) (helpersGiven, []workspace.HelperLeft, error) {
-	var given helpersGiven
+func jsonHelpers(k programs.Kind, workers []workspace.HelperWorker, o StartOptions, programPath string, given helpersGiven, put func(given *helpersGiven, text string)) (helpersGiven, []workspace.HelperLeft, error) {
 	var left []workspace.HelperLeft
 	agents := map[string]any{}
 	for _, h := range workers {
-		if len(h.When) > maxHelperDescription || !utf8.ValidString(h.When) {
+		description := told(k.Launch().Helpers, h)
+		if len(description) > maxHelperDescription || !utf8.ValidString(description) {
 			left = append(left, leftOut(h, "its when line is too long"+workspace.AskingWorks))
 			continue
 		}
-		agent := map[string]string{"description": h.When, "prompt": h.Prompt}
+		agent := map[string]string{"description": description, "prompt": h.Prompt}
 		if h.Model != "" {
 			agent["model"] = h.Model
 		}
 		if h.Effort != "" {
 			agent["effort"] = h.Effort
 		}
-		agents[h.Name] = agent
-		text, err := plainJSON(agents)
-		if err != nil {
-			return helpersGiven{}, nil, err
-		}
-		next := helpersGiven{workers: append(slices.Clone(given.workers), h), args: []string{k.Launch().Helpers.Flag, string(text)}}
-		o.giveHelpers(&next)
-		if !lineFits(o, programPath) {
-			delete(agents, h.Name)
-			why := noRoomForIt + workspace.AskingWorks
-			if len(h.Prompt) > maxStartBytes-mostAskWords {
-				why = noRoomForIt + fmt.Sprintf("; asking Arbor for it there cuts what it is told at %d characters, so make the prompt shorter", maxStartBytes)
+		var fit, missed []string
+		before := given.workers
+		for _, name := range h.Called() {
+			agents[name] = agent
+			text, err := plainJSON(agents)
+			if err != nil {
+				return helpersGiven{}, nil, err
 			}
-			left = append(left, leftOut(h, why))
+			next := given
+			put(&next, string(text))
+			if o.giveHelpers(&next); !lineFits(o, programPath) {
+				delete(agents, name)
+				missed = append(missed, name)
+				continue
+			}
+			fit = append(fit, name)
+			next.workers = append(slices.Clone(before), partOf(h, fit))
+			given = next
+		}
+		if len(missed) == 0 {
 			continue
 		}
-		given = next
+		why := noRoomForIt + workspace.AskingWorks
+		if len(h.Prompt) > maxStartBytes-mostAskWords {
+			why = noRoomForIt + fmt.Sprintf("; asking Arbor for it there cuts what it is told at %d characters, so make the prompt shorter", maxStartBytes)
+		}
+		left = append(left, leftOut(partOf(h, missed), why))
 	}
 	return given, left, nil
+}
+
+func partOf(h workspace.HelperWorker, names []string) workspace.HelperWorker {
+	if !inPlace(h) {
+		return h
+	}
+	return h.Under(names)
 }
 
 func fitOpenCode(o StartOptions, programPath string, data []byte) (StartOptions, []workspace.HelperLeft, error) {
@@ -286,7 +374,9 @@ func fitOpenCode(o StartOptions, programPath string, data []byte) (StartOptions,
 	given := helpersGiven{openCode: map[string]any{}}
 	var left []workspace.HelperLeft
 	for _, h := range held.workers {
-		given.openCode[h.Name] = held.openCode[h.Name]
+		for _, name := range h.Called() {
+			given.openCode[name] = held.openCode[name]
+		}
 		settings[key] = given.openCode
 		text, err := plainJSON(settings)
 		if err != nil {
@@ -295,7 +385,9 @@ func fitOpenCode(o StartOptions, programPath string, data []byte) (StartOptions,
 		next := o
 		next.openCodeConfig = string(text)
 		if !lineFits(next, programPath) {
-			delete(given.openCode, h.Name)
+			for _, name := range h.Called() {
+				delete(given.openCode, name)
+			}
 			left = append(left, leftOut(h, noRoomForIt+", where Arbor has to put OpenCode's settings because your tmux environment sets OPENCODE_CONFIG"+workspace.AskingWorks))
 			continue
 		}
@@ -468,9 +560,32 @@ func IsArborHelperDir(path string) bool {
 	return err == nil && dir == real
 }
 
+func arborsNative(give programs.HelperGive, text string) bool {
+	var agents map[string]struct {
+		Description string `json:"description"`
+	}
+	if json.Unmarshal([]byte(text), &agents) != nil || len(agents) == 0 {
+		return false
+	}
+	for name, a := range agents {
+		if !slices.Contains(give.Native, name) || !strings.HasSuffix(a.Description, give.Advice) {
+			return false
+		}
+	}
+	return true
+}
+
 func WithoutArborHelpers(args []string) []string {
 	var out []string
+	give := startKind(ProgramClaude).Launch().Helpers
 	for i := 0; i < len(args); i++ {
+		if args[i] == give.NativeFlag && i+1 < len(args) && arborsNative(give, args[i+1]) {
+			i++
+			continue
+		}
+		if v, ok := strings.CutPrefix(args[i], give.NativeFlag+"="); ok && arborsNative(give, v) {
+			continue
+		}
 		if args[i] == "--plugin-dir" && i+1 < len(args) && IsArborHelperDir(args[i+1]) {
 			i++
 			continue
@@ -484,12 +599,14 @@ func WithoutArborHelpers(args []string) []string {
 }
 
 func helperFlags(o StartOptions) []string {
-	dir := o.helpersHeld().claude
-	if dir == "" {
-		return nil
+	held := o.helpersHeld()
+	if held.claude == "" {
+		return held.native
 	}
-	return []string{startKind(o.Program).Launch().Helpers.Flag, tmuxSafe(dir)}
+	return append([]string{startKind(o.Program).Launch().Helpers.Flag, tmuxSafe(held.claude)}, held.native...)
 }
+
+func (h helpersGiven) sideloaded() bool { return h.claude != "" || len(h.native) > 0 }
 
 func (o StartOptions) helperArgs() []string { return o.helpersHeld().args }
 
