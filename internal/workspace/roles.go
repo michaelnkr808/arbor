@@ -215,15 +215,18 @@ func FindRole(roles []Role, name string) (Role, bool) {
 			return r, true
 		}
 	}
-	// The one screen shows Arbor's worker role as "Crew worker"; either name
-	// finds the role called "worker", so files written with the old name
-	// keep working.
+	// An older Arbor showed the Worker as "Crew worker"; either name finds the
+	// role called "worker", so files written with the old name keep working.
 	if strings.EqualFold(name, "crew worker") {
 		for _, r := range roles {
 			if strings.EqualFold(r.Name, "worker") {
 				return r, true
 			}
 		}
+		if r, ok := formerRole(roles, name); ok {
+			return r, true
+		}
+		name = "worker"
 	}
 	return formerRole(roles, name)
 }
@@ -662,7 +665,9 @@ backend: claudecode
 ` + StarterLeadPrompt,
 	"worker.md": `---
 name: Worker
-kind: headless
+kind: worker
+when: any task worth handing over: a search, research, an edit, a test run or a longer piece of work
+replaces: off
 backend: claudecode
 model: sonnet
 ---
@@ -729,8 +734,9 @@ func StarterLeadPromptFile(setting, userHome string) string {
 // WriteRoleExamples writes every built-in role that has not been offered
 // before, with an ".examples" rule: what was offered is
 // remembered in roles/.examples, so a role the owner deletes stays deleted,
-// while a role added by a later Arbor version appears on the next start. It
-// never overwrites a file. The bool says whether it wrote anything.
+// while a role added by a later Arbor version appears on the next start. The
+// only file it writes over is a worker.md that is an old starter byte for byte
+// (renewStarterWorker). The bool says whether it wrote anything.
 //
 // leadPromptFile is the prompt_file the Lead role names (the "lead prompt
 // file" setting, see StarterLeadPromptFile). Empty writes the Lead with its
@@ -767,7 +773,11 @@ func (w *Workspace) WriteRoleExamples(leadPromptFile string) (bool, error) {
 		}
 		wrote = true
 	}
-	return wrote, w.saveOfferedRoles(offered)
+	renewed, err := w.renewStarterWorker()
+	if err != nil {
+		return wrote, err
+	}
+	return wrote || renewed, w.saveOfferedRoles(offered)
 }
 
 // offeredRoles reads the list of built-in roles already offered. A missing

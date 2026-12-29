@@ -53,6 +53,7 @@ const (
 	RoleForm                   // moving through a role's form
 	RolePick                   // choosing a value from a short list
 	RoleText                   // typing a value for one form row
+	RoleTurn                   // answering "turn it into the Worker? y/n"
 )
 
 // rolePreviewLines is how many lines of a role's prompt the right pane shows.
@@ -121,6 +122,10 @@ type rolesTab struct {
 	pickAt  int      // the picker's cursor
 	lists   map[string]RoleLists
 	reading map[string]bool
+
+	canMakeWorker bool
+	toldRunning   bool
+	workerBefore  string
 	// lastEdit is the editor command most recently handed to Bubbletea. It is
 	// kept so tests can look at the command without running an editor.
 	lastEdit *exec.Cmd
@@ -139,6 +144,7 @@ func (s *State) reloadRoles(h Host, selectFile string) {
 	tab := &s.page.roles
 	tab.roles, tab.problems, tab.previews = nil, nil, map[string][]string{}
 	tab.agents = claudeagents.Load(h.ClaudeAgentFolders()...)
+	_, tab.canMakeWorker = h.Workspace().(WorkerFiles)
 	if roles, problems, err := h.Workspace().LoadRoles(); err != nil {
 		tab.message = err.Error()
 	} else {
@@ -175,6 +181,7 @@ const (
 	entryRole entryKind = iota
 	entryProblem
 	entryAgent
+	entryNoWorker
 )
 
 // roleEntry is one visible row: what it is, which item of that kind, and, for
@@ -196,7 +203,7 @@ type identityGroup int
 const (
 	groupAgents identityGroup = iota // kind agent
 	groupWorkers
-	groupJobs    // kind headless: Fold, Crew worker
+	groupJobs    // kind headless: Fold
 	groupReviews // kind review
 	groupBad     // role files that can't be used
 	groupClaude  // Claude Code's own agents, read-only
@@ -228,11 +235,18 @@ func (t *rolesTab) entries() []roleEntry {
 	var visible []roleEntry
 	shown := map[int]bool{}            // roles index -> its variants may show
 	groupOf := map[int]identityGroup{} // roles index -> the group of the top of its tree
+	rootOf := map[int]int{}
+	worker, hasWorker := t.worker()
+	workerAt := -1
 	for _, slot := range workspace.ArrangeRoles(t.roles) {
 		role := t.roles[slot.Index]
 		g := roleGroup(role.Kind)
+		rootOf[slot.Index] = slot.Index
+		if hasWorker && role.File == worker.File {
+			g, workerAt = groupWorkers, slot.Index
+		}
 		if slot.Parent >= 0 {
-			g = groupOf[slot.Parent]
+			g, rootOf[slot.Index] = groupOf[slot.Parent], rootOf[slot.Parent]
 		}
 		groupOf[slot.Index] = g
 		if slot.Parent >= 0 && !shown[slot.Parent] {
@@ -242,8 +256,13 @@ func (t *rolesTab) entries() []roleEntry {
 		shown[slot.Index] = open
 		visible = append(visible, roleEntry{group: g, kind: entryRole, idx: slot.Index, depth: slot.Depth, parent: slot.Parent, hasKids: slot.HasChildren, foldOpen: open})
 	}
+	workerFirst(visible, rootOf, workerAt)
 	var out []roleEntry
 	for _, g := range []identityGroup{groupAgents, groupWorkers, groupJobs, groupReviews} {
+		_, other := t.otherKind()
+		if g == groupWorkers && t.canMakeWorker && (other || workspace.NoWorkerFile(t.roles, t.problems)) {
+			out = append(out, roleEntry{group: g, kind: entryNoWorker, idx: -1, parent: -1})
+		}
 		for _, e := range visible {
 			if e.group == g {
 				out = append(out, e)
@@ -295,6 +314,8 @@ func (t *rolesTab) files() []string {
 			out = append(out, t.problems[e.idx].File)
 		case entryAgent:
 			out = append(out, t.agents[e.idx].Path)
+		case entryNoWorker:
+			out = append(out, "")
 		}
 	}
 	return out
@@ -309,6 +330,8 @@ type RoleRow struct {
 	Role    *workspace.Role        // a good role file
 	Problem *workspace.RoleProblem // a role file that can't be used
 	Agent   *claudeagents.Agent    // a Claude Code agent file (read-only)
+
+	NoWorker bool
 }
 
 // SelectedRole is the row under the cursor on the Identities page.
@@ -326,6 +349,8 @@ func (s *State) SelectedRole() RoleRow {
 		return RoleRow{Problem: &tab.problems[e.idx]}
 	case entryAgent:
 		return RoleRow{Agent: &tab.agents[e.idx]}
+	case entryNoWorker:
+		return RoleRow{NoWorker: true}
 	}
 	return RoleRow{}
 }
@@ -377,10 +402,15 @@ func (s *State) RoleRows() []ui.SettingsRow {
 		switch e.kind {
 		case entryRole:
 			row = roleRow(tab.roles[e.idx], e)
+			if r := tab.roles[e.idx]; tab.isTheWorker(r) {
+				row.Tag = onWord(r)
+			}
 		case entryProblem:
 			row = ui.SettingsRow{Text: tab.problems[e.idx].File, Bad: true}
 		case entryAgent:
 			row = agentRow(tab.agents[e.idx])
+		case entryNoWorker:
+			row = ui.SettingsRow{Text: workspace.WorkerName, Tag: workerOff}
 		}
 		row.Indent = 2
 		if e.group != last {
@@ -395,7 +425,7 @@ func (s *State) RoleRows() []ui.SettingsRow {
 // with └; a role that has variants carries a fold marker, ▸ when they are
 // folded away and ▾ when they show.
 func roleRow(r workspace.Role, e roleEntry) ui.SettingsRow {
-	text := common.CleanLine(roleShown(r.Name), 30)
+	text := common.CleanLine(r.Name, 30)
 	var tag []string // the model, dim after the name; a backend other than Claude Code comes first
 	switch r.Backend {
 	case workspace.BackendClaudeCode:
@@ -422,17 +452,6 @@ func roleRow(r workspace.Role, e roleEntry) ui.SettingsRow {
 		tagText = "" // it only repeats the name
 	}
 	return ui.SettingsRow{Text: prefix + text, Tag: tagText, Bad: cantDo(r) != ""}
-}
-
-// roleShown is the name a role is drawn with. Arbor's worker
-// role is "Crew worker", so it is not mistaken for a Claude Code agent named
-// worker; the role still loads under "worker" (and "crew worker"), so files
-// that name it keep working.
-func roleShown(name string) string {
-	if strings.EqualFold(name, "worker") {
-		return "Crew worker"
-	}
-	return name
 }
 
 // agentRow is the list row of a Claude Code agent: its name and its model as
@@ -480,7 +499,7 @@ const identityPromptRows = 0 // 0: the prompt fills what is left of the pane
 func (s *State) identityDetail(h Host, width, height int) string {
 	tab := &s.page.roles
 	sel := s.SelectedRole()
-	d := ui.IdentityDetail{Keys: identityKeys, PromptRows: identityPromptRows, PromptHint: "e opens the full prompt"}
+	d := ui.IdentityDetail{Keys: identityKeys, PromptRows: identityPromptRows, PromptHint: "e opens the full prompt", MoreHint: "↵ shows"}
 	problem := tab.message
 	switch {
 	case sel.Role != nil:
@@ -488,7 +507,7 @@ func (s *State) identityDetail(h Host, width, height int) string {
 		if reason := cantDo(r); reason != "" && problem == "" {
 			problem = reason
 		}
-		d.Lines = []ui.PageLine{{Text: roleShown(r.Name), Style: ui.PageHead}}
+		d.Lines = []ui.PageLine{{Text: r.Name, Style: ui.PageHead}}
 		if problem != "" {
 			d.Lines = append(d.Lines, ui.PageLine{Text: problem, Style: ui.PageBad})
 		}
@@ -496,14 +515,24 @@ func (s *State) identityDetail(h Host, width, height int) string {
 		case RoleForm, RolePick, RoleText:
 			d.Lines = append(d.Lines, ui.PageLine{})
 			d.Lines = append(d.Lines, s.roleFormLines(h, r)...)
+			d.Focus = max(0, slices.IndexFunc(d.Lines, func(l ui.PageLine) bool { return strings.HasPrefix(l.Text, formCursor) }))
 			d.Prompt, d.PromptHint = nil, ""
 			d.Keys = []string{"j k move", "↵ change", "e prompt", "Esc back"}
 		default:
-			lines := roleSummaryLines(tab.roles, r, h.UserHome())
-			if r.Kind == workspace.RoleWorker {
-				lines = slices.Insert(lines, 2, workerLines(helperAnswers(h), r)...)
+			var lines []ui.PageLine
+			switch {
+			case tab.isTheWorker(r):
+				lines = append(theWorkerLines(helperAnswers(h), tab.roles, r, h.UserHome()), roleOriginLines(tab.roles, r, h.UserHome())...)
+			case r.Kind == workspace.RoleWorker:
+				lines = slices.Insert(roleSummaryLines(tab.roles, r, h.UserHome()), 2, workerLines(helperAnswers(h), r)...)
+			default:
+				lines = roleSummaryLines(tab.roles, r, h.UserHome())
 			}
 			d.Lines = append(d.Lines, lines...)
+			if tab.canTurn(r) {
+				d.Lines = append(d.Lines, ui.PageLine{}, ui.PageLine{Text: turnHint, Style: ui.PageDim})
+				d.Keys = append(slices.Clone(d.Keys), "t make it the Worker")
+			}
 			d.Prompt = tab.previews[r.File]
 			if len(d.Prompt) == 0 {
 				d.Prompt = []string{"(no prompt text yet)"}
@@ -526,16 +555,26 @@ func (s *State) identityDetail(h Host, width, height int) string {
 		d.Prompt, d.PromptHint = agentPromptLines(*sel.Agent), "e opens the file in your editor"
 		d.Keys = []string{"e opens the file", "n new"}
 	default:
-		d.Lines = []ui.PageLine{
-			{Text: "No identities", Style: ui.PageHead},
-			{},
-			{Text: "There are no identity files. n makes a new one; e opens the identities folder."},
+		workerLines, workerKey := tab.noWorkerPane()
+		d.Lines = workerLines
+		if !sel.NoWorker {
+			d.Lines = []ui.PageLine{
+				{Text: "No identities", Style: ui.PageHead},
+				{},
+				{Text: "There are no identity files. n makes a new one; e opens the identities folder."},
+			}
 		}
 		if problem != "" {
+			if sel.NoWorker {
+				d.Lines = d.Lines[:1]
+			}
 			d.Lines = append(d.Lines, ui.PageLine{Text: problem, Style: ui.PageBad})
 		}
 		d.Prompt, d.PromptHint = nil, ""
 		d.Keys = []string{"n new", "e opens the identities folder"}
+		if sel.NoWorker {
+			d.Keys = slices.Insert(d.Keys, 0, workerKey)
+		}
 	}
 	switch tab.mode {
 	case RoleKind:
@@ -544,6 +583,9 @@ func (s *State) identityDetail(h Host, width, height int) string {
 		d.Input = tab.input.View()
 	case RoleDelete:
 		d.Question = "Delete the identity " + common.CleanLine(deleteName(sel), 30) + "? y/n (deletes " + common.CleanLine(sel.file(), 40) + ")"
+	case RoleTurn:
+		r, _ := tab.toTurn(sel)
+		d.Lines, d.Prompt, d.PromptHint, d.Question = turnLines(r, height), nil, "", turnAsk
 	default:
 		// the list and the form draw their keys line
 	}
@@ -558,7 +600,7 @@ func (s *State) identityDetail(h Host, width, height int) string {
 // file for one that can't be used.
 func deleteName(sel RoleRow) string {
 	if sel.Role != nil {
-		return roleShown(sel.Role.Name)
+		return sel.Role.Name
 	}
 	return sel.file()
 }
@@ -597,6 +639,11 @@ func roleSummaryLines(roles []workspace.Role, r workspace.Role, userHome string)
 		lines = append(lines, ui.PageLine{Label: "Permissions:", Text: permissionWords(r)})
 	}
 	lines = append(lines, programLines(r)...)
+	return append(lines, roleOriginLines(roles, r, userHome)...)
+}
+
+func roleOriginLines(roles []workspace.Role, r workspace.Role, userHome string) []ui.PageLine {
+	var lines []ui.PageLine
 	if parent := variantParentName(roles, r); parent != "" {
 		lines = append(lines, ui.PageLine{Label: "Variant of:", Text: parent})
 	}
@@ -657,13 +704,12 @@ func modeWords(mode string) string {
 // with a marker on the row the cursor is on and what it accepts.
 func (s *State) roleFormLines(h Host, r workspace.Role) []ui.PageLine {
 	tab := &s.page.roles
+	if tab.isTheWorker(r) {
+		return s.workerFormLines(helperAnswers(h), r, h.UserHome())
+	}
 	var lines []ui.PageLine
 	keys := workspace.FieldKeysOf(r.Kind)
 	for i, key := range keys {
-		mark, style := "  ", ui.PageDim
-		if i == tab.formRow {
-			mark, style = "▸ ", ui.PageText
-		}
 		value := orWord(roleFieldValue(r, key), "-")
 		if key == "prompt_file" && r.PromptFile != "" {
 			value = common.DisplayPath(r.PromptFile, h.UserHome())
@@ -672,10 +718,19 @@ func (s *State) roleFormLines(h Host, r workspace.Role) []ui.PageLine {
 		if r.Backend != "" && slices.Contains(r.NotUsed(r.Backend), key+" "+value) {
 			value += " (not used on " + common.BackendName(r.Backend) + ")"
 		}
-		lines = append(lines, ui.PageLine{Text: mark + key + ": " + value, Style: style})
+		lines = append(lines, formLine(i == tab.formRow, key, value))
 	}
 	hint := roleHint(r, keys[common.ClampTo(tab.formRow, len(keys))])
 	return append(lines, ui.PageLine{}, ui.PageLine{Label: "allowed:", Text: hint, Style: ui.PageDim})
+}
+
+const formCursor = "▸ "
+
+func formLine(here bool, label, value string) ui.PageLine {
+	if here {
+		return ui.PageLine{Text: formCursor + label + ": " + value, Style: ui.PageText}
+	}
+	return ui.PageLine{Text: "  " + label + ": " + value, Style: ui.PageDim}
 }
 
 // agentSummaryLines are the readable lines for a Claude Code agent: what it
@@ -754,6 +809,11 @@ func roleFieldValue(r workspace.Role, key string) string {
 		return r.Backend
 	case workspace.WhenKey:
 		return r.When
+	case workspace.ReplacesKey:
+		if r.TakesPlace() {
+			return inPlaceYes
+		}
+		return inPlaceNo
 	case "model":
 		return r.Model
 	case "effort":
@@ -776,17 +836,18 @@ func roleFieldValue(r workspace.Role, key string) string {
 // alike and follow the theme together.
 func (s *State) pickMenu(r workspace.Role) ui.PickerMenu {
 	tab := &s.page.roles
-	title := strings.ReplaceAll(tab.editKey, "_", " ")
+	title := strings.ReplaceAll(fieldLabel(tab.editKey), "_", " ")
+	r, field := fieldOf(r, tab.editKey)
 	if t := []rune(title); len(t) > 0 {
 		title = strings.ToUpper(string(t[:1])) + string(t[1:])
 	}
-	mn := ui.PickerMenu{Title: title, Cursor: tab.pickAt, Note: s.listsNote(r, tab.editKey)}
+	mn := ui.PickerMenu{Title: title, Cursor: tab.pickAt, Note: s.listsNote(r, field)}
 	for _, c := range tab.choices {
-		if m, ok := s.listedChoice(r, c); ok && tab.editKey == "model" {
+		if m, ok := s.listedChoice(r, c); ok && field == "model" {
 			mn.Choices = append(mn.Choices, ui.PickerChoice{Name: m.Name, Detail: m.Detail})
 			continue
 		}
-		mn.Choices = append(mn.Choices, ui.PickerChoice{Name: c, Detail: pickDetail(tab.editKey, c, r)})
+		mn.Choices = append(mn.Choices, ui.PickerChoice{Name: c, Detail: pickDetail(field, c, r)})
 	}
 	return mn
 }
@@ -862,9 +923,20 @@ func (s *State) handleRolesKey(h Host, msg tea.KeyMsg) (tea.Cmd, bool) {
 			tab.mode, tab.formRow = RoleForm, 0
 		case sel.Agent != nil:
 			h.Notice(agentNotice)
+		case sel.NoWorker:
+			if _, ok := tab.toTurn(sel); ok {
+				tab.mode = RoleTurn
+				break
+			}
+			s.makeWorker(h)
 		default: // a bad file, or no row: the editor, as before
 			return s.editSelectedRole(h), true
 		}
+	case "t":
+		if _, ok := tab.toTurn(sel); !ok {
+			return nil, false
+		}
+		tab.mode = RoleTurn
 	case "d":
 		switch {
 		case sel.Agent != nil:
@@ -891,6 +963,8 @@ func (s *State) handleRoleModeKey(h Host, msg tea.KeyMsg) tea.Cmd {
 		return s.handleRoleNameKey(h, msg)
 	case RoleDelete:
 		s.handleRoleDeleteKey(h, msg)
+	case RoleTurn:
+		s.answerTurn(h, msg.String() == "y")
 	case RoleForm:
 		return s.handleFormKey(h, msg)
 	case RolePick:
@@ -1004,19 +1078,19 @@ func (s *State) beginFieldEdit(h Host) tea.Cmd {
 		return nil
 	}
 	tab.message = ""
-	r := *sel.Role
-	keys := workspace.FieldKeysOf(r.Kind)
+	keys := s.formKeys()
 	tab.formRow = common.ClampTo(tab.formRow, len(keys))
 	tab.editKey = keys[tab.formRow]
-	tab.choices = s.fieldChoices(r, tab.editKey)
+	r, field := fieldOf(*sel.Role, tab.editKey)
+	tab.choices = s.fieldChoices(r, field)
 	if tab.choices == nil {
-		s.beginTextEdit(tab.editKey, roleFieldValue(r, tab.editKey))
+		s.beginTextEdit(tab.editKey, roleFieldValue(r, field))
 		return nil
 	}
-	now := orWord(roleFieldValue(r, tab.editKey), noneChoice)
+	now := orWord(roleFieldValue(r, field), noneChoice)
 	tab.pickAt = max(0, slices.Index(tab.choices, now))
 	tab.mode = RolePick
-	if tab.editKey == "model" || tab.editKey == "effort" {
+	if field == "model" || field == "effort" {
 		return s.readRoleLists(h, r)
 	}
 	return nil
@@ -1063,6 +1137,8 @@ func pickChoices(r workspace.Role, key string) []string {
 		return append([]string{noneChoice}, workspace.RolePermissions()...)
 	case "skip_permissions":
 		return []string{"false", "true"}
+	case workspace.ReplacesKey:
+		return []string{inPlaceNo, inPlaceYes}
 	}
 	return nil
 }
@@ -1083,7 +1159,8 @@ func (s *State) handlePickKey(h Host, msg tea.KeyMsg) {
 		case choice == typeChoice:
 			start := ""
 			if sel := s.SelectedRole(); sel.Role != nil {
-				start = sel.Role.Model
+				on, _ := fieldOf(*sel.Role, tab.editKey)
+				start = on.Model
 			}
 			s.beginTextEdit(tab.editKey, start)
 			return
@@ -1127,8 +1204,9 @@ func (s *State) saveRoleField(h Host, key, value string) bool {
 	if sel.Role == nil {
 		return false
 	}
-	file := sel.Role.File
-	notice, err := h.Workspace().SetRoleField(file, key, value)
+	was := *sel.Role
+	file := was.File
+	notice, err := h.Workspace().SetRoleField(file, key, fileValue(key, value))
 	if err != nil {
 		tab.message = "Not saved: " + err.Error()
 		return false
@@ -1141,7 +1219,7 @@ func (s *State) saveRoleField(h Host, key, value string) bool {
 	case key == "name":
 		h.Notice("Saved name. Agents that have this identity keep it; the c picker finds identities by name")
 	default:
-		h.Notice("Saved " + key)
+		h.Notice(s.savedWords(was, key, value))
 	}
 	return true
 }
@@ -1179,14 +1257,19 @@ func (s *State) openRoleInEditor(h Host, file string) tea.Cmd {
 // to look at again afterwards.
 func (s *State) openInEditor(h Host, path, reload string) tea.Cmd {
 	cmd := common.EditorCommand(s.Settings.Editor, path)
-	s.page.roles.lastEdit = cmd
+	s.page.roles.lastEdit, s.page.roles.workerBefore = cmd, s.workerText(h)
 	return ui.ExecProcess(cmd, func(err error) tea.Msg { return RoleEditedMsg{File: reload, Err: err} })
 }
 
 // HandleRoleEdited reloads the roles after the editor closes.
 func (s *State) HandleRoleEdited(h Host, msg RoleEditedMsg) {
+	tab := &s.page.roles
+	was, _ := tab.worker()
 	s.refreshRules()
 	s.reloadRoles(h, msg.File)
+	if msg.Err == nil && s.workerText(h) != tab.workerBefore && tab.tellRunning(was) {
+		h.Notice("The Worker is changed. " + runningNotice)
+	}
 	if msg.Err != nil {
 		s.page.roles.message = "The editor stopped with an error: " + msg.Err.Error()
 		if s.page.tab != TabRoles {
@@ -1223,15 +1306,8 @@ func (s *State) createVariant(h Host, name string) tea.Cmd {
 	}
 	ws := h.Workspace()
 	file := slug + ".md"
-	switch err := ws.CreateRoleVariant(tab.variantOf, file, name); {
-	case errors.Is(err, workspace.ErrRoleExists):
-		tab.message = file + " already exists. Pick another name"
-		return nil
-	case errors.Is(err, workspace.ErrRoleNameTaken):
-		tab.message = nameTaken(err, name)
-		return nil
-	case err != nil:
-		tab.message = "Could not make " + file + ": " + err.Error()
+	if err := ws.CreateRoleVariant(tab.variantOf, file, name); err != nil {
+		tab.message = notMade(err, file, name)
 		return nil
 	}
 	tab.mode, tab.variantOf = RoleList, ""
@@ -1242,7 +1318,11 @@ func (s *State) createVariant(h Host, name string) tea.Cmd {
 	if sel := s.SelectedRole(); sel.Role != nil && sel.Role.Prompt != "" && !sel.Role.PlaceholderLeft() {
 		todo = "Edit the copied instructions"
 	}
-	h.Notice("Made the variant " + common.CleanLine(name, 30) + ". " + todo + ", save, and close the editor")
+	off := ""
+	if sel := s.SelectedRole(); sel.Role != nil && sel.Role.IsOff() {
+		off = copyOffNotice
+	}
+	h.Notice("Made the variant " + common.CleanLine(name, 30) + "." + off + " " + todo + ", save, and close the editor")
 	return s.editSelectedRole(h)
 }
 
@@ -1260,15 +1340,8 @@ func (s *State) createRole(h Host, name string) {
 	ws := h.Workspace()
 	file := slug + ".md"
 	// The same call the c picker's "New agent..." makes (workspace.CreateRole).
-	switch err := ws.CreateRole(file, name, tab.kind); {
-	case errors.Is(err, workspace.ErrRoleExists):
-		tab.message = file + " already exists. Pick another name"
-		return
-	case errors.Is(err, workspace.ErrRoleNameTaken):
-		tab.message = nameTaken(err, name)
-		return
-	case err != nil:
-		tab.message = "Could not make " + file + ": " + err.Error()
+	if err := ws.CreateRole(file, name, tab.kind); err != nil {
+		tab.message = notMade(err, file, name)
 		return
 	}
 	tab.mode, tab.formRow = RoleForm, 0
@@ -1358,6 +1431,9 @@ func (s *State) renameRole(h Host, name string) {
 	ws := h.Workspace()
 	old := tab.renameOf
 	file := slug + ".md"
+	if slices.ContainsFunc(tab.roles, func(r workspace.Role) bool { return r.File == old && r.IsTheWorker() }) {
+		file = old
+	}
 	err := ws.RenameRole(old, file, name)
 	switch {
 	case errors.Is(err, workspace.ErrRoleExists):
@@ -1376,23 +1452,29 @@ func (s *State) renameRole(h Host, name string) {
 }
 
 func nameTaken(err error, name string) string {
+	why, or := nameWhy(err, name)
+	return why + ". Pick another name" + or
+}
+
+const giveAnother = ":close it, then i"
+
+func nameWhy(err error, name string) (why, or string) {
+	upper := func(s string) string { return strings.ToUpper(s[:1]) + s[1:] }
 	var former workspace.FormerNameError
 	if errors.As(err, &former) {
 		if former.Agent != "" {
-			why := former.Why()
-			return strings.ToUpper(why[:1]) + why[1:] + ". Pick another name, or give that agent another identity (:close it, then i)"
+			return upper(former.Why()), ", or give that agent another identity (" + giveAnother + ")"
 		}
-		return "The identity " + common.CleanLine(former.Now, 30) + " was called " + common.CleanLine(name, 30) + " before, and agents may still have that name. Pick another name"
+		return "The identity " + common.CleanLine(former.Now, 30) + " was called " + common.CleanLine(name, 30) + " before, and agents may still have that name", ""
 	}
 	var has workspace.RoleNameError
 	if errors.As(err, &has) {
 		if !strings.EqualFold(has.Name, has.By) {
-			why := has.Why()
-			return strings.ToUpper(why[:1]) + why[1:] + ". Pick another name"
+			return upper(has.Why()), ""
 		}
-		return "An identity is already called " + common.CleanLine(name, 30) + " (" + has.File + "). Pick another name"
+		return "An identity is already called " + common.CleanLine(name, 30) + " (" + has.File + ")", ""
 	}
-	return "An identity is already called " + common.CleanLine(name, 30) + ". Pick another name"
+	return "An identity is already called " + common.CleanLine(name, 30), ""
 }
 
 // variantParentName is the name of the role r is a variant of, "(missing)"

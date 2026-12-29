@@ -758,8 +758,8 @@ func (m *State) BuildChoices() []AgentChoice {
 const foldRoleName = "Fold"
 
 // startsAsAgent says a role can be picked in the Identity pop-up: an agent role,
-// or any Claude Code role that is not a review (a headless one such as Worker
-// starts as an ordinary interactive Claude Code agent here). Fold is Arbor's
+// or any Claude Code role that is not a review (a headless one starts as an
+// ordinary interactive Claude Code agent here). Fold is Arbor's
 // internal folder and is never listed.
 func startsAsAgent(r workspace.Role) bool {
 	if strings.EqualFold(r.Name, foldRoleName) {
@@ -779,13 +779,13 @@ func startsAsAgent(r workspace.Role) bool {
 }
 
 // BuildIdentities lists a line for every role the Identity pop-up offers (see
-// startsAsAgent), each variant right under the role it was made from.
+// startsAsAgent) and the Worker, each variant right under the role it was made from.
 func (m *State) BuildIdentities(roles []workspace.Role) []AgentChoice {
 	var out []AgentChoice
 	listed := map[int]bool{} // roles index -> a line was made for it
 	for _, slot := range workspace.ArrangeRoles(roles) {
 		role := roles[slot.Index]
-		if !startsAsAgent(role) {
+		if !startsAsAgent(role) && (!role.IsTheWorker() || !role.HasPlaceLine()) {
 			continue
 		}
 		choice := roleChoice(role)

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 )
 
@@ -20,6 +19,10 @@ var ErrRoleExists = errors.New("identity file already exists")
 // cleans the name and makes the file name from it. A roles folder that is a
 // link outside Arbor's home is refused.
 func (w *Workspace) CreateRole(file, name string, kind RoleKind) error {
+	return w.createRoleFile(file, name, RoleTemplate(name, kind))
+}
+
+func (w *Workspace) createRoleFile(file, name, text string) error {
 	if err := w.ensureDirInsideHome(w.RolesDir()); err != nil {
 		return err
 	}
@@ -37,7 +40,7 @@ func (w *Workspace) CreateRole(file, name string, kind RoleKind) error {
 	if err != nil {
 		return fmt.Errorf("make %s: %w", file, err)
 	}
-	_, werr := f.WriteString(RoleTemplate(name, kind))
+	_, werr := f.WriteString(text)
 	if cerr := f.Close(); werr == nil {
 		werr = cerr
 	}
@@ -104,15 +107,16 @@ func (w *Workspace) CreateRoleVariant(srcFile, file, name string) error {
 
 // variantText builds a variant's file: the new name, a variant_of line naming
 // the role it was made from, the source's other header lines (comments, blank
-// lines and the source's own variant_of and replaces are left behind), then
-// the body.
+// lines and the source's own variant_of and replaces: own are left behind),
+// then the body.
 func variantText(header []string, name, parent, body string) string {
 	var b strings.Builder
 	b.WriteString("---\nname: " + name + "\n" + VariantOfKey + ": " + parent + "\n")
 	for _, line := range header {
 		line = strings.TrimSpace(line)
-		key, _, _ := strings.Cut(line, ":")
-		if line == "" || strings.HasPrefix(line, "#") || slices.Contains([]string{"name", VariantOfKey, ReplacesKey}, strings.TrimSpace(key)) {
+		key, value, _ := strings.Cut(line, ":")
+		key, value = strings.TrimSpace(key), strings.TrimSpace(value)
+		if line == "" || strings.HasPrefix(line, "#") || key == "name" || key == VariantOfKey || key == ReplacesKey && value != ReplacesOff {
 			continue
 		}
 		b.WriteString(line + "\n")

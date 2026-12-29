@@ -770,6 +770,9 @@ func (s *State) List(width, height int) string {
 			if h := list.Rows[i].Head; h != "" && ansi.StringWidth(h)+2 > width {
 				list.Rows[i].Head = strings.TrimSuffix(h, " (read-only)")
 			}
+			if row := list.Rows[i]; row.Tag != "" && !row.Bad && row.Indent+ansi.StringWidth(row.Text)+ansi.StringWidth(row.Tag)+2 == width {
+				list.Rows[i].Indent--
+			}
 		}
 	}
 	list.Cursor = common.ClampTo(*page.cursor(), len(list.Rows))
@@ -954,7 +957,7 @@ func (s *State) CapturesKeys() bool {
 
 func (s *State) QuestionOpen() bool {
 	page := &s.page
-	return (page.tab == TabRoles && (page.roles.mode == RoleDelete || page.roles.mode == RoleKind)) || (page.tab == TabMCP && page.mcp.mode == mcpAsk)
+	return (page.tab == TabRoles && (page.roles.mode == RoleDelete || page.roles.mode == RoleKind || page.roles.mode == RoleTurn)) || (page.tab == TabMCP && page.mcp.mode == mcpAsk)
 }
 
 func (s *State) TypesText() bool {
