@@ -131,7 +131,7 @@ are and to edit to fit how you work.
 | Identity | Kind | Backend | Notes |
 | --- | --- | --- | --- |
 | Lead | agent | `claudecode` | The starter lead: its prompt is its body (keep the brief, split work into tasks with a done check, hand them out, ask the owner only for decisions). When your lead prompt file (the Settings row, default `~/.claude/lead-prompt.md`) already exists the first time Arbor runs, Lead names it as its `prompt_file` instead. |
-| Worker | worker | `claudecode` | The starter worker, model `sonnet`, `replaces: off`: do the one task, run its check, stop and ask when something is missing, report what changed. A lead can start its workers as this identity, and you can let it take the place of each program's own helper (see [The Worker](#the-worker)). |
+| Worker | worker | `claudecode` | The starter worker, model `sonnet`, `replaces: off`: do the one task, run its check, stop and ask when something is missing, report what changed. You can let it take the place of each program's own helper (see [The Worker](#the-worker)). |
 | Reviewer | review | `codex` | |
 | Fold | headless | `claudecode` | model `haiku`. |
 
@@ -245,20 +245,20 @@ What a program can't take is said, not dropped: OpenCode takes no effort, Grok B
 
 #### The Worker
 
-One identity, **Worker** (`roles/worker.md`), is meant to be the helper your agents use on every program. It is the first row under Workers on the Identities page, and the row says `on` or `off`. It is off until you turn it on. While it is off each program uses its own helper, a lead can still start workers as this identity, and the `c` picker still offers it, on Claude Code unless you pick another program. While it is on it belongs to no one program, so the picker asks you for one.
+One identity, **Worker** (`roles/worker.md`), is meant to be the helper your agents use on every program. It is the first row under Workers on the Identities page, and the row says `on` or `off`. It is off until you turn it on. The name makes it the one: under another name the file is a worker like any other. While it is off no agent is handed it, and `arbor worker request --identity Worker` is refused and says where to turn it on; while it is on the request is taken. The `c` picker offers it either way. Its `backend` line says only which program it starts on there and for a request that names none. Unlike other workers, it takes the place on every program that can take it, whatever its `backend`.
 
 `Enter` on the row opens its form:
 
-- **in place of each program's own**: `yes` or `no`. `yes` writes `replaces: own` and `backend: any` (the plain `model` and `effort` become `model.claudecode` and `effort.claudecode`). `no` writes `replaces: off` and, on a file for any program, `backend: claudecode` again.
+- **in place of each program's own**: `yes` or `no`. `yes` writes `replaces: own`, `no` writes `replaces: off`, and nothing else in the file changes, so on and off again gives it back as it was.
 - **a model and an effort for each program that can take it**, from the same pop-ups the `c` picker has. They are kept as `model.PROGRAM` and `effort.PROGRAM` lines (plain ones for the program in `backend`). "not set" leaves the choice to the program. OpenCode has no effort row, as it takes none.
 - Grok Build and Antigravity keep their own helper, and the form says why.
 - `name`, `when` and `prompt_file`, as for other workers. `e` opens its prompt.
 
-The right pane says for each program what happens: "this Worker" with its model and effort, "its own", or "you have your own, and yours is kept" with the file. The first save that matters to running agents says that they keep the worker they started with until they are started again.
+The right pane says for each program what happens: "this Worker" with its model and effort, "its own", or "you have your own, and yours is kept" with the file. While it is off and another worker of yours has `replaces: own`, the pane names that one. The first change that matters to running agents, saved in the form or in your editor, says that they keep the worker they started with until they are started again.
 
-**From an older Arbor.** The starter was a background job there, shown as "Crew worker". A file you never changed becomes the Worker by itself at the next start, still off. One you changed stays as it is: its page offers `t`, which shows what would change (`kind: worker`, a `when` line, `replaces: off`, and a `permission` line goes) and does it only when you answer `y`. The names "Worker" and "Crew worker" both find it. An older Arbor on the same home can't use the new file and lists it under Can't be used.
+**From an older Arbor.** The starter was a background job there, shown as "Crew worker". A file you never changed becomes the Worker by itself at the next start, still off. One you changed stays as it is: its page offers `t`, which shows what would change (`kind: worker`, a `when` line, `replaces: off`, and a `permission`, `skip_permissions` or `extra_flags` line goes) and does it only when you answer `y`. The names "Worker" and "Crew worker" both find it. An older Arbor on the same home can't use the new file and lists it under Can't be used.
 
-If you delete the file, the row stays, off, and `Enter` makes it again.
+If you delete the file, the row stays, off, and `Enter` makes it again. If you have an agent or review identity called Worker, the row stays too and says so: `t` turns that one into the Worker, after the same question. To keep it as well, make a variant of it first (`v`).
 
 #### In place of a program's own worker
 
@@ -275,7 +275,7 @@ Each program comes with a general helper of its own, which its agents use when t
 
 On Grok Build and Antigravity, asking Arbor for the worker still works.
 
-**Which worker wins.** A worker made for one program (`backend: codex`) goes before one for any program, on that program only. When two have an equal claim, neither is handed over, and Arbor names both. A worker made for one program that can't be handed over there, because its prompt file is missing or its prompt does not fit, leaves the place to the one for any program.
+**Which worker wins.** A worker made for one program (`backend: codex`) goes before one for any program, on that program only. [The Worker](#the-worker) counts as one for any program. When two have an equal claim, neither is handed over, and Arbor names both. A worker made for one program that can't be handed over there, because its prompt file is missing or its prompt does not fit, leaves the place to the one for any program.
 
 **Yours always wins.** When you already have an agent of your own under one of these names, in the program's own folder in your home, in the project, in its settings files, or in its folder for the whole computer, Arbor hands over nothing under that name. The start says so with the file's path, and so does the worker's page. On Codex, your own `worker` leaves `default` free, so only that one is taken.
 
@@ -296,7 +296,7 @@ If Arbor can't tell whether you have your own, it hands over nothing and says wh
 
 **What it doesn't catch.** A full copy of an agent stays a copy. On Codex a lead often gives a helper the whole conversation (`fork_turns "all"`), and that helper is the lead again, not your worker. Arbor's description of the worker asks Codex to leave `fork_turns` at `"none"`, but Codex decides. A fork in Claude Code is a copy in the same way.
 
-With `replaces: off` the worker is in no list and no agent is handed it, so every program uses its own. You can still ask Arbor for it by name. A variant of a worker does not copy its `replaces` line, and running agents keep the worker they started with until they are started again.
+With `replaces: off` the worker is in no list and no agent is handed it, so every program uses its own. You can still ask Arbor for it by name, except [the Worker](#the-worker). A variant of a worker that is off is off too; `replaces: own` is not copied, and running agents keep the worker they started with until they are started again.
 
 To keep Arbor's workers out of your Claude Code agents, put `"enabledPlugins": {"arbor@inline": false}` in your Claude Code settings. That does not stop a worker with `replaces: own`; for that one, use `replaces: off`.
 
