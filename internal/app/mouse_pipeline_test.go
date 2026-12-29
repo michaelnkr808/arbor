@@ -1,0 +1,293 @@
+package app
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/michaelnkr808/arbor/internal/pipeline"
+	"github.com/michaelnkr808/arbor/internal/ui"
+)
+
+func pipeClickScene(t *testing.T, w, h int) *keyScene {
+	t.Helper()
+	sc := diaScene(t, "pipeline")
+	send(sc.m, tea.WindowSizeMsg{Width: w, Height: h})
+	sc.m.View()
+	return sc
+}
+
+func pipeBoxCell(t *testing.T, m *Model, id string) (int, int) {
+	t.Helper()
+	m.View()
+	for y := range m.height {
+		for x := range m.width {
+			if got, ok := m.pipe.hit.page.BoxAt(x-ui.PageBodyX, y-ui.PageBodyY); ok && got == id {
+				return x, y
+			}
+		}
+	}
+	t.Fatalf("no box %q on the screen:\n%s", id, oneScreenText(m))
+	return 0, 0
+}
+
+func pipeBoxIDs(t *testing.T, m *Model) []pipeline.TeamNode {
+	t.Helper()
+	team, _, _, ok := m.pipelineTeam()
+	if !ok {
+		t.Fatal("no team on the page")
+	}
+	return team.Nodes
+}
+
+func TestAClickOnAPipelineBoxSelectsItAndASecondClickIsEnter(t *testing.T) {
+	for _, size := range [][2]int{{140, 40}, {80, 40}} {
+		sc := pipeClickScene(t, size[0], size[1])
+		m := sc.m
+		for _, n := range pipeBoxIDs(t, m) {
+			if m.pipe.box == n.ID {
+				continue
+			}
+			x, y := pipeBoxCell(t, m, n.ID)
+			if keys := leftClick(m, x, y); len(keys) != 0 || m.pipe.box != n.ID {
+				t.Fatalf("%v: a click on %q selected %q and gave %v", size, n.Name, m.pipe.box, keys)
+			}
+			x, y = pipeBoxCell(t, m, n.ID)
+			if keys := leftClick(m, x, y); len(keys) != 1 || keys[0].Type != tea.KeyEnter {
+				t.Fatalf("%v: a second click on %q gave %v, want Enter", size, n.Name, keys)
+			}
+		}
+	}
+}
+
+func TestAPipelineBoxIsWhereTheScreenShowsItsName(t *testing.T) {
+	for _, size := range [][2]int{{140, 40}, {80, 40}} {
+		sc := pipeClickScene(t, size[0], size[1])
+		m := sc.m
+		for _, n := range pipeBoxIDs(t, m) {
+			mark := map[string]string{"needy": "◆ needy", "bg-one": "● bg-one"}[n.Name]
+			if mark == "" {
+				continue
+			}
+			x, y := cellOf(t, m, mark+" ✻")
+			leftClick(m, x, y)
+			if m.pipe.box != n.ID {
+				t.Fatalf("%v: a click on the name %q selected %q\n%s", size, n.Name, m.pipe.box, oneScreenText(m))
+			}
+		}
+	}
+}
+
+func TestAClickOnAPipelineBoxLeavesWhatMovingThereLeaves(t *testing.T) {
+	outcome := func(click bool) (diaOutcome, string) {
+		sc := pipeClickScene(t, 140, 40)
+		m := sc.m
+		nodes := pipeBoxIDs(t, m)
+		to := -1
+		for i, n := range nodes {
+			if n.Name == "bg-one" {
+				to = i
+			}
+		}
+		before := len(sc.tmuxCalls(t))
+		if click {
+			x, y := pipeBoxCell(t, m, nodes[to].ID)
+			leftClick(m, x, y)
+		} else {
+			diaKey(m, "g")
+			for range to {
+				diaKey(m, "j")
+			}
+		}
+		m.View()
+		diaKey(m, "r")
+		m.View()
+		return diaOutcomeOf(t, sc, before), m.pipe.box
+	}
+	clicked, at := outcome(true)
+	keyed, want := outcome(false)
+	if at != want || clicked != keyed {
+		t.Fatalf("click then r:\n %q %+v\nkeys then r:\n %q %+v", at, clicked, want, keyed)
+	}
+}
+
+func TestAClickBesideThePipelineBoxesDoesNothing(t *testing.T) {
+	sc := pipeClickScene(t, 140, 40)
+	m := sc.m
+	was := m.pipe.box
+	for y := 1; y < m.height-1; y++ {
+		for x := range m.width {
+			if _, on := m.pipe.hit.page.BoxAt(x-ui.PageBodyX, y-ui.PageBodyY); on {
+				continue
+			}
+			if keys := leftClick(m, x, y); len(keys) != 0 || m.pipe.box != was || m.one.overlay != ovPipeline {
+				t.Fatalf("a click at %d,%d gave %v and selected %q", x, y, keys, m.pipe.box)
+			}
+		}
+	}
+}
+
+func TestPipelineClicksAreRefusedWhileABoxIsPickedUpOrSomethingIsTyped(t *testing.T) {
+	for name, hold := range map[string]func(t *testing.T, m *Model){
+		"picked up": func(t *testing.T, m *Model) {
+			team := pipeBoxIDs(t, m)
+			for _, n := range team {
+				m.pipe.box = n.ID
+				diaKey(m, "s")
+				if m.pipe.pick != "" {
+					return
+				}
+			}
+			t.Fatal("no box could be picked up")
+		},
+		"the : line": func(t *testing.T, m *Model) {
+			diaKey(m, ":")
+		},
+		"a question": func(t *testing.T, m *Model) {
+			diaChoose(t, m, "bg-one")
+			for _, key := range []string{"D", "a", "P", "b", "w", "m", "c", "u"} {
+				if diaKey(m, key); !m.mouseCalm() {
+					return
+				}
+			}
+			t.Fatal("no key asked a question")
+		},
+	} {
+		sc := pipeClickScene(t, 140, 40)
+		m := sc.m
+		x, y := pipeBoxCell(t, m, pipeline.YouID)
+		var cells [][2]int
+		for _, n := range pipeBoxIDs(t, m) {
+			cx, cy := pipeBoxCell(t, m, n.ID)
+			cells = append(cells, [2]int{cx, cy})
+		}
+		cells = append(cells, [2]int{x, y}, [2]int{2, 0})
+		hold(t, m)
+		m.View()
+		was, pick, overlay := m.pipe.box, m.pipe.pick, m.one.overlay
+		for _, c := range cells {
+			if keys := leftClick(m, c[0], c[1]); len(keys) != 0 || m.pipe.box != was || m.pipe.pick != pick || m.one.overlay != overlay {
+				t.Fatalf("%s: a click at %v gave %v and selected %q", name, c, keys, m.pipe.box)
+			}
+		}
+	}
+}
+
+func TestASecondPipelineClickRightAfterTheBoxesMovedOrOpenedDoesNothing(t *testing.T) {
+	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	old := clickClock
+	clickClock = func() time.Time { return now }
+	defer func() { clickClock = old }()
+	sc := pipeClickScene(t, 140, 40)
+	m := sc.m
+	click := func(x, y int) []tea.KeyMsg {
+		_, cmd := m.Update(tea.MouseMsg{X: x, Y: y, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+		m.View()
+		return clickKeysOf(cmd)
+	}
+	x, y := pipeBoxCell(t, m, m.pipe.box)
+	if keys := click(x, y); len(keys) != 1 {
+		t.Fatalf("the first click on the selected box gave %v", keys)
+	}
+	now = now.Add(clickSettle / 2)
+	if keys := click(x, y); len(keys) != 0 {
+		t.Fatalf("a double click after the one that opened gave %v", keys)
+	}
+	now = now.Add(2 * clickSettle)
+	if keys := click(x, y); len(keys) != 1 {
+		t.Fatalf("a later click gave %v, want Enter", keys)
+	}
+	now = now.Add(2 * clickSettle)
+	ox, oy := pipeBoxCell(t, m, pipeline.YouID)
+	click(ox, oy)
+	send(m, tea.WindowSizeMsg{Width: 80, Height: 40})
+	m.View()
+	now = now.Add(clickSettle / 2)
+	was := m.pipe.box
+	for _, n := range pipeBoxIDs(t, m) {
+		if n.ID == was {
+			continue
+		}
+		nx, ny := pipeBoxCell(t, m, n.ID)
+		if keys := click(nx, ny); len(keys) != 0 || m.pipe.box != was {
+			t.Fatalf("after the boxes moved a click gave %v and selected %q", keys, m.pipe.box)
+		}
+		break
+	}
+}
+
+func TestThePipelineBottomLineKeysThatOnlyMoveOrShowAreClickable(t *testing.T) {
+	sc := pipeClickScene(t, 220, 40)
+	m := sc.m
+	x, y := cellOf(t, m, "d done list")
+	if keys := clickAndPress(m, x, y); len(keys) != 1 || keys[0].String() != "d" || !m.pipe.doneOpen {
+		t.Fatalf("d done list gave %v (open %v)", keys, m.pipe.doneOpen)
+	}
+	x, y = cellOf(t, m, "d Esc back")
+	if keys := clickAndPress(m, x, y); len(keys) != 1 || m.pipe.doneOpen {
+		t.Fatalf("d Esc back gave %v (open %v)", keys, m.pipe.doneOpen)
+	}
+	for part, want := range map[string]string{"[ ] other": "[", "] other": "]", "Tab follow": "tab"} {
+		x, y = cellOf(t, m, part)
+		if keys := leftClick(m, x, y); len(keys) != 1 || keys[0].String() != want {
+			t.Errorf("a click on %q gave %v, want %s", part, keys, want)
+		}
+	}
+	x, y = cellOf(t, m, "other project")
+	if keys := leftClick(m, x, y); len(keys) != 0 {
+		t.Errorf("the words of [ ] gave %v", keys)
+	}
+	for _, part := range []string{"e save picture", "↵ open", "j k next box"} {
+		x, y = cellOf(t, m, part)
+		if keys := leftClick(m, x, y); len(keys) != 0 {
+			t.Errorf("a click on %q gave %v", part, keys)
+		}
+	}
+}
+
+func TestTheTitleGoesBackFromTheWholeTextAndTheTextDoesNothing(t *testing.T) {
+	sc := pipeClickScene(t, 140, 40)
+	m := sc.m
+	diaChoose(t, m, "needy")
+	diaKey(m, " ")
+	if m.pipe.whole.id == "" {
+		t.Fatalf("Space did not open the text: %q", m.notice)
+	}
+	m.View()
+	for y := 1; y < m.height-1; y++ {
+		if keys := leftClick(m, 10, y); len(keys) != 0 || m.pipe.whole.id == "" {
+			t.Fatalf("a click on line %d of the text gave %v", y, keys)
+		}
+	}
+	m.View()
+	if keys := clickAndPress(m, 3, 0); len(keys) != 1 || keys[0].Type != tea.KeyEsc || m.pipe.whole.id != "" || m.one.overlay != ovPipeline {
+		t.Fatalf("a click on the title gave %v:\n%s", keys, oneScreenText(m))
+	}
+}
+
+func TestAClickOnARowOfTheDoneListMovesToIt(t *testing.T) {
+	sc := pipeClickScene(t, 140, 7)
+	m := sc.m
+	lead := m.agents.Inner().Crews["ag000001"]
+	for i := range lead.Workers {
+		lead.Workers[i].Report = lead.Workers[2].Report
+	}
+	m.agents.Inner().Crews["ag000001"] = lead
+	diaKey(m, "d")
+	m.View()
+	done := m.pipelineShownStatus().Done
+	if len(done) <= m.pipe.hit.rows || m.pipe.hit.rows < 2 {
+		t.Fatalf("%d done in %d rows: nothing to move to\n%s", len(done), m.pipe.hit.rows, strings.TrimSpace(oneScreenText(m)))
+	}
+	leftClick(m, 10, ui.PageBodyY+2)
+	if m.pipe.doneTop != 1 || !m.pipe.doneOpen {
+		t.Fatalf("a click on the second row left the list at %d", m.pipe.doneTop)
+	}
+	m.View()
+	leftClick(m, 10, ui.PageBodyY)
+	if m.pipe.doneTop != 1 {
+		t.Fatalf("a click on the count line moved to %d", m.pipe.doneTop)
+	}
+}

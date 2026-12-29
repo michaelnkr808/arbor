@@ -49,7 +49,27 @@ import (
 // pipelineCommitEvery per work tree.
 
 // pipelineState is the page's own memory. It is never saved.
+type pipeClick struct {
+	aimed bool
+	box   string
+	row   int
+}
+
+type pipeHit struct {
+	page      *ui.LightPage
+	top, rows int
+}
+
+func (h pipeHit) layout() string {
+	if h.page == nil {
+		return "done " + strconv.Itoa(h.top) + " " + strconv.Itoa(h.rows)
+	}
+	return h.page.Layout()
+}
+
 type pipelineState struct {
+	hit     pipeHit
+	click   pipeClick
 	project string // the project shown
 	held    string
 	gone    string
@@ -915,12 +935,14 @@ func (m *Model) pipelineSelectedNode() (pipeline.Team, pipeline.TeamNode, bool) 
 }
 
 func (m *Model) pipelineText(width, height int) string {
+	m.pipe.hit = pipeHit{}
 	if m.pipe.whole.id != "" {
 		return m.pipelineWholeText(width, height)
 	}
 	sv := ui.PipelineStatusView{Status: m.pipelineShownStatus(), DoneOpen: m.pipe.doneOpen, DoneTop: m.pipe.doneTop}
 	if m.pipe.doneOpen {
 		m.pipe.doneRoom = ui.PipelineDoneRoom(width, height)
+		m.pipe.hit.top, m.pipe.hit.rows = ui.PipelineDoneShown(sv, width, height)
 		return strings.Join(ui.RenderPipelineDone(sv, width, height), "\n")
 	}
 	t, _, _, ok := m.pipelineTeam()
@@ -931,7 +953,12 @@ func (m *Model) pipelineText(width, height int) string {
 		return ui.PanelDim(" No project to show: add one with :project add PATH.")
 	}
 	v := ui.TeamView{Team: t, Selected: m.pipe.box, Picked: m.pipe.pick, Now: m.oneNow(), Status: sv.Status}
-	return strings.Join(ui.RenderTeam(m.lightsOver(v), width, height), "\n")
+	v = m.lightsOver(v)
+	if v.Page == nil {
+		v.Page = &ui.LightPage{}
+	}
+	m.pipe.hit.page = v.Page
+	return strings.Join(ui.RenderTeam(v, width, height), "\n")
 }
 
 func (m *Model) pipelineTitle() string {
@@ -1022,6 +1049,12 @@ func (m *Model) pipelineKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 			m.notice = "Marked as looked at: DONE counts from " + now.Format("15:04") + " now"
 		}
 	case "j", "down":
+		if i := t.Index(m.pipe.click.box); m.pipe.click.box != "" {
+			if i >= 0 {
+				pick(i)
+			}
+			break
+		}
 		pick(at + 1)
 	case "k", "up":
 		pick(at - 1)
@@ -1487,7 +1520,11 @@ func (m *Model) pipelineDoneKey(key string) {
 	last := max(0, n-max(1, m.pipe.doneRoom))
 	switch key {
 	case "j", "down":
-		m.pipe.doneTop = min(last, m.pipe.doneTop+1)
+		to := m.pipe.doneTop + 1
+		if m.pipe.click.aimed {
+			to = m.pipe.click.row
+		}
+		m.pipe.doneTop = min(last, to)
 	case "k", "up":
 		m.pipe.doneTop = max(0, min(last, m.pipe.doneTop)-1)
 	case "g", "home":

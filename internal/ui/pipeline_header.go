@@ -74,13 +74,22 @@ func headerDoneLine(s pipeline.Status, width int, open bool) string {
 	return teamTitle(teamDoneTitleFor(s, rest, width), rest)
 }
 
+func teamDoneSpan(v PipelineStatusView, room int) (start, end int) {
+	start = min(max(0, v.DoneTop), max(0, len(v.Status.Done)-room))
+	return start, min(len(v.Status.Done), start+room)
+}
+
+func PipelineDoneShown(v PipelineStatusView, width, height int) (top, rows int) {
+	start, end := teamDoneSpan(v, PipelineDoneRoom(width, height))
+	return start, end - start
+}
+
 func teamDoneBody(v PipelineStatusView, width, room int) []string {
 	done := v.Status.Done
 	if len(done) == 0 {
 		return []string{ThemeOn(ThemeDim).Render(" Nothing done in this time yet.")}
 	}
-	start := min(max(0, v.DoneTop), max(0, len(done)-room))
-	end := min(len(done), start+room)
+	start, end := teamDoneSpan(v, room)
 	var out []string
 	for i := start; i < end; i++ {
 		line := teamDoneItem(v.Status, done[i], width)

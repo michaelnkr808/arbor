@@ -37,6 +37,9 @@ func (m *Model) mouseClick(x, y int) tea.Cmd {
 	}
 	if y == m.height-1 {
 		if k, ok := m.clickedHint(m.frameLine(y), x); ok {
+			if m.onPipeline() {
+				m.lastClickAt, m.lastClickActed = clickClock(), true
+			}
 			return sendKey(k)
 		}
 	}
@@ -45,6 +48,9 @@ func (m *Model) mouseClick(x, y int) tea.Cmd {
 		if y == 0 && strings.HasPrefix(m.frameLine(0), " arbor › ") {
 			return sendKey(tea.KeyMsg{Type: tea.KeyEsc})
 		}
+		if m.onPipeline() {
+			return m.clickPipeline(x, y)
+		}
 	case m.listClickable():
 		return m.clickList(x, y)
 	}
@@ -52,7 +58,7 @@ func (m *Model) mouseClick(x, y int) tea.Cmd {
 }
 
 var stopsMouse = keysOfKind(kindAsk).plus(ofRemote).plus(ofPicker).plus(ofReview).plus(ofPrompt).
-	with(holdLabel, holdFoldKey, holdDiffGone, holdLine, holdReply, holdNoteBox, holdDiffKeys, holdFoldPane)
+	with(holdPipelineSwap, holdLabel, holdFoldKey, holdDiffGone, holdLine, holdReply, holdNoteBox, holdDiffKeys, holdFoldPane)
 
 func (m *Model) mouseCalm() bool { return !m.anyHolds(stopsMouse) }
 
@@ -73,11 +79,26 @@ func (m *Model) onHome() bool {
 	return m.pageOpen() && m.one.overlay == ovHome && !m.helpOpen && !m.switcherOpen()
 }
 
+func (m *Model) onPipeline() bool {
+	return m.pageOpen() && m.one.overlay == ovPipeline && !m.helpOpen && !m.switcherOpen()
+}
+
 func (m *Model) clickedHint(line string, x int) (tea.KeyMsg, bool) {
 	if m.statusMessage() != "" || m.pendingKeys() != "" || m.closeLine() != "" || m.agents.StatusNote() != "" {
 		return tea.KeyMsg{}, false
 	}
-	k, ok := clickKeys[hintWordAt(line, x)]
+	word := hintWordAt(line, x)
+	k, ok := clickKeys[word]
+	if !ok && m.onPipeline() {
+		switch {
+		case word == "d":
+			k, ok = runeKey(word), true
+		case word == "[":
+			if at := ansi.Cut(line, x, x+1); at == "[" || at == "]" {
+				k, ok = runeKey(at), true
+			}
+		}
+	}
 	if k.Type == tea.KeyEnter && m.oneOverlayOpen() {
 		return tea.KeyMsg{}, false
 	}
@@ -141,12 +162,7 @@ var clickClock = time.Now
 
 func (m *Model) clickList(x, y int) tea.Cmd {
 	lines, s := m.listScreen()
-	now := clickClock()
-	layout := listLayout(lines, s, m.height)
-	lastAt, lastLayout, lastActed := m.lastClickAt, m.lastClickLayout, m.lastClickActed
-	m.lastClickAt, m.lastClickLayout, m.lastClickActed = now, layout, false
-	if !lastAt.IsZero() && now.Sub(lastAt) < clickSettle && (lastActed || lastLayout != layout) {
-		m.lastClickActed = lastActed
+	if !m.clickSettled(listLayout(lines, s, m.height)) {
 		return nil
 	}
 	at := ui.OneScreenRowAt(s, x, y)
@@ -174,6 +190,54 @@ func (m *Model) clickList(x, y int) tea.Cmd {
 	lines, s = m.listScreen()
 	m.lastClickLayout = listLayout(lines, s, m.height)
 	return after
+}
+
+func (m *Model) clickSettled(layout string) bool {
+	now := clickClock()
+	lastAt, lastLayout, lastActed := m.lastClickAt, m.lastClickLayout, m.lastClickActed
+	m.lastClickAt, m.lastClickLayout, m.lastClickActed = now, layout, false
+	if !lastAt.IsZero() && now.Sub(lastAt) < clickSettle && (lastActed || lastLayout != layout) {
+		m.lastClickActed = lastActed
+		return false
+	}
+	return true
+}
+
+func (m *Model) clickPipeline(x, y int) tea.Cmd {
+	if m.pipe.whole.id != "" {
+		return nil
+	}
+	x, y = x-ui.PageBodyX, y-ui.PageBodyY
+	hit := m.pipe.hit
+	if !m.clickSettled(hit.layout()) {
+		return nil
+	}
+	var key tea.KeyMsg
+	aim := pipeClick{aimed: true}
+	switch {
+	case m.pipe.doneOpen:
+		row := hit.top + y - 1
+		if x < 0 || y < 1 || y > hit.rows || row == m.pipe.doneTop {
+			return nil
+		}
+		key, aim.row = runeKey("j"), row
+	case hit.page != nil:
+		id, on := hit.page.BoxAt(x, y)
+		if !on {
+			return nil
+		}
+		if id == m.pipe.box && m.pipe.left == "" {
+			m.lastClickActed = true
+			return sendKey(tea.KeyMsg{Type: tea.KeyEnter})
+		}
+		key, aim.box = runeKey("j"), id
+	default:
+		return nil
+	}
+	m.pipe.click = aim
+	_, cmd := m.routeKey(key)
+	m.pipe.click = pipeClick{}
+	return tea.Batch(cmd, m.agentsAfterKey(), m.treeAfterKey())
 }
 
 func (m *Model) listScreen() ([]oneLine, ui.OneScreen) {
