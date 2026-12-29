@@ -161,6 +161,7 @@ var answerHandlers = map[string]string{
 	"clickedHint":              "a click hands Enter to Update as a key press, through updateKeyOnce's gate, and only while nothing asks (mouseCalm)",
 	"clickHome":                "a click hands Enter to Update as a key press, through updateKeyOnce's gate, and only while nothing asks (mouseCalm)",
 	"clickList":                "a click hands Enter to Update as a key press, through updateKeyOnce's gate, and only while nothing asks (mouseCalm)",
+	"clickPipeline":            "a click hands Enter to Update as a key press, through updateKeyOnce's gate, and only while nothing asks (mouseCalm)",
 }
 
 var answerLiterals = map[string]bool{"\"y\"": true, "'y'": true, "\"n\"": true, "'n'": true, "\"enter\"": true}
