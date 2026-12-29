@@ -157,7 +157,7 @@ func (w *Workspace) RequestWorkerRole(name string) (Role, error) {
 		return Role{}, err
 	}
 	r, ok := FindRole(roles, strings.TrimSpace(name))
-	if !ok || r.Kind != RoleWorker {
+	if !ok || r.Kind != RoleWorker || r.IsOff() && r.isTheOne() {
 		return w.requestCraftAmong(name, slices.DeleteFunc(roles, func(r Role) bool { return r.Kind == RoleWorker && !readyWorker(r) }), RoleKind.startsAgents)
 	}
 	switch short := cleanOneLine(r.Name, 40); {
@@ -197,10 +197,10 @@ func HelperCall(program, worker string) string {
 }
 
 func (r Role) FitsProgram(program string) bool {
-	if r.Backend == "" {
-		return slices.Contains(RoleBackends(), program)
+	if made := r.madeFor(); made != "" {
+		return made == program
 	}
-	return r.Backend == program
+	return slices.Contains(RoleBackends(), program)
 }
 
 func FieldKeysOf(kind RoleKind) []string {
@@ -282,7 +282,7 @@ func placeTaker(roles []Role, program string) (taker string, out []HelperLeft) {
 		if !r.TakesPlace() || !r.FitsProgram(program) {
 			continue
 		}
-		if all = append(all, r); r.Backend != "" {
+		if all = append(all, r); r.madeFor() != "" {
 			made = append(made, r)
 		}
 	}

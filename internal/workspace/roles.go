@@ -730,8 +730,9 @@ func StarterLeadPromptFile(setting, userHome string) string {
 // WriteRoleExamples writes every built-in role that has not been offered
 // before, with an ".examples" rule: what was offered is
 // remembered in roles/.examples, so a role the owner deletes stays deleted,
-// while a role added by a later Arbor version appears on the next start. It
-// never overwrites a file. The bool says whether it wrote anything.
+// while a role added by a later Arbor version appears on the next start. The
+// only file it writes over is a worker.md that is an old starter byte for byte
+// (renewStarterWorker). The bool says whether it wrote anything.
 //
 // leadPromptFile is the prompt_file the Lead role names (the "lead prompt
 // file" setting, see StarterLeadPromptFile). Empty writes the Lead with its

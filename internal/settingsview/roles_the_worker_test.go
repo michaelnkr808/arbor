@@ -72,7 +72,7 @@ func TestTheWorkerIsTheFirstRowUnderWorkersAndSaysOnOrOff(t *testing.T) {
 		t.Errorf("tag %q", tag)
 	}
 	data, _ := os.ReadFile(h.real.RolePath("worker.md"))
-	if !strings.Contains(string(data), "replaces: own\n") || !strings.Contains(string(data), "backend: any\n") || !strings.Contains(string(data), "model.claudecode: sonnet\n") {
+	if !strings.Contains(string(data), "replaces: own\nbackend: claudecode\nmodel: sonnet\n") {
 		t.Errorf("%s", data)
 	}
 	setField(t, s, h, workspace.ReplacesKey, "no")

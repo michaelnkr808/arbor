@@ -288,7 +288,7 @@ func replaceHeaderLine(text, key, value string) (string, error) {
 		out = append(append(out, lines[:at]...), lines[at+1:]...)
 	case at >= 0:
 		out = slices.Clone(lines)
-		out[at] = key + ": " + value + cr
+		out[at] = withValue(lines[at], value)
 	case value == "":
 		return bom + text, nil // already not there
 	default:
@@ -297,6 +297,16 @@ func replaceHeaderLine(text, key, value string) (string, error) {
 		out = append(out, lines[closing:]...)
 	}
 	return bom + strings.Join(out, "\n"), nil
+}
+
+func withValue(line, value string) string {
+	head, rest, _ := strings.Cut(line, ":")
+	old := strings.TrimSpace(rest)
+	if old == "" {
+		return head + ": " + value + strings.TrimLeft(rest, " \t")
+	}
+	before, after, _ := strings.Cut(rest, old)
+	return head + ":" + before + value + after
 }
 
 // backupRole copies the previous text of a role file to the backups folder.

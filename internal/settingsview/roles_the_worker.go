@@ -13,7 +13,6 @@ import (
 
 type WorkerFiles interface {
 	CreateWorker() error
-	SetWorkerPlace(file string, own bool) (notice string, err error)
 	TurnIntoWorker(file string) (notice string, err error)
 }
 
@@ -110,26 +109,46 @@ func keepsLines() []ui.PageLine {
 	return lines
 }
 
-func theWorkerLines(answers workspace.HelperAnswers, r workspace.Role, userHome string) []ui.PageLine {
-	state := "Off: each program uses its own helper"
+func offWords(roles []workspace.Role, r workspace.Role) string {
+	if workspace.OtherTakesPlace(roles, r) {
+		return "Off: no agent is handed this Worker"
+	}
+	return "Off: each program uses its own helper"
+}
+
+func theWorkerLines(answers workspace.HelperAnswers, roles []workspace.Role, r workspace.Role, userHome string) []ui.PageLine {
+	state := offWords(roles, r)
 	if r.TakesPlace() {
 		state = "On: in place of each program's own helper"
 	}
 	lines := []ui.PageLine{{}, {Text: state}, {}}
 	show := func(path string) string { return common.CleanLine(common.DisplayPath(path, userHome), 200) }
 	for _, id := range workspace.RoleBackends() {
-		lines = append(lines, ui.PageLine{Label: programs.ByID(id).Name + ":", Text: workspace.PlaceLine(answers, r, id, show)})
+		lines = append(lines, ui.PageLine{Label: programs.ByID(id).Name + ":", Text: workspace.PlaceLine(answers, roles, r, id, show)})
 	}
 	return append(lines, ui.PageLine{}, ui.PageLine{Label: "When:", Text: common.CleanLine(r.When, workspace.MaxWhen)})
 }
 
-func noWorkerLines() []ui.PageLine {
-	return []ui.PageLine{
-		{Text: workspace.WorkerName, Style: ui.PageHead},
-		{},
-		{Text: "Off: each program uses its own helper"},
-		{Text: "There is no file for the Worker. ↵ makes it, still off."},
+func (t *rolesTab) noWorkerPane() (lines []ui.PageLine, key string) {
+	lines = []ui.PageLine{{Text: workspace.WorkerName, Style: ui.PageHead}, {}, {Text: offWords(t.roles, workspace.Role{})}}
+	named, ok := workspace.NamedWorker(t.roles)
+	if !ok {
+		return append(lines, ui.PageLine{Text: "There is no file for the Worker. ↵ makes it, still off."}), "↵ make it"
 	}
+	return append(lines,
+		ui.PageLine{Text: "Your " + common.CleanLine(named.File, 40) + " has this name and is of kind " + string(named.Kind) + ", so it can't be the Worker that agents are handed."},
+		ui.PageLine{Text: "t makes it the Worker, and shows what would change first. To keep it as it is too, make a variant of it before that (v on its own row)."}), "t make it the Worker"
+}
+
+func (t *rolesTab) toTurn(sel RoleRow) (workspace.Role, bool) {
+	if sel.NoWorker {
+		named, ok := workspace.NamedWorker(t.roles)
+		return named, ok && t.canMakeWorker
+	}
+	if sel.Role == nil {
+		return workspace.Role{}, false
+	}
+	return *sel.Role, t.canTurn(*sel.Role)
 }
 
 func (s *State) makeWorker(h Host) {
@@ -149,39 +168,52 @@ func (s *State) makeWorker(h Host) {
 	}
 }
 
-func (s *State) turnQuestion(r workspace.Role) string {
-	return "Turn " + common.CleanLine(r.Name, 30) + " into the one Worker? In " + common.CleanLine(r.File, 40) + ": " + strings.Join(r.TurnChanges(), "; ") +
-		". The rest stays as you wrote it, and a copy goes to backups/identities. It is off until you turn it on. y/n"
+const (
+	turnAsk       = "Change it? y/n"
+	turnHeadRoom  = 16
+	copyOffNotice = " It is off too: no agent is handed it until you take its replaces line out."
+)
+
+func turnLines(r workspace.Role, height int) []ui.PageLine {
+	file := common.CleanLine(r.File, 40)
+	var lines []ui.PageLine
+	if height >= turnHeadRoom {
+		lines = append(lines, ui.PageLine{Text: "Turn " + file + " into the one Worker", Style: ui.PageHead}, ui.PageLine{})
+	}
+	for _, change := range r.TurnChanges() {
+		lines = append(lines, ui.PageLine{Text: change})
+	}
+	return append(lines, ui.PageLine{}, ui.PageLine{Text: "The rest of " + file + " stays as you wrote it, and a copy goes to backups/identities. It is off until you turn it on.", Style: ui.PageDim})
 }
 
 func (s *State) answerTurn(h Host, yes bool) {
 	tab := &s.page.roles
 	tab.mode = RoleList
 	files, ok := h.Workspace().(WorkerFiles)
-	sel := s.SelectedRole()
-	if !yes || !ok || sel.Role == nil {
+	r, can := tab.toTurn(s.SelectedRole())
+	if !yes || !ok || !can {
 		return
 	}
-	file := sel.Role.File
-	notice, err := files.TurnIntoWorker(file)
+	notice, err := files.TurnIntoWorker(r.File)
 	if err != nil {
 		tab.message = "Not changed: " + err.Error()
 		return
 	}
-	s.reloadRoles(h, file)
+	s.reloadRoles(h, r.File)
 	h.Notice(orWord(notice, "This is the Worker now, and it is off. ↵ opens its form"))
 }
 
-func (s *State) saveField(h Host, r workspace.Role, key, value string) (notice string, err error) {
-	files, ok := h.Workspace().(WorkerFiles)
-	if key != workspace.ReplacesKey || !ok {
-		return h.Workspace().SetRoleField(r.File, key, value)
+func fileValue(key, value string) string {
+	switch {
+	case key != workspace.ReplacesKey:
+		return value
+	case value == inPlaceYes:
+		return workspace.ReplacesOwn
 	}
-	return files.SetWorkerPlace(r.File, value == inPlaceYes)
+	return workspace.ReplacesOff
 }
 
 func (s *State) savedWords(was workspace.Role, key, value string) string {
-	tab := &s.page.roles
 	words := "Saved " + fieldLabel(key)
 	if key == workspace.ReplacesKey {
 		words = "The Worker is " + workerOff
@@ -189,12 +221,33 @@ func (s *State) savedWords(was workspace.Role, key, value string) string {
 			words = "The Worker is " + workerOn
 		}
 	}
-	now, ok := tab.worker()
-	if tab.toldRunning || !ok || now.File != was.File || !was.TakesPlace() && !now.TakesPlace() {
-		return words
+	if s.page.roles.tellRunning(was) {
+		words += ". " + runningNotice
 	}
-	tab.toldRunning = true
-	return words + ". " + runningNotice
+	return words
+}
+
+func (t *rolesTab) tellRunning(was workspace.Role) bool {
+	now, ok := t.worker()
+	if t.toldRunning || !ok || now.File != was.File || !was.TakesPlace() && !now.TakesPlace() {
+		return false
+	}
+	t.toldRunning = true
+	return true
+}
+
+const workerTextLimit = 128 << 10
+
+func (s *State) workerText(h Host) string {
+	r, ok := s.page.roles.worker()
+	if !ok {
+		return ""
+	}
+	text := common.ReadHead(h.Workspace().RolePath(r.File), workerTextLimit)
+	if r.PromptFile != "" {
+		text += common.ReadHead(common.ExpandHome(r.PromptFile, h.UserHome()), workerTextLimit)
+	}
+	return text
 }
 
 func notMade(err error, file, name string) string {

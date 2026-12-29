@@ -48,9 +48,7 @@ type IdentityDetail struct {
 	// Input is the text box while one is open; Question replaces the keys.
 	Input    string
 	Question string
-	// Focus is the index in Lines of the line that must stay on screen, the
-	// row a form's cursor is on. 0 keeps the top.
-	Focus int
+	Focus    int
 }
 
 // pageStyle is the lipgloss style of a PageStyle.

@@ -107,7 +107,7 @@ func TestTheStarterWorkerIsHandedToNoAgentAndALeadIsToldWhatItWasToldBefore(t *t
 			t.Errorf("%s: %v %v", id, use, left)
 		}
 	}
-	if _, err := w.SetWorkerPlace("worker.md", true); err != nil {
+	if _, err := w.SetRoleField("worker.md", ReplacesKey, ReplacesOwn); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(lines(w), "- Worker: ") {
@@ -136,7 +136,7 @@ func TestEachProgramGetsItsOwnModelAndEffort(t *testing.T) {
 			}
 		}
 	}
-	if _, err := w.SetWorkerPlace("worker.md", true); err != nil {
+	if _, err := w.SetRoleField("worker.md", ReplacesKey, ReplacesOwn); err != nil {
 		t.Fatal(err)
 	}
 	check()
@@ -145,7 +145,7 @@ func TestEachProgramGetsItsOwnModelAndEffort(t *testing.T) {
 	}
 	want["claudecode"] = [2]string{"haiku", "low"}
 	check()
-	if _, err := w.SetWorkerPlace("worker.md", false); err != nil {
+	if _, err := w.SetRoleField("worker.md", ReplacesKey, ReplacesOff); err != nil {
 		t.Fatal(err)
 	}
 	if r := workerNow(t, w); !r.IsOff() || r.Backend != "claudecode" || r.Model != "haiku" || r.Effort != "low" || r.Models["codex"] != "gpt-6-luna" {
@@ -165,7 +165,7 @@ func TestAnEditedWorkerIsTurnedIntoTheOneWorkerOnlyWhenAsked(t *testing.T) {
 		gone       []string
 	}{
 		"a background job": {"---\nname: Worker\nkind: headless\nbackend: codex\nmodel: gpt-6-luna\npermission: plan\n# mine\n---\nMy words.\n", "kind: headless becomes kind: worker", []string{"permission", "headless"}},
-		"an extra worker":  {"---\nname: Worker\nkind: worker\nwhen: small fixes\nbackend: codex\nmodel: gpt-6-luna\n# mine\n---\nMy words.\n", "no agent is handed it until you turn it on", nil},
+		"an extra worker":  {"---\nname: Worker\nkind: worker\nwhen: small fixes\nbackend: codex\nmodel: gpt-6-luna\n# mine\n---\nMy words.\n", "replaces: off is added", nil},
 	} {
 		w := newWS(t)
 		writeRole(t, w, "worker.md", c.text)
@@ -224,7 +224,7 @@ func TestThePlaceLineSaysInAFewWordsWhatHappensOnEachProgram(t *testing.T) {
 	}
 	show := func(path string) string { return "<" + path + ">" }
 	off := workerNow(t, w)
-	if _, err := w.SetWorkerPlace("worker.md", true); err != nil {
+	if _, err := w.SetRoleField("worker.md", ReplacesKey, ReplacesOwn); err != nil {
 		t.Fatal(err)
 	}
 	r := workerNow(t, w)
@@ -237,7 +237,7 @@ func TestThePlaceLineSaysInAFewWordsWhatHappensOnEachProgram(t *testing.T) {
 		k := programs.ByID(id)
 		if !k.Has(programs.WorkerHelpers) {
 			for _, r := range []Role{off, r} {
-				if got := PlaceLine(HelperAnswers{}, r, id, show); got != "its own, as "+k.Launch().Helpers.KeepsBrief || k.Launch().Helpers.KeepsBrief == "" {
+				if got := PlaceLine(HelperAnswers{}, []Role{r}, r, id, show); got != "its own, as "+k.Launch().Helpers.KeepsBrief || k.Launch().Helpers.KeepsBrief == "" {
 					t.Errorf("%s: %q", id, got)
 				}
 			}
@@ -260,14 +260,14 @@ func TestThePlaceLineSaysInAFewWordsWhatHappensOnEachProgram(t *testing.T) {
 			"not here":         {HelperAnswer{None: "it is not on this computer"}, "its own, as it is not on this computer"},
 			"another worker's": {HelperAnswer{Kept: []HelperLeft{kept(HelperLeft{Native: native, Other: "Mine"})}}, "your worker Mine, as it is made for " + k.Name},
 		} {
-			if got := PlaceLine(NewHelperAnswers([]Role{r}, map[string]HelperAnswer{id: c.answer}), r, id, show); got != c.want {
+			if got := PlaceLine(NewHelperAnswers([]Role{r}, map[string]HelperAnswer{id: c.answer}), []Role{r}, r, id, show); got != c.want {
 				t.Errorf("%s, %s: %q, want %q", id, what, got, c.want)
 			}
 		}
-		if got := PlaceLine(NewHelperAnswers([]Role{r}, on), off, id, show); got != "its own" {
+		if got := PlaceLine(NewHelperAnswers([]Role{r}, on), []Role{off}, off, id, show); got != "its own" {
 			t.Errorf("%s, off: %q", id, got)
 		}
-		if got := PlaceLine(HelperAnswers{}, r, id, show); got != "Arbor is checking" {
+		if got := PlaceLine(HelperAnswers{}, []Role{r}, r, id, show); got != "Arbor is checking" {
 			t.Errorf("%s, not known yet: %q", id, got)
 		}
 	}

@@ -125,6 +125,7 @@ type rolesTab struct {
 
 	canMakeWorker bool
 	toldRunning   bool
+	workerBefore  string
 	// lastEdit is the editor command most recently handed to Bubbletea. It is
 	// kept so tests can look at the command without running an editor.
 	lastEdit *exec.Cmd
@@ -258,7 +259,8 @@ func (t *rolesTab) entries() []roleEntry {
 	workerFirst(visible, rootOf, workerAt)
 	var out []roleEntry
 	for _, g := range []identityGroup{groupAgents, groupWorkers, groupJobs, groupReviews} {
-		if g == groupWorkers && t.canMakeWorker && workspace.NoWorkerFile(t.roles, t.problems) {
+		_, named := workspace.NamedWorker(t.roles)
+		if g == groupWorkers && t.canMakeWorker && (named || workspace.NoWorkerFile(t.roles, t.problems)) {
 			out = append(out, roleEntry{group: g, kind: entryNoWorker, idx: -1, parent: -1})
 		}
 		for _, e := range visible {
@@ -520,7 +522,7 @@ func (s *State) identityDetail(h Host, width, height int) string {
 			var lines []ui.PageLine
 			switch {
 			case tab.isTheWorker(r):
-				lines = append(theWorkerLines(helperAnswers(h), r, h.UserHome()), roleOriginLines(tab.roles, r, h.UserHome())...)
+				lines = append(theWorkerLines(helperAnswers(h), tab.roles, r, h.UserHome()), roleOriginLines(tab.roles, r, h.UserHome())...)
 			case r.Kind == workspace.RoleWorker:
 				lines = slices.Insert(roleSummaryLines(tab.roles, r, h.UserHome()), 2, workerLines(helperAnswers(h), r)...)
 			default:
@@ -553,7 +555,8 @@ func (s *State) identityDetail(h Host, width, height int) string {
 		d.Prompt, d.PromptHint = agentPromptLines(*sel.Agent), "e opens the file in your editor"
 		d.Keys = []string{"e opens the file", "n new"}
 	default:
-		d.Lines = noWorkerLines()
+		workerLines, workerKey := tab.noWorkerPane()
+		d.Lines = workerLines
 		if !sel.NoWorker {
 			d.Lines = []ui.PageLine{
 				{Text: "No identities", Style: ui.PageHead},
@@ -567,7 +570,7 @@ func (s *State) identityDetail(h Host, width, height int) string {
 		d.Prompt, d.PromptHint = nil, ""
 		d.Keys = []string{"n new", "e opens the identities folder"}
 		if sel.NoWorker {
-			d.Keys = slices.Insert(d.Keys, 0, "↵ make it")
+			d.Keys = slices.Insert(d.Keys, 0, workerKey)
 		}
 	}
 	switch tab.mode {
@@ -578,9 +581,8 @@ func (s *State) identityDetail(h Host, width, height int) string {
 	case RoleDelete:
 		d.Question = "Delete the identity " + common.CleanLine(deleteName(sel), 30) + "? y/n (deletes " + common.CleanLine(sel.file(), 40) + ")"
 	case RoleTurn:
-		if sel.Role != nil {
-			d.Question = s.turnQuestion(*sel.Role)
-		}
+		r, _ := tab.toTurn(sel)
+		d.Lines, d.Prompt, d.PromptHint, d.Question = turnLines(r, height), nil, "", turnAsk
 	default:
 		// the list and the form draw their keys line
 	}
@@ -919,12 +921,16 @@ func (s *State) handleRolesKey(h Host, msg tea.KeyMsg) (tea.Cmd, bool) {
 		case sel.Agent != nil:
 			h.Notice(agentNotice)
 		case sel.NoWorker:
+			if _, ok := tab.toTurn(sel); ok {
+				tab.mode = RoleTurn
+				break
+			}
 			s.makeWorker(h)
 		default: // a bad file, or no row: the editor, as before
 			return s.editSelectedRole(h), true
 		}
 	case "t":
-		if sel.Role == nil || !tab.canTurn(*sel.Role) {
+		if _, ok := tab.toTurn(sel); !ok {
 			return nil, false
 		}
 		tab.mode = RoleTurn
@@ -1197,7 +1203,7 @@ func (s *State) saveRoleField(h Host, key, value string) bool {
 	}
 	was := *sel.Role
 	file := was.File
-	notice, err := s.saveField(h, was, key, value)
+	notice, err := h.Workspace().SetRoleField(file, key, fileValue(key, value))
 	if err != nil {
 		tab.message = "Not saved: " + err.Error()
 		return false
@@ -1248,14 +1254,19 @@ func (s *State) openRoleInEditor(h Host, file string) tea.Cmd {
 // to look at again afterwards.
 func (s *State) openInEditor(h Host, path, reload string) tea.Cmd {
 	cmd := common.EditorCommand(s.Settings.Editor, path)
-	s.page.roles.lastEdit = cmd
+	s.page.roles.lastEdit, s.page.roles.workerBefore = cmd, s.workerText(h)
 	return ui.ExecProcess(cmd, func(err error) tea.Msg { return RoleEditedMsg{File: reload, Err: err} })
 }
 
 // HandleRoleEdited reloads the roles after the editor closes.
 func (s *State) HandleRoleEdited(h Host, msg RoleEditedMsg) {
+	tab := &s.page.roles
+	was, _ := tab.worker()
 	s.refreshRules()
 	s.reloadRoles(h, msg.File)
+	if msg.Err == nil && s.workerText(h) != tab.workerBefore && tab.tellRunning(was) {
+		h.Notice("The Worker is changed. " + runningNotice)
+	}
 	if msg.Err != nil {
 		s.page.roles.message = "The editor stopped with an error: " + msg.Err.Error()
 		if s.page.tab != TabRoles {
@@ -1304,7 +1315,11 @@ func (s *State) createVariant(h Host, name string) tea.Cmd {
 	if sel := s.SelectedRole(); sel.Role != nil && sel.Role.Prompt != "" && !sel.Role.PlaceholderLeft() {
 		todo = "Edit the copied instructions"
 	}
-	h.Notice("Made the variant " + common.CleanLine(name, 30) + ". " + todo + ", save, and close the editor")
+	off := ""
+	if sel := s.SelectedRole(); sel.Role != nil && sel.Role.IsOff() {
+		off = copyOffNotice
+	}
+	h.Notice("Made the variant " + common.CleanLine(name, 30) + "." + off + " " + todo + ", save, and close the editor")
 	return s.editSelectedRole(h)
 }
 
