@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"sync"
 
@@ -13,7 +14,8 @@ import (
 
 var lastLeft struct {
 	sync.Mutex
-	by map[string]map[string]workspace.HelperLeft
+	by      map[string]map[string]workspace.HelperLeft
+	byFlags map[string][]workspace.HelperLeft
 }
 
 func helperPrint(h workspace.HelperWorker) string {
@@ -36,6 +38,44 @@ func rememberLeft(k programs.Kind, left []workspace.HelperLeft) {
 		lastLeft.by = map[string]map[string]workspace.HelperLeft{}
 	}
 	lastLeft.by[k.ID] = why
+}
+
+func (d *Desk) rememberOwnFromFlags(k programs.Kind, o StartOptions, left []workspace.HelperLeft) {
+	bare := o
+	bare.Args, bare.ExtraFlags = nil, nil
+	var found []workspace.HelperLeft
+	if len(o.Args)+len(o.ExtraFlags) > 0 {
+		home, homeErr := d.ownAtHome(k, bare)
+		here, hereErr := d.ownInProject(k, bare)
+		for _, l := range left {
+			if l.Own == "" || homeErr != nil || hereErr != nil {
+				continue
+			}
+			l.Native = slices.DeleteFunc(slices.Clone(l.Native), func(n string) bool { return home[n] != "" || here[n] != "" })
+			if len(l.Native) > 0 {
+				l.In = o.Dir
+				found = append(found, l)
+			}
+		}
+	}
+	lastLeft.Lock()
+	defer lastLeft.Unlock()
+	if lastLeft.byFlags == nil {
+		lastLeft.byFlags = map[string][]workspace.HelperLeft{}
+	}
+	lastLeft.byFlags[k.ID] = found
+}
+
+func ownFromFlags(k programs.Kind, h workspace.HelperWorker) []workspace.HelperLeft {
+	lastLeft.Lock()
+	defer lastLeft.Unlock()
+	var out []workspace.HelperLeft
+	for _, l := range lastLeft.byFlags[k.ID] {
+		if _, err := os.Stat(l.Own); l.File == h.File && err == nil {
+			out = append(out, l)
+		}
+	}
+	return out
 }
 
 func leftLast(k programs.Kind, h workspace.HelperWorker) workspace.HelperLeft {
@@ -104,6 +144,7 @@ func (d *Desk) helperAnswer(ctx context.Context, k programs.Kind, projects []str
 		}
 		if inPlace(h) {
 			a.Kept = append(a.Kept, d.keptInProjects(k, h, projects)...)
+			a.Kept = append(a.Kept, ownFromFlags(k, h)...)
 		}
 		a.Calls[h.File] = h.Name
 	}

@@ -85,6 +85,7 @@ func (d *Desk) prepareHelpers(o *StartOptions, programPath string) {
 	saidLeft(k, left)
 	if err == nil {
 		rememberLeft(k, left)
+		d.rememberOwnFromFlags(k, *o, left)
 	}
 	if err != nil {
 		noteHelpers(k.Name + " starts without your workers as its own subagents: " + err.Error())
