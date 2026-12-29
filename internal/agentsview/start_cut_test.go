@@ -26,6 +26,7 @@ type cutStart struct {
 	run    func(...string) string
 	socket string
 	seen   string
+	id     string
 }
 
 func newCutStart(t *testing.T, k programs.Kind) *cutStart {
@@ -57,6 +58,9 @@ func (g realFolders) CreateWorktree(_ context.Context, _, _, slug, _ string) (st
 }
 
 func (r *cutStart) conv() string {
+	if r.id != "" {
+		return r.id
+	}
 	if r.k.IsOpenCode() {
 		return "ses_000000000001abcdefghijklmn"
 	}
