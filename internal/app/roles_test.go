@@ -120,7 +120,7 @@ func TestRoleDetailShowsTheHeaderAndFirstPromptLines(t *testing.T) {
 	}
 	selectRole(t, e.m, "Worker")
 	text = pageText(e.m)
-	for _, want := range []string{"Claude Code background job · sonnet", "You are a worker."} {
+	for _, want := range []string{"Off: each program uses its own helper", "You are a worker."} {
 		if !strings.Contains(text, want) {
 			t.Errorf("Worker detail lacks %q:\n%s", want, text)
 		}
