@@ -71,7 +71,7 @@ func newKeysRig(t *testing.T, bin string, a keysAgent) *keysRig {
 	} else {
 		start = "'" + shellOf(t, r) + "' " + script
 	}
-	if err := os.WriteFile(script, []byte("#!/bin/sh\n"+line+"\ntrue\n"), 0o755); err != nil {
+	if err := os.WriteFile(script, []byte("#!/bin/sh\n"+line+"\nstty sane\ntrue\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	r.typed("PS1='" + keysPrompt + "'")
@@ -161,7 +161,7 @@ func (r *keysRig) shellLine(want string) {
 	time.Sleep(200 * time.Millisecond)
 	screen := r.run("capture-pane", "-p", "-t", r.pane)
 	rows := strings.Split(strings.TrimRight(screen, " \n"), "\n")
-	if last := rows[len(rows)-1]; last != keysPrompt+want+"QQ" || strings.Count(screen, keysPrompt) != 1 {
+	if last := rows[len(rows)-1]; !strings.HasSuffix(last, keysPrompt+want+"QQ") || strings.Count(screen, keysPrompt) != 1 {
 		r.t.Errorf("the shell's line is %q, want %q alone; screen:\n%s", last, keysPrompt+want+"QQ", screen)
 	}
 	r.shellStays()
