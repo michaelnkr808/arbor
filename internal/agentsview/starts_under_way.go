@@ -38,10 +38,22 @@ type startsAgain struct {
 	asks     map[string]Row
 	stopped  map[recordedAgent]bool
 	ran      map[paneProcess]bool
+	unseen   map[string]bool
+	replaced map[int]bool
 }
 
 func (s startsAgain) standsForPane(p CodexPane) bool {
-	return p.PaneID != "" && (s.panes[p.PaneID] || s.stopped[listedAgent(p)])
+	return p.PaneID != "" && (s.panes[p.PaneID] || s.stopped[listedAgent(p)] || s.replaced[p.proc])
+}
+
+func (s startsAgain) withUnseen(p ProjectTree, rows []Row) []Row {
+	for _, n := range ui.AllNodes(p.Tree) {
+		if key := NodeRowKey(p.ID, n.ID); s.unseen[key] {
+			rows = slices.DeleteFunc(rows, func(r Row) bool { return r.Key == key })
+			rows = append(rows, recordRow(p, n, StartingState))
+		}
+	}
+	return rows
 }
 
 func (s startsAgain) hear(pane string, held Row) {
@@ -71,7 +83,7 @@ func (s startsAgain) standsForStart(st StartedAgent) bool {
 
 func (m *State) startsUnderWay() startsAgain {
 	s := startsAgain{sessions: map[string]bool{}, starting: map[string]bool{}, panes: map[string]bool{}, made: map[string]string{}, asks: map[string]Row{},
-		stopped: map[recordedAgent]bool{}, ran: map[paneProcess]bool{}}
+		stopped: map[recordedAgent]bool{}, ran: map[paneProcess]bool{}, unseen: map[string]bool{}, replaced: map[int]bool{}}
 	if m.host == nil {
 		return s
 	}
@@ -79,7 +91,18 @@ func (m *State) startsUnderWay() startsAgain {
 	for _, p := range m.host.ProjectTrees() {
 		made := m.panesOfStarts(p)
 		for _, n := range ui.AllNodes(p.Tree) {
-			if n.Type != tree.NodeAgent || !n.Paused && !n.AwaitsRestore() {
+			if n.Type != tree.NodeAgent {
+				continue
+			}
+			key := NodeRowKey(p.ID, n.ID)
+			if m.startUnseen(n) {
+				s.starting[key], s.unseen[key] = true, true
+				if n.Process.ReplacedPID > 1 {
+					s.replaced[n.Process.ReplacedPID] = true
+				}
+				continue
+			}
+			if !n.Paused && !n.AwaitsRestore() {
 				continue
 			}
 			if was := recordedOf(n); was.known() {
@@ -98,7 +121,6 @@ func (m *State) startsUnderWay() startsAgain {
 			for _, pane := range panes {
 				s.panes[pane] = true
 			}
-			key := NodeRowKey(p.ID, n.ID)
 			for pane := range made[n.ID] {
 				s.made[pane] = key
 			}
@@ -106,6 +128,18 @@ func (m *State) startsUnderWay() startsAgain {
 		}
 	}
 	return s
+}
+
+func recordStandsAfterStart(k programs.Kind) bool { return k.IsOpenCode() || k.Limited() }
+
+func (m *State) startUnseen(n *tree.Node) bool {
+	if n.Outside || !tracking.LiveClaim(n) || !recordStandsAfterStart(programs.ByRuntime(n.AgentRuntime)) || !tracking.WrittenAfter(n, m.agents.panesAt) {
+		return false
+	}
+	now := recordedOf(n)
+	return now.known() && !slices.ContainsFunc(slices.Concat(m.agents.CodexPanes, m.agents.OpenCodePanes, m.agents.BasicPanes), func(p CodexPane) bool {
+		return p.PaneID == now.pane && (p.proc <= 1 || p.proc == now.pid)
+	})
 }
 
 func (m *State) sessionsOfStart(n *tree.Node, made map[string]bool) []string {

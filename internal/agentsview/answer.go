@@ -419,6 +419,10 @@ func (m *State) openAnswerMode(mayWait bool, tag string) tea.Cmd {
 			m.host.SetNotice(why)
 			return nil
 		}
+		if why := m.StartingWhy(row, answerKeyName); row.StartsAgain && why != "" {
+			m.host.SetNotice(why)
+			return nil
+		}
 	}
 	p, t, ok := m.selectedPrompt()
 	if ok && m.shownBeside(t.Pane.PaneID) {

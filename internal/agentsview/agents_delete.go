@@ -76,7 +76,7 @@ func (m *State) deleteRefusal(row Row) string {
 		return "A worker belongs to its lead and Arbor can't end it on its own; it ends when the lead is done with it"
 	case row.Worktree != "":
 		return "That is a worker's leftover folder; Arbor never removes worktrees"
-	case IsStartingRow(row) || IsEndedRow(row) || IsLookingRow(row):
+	case IsStartingRow(row) || IsEndedRow(row) || IsLookingRow(row) || row.StartsAgain:
 		return m.StartingWhy(row, "d")
 	}
 	if row.Session != nil {
