@@ -48,7 +48,7 @@ want() {
 
 app_names='^(Test|Fuzz|Example)'
 rest_letters='C-E'
-app1_ends='d-l'
+app1_ends='d-n'
 app1_names="${app_names}[^${rest_letters}].*[${app1_ends}]\$"
 
 start_load="$({ cat /proc/loadavg 2>/dev/null || sysctl -n vm.loadavg 2>/dev/null; } | tr -d '{}' | awk 'NF { print $1; exit }')"
