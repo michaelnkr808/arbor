@@ -24,6 +24,7 @@ type FoundAgent struct {
 type readingAgent struct {
 	pid     int
 	stopped bool
+	wrapper bool
 }
 
 func (d *Desk) FindAgent(ctx context.Context, name, pane string, k programs.Kind) (found FoundAgent, why string, err error) {
@@ -138,7 +139,7 @@ func (d *Desk) agentAt(ctx context.Context, pane string, panePID int, k programs
 			return readingAgent{}, "Arbor can't tell which process below its wrapper is " + k.Name, nil
 		}
 	}
-	return readingAgent{pid: pid, stopped: stopped[pid]}, "", nil
+	return readingAgent{pid: pid, stopped: stopped[pid], wrapper: wrappers[pid]}, "", nil
 }
 
 func (d *Desk) EndFound(ctx context.Context, name, pane string, found FoundAgent, k programs.Kind) (QuitTry, error) {

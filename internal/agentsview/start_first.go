@@ -99,7 +99,11 @@ func (f *FirstMessage) Before(ctx context.Context) context.Context {
 type firstHeldError struct{ err error }
 
 func (e firstHeldError) Error() string {
-	return strings.TrimSuffix(e.err.Error(), "; nothing was typed") + "; Arbor keeps it and types it once the agent is at rest with an empty input box"
+	why := strings.TrimSuffix(e.err.Error(), "; nothing was typed")
+	if e.err == tmuxdesk.ErrNotAgent {
+		why = "Arbor does not see the agent in front in its pane"
+	}
+	return why + "; Arbor keeps it and types it once the agent is at rest with an empty input box"
 }
 
 func (e firstHeldError) Unwrap() error { return e.err }
@@ -110,7 +114,7 @@ func FirstHeld(err error) bool {
 }
 
 func (m *State) holdFirst(f *FirstMessage, text string, err error) error {
-	if f == nil || f.to.Pane == "" || errors.Is(err, tmuxdesk.ErrPasteTried) || !errors.Is(err, tmuxdesk.ErrNotAtRest) && !errors.Is(err, tmuxdesk.ErrComposerNotShown) && !errors.Is(err, tmuxdesk.ErrBoxNotEmpty) && !errors.Is(err, tmuxdesk.ErrPaneInMode) {
+	if err == nil || f == nil || f.to.Pane == "" || errors.Is(err, tmuxdesk.ErrPasteTried) {
 		return err
 	}
 	if f.lines {

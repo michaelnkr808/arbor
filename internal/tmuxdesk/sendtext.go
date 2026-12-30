@@ -245,7 +245,10 @@ func (d *Desk) SendFirstMessage(ctx context.Context, session, text string, wait 
 			if err := beforePaste(ctx); err != nil {
 				return err
 			}
-			return d.SendText(ctx, pane, text)
+			if err := d.SendText(ctx, pane, text); err != nil {
+				return pasteTried{err}
+			}
+			return nil
 		}
 		if !time.Now().Before(deadline) {
 			return refused

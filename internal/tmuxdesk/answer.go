@@ -1684,14 +1684,14 @@ func (d *Desk) agentIn(ctx context.Context, t Target, k programs.Kind) (pid int,
 	start := f[3]
 	isShell := shells[filepath.Base(strings.TrimPrefix(strings.TrimSpace(current), "-"))]
 	panePID, _ := strconv.Atoi(f[2])
-	if k.IsCodex() {
-		if isShell || !IsCodexCommand(current, start) {
+	if !k.IsClaudeCode() {
+		if isShell {
+			if at := d.readerIn(ctx, t.PaneID, k); at.pid > 1 && !at.wrapper {
+				return at.pid, current, nil
+			}
 			return 0, "", ErrNotAgent
 		}
-		return 0, current, nil
-	}
-	if !k.IsClaudeCode() {
-		if isShell || !IsProgramCommand(k.Program, current, start) {
+		if !IsProgramCommand(k.Program, current, start) {
 			return 0, "", ErrNotAgent
 		}
 		return 0, current, nil
