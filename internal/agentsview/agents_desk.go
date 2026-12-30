@@ -604,7 +604,7 @@ func (m *State) unlistedRows() map[string][]Row {
 		if pid, listed := listedPanes[st.Pane]; st.Pane != "" && listed && (pid <= 1 || st.PID <= 1 || pid == st.PID) {
 			continue
 		}
-		if mapped[name] || st.ShellOnly || st.Ended && !st.PaneDead && !st.PaneGone || recordStandsAfterStart(programs.ByProgram(st.Program)) { // ShellOnly: only its shell is left (markShellOnly)
+		if mapped[name] || st.ShellOnly || st.Ended && !st.PaneDead && !st.PaneGone || programs.ByProgram(st.Program).RecordShowsStart() { // ShellOnly: only its shell is left (markShellOnly)
 			continue
 		}
 		id := st.ProjectID

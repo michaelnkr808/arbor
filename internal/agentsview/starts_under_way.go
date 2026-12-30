@@ -39,11 +39,11 @@ type startsAgain struct {
 	stopped  map[recordedAgent]bool
 	ran      map[paneProcess]bool
 	unseen   map[string]bool
-	replaced map[int]bool
+	replaced map[recordedAgent]bool
 }
 
 func (s startsAgain) standsForPane(p CodexPane) bool {
-	return p.PaneID != "" && (s.panes[p.PaneID] || s.stopped[listedAgent(p)] || s.replaced[p.proc])
+	return p.PaneID != "" && (s.panes[p.PaneID] || s.stopped[listedAgent(p)] || s.replaced[listedAgent(p)])
 }
 
 func (s startsAgain) withUnseen(p ProjectTree, rows []Row) []Row {
@@ -83,7 +83,7 @@ func (s startsAgain) standsForStart(st StartedAgent) bool {
 
 func (m *State) startsUnderWay() startsAgain {
 	s := startsAgain{sessions: map[string]bool{}, starting: map[string]bool{}, panes: map[string]bool{}, made: map[string]string{}, asks: map[string]Row{},
-		stopped: map[recordedAgent]bool{}, ran: map[paneProcess]bool{}, unseen: map[string]bool{}, replaced: map[int]bool{}}
+		stopped: map[recordedAgent]bool{}, ran: map[paneProcess]bool{}, unseen: map[string]bool{}, replaced: map[recordedAgent]bool{}}
 	if m.host == nil {
 		return s
 	}
@@ -97,8 +97,8 @@ func (m *State) startsUnderWay() startsAgain {
 			key := NodeRowKey(p.ID, n.ID)
 			if m.startUnseen(n) {
 				s.starting[key], s.unseen[key] = true, true
-				if n.Process.ReplacedPID > 1 {
-					s.replaced[n.Process.ReplacedPID] = true
+				if was, ran := m.starts.before[key]; ran {
+					s.replaced[was] = true
 				}
 				continue
 			}
@@ -130,10 +130,8 @@ func (m *State) startsUnderWay() startsAgain {
 	return s
 }
 
-func recordStandsAfterStart(k programs.Kind) bool { return k.IsOpenCode() || k.Limited() }
-
 func (m *State) startUnseen(n *tree.Node) bool {
-	if n.Outside || !tracking.LiveClaim(n) || !recordStandsAfterStart(programs.ByRuntime(n.AgentRuntime)) || !tracking.WrittenAfter(n, m.agents.panesAt) {
+	if n.Outside || !tracking.LiveClaim(n) || !programs.ByRuntime(n.AgentRuntime).RecordShowsStart() || !tracking.WrittenAfter(n, m.agents.panesAt) {
 		return false
 	}
 	now := recordedOf(n)
@@ -170,23 +168,30 @@ func (m *State) followRecorded() {
 	for _, p := range slices.Concat(m.agents.CodexPanes, m.agents.OpenCodePanes, m.agents.BasicPanes) {
 		listed[listedAgent(p)] = true
 	}
-	recorded := map[recordedAgent]bool{}
+	recorded, before := map[recordedAgent]bool{}, map[string]recordedAgent{}
 	if m.host == nil {
 		return
 	}
 	ws := m.host.Workspace()
 	for _, p := range m.host.ProjectTrees() {
 		for _, n := range ui.AllNodes(p.Tree) {
-			a := recordedOf(n)
-			if n.Type != tree.NodeAgent || !a.known() || !listed[a] {
+			a, key := recordedOf(n), NodeRowKey(p.ID, n.ID)
+			if n.Type != tree.NodeAgent || !a.known() {
 				continue
 			}
+			if !listed[a] {
+				if was := m.starts.before[key]; listed[was] {
+					before[key] = was
+				}
+				continue
+			}
+			before[key] = a
 			if tracking.LiveClaim(n) || m.starts.recorded[a] && ws != nil && ws.RestoreClaimed(tracking.StartClaimKey(n, p.ID)) {
 				recorded[a] = true
 			}
 		}
 	}
-	m.starts.recorded = recorded
+	m.starts.recorded, m.starts.before = recorded, before
 }
 
 func (m *State) panesOfStarts(p ProjectTree) map[string]map[string]bool {

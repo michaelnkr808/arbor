@@ -793,11 +793,11 @@ func (m *State) pausedAfter(n *tree.Node, polledAt time.Time) bool {
 
 // forgetReplaced forgets, on every record, the process a start of it
 // replaced once no listing shows that process any more (memory only: rule
-// row 2 is over for it). A poll that began before the record was paused,
-// or before its new process was written, can't say so.
+// row 2 is over for it). A poll that began before the record was paused
+// can't say so.
 func (m *State) forgetReplaced(ix *tracking.Index, polledAt time.Time) {
 	for _, n := range m.agentNodes() {
-		if n.Process.ReplacedPID > 1 && !m.pausedAfter(n, polledAt) && !tracking.WrittenAfter(n, polledAt) && !ix.Listed(tracking.Proc{PID: n.Process.ReplacedPID, Start: n.Process.ReplacedStart}) {
+		if n.Process.ReplacedPID > 1 && !m.pausedAfter(n, polledAt) && !ix.Listed(tracking.Proc{PID: n.Process.ReplacedPID, Start: n.Process.ReplacedStart}) {
 			tracking.ForgetReplaced(n)
 		}
 	}
