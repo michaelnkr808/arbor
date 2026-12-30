@@ -88,6 +88,7 @@ func (m *State) tellNotResumedUnrecorded(a *Answer, name string, err error, putB
 		o.Tail = noRecordChanged + ". It may have started anyway; if it runs, it gets a row of its own"
 	}
 	m.host.LogEvent("Agent " + common.Quoted(name) + ": " + o.Sentence())
+	o.Kind = NotBack
 	m.tell(a, o)
 }
 

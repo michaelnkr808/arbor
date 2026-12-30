@@ -277,10 +277,11 @@ func (m *Model) runStarted(answer *agentops.Answer, cmd tea.Cmd, started bool, n
 // opens none: it has ended when its record runs again, or is gone, or when
 // its answer said it was not resumed.
 func (m *Model) resumeAllSettled(it *pauseItem) bool {
+	_, said := it.answeredBack()
 	if it.folded {
-		return pauseAllSettled(m)
+		return pauseAllSettled(m) && (said || it.answer == nil || it.answer.Outcome().Kind != agentops.NoOutcome)
 	}
-	if m.runAnswer(it).Kind == agentops.NotBack {
+	if said || m.runAnswer(it).Kind == agentops.NotBack {
 		return true
 	}
 	gone, paused, known := m.resumeAllRecord(it)
@@ -292,8 +293,25 @@ func (m *Model) resumeAllSettled(it *pauseItem) bool {
 // read now (another window holds the project's lock for a moment): the run
 // then looks again on its next tick, and never calls it "not back" on that.
 func (m *Model) resumeAllIsBack(it *pauseItem) (back, known bool) {
+	if back, said := it.answeredBack(); said {
+		return back, true
+	}
 	gone, paused, known := m.resumeAllRecord(it)
 	return !gone && !paused, known
+}
+
+func (it *pauseItem) answeredBack() (back, said bool) {
+	if it.answer == nil {
+		return false, false
+	}
+	switch it.answer.Outcome().Kind {
+	case agentops.CameBack, agentops.CameBackFresh, agentops.CameBackUnsure:
+		return true, true
+	case agentops.NotBack:
+		return false, true
+	case agentops.NoOutcome, agentops.StartUnclear, agentops.WasPaused, agentops.NotPaused:
+	}
+	return false, false
 }
 
 // resumeAllRecord reads the agent's record in its project; known is false
