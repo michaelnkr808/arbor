@@ -47,7 +47,7 @@ want() {
 }
 
 app_names='^(Test|Fuzz|Example)'
-app1_letters='AB'
+app1_letters='ABF-N'
 rest_letters='C-E'
 
 start_load="$({ cat /proc/loadavg 2>/dev/null || sysctl -n vm.loadavg 2>/dev/null; } | tr -d '{}' | awk 'NF { print $1; exit }')"
