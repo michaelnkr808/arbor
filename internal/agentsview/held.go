@@ -88,42 +88,50 @@ func heldMaybeSent(name string) string {
 	return "may already have been sent, or may be in " + name + "'s input box: look at " + name + " before sending it again"
 }
 
-const (
-	heldWhyAtShell  = "the agent ended as it was pasted; it is on the shell's prompt"
-	heldWhyShellMay = "the agent ended as it was pasted; the shell may have it"
-	heldWhyUnknown  = "Arbor could not tell whether the agent still ran after the paste"
-)
+var heldWhys = []struct {
+	why string
+	err error
+}{
+	{waitsInBox(tmuxdesk.ErrStoppedInBox), tmuxdesk.ErrStoppedInBox},
+	{waitsInBox(tmuxdesk.ErrPaneInMode), tmuxdesk.ErrPaneInMode},
+	{"the agent was stopped as it was pasted; it is on the shell's prompt", tmuxdesk.ErrStoppedAtShell},
+	{"the agent was stopped as it was pasted; the shell may have it", tmuxdesk.ErrStoppedWhileTyping},
+	{"the agent ended as it was pasted; it is on the shell's prompt", tmuxdesk.ErrTypedAtShell},
+	{"the agent ended as it was pasted; the shell may have it", tmuxdesk.ErrEndedWhilePasting},
+	{"Arbor could not tell whether the agent still ran after the paste", tmuxdesk.ErrPasteUnknown},
+}
+
+func waitsInBox(err error) string {
+	why, _ := tmuxdesk.WhyInBox("the agent", err)
+	return why + "; it waits in the input box"
+}
 
 func heldWhy(err error) string {
-	switch {
-	case errors.Is(err, tmuxdesk.ErrTypedAtShell):
-		return heldWhyAtShell
-	case errors.Is(err, tmuxdesk.ErrEndedWhilePasting):
-		return heldWhyShellMay
-	case errors.Is(err, tmuxdesk.ErrPasteUnknown):
-		return heldWhyUnknown
+	for _, w := range heldWhys {
+		if errors.Is(err, w.err) {
+			return w.why
+		}
 	}
 	return ""
 }
 
 func heldWhyErr(why string) error {
-	switch why {
-	case heldWhyAtShell:
-		return tmuxdesk.ErrTypedAtShell
-	case heldWhyShellMay:
-		return tmuxdesk.ErrEndedWhilePasting
-	case heldWhyUnknown:
-		return tmuxdesk.ErrPasteUnknown
+	for _, w := range heldWhys {
+		if why == w.why {
+			return w.err
+		}
 	}
 	return nil
 }
 
 func heldNotSent(name string, err error) string {
 	switch {
+	case errors.Is(err, tmuxdesk.ErrStoppedInBox), errors.Is(err, tmuxdesk.ErrPaneInMode):
+		return leftInBoxSays(name, err)
 	case errors.Is(err, tmuxdesk.ErrTypedAtShell):
-		return "went onto the shell's prompt in " + name + "'s pane, not to the agent, which ended as it was pasted: clear that line in " + name + "'s pane before pressing Enter there"
+		return "went onto the shell's prompt in " + name + "'s pane, not to the agent, which " + howItLeft(err) + " as it was pasted: clear that line in " + name + "'s pane before pressing Enter there"
 	case errors.Is(err, tmuxdesk.ErrEndedWhilePasting):
-		return "may be with the shell in " + name + "'s pane, since the agent ended as it was pasted: look at " + name + "'s pane and clear its prompt line before pressing Enter there"
+		return "may be with the shell in " + name + "'s pane, since the agent " + howItLeft(err) + " as it was pasted: look at " + name + "'s pane and clear its prompt line before pressing Enter there"
 	case errors.Is(err, tmuxdesk.ErrPasteUnknown):
 		return "may be in " + name + "'s input box or on the shell's line in its pane (Arbor could not tell whether the agent still runs): look at " + name + "'s pane before pressing Enter there"
 	}

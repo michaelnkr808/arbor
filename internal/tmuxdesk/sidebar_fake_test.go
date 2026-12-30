@@ -286,6 +286,8 @@ func (m *fakeModel) value(name string, p fakePane, w *fakeWin) string {
 		return strconv.Itoa(p.PID)
 	case "pane_current_command":
 		return p.Cmd
+	case "pane_in_mode":
+		return "0"
 	case "pane_tty":
 		return p.TTY
 	case "pane_start_command":
@@ -446,8 +448,13 @@ func fakeOneCommand(path string, m *fakeModel, args []string) (string, int) {
 	}
 	if args[0] == "if-shell" && len(args) >= 3 {
 		// if-shell -F -t pane cond command: runs the command when the format is
-		// true. Only the "#{==:#{format},value}" form Arbor uses is understood.
+		// true. Of if-shell -t pane check 'if-shell -F ...' refused, only the
+		// inner one is run. Only the format forms Arbor uses are understood.
 		cond, then := args[len(args)-2], args[len(args)-1]
+		if args[1] == "-t" {
+			guarded := strings.Split(cond, "'")
+			cond, then = guarded[1], guarded[3]
+		}
 		if !m.condition(optionValue(args[1:], "-t"), cond) {
 			return "", 0
 		}

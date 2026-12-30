@@ -110,7 +110,7 @@ func FirstHeld(err error) bool {
 }
 
 func (m *State) holdFirst(f *FirstMessage, text string, err error) error {
-	if f == nil || f.to.Pane == "" || !errors.Is(err, tmuxdesk.ErrNotAtRest) && !errors.Is(err, tmuxdesk.ErrComposerNotShown) && !errors.Is(err, tmuxdesk.ErrBoxNotEmpty) && !errors.Is(err, tmuxdesk.ErrPaneInMode) {
+	if f == nil || f.to.Pane == "" || errors.Is(err, tmuxdesk.ErrPasteTried) || !errors.Is(err, tmuxdesk.ErrNotAtRest) && !errors.Is(err, tmuxdesk.ErrComposerNotShown) && !errors.Is(err, tmuxdesk.ErrBoxNotEmpty) && !errors.Is(err, tmuxdesk.ErrPaneInMode) {
 		return err
 	}
 	if f.lines {

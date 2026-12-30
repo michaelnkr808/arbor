@@ -395,7 +395,7 @@ func (s *autopilotSender) SendCommand(ctx context.Context, t autopilot.Target, c
 	}
 	err := s.d.SlashCommand(ctx, tmuxdesk.Target{PaneID: t.Pane, Session: t.Session, PID: t.ClaudePID}, command)
 	switch {
-	case errors.Is(err, tmuxdesk.ErrEnterPressed):
+	case errors.Is(err, tmuxdesk.ErrEnterPressed), errors.Is(err, tmuxdesk.ErrTypedAtShell), errors.Is(err, tmuxdesk.ErrEndedWhilePasting), errors.Is(err, tmuxdesk.ErrPasteUnknown):
 		return maybeSentError{cause: err}
 	case errors.Is(err, tmuxdesk.ErrCommandMenu):
 		s.setLeft(t.Pane, true)
@@ -416,10 +416,11 @@ func (s *autopilotSender) SendCommand(ctx context.Context, t autopilot.Target, c
 		}
 		return err
 	}
-	if err = s.afterTyping(ctx, t, err); errors.Is(err, errPasteLeft) {
-		return errCommandLeft
+	after := s.afterTyping(ctx, t, err)
+	if errors.Is(after, errPasteLeft) {
+		return fmt.Errorf("%w: %w", errCommandLeft, err)
 	}
-	return err
+	return after
 }
 
 // ready is the look before anything is typed: Claude idle at its own input
@@ -538,6 +539,9 @@ type maybeSentError struct {
 
 func (e maybeSentError) Error() string {
 	if e.left {
+		if why, first := tmuxdesk.WhyInBox("the agent", e.cause); why != "" {
+			return why + "; " + first + ": " + errPasteLeft.Error()
+		}
 		return errPasteLeft.Error()
 	}
 	return autopilot.ErrMaybeSent.Error() + ": " + e.cause.Error()
