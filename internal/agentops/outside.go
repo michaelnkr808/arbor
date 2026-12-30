@@ -9,6 +9,7 @@ import (
 
 	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/programs"
+	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
 	"github.com/michaelnkr808/arbor/internal/tracking"
 	"github.com/michaelnkr808/arbor/internal/tree"
 )
@@ -131,6 +132,7 @@ type outsideStopMsg struct {
 // outsideResumeMsg is the answer of resuming an adopted agent that was stopped.
 type outsideResumeMsg struct {
 	NodeID  string
+	Name    string
 	Project string
 	// Pane is where it runs now: session, pane and process, with the
 	// process's identity (Host.Identifier).
@@ -139,6 +141,7 @@ type outsideResumeMsg struct {
 	Err    error
 	// ClaimKey is the start claim given back with this answer (startclaim.go).
 	ClaimKey string
+	Mark     startMark
 	Held     string
 	HeldOpen bool
 	Left     tracking.Left
@@ -248,11 +251,11 @@ func (m *State) startOutsideResume(n *tree.Node) tea.Cmd {
 	identify, runs, panes, held := m.host.Identifier(), m.conversationHeld(), m.host.PaneReader(), n.Process.TmuxSession
 	left := m.leftOutIn(n, name, id, dir)
 	m.host.SetNotice("Resuming " + name + "... (checking that no other Claude has its conversation)" + left.Words())
-	launched, answer := tracking.LaunchedOf(n), m.asked
+	launched, answer, mark := tracking.LaunchedOf(n), m.asked, markOf(n)
 	job := m.trackStart(key, name, func() tea.Msg {
 		ctx, cancel := context.WithTimeout(tracking.StartAgainContext(tracking.WithLaunched(context.Background(), launched), left), 3*foldTimeout)
 		defer cancel()
-		out := outsideResumeMsg{NodeID: nodeID, Project: project, ClaimKey: key, Held: held, Left: left, Answer: answer}
+		out := outsideResumeMsg{NodeID: nodeID, Name: name, Project: project, ClaimKey: key, Mark: mark, Held: held, Left: left, Answer: answer}
 		if err := runs(id, dir); err != nil {
 			out.Err = err
 			return out
@@ -265,7 +268,7 @@ func (m *State) startOutsideResume(n *tree.Node) tea.Cmd {
 			out.Pane.First.Start, out.Pane.Server = identify(ctx, out.Pane.First.PID)
 			why, unsure := resumeEndedAtOnce(ctx, identify, out.Pane.First.PID, out.Pane.First.Start, startedGone(host))
 			if why != "" {
-				out.Err = errors.New(why)
+				out.Err = tmuxdesk.NothingStarted(errors.New(why))
 			}
 			out.Unsure = unsure
 		}
@@ -300,13 +303,18 @@ func resumedWhere(held, session string, heldOpen bool) string {
 func (m *State) handleOutsideResume(msg outsideResumeMsg) {
 	defer m.releaseStart(msg.ClaimKey) // after the answer is written, under the project's lock (startclaim.go)
 	t := m.host.Tree()
-	n := t.Get(msg.NodeID)
+	n := m.recordStillAt(msg.Mark, resumable)
 	if n == nil {
+		if msg.Err != nil {
+			m.tellNotResumedUnrecorded(msg.Answer, msg.Name, msg.Err, "")
+			return
+		}
+		m.tellResumedUnrecorded(msg.Answer, msg.Name, msg.Pane, false, msg.Unsure)
 		return
 	}
 	name := agentName(n)
 	if msg.Err != nil {
-		m.tell(msg.Answer, startOutcome(notResumedLead, name, msg.Err, 400, "", ". It stays stopped"))
+		m.tell(msg.Answer, startOutcome(notResumedLead, name, msg.Err, 400, "", ". It stays stopped").recordAt(msg.NodeID, n))
 		return
 	}
 	if n.Status == tree.StatusKilled {

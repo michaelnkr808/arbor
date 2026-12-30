@@ -12,8 +12,9 @@
 # scenario suite (gofmt, vet, exhaustive, race tests of every other package,
 # the no-real-AI guard); "scenarios" is the scenario suite and its guard. CI
 # runs "unit" in three parts side by side, since internal/app alone takes most
-# of the time: "rest" is "unit" without internal/app, and "app-1" and "app-2"
-# are the two halves of internal/app's tests. With no option it runs
+# of the time: "app-1" and "app-2" each run a share of internal/app's tests,
+# and "rest" is "unit" for every other package, followed by the third share of
+# internal/app's tests in a go test run of its own. With no option it runs
 # everything, in the order above.
 set -euo pipefail
 
@@ -45,7 +46,9 @@ want() {
 	return 1
 }
 
-app_half='^(Test|Fuzz|Example)[A-M]'
+app_names='^(Test|Fuzz|Example)'
+app1_letters='ABF-N'
+rest_letters='C-E'
 
 start_load="$({ cat /proc/loadavg 2>/dev/null || sysctl -n vm.loadavg 2>/dev/null; } | tr -d '{}' | awk 'NF { print $1; exit }')"
 start_load="${start_load:-0}"
@@ -139,11 +142,11 @@ step="go test -race"
 echo "== go test -race (AI key variables unset)"
 # Every package but the scenario suite, which has a step of its own below.
 pkgs="$(go list ./... | grep -v '/internal/scenario$')"
-halves=()
+share=()
 case "$only" in
 rest) pkgs="$(grep -v '/internal/app$' <<<"$pkgs")" ;;
-app-1) pkgs=./internal/app halves=(-run "$app_half") ;;
-app-2) pkgs=./internal/app halves=(-skip "$app_half") ;;
+app-1) pkgs=./internal/app share=(-run "${app_names}[${app1_letters}]") ;;
+app-2) pkgs=./internal/app share=(-skip "${app_names}[${app1_letters}${rest_letters}]") ;;
 esac
 cores="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)"
 unit_timeout="$(awk -v c="$cores" -v l="$start_load" 'BEGIN { f = l / (c / 2); if (f < 1) f = 1; t = int(25 * f + 0.999); if (t > 60) t = 60; print t }')"
@@ -152,8 +155,15 @@ if [ "$unit_timeout" -gt 25 ]; then
 else
 	echo "unit tests: -timeout ${unit_timeout}m (load $start_load on $cores cores)"
 fi
+unit_test() {
+	env "${unset_keys[@]}" go test -race -timeout "${unit_timeout}m" "$@"
+}
 # shellcheck disable=SC2086 # one word per package
-env "${unset_keys[@]}" go test -race -timeout "${unit_timeout}m" ${halves[@]+"${halves[@]}"} $pkgs
+unit_test ${share[@]+"${share[@]}"} $pkgs
+if [ "$only" = rest ]; then
+	step="go test -race (internal/app's share)"
+	unit_test -run "${app_names}[${rest_letters}]" ./internal/app
+fi
 step="no real claude or codex (go test -race)"
 no_real_ai
 fi
