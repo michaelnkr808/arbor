@@ -2,6 +2,8 @@ package agentsview
 
 import (
 	"sort"
+	"strconv"
+	"strings"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -86,6 +88,27 @@ func MailProblem(from, text, program string) string {
 		return why
 	}
 	return ""
+}
+
+func mailOf(e workspace.HeldMessage) (workspace.MailMessage, bool) {
+	text, ours := strings.CutPrefix(e.Text, MailText(e.From, ""))
+	pid := e.PID
+	if own, _, found := strings.Cut(e.Process, "/"); found {
+		if n, err := strconv.Atoi(own); err == nil {
+			pid = n
+		}
+	}
+	return workspace.MailMessage{ID: workspace.NewHeldID(), Project: e.Project, To: e.Agent, From: e.From, Text: text, At: e.At, Pane: e.Pane, PanePID: pid},
+		ours && e.From != "" && e.State == workspace.HeldWaiting && pid > 1
+}
+
+func backToMail(all map[string]workspace.HeldMessage, mail *[]workspace.MailMessage, key string) bool {
+	e, ok := mailOf(all[key])
+	if ok {
+		*mail = append(*mail, e)
+		delete(all, key)
+	}
+	return ok
 }
 
 func mailKey(e workspace.MailMessage) string { return "mail\x00" + e.ID }
@@ -313,6 +336,9 @@ func (m *State) moveMail(key string, e workspace.MailMessage, held workspace.Hel
 				return res
 			}
 			held.Process = p
+		}
+		if held.ID != "" && ws.OwesFirst(e.Project, e.To, e.Text) {
+			return res
 		}
 		moved := false
 		res.pruned, res.err = ws.ChangeHeldMail(func(all map[string]workspace.HeldMessage, mail *[]workspace.MailMessage) {

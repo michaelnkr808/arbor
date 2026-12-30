@@ -244,6 +244,26 @@ func (w *Workspace) MarkStartFirst(token string) error {
 	return w.changeStartFirst(token, func(n *StartNote) { n.First.Going = true })
 }
 
+func (w *Workspace) KeepStartFirst(token string) error {
+	return w.changeStartFirst(token, func(n *StartNote) { n.First.Going = false })
+}
+
+func (w *Workspace) OwesFirst(project, session, but string) bool {
+	if !w.HasStartJournal() {
+		return false
+	}
+	notes, err := w.StartNotes()
+	if err != nil {
+		return false
+	}
+	for _, n := range notes {
+		if n.First != nil && n.First.Text != but && n.Project == project && SameAgentName(n.Session, session) {
+			return true
+		}
+	}
+	return false
+}
+
 func (w *Workspace) SettleStartFirst(token string) error {
 	return w.changeStartFirst(token, func(n *StartNote) { n.First = nil })
 }

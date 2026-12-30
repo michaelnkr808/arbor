@@ -79,6 +79,8 @@ func (m *State) settleStart(n workspace.StartNote, look startsLook) bool {
 		switch {
 		case n.First == nil:
 			m.dropStart(n)
+		case m.starts.leftFirst(n.Token):
+			m.takeNote(n, p.Session)
 		case !own, answer.may && !waits:
 			m.tookStart(n, tracking.Pane{Session: p.Session, ID: p.Pane, First: tracking.Proc{PID: p.PID}}, own)
 		}

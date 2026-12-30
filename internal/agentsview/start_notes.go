@@ -56,6 +56,7 @@ type startBook struct {
 	owed     []workspace.StartNote
 	greeted  map[string]time.Time
 	chosen   map[string]bool
+	left     map[string]bool
 }
 
 func (b *startBook) markedIn(pane string) tracking.Pane { return b.marked[pane] }
@@ -81,6 +82,21 @@ func (b *startBook) takeChosen(name string) bool {
 	skip := b.chosen[name]
 	delete(b.chosen, name)
 	return skip
+}
+
+func (b *startBook) leaveFirst(token string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.left == nil {
+		b.left = map[string]bool{}
+	}
+	b.left[token] = true
+}
+
+func (b *startBook) leftFirst(token string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.left[token]
 }
 
 func (b *startBook) begin(token string) {
@@ -113,6 +129,7 @@ func (b *startBook) forget(token string) {
 	defer b.mu.Unlock()
 	delete(b.open, token)
 	delete(b.answers, token)
+	delete(b.left, token)
 }
 
 func (b *startBook) of(token string) (open bool, a startAnswer, own bool) {
@@ -170,6 +187,9 @@ func (m *State) noted(ctx context.Context, n workspace.StartNote, first *FirstMe
 		book.begin(token)
 		if err := ws.PutStartNote(n); err != nil {
 			return err
+		}
+		if first.note() != nil {
+			first.left = book.leaveFirst
 		}
 		first.noted(ws, token)
 		return nil

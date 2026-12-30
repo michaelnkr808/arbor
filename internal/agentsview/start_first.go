@@ -29,6 +29,8 @@ type FirstMessage struct {
 	older       func()
 	former      []string
 	lines       bool
+	left        func(token string)
+	stays       bool
 	to          workspace.HeldMessage
 }
 
@@ -79,9 +81,18 @@ func (f *FirstMessage) Going() error {
 }
 
 func (f *FirstMessage) Settle() {
-	if f != nil && f.token != "" {
+	if f != nil && f.token != "" && !f.stays {
 		_ = f.ws.SettleStartFirst(f.token)
 	}
+}
+
+func (f *FirstMessage) stay() bool {
+	if f.token == "" || f.left == nil || f.ws.KeepStartFirst(f.token) != nil {
+		return false
+	}
+	f.stays = true
+	f.left(f.token)
+	return true
 }
 
 func (f *FirstMessage) wentIn() {
@@ -100,9 +111,13 @@ func (f *FirstMessage) Before(ctx context.Context) context.Context {
 type firstHeldError struct {
 	err    error
 	byHand bool
+	behind string
 }
 
 func (e firstHeldError) Error() string {
+	if e.behind != "" {
+		return e.behind + "; Arbor keeps this one and does not type it by itself: once the other is sent or dropped, r opens it"
+	}
 	why, _, _ := strings.Cut(e.err.Error(), "; nothing was typed")
 	if e.err == tmuxdesk.ErrNotAgent {
 		why = "Arbor does not see the agent in front in its pane"
@@ -148,22 +163,43 @@ func (m *State) holdFirst(f *FirstMessage, text string, err error) error {
 	if tmuxdesk.PaneGone(perr) {
 		return err
 	}
-	e, held := f.to, false
+	e, held, behind := f.to, false, ""
 	if perr != nil {
 		process, e.Stopped = noProcess, processUnread
 	}
 	e.ID, e.State, e.Process, e.Text, e.At, e.First = workspace.NewHeldID(), workspace.HeldWaiting, process, tmuxdesk.CleanSendText(text), m.now().UTC(), true
 	key := workspace.HeldKey(e.Project, e.Agent)
-	_, herr := m.host.Workspace().ChangeHeld(func(all map[string]workspace.HeldMessage) {
-		if cur, ok := all[key]; ok && (!cur.First || cur.Edited || perr == nil && cur.Process == process || lacksTask(f.text, cur.Text)) {
+	_, herr := m.host.Workspace().ChangeHeldMail(func(all map[string]workspace.HeldMessage, mail *[]workspace.MailMessage) {
+		cur, ok := all[key]
+		if ok && !backToMail(all, mail, key) && (!cur.First || cur.Edited || perr == nil && cur.Process == process || lacksTask(f.text, cur.Text)) {
+			behind = waitsAhead(cur)
 			return
 		}
 		all[key], held = e, true
 	})
-	if herr != nil || !held {
+	switch {
+	case herr != nil:
 		return err
+	case held:
+		return firstHeldError{err: err, byHand: perr != nil}
+	case f.stay():
+		return firstHeldError{err: err, byHand: true, behind: behind}
 	}
-	return firstHeldError{err: err, byHand: perr != nil}
+	return errors.New(behind + ", so Arbor did not type this one")
+}
+
+func waitsAhead(e workspace.HeldMessage) string {
+	switch {
+	case e.State == workspace.HeldSending:
+		return "another message is being typed into it now"
+	case e.State == workspace.HeldInBox:
+		return "an earlier message may still be in its input box"
+	case e.From != "":
+		return "a message from " + common.CleanLine(e.From, common.MaxTitleRunes) + " waits for it already"
+	case e.First && !e.Edited:
+		return "an earlier first message waits for it already"
+	}
+	return "a message you wrote waits for it already"
 }
 
 func FirstMayBeIn(err error) bool { return errors.Is(err, tmuxdesk.ErrPasteTried) }

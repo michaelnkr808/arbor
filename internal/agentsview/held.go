@@ -916,6 +916,15 @@ func (m *State) sendHeld(key string, e workspace.HeldMessage, t answerTarget, ag
 				return true
 			})
 		}
+		if mail, ours := mailOf(e); ours && ws.OwesFirst(e.Project, e.Agent, mail.Text) {
+			res.gone = true
+			res.pruned, res.err = ws.ChangeHeldMail(func(all map[string]workspace.HeldMessage, mail *[]workspace.MailMessage) {
+				if all[key].ID == e.ID {
+					backToMail(all, mail, key)
+				}
+			})
+			return res
+		}
 		if long := heldTooLong(t.Program, e.Text, e.First); long != nil {
 			why := "it is too long (" + long.Sizes() + ")"
 			if e.From != "" { // an agent's message: as in mailNext, it goes, so the next one is not kept waiting
@@ -1443,7 +1452,11 @@ func (m *State) HeldLine(row Row) string {
 		if IsLookingRow(row) {
 			return ui.HeldMark + " " + owedSays(n.First)
 		}
-		return ui.HeldMark + " " + owedSays(n.First) + "; r opens it, and you send it"
+		line := ui.HeldMark + " " + owedSays(n.First) + "; r opens it, and you send it"
+		if n := m.mailBehind(workspace.HeldMessage{Project: row.ProjectID, Agent: row.TmuxName}); n > 0 {
+			line += "; " + waitsBehind(n)
+		}
+		return line
 	}
 	first, _, _ := strings.Cut(e.Text, "\n")
 	status := m.heldStatus(e)
@@ -1451,9 +1464,13 @@ func (m *State) HeldLine(row Row) string {
 		status = w
 	}
 	if n := m.mailBehind(e); n > 0 && m.heldDraft(e) {
-		status += "; " + common.Plural(n, "message") + " to it can't go in before this one is sent or dropped"
+		status += "; " + waitsBehind(n)
 	}
 	return ui.HeldMark + " held: " + common.CleanLine(first, 60) + " · " + status
+}
+
+func waitsBehind(n int) string {
+	return common.Plural(n, "message") + " to it can't go in before this one is sent or dropped"
 }
 
 func (m *State) mailBehind(e workspace.HeldMessage) (n int) {
