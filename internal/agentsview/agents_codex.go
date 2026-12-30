@@ -395,10 +395,10 @@ func (m *State) claudeTmuxNames() map[string]bool {
 // addCodexRows adds a row for each Codex agent to the rows of its project
 // (byGroup is keyed by project id, "" for Other; names maps project ids to
 // their names for the heading).
-func (m *State) addCodexRows(byGroup map[string][]Row, names map[string]string) {
+func (m *State) addCodexRows(byGroup map[string][]Row, names map[string]string, again startsAgain) {
 	claude := m.claudeTmuxNames()
 	for _, p := range m.agents.CodexPanes {
-		if claude[p.Name] {
+		if claude[p.Name] || again.standsForPane(p) {
 			continue
 		}
 		id := ""
@@ -409,7 +409,7 @@ func (m *State) addCodexRows(byGroup map[string][]Row, names map[string]string) 
 		byGroup[id] = append(byGroup[id], m.codexRow(p))
 	}
 	for _, p := range m.agents.OpenCodePanes {
-		if claude[p.Name] {
+		if claude[p.Name] || again.standsForPane(p) {
 			continue
 		}
 		id := ""
@@ -420,7 +420,7 @@ func (m *State) addCodexRows(byGroup map[string][]Row, names map[string]string) 
 		byGroup[id] = append(byGroup[id], m.openCodeRow(p))
 	}
 	for _, p := range m.agents.BasicPanes {
-		if claude[p.Name] {
+		if claude[p.Name] || again.standsForPane(p) {
 			continue
 		}
 		id := ""

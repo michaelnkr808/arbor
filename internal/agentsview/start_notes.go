@@ -48,6 +48,7 @@ type startBook struct {
 	answers map[string]startAnswer
 	waits   map[string]bool
 	marked  map[string]tracking.Pane
+	running map[string]workspace.StartNote
 	after   []tea.Cmd
 	owed    []workspace.StartNote
 	greeted map[string]time.Time
