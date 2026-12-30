@@ -8,6 +8,7 @@ import (
 
 	"github.com/michaelnkr808/arbor/internal/agentops"
 	"github.com/michaelnkr808/arbor/internal/agentsview"
+	"github.com/michaelnkr808/arbor/internal/tree"
 )
 
 func TestBringBackGoesByTheAnswerNotByWhoHasTheNumber(t *testing.T) {
@@ -71,5 +72,37 @@ func TestBringBackGoesByTheAnswerNotByWhoHasTheNumber(t *testing.T) {
 				t.Errorf("notice %q, want %q", r.m.notice, c.want)
 			}
 		})
+	}
+}
+
+func TestBringBackDoesNotCountTheNewcomerForAnUnconfirmedStart(t *testing.T) {
+	r := newResumeEnv(t)
+	r.pauseOf(t, "boss", "spec", "solo")
+	resumeAllOne = func(m *Model, row agentsview.Row) (tea.Cmd, string) {
+		answer := &agentops.Answer{}
+		m.pauseAll.answer = answer
+		r.node(row.Name).Paused = false
+		o := agentops.Outcome{Kind: agentops.CameBack, Name: row.Name}
+		if row.Name == "solo" {
+			moved, err := m.tree.AddAgentNode(tree.RootID, "solo", tree.NodeAgent, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			moved.Paused = true
+			o = agentops.Outcome{Kind: agentops.StartUnclear, Name: row.Name, Reason: "Arbor can't tell whether it started", Moved: moved.ID}
+		}
+		answer.Give(o)
+		return func() tea.Msg { return pauseTick{} }, ""
+	}
+	r.onHeading()
+	pressCmd(r.m, "y")
+	for i := 0; i < 10 && r.m.pauseAll != nil; i++ {
+		if it := r.m.pauseAll.cur; it != nil && it.name == "solo" {
+			it.folded = true
+		}
+		r.m.Update(pauseTick{})
+	}
+	if r.m.pauseAll != nil || !strings.HasPrefix(r.m.notice, "Brought back 2 of 3 agents") {
+		t.Errorf("notice %q", r.m.notice)
 	}
 }

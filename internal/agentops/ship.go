@@ -62,13 +62,9 @@ func (m *State) paneRefusal() string {
 const shipSummaryPrompt = "Your work in this branch is about to be committed and pushed with a pull request. " +
 	"Write a short description of it for the commit message and the pull request. " + summaryAsk
 
-// The messages of P, pause and resume. Each carries the agent's node id, so an
-// answer for a pane that was closed meanwhile is dropped.
-type resumeStart struct {
-	Plan foldPlan
-	Mark startMark
-}
-
+// The messages of P, pause and resume. Each carries the agent's node id. An
+// answer for a pane that was closed meanwhile is dropped, except a resume's,
+// which carries what it needs to be told and recorded without the pane.
 type (
 	shipDoneMsg struct {
 		NodeID    string
@@ -117,6 +113,11 @@ type (
 		Answer *Answer
 	}
 )
+
+type resumeStart struct {
+	Plan foldPlan
+	Mark startMark
+}
 
 // errNotGitHub is pushAndPR's answer when origin is not on GitHub: the push
 // worked, and no retry can open a pull request. It names no address (a local
@@ -1079,7 +1080,7 @@ func (m *State) handleResumeDone(msg resumeDoneMsg) {
 		if m.takeReport(n, msg.Report) {
 			m.host.Persist()
 		}
-		m.tell(msg.Answer, startOutcome(notResumedLead, p.ChildName, msg.Err, 400, putBack, "."+resumeFailedTail(msg.Err)))
+		m.tell(msg.Answer, startOutcome(notResumedLead, p.ChildName, msg.Err, 400, putBack, "."+resumeFailedTail(msg.Err)).recordAt(msg.NodeID, n))
 		return
 	}
 	t := m.host.Tree()

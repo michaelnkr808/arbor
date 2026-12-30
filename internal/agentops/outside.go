@@ -313,7 +313,7 @@ func (m *State) handleOutsideResume(msg outsideResumeMsg) {
 	}
 	name := agentName(n)
 	if msg.Err != nil {
-		m.tell(msg.Answer, startOutcome(notResumedLead, name, msg.Err, 400, "", ". It stays stopped"))
+		m.tell(msg.Answer, startOutcome(notResumedLead, name, msg.Err, 400, "", ". It stays stopped").recordAt(msg.NodeID, n))
 		return
 	}
 	if n.Status == tree.StatusKilled {

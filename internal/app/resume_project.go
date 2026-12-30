@@ -318,8 +318,12 @@ func (it *pauseItem) answeredBack() (back, said bool) {
 // when the project's lock could not be had.
 func (m *Model) resumeAllRecord(it *pauseItem) (gone, paused, known bool) {
 	gone = true
+	node := it.node
+	if it.answer != nil && it.answer.Outcome().Moved != "" {
+		node = it.answer.Outcome().Moved
+	}
 	why := m.keysIn(it.project, func() {
-		if n := m.keyStore().tree.Get(it.node); n != nil {
+		if n := m.keyStore().tree.Get(node); n != nil {
 			gone, paused = false, n.Paused
 		}
 	})
