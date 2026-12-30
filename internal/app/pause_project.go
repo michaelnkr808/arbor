@@ -100,6 +100,7 @@ type pauseItem struct {
 	// closing says the resume ended; an adopted agent's resume opens none
 	// (resumeAllSettled).
 	folded  bool
+	closed  string
 	refusal agentops.Refusal
 	answer  *agentops.Answer
 }
@@ -559,7 +560,7 @@ func (m *Model) pauseAllNext() tea.Cmd {
 			if !known {
 				return nil // its record can't be read now (another window holds the lock): the next tick looks again
 			}
-			it.paused = back
+			it.paused, it.why = back, ""
 			if answer := m.runAnswer(it); !back {
 				it.notBack(answer, now)
 			} else if answer.Kind == agentops.CameBackFresh {
@@ -577,10 +578,15 @@ func (m *Model) pauseAllNext() tea.Cmd {
 				it.why = pauseWhy(m.runAnswer(it), it.name)
 			}
 		case b.resume && now.Sub(b.since) > resumeStepLimit:
-			it.why = "its resume did not finish in " + resumeStepLimit.String()
+			if it.closed == "" {
+				it.why = "its resume did not finish in " + resumeStepLimit.String()
+			}
 		case !b.resume && now.Sub(b.since) > pauseStepLimit:
 			it.why = "its pause did not finish in " + pauseStepLimit.String()
 		default:
+			if it.closed != "" && it.answer.Outcome().Kind == agentops.NoOutcome {
+				it.done, it.paused, it.why = true, false, it.closed
+			}
 			return nil
 		}
 		b.cur, it.done = nil, true
@@ -695,7 +701,7 @@ func (m *Model) runPaneClosed() {
 	case !b.resume:
 		b.cur.answer.Give(agentops.Outcome{Kind: agentops.NotPaused, Reason: m.notice})
 	case b.cur.folded:
-		b.cur.answer.Give(agentops.Outcome{Kind: agentops.NotBack, Reason: m.notice})
+		b.cur.closed = m.notice
 	}
 }
 
@@ -719,6 +725,9 @@ func (m *Model) pauseGone(it *pauseItem) agentops.Outcome {
 	m.keysIn(it.project, func() {
 		switch n := m.keyStore().tree.Get(it.node); {
 		case n == nil:
+			if resume && m.pausedRowListed(it) {
+				gone = notResumed("its record changed before its turn (w on its row brings it back)")
+			}
 		case resume && n.StoppedByRestart:
 			gone = notResumed("a restart stopped it (R or w on its row brings it back)")
 		case resume && recordRunsAgain(n):
@@ -732,6 +741,15 @@ func (m *Model) pauseGone(it *pauseItem) agentops.Outcome {
 		}
 	})
 	return gone
+}
+
+func (m *Model) pausedRowListed(it *pauseItem) bool {
+	for _, rr := range m.agents.RestartRows() {
+		if rr.NodeRow && rr.Name == it.name && rr.ProjectID == it.project {
+			return true
+		}
+	}
+	return false
 }
 
 // pauseAllIsPaused reports whether the agent's pause ended with it paused:

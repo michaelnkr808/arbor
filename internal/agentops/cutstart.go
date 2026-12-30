@@ -65,11 +65,11 @@ func (m *State) resumeAttempt(n *tree.Node, project, runtime, name, dir string) 
 	})
 }
 
-func (m *State) answerAttempt(a *tmuxdesk.Attempt, project, node string, answer error) {
-	name := node
-	if n := m.host.Tree().Get(node); n != nil {
+func (m *State) answerAttempt(a *tmuxdesk.Attempt, project, node, name string, answer error) {
+	if n := m.host.Tree().Get(node); name == "" && n != nil {
 		name = agentName(n)
 	}
+	name = firstNonEmpty(name, node)
 	if err := a.Err(); err != nil {
 		m.host.LogEvent("Agent " + common.Quoted(name) + ": its start was not noted on disk, so it can't come back by itself if Arbor quits before the start is recorded (" + common.CleanLine(err.Error(), 160) + ")")
 	}

@@ -65,6 +65,7 @@ func TestTheRightPaneNamesTheServersTheAgentWasHanded(t *testing.T) {
 func TestSAnswersTheSignInNoticeAndIsAnAgentLetterOtherwise(t *testing.T) {
 	sc := mcpScene(t)
 	m := sc.m
+	t.Cleanup(func() { m.agents.SettleSignIn(quitHoldWait) })
 	if cmd, ok := m.mcpSignInKey(); ok || cmd != nil {
 		t.Fatal("S was taken with no sign-in offered")
 	}

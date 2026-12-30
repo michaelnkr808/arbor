@@ -277,10 +277,11 @@ func (m *Model) runStarted(answer *agentops.Answer, cmd tea.Cmd, started bool, n
 // opens none: it has ended when its record runs again, or is gone, or when
 // its answer said it was not resumed.
 func (m *Model) resumeAllSettled(it *pauseItem) bool {
+	_, said := it.answeredBack()
 	if it.folded {
-		return pauseAllSettled(m)
+		return pauseAllSettled(m) && (said || it.answer == nil || it.answer.Outcome().Kind != agentops.NoOutcome)
 	}
-	if m.runAnswer(it).Kind == agentops.NotBack {
+	if said || m.runAnswer(it).Kind == agentops.NotBack {
 		return true
 	}
 	gone, paused, known := m.resumeAllRecord(it)
@@ -293,15 +294,36 @@ func (m *Model) resumeAllSettled(it *pauseItem) bool {
 // then looks again on its next tick, and never calls it "not back" on that.
 func (m *Model) resumeAllIsBack(it *pauseItem) (back, known bool) {
 	gone, paused, known := m.resumeAllRecord(it)
+	if back, said := it.answeredBack(); said && known {
+		return back, true
+	}
 	return !gone && !paused, known
+}
+
+func (it *pauseItem) answeredBack() (back, said bool) {
+	if it.answer == nil {
+		return false, false
+	}
+	switch it.answer.Outcome().Kind {
+	case agentops.CameBack, agentops.CameBackFresh, agentops.CameBackUnsure:
+		return true, true
+	case agentops.NotBack:
+		return false, true
+	case agentops.NoOutcome, agentops.StartUnclear, agentops.WasPaused, agentops.NotPaused:
+	}
+	return false, false
 }
 
 // resumeAllRecord reads the agent's record in its project; known is false
 // when the project's lock could not be had.
 func (m *Model) resumeAllRecord(it *pauseItem) (gone, paused, known bool) {
 	gone = true
+	node := it.node
+	if it.answer != nil && it.answer.Outcome().Moved != "" {
+		node = it.answer.Outcome().Moved
+	}
 	why := m.keysIn(it.project, func() {
-		if n := m.keyStore().tree.Get(it.node); n != nil {
+		if n := m.keyStore().tree.Get(node); n != nil {
 			gone, paused = false, n.Paused
 		}
 	})
