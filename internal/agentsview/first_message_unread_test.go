@@ -72,3 +72,25 @@ func TestAnAgentBroughtBackNeverSaysATextThatMayBeInWasNotTyped(t *testing.T) {
 		t.Errorf("note %q", note)
 	}
 }
+
+func TestAStartNeverSaysATextThatMayBeInWasNotSent(t *testing.T) {
+	r := newSlowRig(t)
+	r.s.HandlePromptSent(PromptSentMsg{Name: "cx", Err: leftWith{errors.New("tmux failed")}})
+	if want := "cx started, but Arbor can't tell whether the identity prompt went in (tmux failed): look at its pane"; r.h.notice != want {
+		t.Errorf("notice %q, want %q", r.h.notice, want)
+	}
+}
+
+func TestAnAgentBroughtBackDoesNotPromiseATextOnlyTheOwnerSends(t *testing.T) {
+	r := newSlowRig(t)
+	r.s.SetCodexPromptTyper(func(context.Context, string, string) error {
+		r.s.desk.ReadJob = func(context.Context, int) (tmuxdesk.Job, error) { return tmuxdesk.Job{}, errors.New("ps timed out") }
+		return tmuxdesk.ErrProcessUnread
+	})
+	if err := r.startsAgain()["R, after a reboot or its update"](t); err != nil {
+		t.Fatal(err)
+	}
+	if note := r.s.roles.note; !strings.Contains(note, "its first message waits for you: ") || !strings.Contains(note, "r opens it") || strings.Contains(note, "later") {
+		t.Errorf("note %q", note)
+	}
+}

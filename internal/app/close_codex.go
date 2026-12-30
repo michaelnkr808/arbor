@@ -246,7 +246,7 @@ func (m *Model) closeStartedCodex(r *closeState, msg closeStartedMsg) tea.Cmd {
 	case agentsview.FirstHeld(fresh.PromptErr):
 		m.notice += "; its first message waits: " + common.CleanLine(fresh.PromptErr.Error(), 200)
 	case mayBeIn && lead:
-		m.notice = "Closed " + name + ", but Arbor can't tell whether its first message went in (" + common.CleanLine(fresh.PromptErr.Error(), 80) + "): look at its pane; if it did not, " + closeBriefHint(path) + said
+		m.notice = "Closed " + name + ", but " + agentsview.MayBeInSays("its first message", fresh.PromptErr) + "; if it did not, " + closeBriefHint(path) + said
 	case mayBeIn:
 		what := "its project lines"
 		if fresh.Prompted {
@@ -254,7 +254,7 @@ func (m *Model) closeStartedCodex(r *closeState, msg closeStartedMsg) tea.Cmd {
 		} else if fresh.Handed {
 			what = "its first message, which says where it left off,"
 		}
-		m.notice += "; Arbor can't tell whether " + what + " went in (" + common.CleanLine(fresh.PromptErr.Error(), 80) + "): look at its pane"
+		m.notice += "; " + agentsview.MayBeInSays(what, fresh.PromptErr)
 	case lead && fresh.PromptErr != nil:
 		m.notice = "Closed " + name + ", but Arbor could not type its first message (" + common.CleanLine(fresh.PromptErr.Error(), 80) + "): " + closeBriefHint(path) + said
 	case lead:

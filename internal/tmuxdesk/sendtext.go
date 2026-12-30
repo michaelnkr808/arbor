@@ -244,15 +244,18 @@ func (d *Desk) SendFirstMessage(ctx context.Context, session, text string, wait 
 			if err != nil {
 				return err
 			}
-			if pid, err = d.readsKeys(ctx, target, k, pid); err != nil {
+			at, err := d.readerNow(ctx, target, k, pid)
+			if err != nil {
 				return err
+			} else if at.pid <= 1 && at.unread {
+				return ErrProcessUnread
 			}
-			if own, err := d.mayBePanesOwn(ctx, pane, pid); err != nil {
+			if own, err := d.mayBePanesOwn(ctx, pane, at.pid); err != nil {
 				return err
 			} else if own {
 				return d.typeUnguarded(ctx, pane, text)
 			}
-			return d.typeGuarded(ctx, target, k, pid, name, text)
+			return d.typeGuarded(ctx, target, k, at.pid, name, text)
 		}
 		if !time.Now().Before(deadline) {
 			return refused

@@ -146,3 +146,42 @@ func TestAStoppedAgentBehindAWrapperIsRefusedWhenOnlyTheFirstReadSaysSo(t *testi
 		}
 	})
 }
+
+func TestAFirstMessageIsNotTypedWhenTheProcessesBelowAWrapperCannotBeRead(t *testing.T) {
+	slow := errors.New("ps timed out")
+	eachFrontRig(t, func(t *testing.T, r *frontRig) {
+		if r.k.FirstPrompt != programs.PromptTyped {
+			t.Skip("its first message goes in as a reply does")
+		}
+		bin := r.bin
+		for name, fail := range map[string]func(d *Desk){
+			"the process table": func(d *Desk) {
+				d.ReadProcessTable = func(context.Context) (map[int]int, error) { return nil, slow }
+			},
+			"the command lines": func(d *Desk) { d.ReadArgv = func(int) ([]string, error) { return nil, slow } },
+			"the terminal":      func(d *Desk) { d.ReadJob = func(context.Context, int) (Job, error) { return Job{}, slow } },
+		} {
+			t.Run(name, func(t *testing.T) {
+				r := &frontRig{foundShell: newFoundShell(t), k: r.k, bin: bin}
+				r.d.Timeout = 30 * time.Second
+				dir := r.startsAs(r.wrapped("#!/bin/bash\nset -m\n'" + bin + "' \"$@\"\n" + thenReads))
+				r.waits("an empty box", func() bool {
+					typed, found := CodexInputText(r.run("capture-pane", "-p", "-e", "-t", r.pane))
+					_, err := os.Stat(filepath.Join(dir, "codex.pid"))
+					return found && typed == "" && err == nil
+				})
+				fail(r.d)
+				ctx := WithBeforePaste(context.Background(), func() error {
+					return exec.Command("sh", "-c", endsAgentIn(dir)).Run()
+				})
+				if err := r.d.SendFirstMessage(ctx, "keen", "touch nothing", 20*time.Second); !errors.Is(err, ErrProcessUnread) || errors.Is(err, ErrPasteTried) {
+					t.Errorf("err = %v", err)
+				}
+				time.Sleep(500 * time.Millisecond)
+				if got, err := os.ReadFile(filepath.Join(dir, "wrapper-got")); err == nil {
+					t.Errorf("the wrapper read %q", got)
+				}
+			})
+		}
+	})
+}

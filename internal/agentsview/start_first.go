@@ -12,6 +12,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
 	"github.com/michaelnkr808/arbor/internal/workspace"
@@ -167,6 +168,17 @@ func (m *State) holdFirst(f *FirstMessage, text string, err error) error {
 
 func FirstMayBeIn(err error) bool { return errors.Is(err, tmuxdesk.ErrPasteTried) }
 
+func MayBeInSays(what string, err error) string {
+	return cantTellIn(what) + " (" + common.ClaudeErrorText(err) + "): look at its pane"
+}
+
+func cantTellIn(what string) string { return "Arbor can't tell whether " + what + " went in" }
+
+func firstByHand(err error) bool {
+	var held firstHeldError
+	return errors.As(err, &held) && held.byHand
+}
+
 func lacksTask(text, kept string) bool {
 	return strings.Contains(kept, workspace.WorkerTaskHead) && !strings.Contains(text, workspace.WorkerTaskHead)
 }
@@ -208,7 +220,7 @@ func startFailed(err error) error {
 
 func owedSays(f *workspace.StartFirst) string {
 	if f.Going {
-		return "Arbor can't tell whether its first message went in"
+		return cantTellIn("its first message")
 	}
 	return "it started without its first message"
 }
