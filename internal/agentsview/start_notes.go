@@ -49,6 +49,7 @@ type startBook struct {
 	waits    map[string]bool
 	marked   map[string]tracking.Pane
 	running  map[string]workspace.StartNote
+	stopping map[string]int
 	recorded map[recordedAgent]bool
 	before   map[string]recordedAgent
 	after    []tea.Cmd
@@ -375,7 +376,7 @@ func lookAtStarts(ctx context.Context, desk *tmuxdesk.Desk, ws *workspace.Worksp
 			continue
 		}
 		look.notes = append(look.notes, n)
-		look.gone[n.Token] = writerGone(n, ps)
+		look.gone[n.Token] = writerGone(n.Writer, n.WriterStart, ps)
 	}
 	slices.SortFunc(look.notes, func(a, b workspace.StartNote) int { return a.At.Compare(b.At) })
 	if len(look.notes) == 0 || desk == nil || !desk.Available() {
@@ -407,15 +408,32 @@ func lookAtStarts(ctx context.Context, desk *tmuxdesk.Desk, ws *workspace.Worksp
 	return look
 }
 
-func writerGone(n workspace.StartNote, ps claudecode.ProcStartFunc) bool {
-	if n.Writer == os.Getpid() {
-		return n.WriterStart != ownStart()
+func writerGone(pid int, start string, ps claudecode.ProcStartFunc) bool {
+	if pid == os.Getpid() {
+		return start != ownStart()
 	}
-	if claudecode.PIDGone(n.Writer) {
+	if claudecode.PIDGone(pid) {
 		return true
 	}
-	starts, asked := processStarts(ps, []int{n.Writer})
-	return asked[n.Writer] && n.WriterStart != "" && starts[n.Writer] != "" && starts[n.Writer] != n.WriterStart
+	starts, asked := processStarts(ps, []int{pid})
+	return asked[pid] && start != "" && starts[pid] != "" && starts[pid] != start
+}
+
+func stopsUnderWay(ws *workspace.Workspace, ps claudecode.ProcStartFunc) map[string]int {
+	stopping := map[string]int{}
+	if ws == nil || !ws.HasStartJournal() {
+		return stopping
+	}
+	stops, err := ws.StopNotes()
+	if err != nil {
+		return nil
+	}
+	for _, n := range stops {
+		if n.PID > 1 && !claudecode.PIDGone(n.PID) && !writerGone(n.Writer, n.WriterStart, ps) {
+			stopping[NodeRowKey(n.Project, n.Node)] = n.PID
+		}
+	}
+	return stopping
 }
 
 func (m *State) earlierStartRuns(ctx context.Context, n workspace.StartNote) error {

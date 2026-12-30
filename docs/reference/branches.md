@@ -384,7 +384,7 @@ says so and does nothing).
    The new agent gets the child-session environment and the usual key stripping,
    and Arbor records its new pane and process so it can later be stopped the
    same way. Until the next poll lists it (and ties it to the same row, as for any
-   agent Arbor starts) it shows "starting".
+   agent Arbor starts) its row reads `work`.
 
 If the start fails the agent stays paused and the notice says why. A resumed Claude Code agent
 gets back the model, identity, effort and extra flags Arbor recorded for it,
@@ -526,11 +526,15 @@ does, they would continue yours. In the project folder, which other agents may
 share, `w`, `:restart` and `R` say "Arbor can't yet tell which Codex
 conversation is this agent's when the folder is shared".
 
-**Right after `:restart`, `R` or a resume** the list still shows the agent's
-row from before for a moment, until the next poll lists the new process. `w`
-on that row works at once: Arbor's own record of the start (the tmux session,
-pane and process it just started, and the conversation it continued) says
-which agent it is, and the stop acts only on that process.
+**Right after `:restart`, `R` or a resume** the agent keeps its row in the
+window that started it, which reads `work`, until the next poll lists the new
+process. Only a Claude Code or Codex agent after `:restart` still shows the word
+from before (`idle`, say). On a Claude Code or Codex agent `w` on that row works
+at once: Arbor's own record of the start (the tmux session, pane and process it
+just started, and the conversation it continued) says which agent it is, and the
+stop acts only on that process. On an OpenCode, Grok Build, Antigravity or Muse
+Code agent `w`, `P`, `b`, `u`, `D`, `m` and `d` say it is still starting and
+do nothing; try again in a moment.
 
 ## Diffs in the right pane
 

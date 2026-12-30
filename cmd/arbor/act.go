@@ -270,6 +270,8 @@ func actTarget(r agentsview.HeadlessRow, pane string) (tmuxdesk.Target, string, 
 		return tmuxdesk.Target{}, "", "that row is not an agent of its own; act on its lead"
 	case r.NodeID != "" && !kind.Allows(programs.Reply):
 		return tmuxdesk.Target{}, "", kind.Rule(programs.Reply).Reason
+	case r.StartsAgain:
+		return tmuxdesk.Target{}, "", "that agent is still starting; try again in a moment"
 	case r.Worktree != "" || r.NodeID != "" || r.ProjectID == agentsview.RecentKey:
 		return tmuxdesk.Target{}, "", "that agent is not running in a tmux session"
 	case !kind.Allows(programs.Reply):

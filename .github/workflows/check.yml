@@ -13,7 +13,7 @@ concurrency:
   group: check-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
-# Jobs side by side. "unit" (three parts: rest, app-1, app-2) and "scenarios"
+# Jobs side by side. "unit" (four parts: rest, app-1, app-2, app-3) and "scenarios"
 # run scripts/check.sh --only <part>; with no option it runs all of them (what
 # the local done check does), and all are required checks. "downloads" builds
 # the release archives and installs them with scripts/install.sh in containers
@@ -26,7 +26,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [rest, app-1, app-2]
+        part: [rest, app-1, app-2, app-3]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7

@@ -31,7 +31,7 @@ const (
 	ListAsked      = "asked"              // idle, and its last message ended in a question (a guess)
 	ListWorking    = "working"            //
 	ListIdle       = "idle"               //
-	ListStarting   = "starting"           // started, not listed by Claude Code yet
+	ListStarting   = "starting"           // a start is under way
 	ListPaused     = "paused"             // stopped on purpose; its record stays
 	ListRestart    = "stopped_by_restart" // its process ended with a restart; R or w restores it
 	ListBackground = "background"
@@ -173,7 +173,8 @@ func (l liveRecords) nodeIn(projectID, nodeID string) *tree.Node {
 // of it (the project heading it sits under, its pane, its Listing). names is
 // projectNames of the rows it came from.
 func (m *State) listedRow(rec recordReader, f whoFacts, names map[string]string, r Row) HeadlessRow {
-	h := HeadlessRow{Row: r, ProjectName: names[r.ProjectID], Pane: m.paneOf(r), Listing: m.listingOf(rec, f, r)}
+	h := HeadlessRow{Row: r, ProjectName: names[r.ProjectID], Pane: m.paneOf(r.running()), Listing: m.listingOf(rec, f, r)}
+	h.TmuxName = r.running().TmuxName
 	h.RecordPID, h.RecordStart = m.recordProcess(r)
 	return h
 }

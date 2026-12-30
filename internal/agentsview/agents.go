@@ -49,6 +49,7 @@ const (
 // ClaudePollMsg is the answer to one "list the sessions" call.
 type ClaudePollMsg struct {
 	startsLook    startsLook
+	stopping      map[string]int
 	behind        map[string]BackgroundRun
 	Sessions      []claudecode.Session
 	ClaudeUnknown bool
@@ -388,6 +389,7 @@ func (m *State) pollNow() tea.Cmd {
 		return nil
 	}
 	a.Polling = true
+	m.expectRecorded()
 	lastClaude := slices.Clone(a.Sessions)
 	// Copy what the goroutine needs now. The function below runs later on
 	// another goroutine and must not read the model.
@@ -431,11 +433,10 @@ func (m *State) pollNow() tea.Cmd {
 	reader, askVersion := m.crewReaderNow(), !a.VersionTried // agents_crew.go
 	shown := m.liveOrigins()                                 // the pane shown beside Arbor and its own session (live.go)
 	ownShown := shown                                        // what this Arbor itself shows, to see whether it is still there
-	readOnly := m.readOnly
-	readMarks := m.readOnly && desk != nil // arbor report: no sidebar, so the marks on the panes say it (tmuxdesk MarkedOrigins)
-	recorded := m.recordedPIDs()           // the agent processes the tree recorded (agents_restore.go)
-	recog := m.recogniseSetup()            // what the marks of an agent Arbor started are checked with (agents_outside.go)
-	repair := m.repairSetup()              // the stale records to look for, and what was refused before (agents_repair.go)
+	readMarks := m.readOnly && desk != nil                   // arbor report: no sidebar, so the marks on the panes say it (tmuxdesk MarkedOrigins)
+	recorded := m.recordedPIDs()                             // the agent processes the tree recorded (agents_restore.go)
+	recog := m.recogniseSetup()                              // what the marks of an agent Arbor started are checked with (agents_outside.go)
+	repair := m.repairSetup()                                // the stale records to look for, and what was refused before (agents_repair.go)
 	began := time.Now()
 	mcpOn, mcpGen := mcpHanded(), m.mcpOld.gen // Arbor hands its MCP servers to its agents (mcp_old.go)
 	showWorktrees, knownWorkers := a.ShowWorktrees, workersOf(a.Crews)
@@ -469,11 +470,10 @@ func (m *State) pollNow() tea.Cmd {
 				}
 			}
 		}
+		msg.stopping = stopsUnderWay(ws, psStart)
 		msg.Codex, msg.OpenCode, msg.Basic = askAllPanes(callCtx, desk, ws) // independent of the Claude list
 		listedPanePIDs(callCtx, desk, psStart, &msg.Codex)
-		if !readOnly {
-			msg.startsLook = lookAtStarts(callCtx, desk, ws, psStart)
-		}
+		msg.startsLook = lookAtStarts(callCtx, desk, ws, psStart)
 		applyShown(&msg, shown)
 		proveStarts(callCtx, desk, ws, codexOf, &msg.Codex)
 		proveResumed(callCtx, desk, psStart, leftOf, msg.Codex.Panes, msg.OpenCode.Panes, msg.Basic.Panes)
@@ -663,6 +663,9 @@ func (m *State) handlePoll(msg ClaudePollMsg) tea.Cmd {
 	msg.Sessions = m.withoutDeleted(msg.Sessions, msg.At) // agents_delete.go
 	m.rememberHistory()                                   // the facts about the agents before this poll replaces them (agents_history.go)
 	m.starts.see(msg.startsLook)
+	if msg.stopping != nil {
+		m.starts.stopping = msg.stopping
+	}
 	if msg.Codex.Ok { // a failed tmux call keeps the last answer
 		steadyThroughResize(a.autoCodex, msg.Codex.Panes)
 		a.autoCodex = msg.Codex.Panes
@@ -738,7 +741,9 @@ func (m *State) handlePoll(msg ClaudePollMsg) tea.Cmd {
 		m.notify.reads = msg.asks
 		events = withoutLeftEvents(m.queueAgentEvents(prev, hadPolled), left)
 		crew := m.crewEvents() // a worker newly blocked
-		team = m.takeCutStarts(msg.startsLook)
+		if !m.readOnly {
+			team = m.takeCutStarts(msg.startsLook)
+		}
 		m.recordPendingWorktrees() // a start whose project was held elsewhere, before its project's sync
 		m.host.SyncNodes(msg.At)
 		team = tea.Batch(team, m.syncTeam(msg))
@@ -824,6 +829,7 @@ type Row struct {
 	StartLate bool
 
 	StartsAgain bool
+	standsFor   *Row
 
 	// StartProgram is the program Arbor started the agent with, on a
 	// "starting" row (unlistedRows); the row's program mark follows it.

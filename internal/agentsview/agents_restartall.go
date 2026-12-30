@@ -101,6 +101,9 @@ func (m *State) RestartRows() []RestartRow {
 		switch {
 		case r.NodeID != "": // paused, or stopped by a restart
 			e.NodeRow, e.State, e.Runtime = true, r.State, programs.Shown(r.RecordRuntime) // its own word, cleaned
+			if r.StartsAgain {
+				e.State = StartingState
+			}
 		case r.Worker:
 			e.Worker, e.State, e.LeadKey = true, treeState(r), r.LeadKey
 		case programs.ByRuntime(r.Runtime).Learns(programs.ConversationOwnFolder), programs.ByRuntime(r.Runtime).Learns(programs.ConversationNamed):
