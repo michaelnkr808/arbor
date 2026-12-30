@@ -47,8 +47,9 @@ want() {
 }
 
 app_names='^(Test|Fuzz|Example)'
-app1_letters='ABF-N'
 rest_letters='C-E'
+app1_ends='d-l'
+app1_names="${app_names}[^${rest_letters}].*[${app1_ends}]\$"
 
 start_load="$({ cat /proc/loadavg 2>/dev/null || sysctl -n vm.loadavg 2>/dev/null; } | tr -d '{}' | awk 'NF { print $1; exit }')"
 start_load="${start_load:-0}"
@@ -145,8 +146,8 @@ pkgs="$(go list ./... | grep -v '/internal/scenario$')"
 share=()
 case "$only" in
 rest) pkgs="$(grep -v '/internal/app$' <<<"$pkgs")" ;;
-app-1) pkgs=./internal/app share=(-run "${app_names}[${app1_letters}]") ;;
-app-2) pkgs=./internal/app share=(-skip "${app_names}[${app1_letters}${rest_letters}]") ;;
+app-1) pkgs=./internal/app share=(-run "$app1_names") ;;
+app-2) pkgs=./internal/app share=(-skip "${app_names}[${rest_letters}]|${app1_names}") ;;
 esac
 cores="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)"
 unit_timeout="$(awk -v c="$cores" -v l="$start_load" 'BEGIN { f = l / (c / 2); if (f < 1) f = 1; t = int(25 * f + 0.999); if (t > 60) t = 60; print t }')"
