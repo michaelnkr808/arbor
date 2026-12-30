@@ -131,6 +131,7 @@ type outsideStopMsg struct {
 // outsideResumeMsg is the answer of resuming an adopted agent that was stopped.
 type outsideResumeMsg struct {
 	NodeID  string
+	Name    string
 	Project string
 	// Pane is where it runs now: session, pane and process, with the
 	// process's identity (Host.Identifier).
@@ -252,7 +253,7 @@ func (m *State) startOutsideResume(n *tree.Node) tea.Cmd {
 	job := m.trackStart(key, name, func() tea.Msg {
 		ctx, cancel := context.WithTimeout(tracking.StartAgainContext(tracking.WithLaunched(context.Background(), launched), left), 3*foldTimeout)
 		defer cancel()
-		out := outsideResumeMsg{NodeID: nodeID, Project: project, ClaimKey: key, Held: held, Left: left, Answer: answer}
+		out := outsideResumeMsg{NodeID: nodeID, Name: name, Project: project, ClaimKey: key, Held: held, Left: left, Answer: answer}
 		if err := runs(id, dir); err != nil {
 			out.Err = err
 			return out
@@ -301,7 +302,12 @@ func (m *State) handleOutsideResume(msg outsideResumeMsg) {
 	defer m.releaseStart(msg.ClaimKey) // after the answer is written, under the project's lock (startclaim.go)
 	t := m.host.Tree()
 	n := t.Get(msg.NodeID)
-	if n == nil {
+	if !stillResumed(n, msg.ClaimKey, msg.ClaimKey, msg.Pane) {
+		if msg.Err != nil {
+			m.tellNotResumedUnrecorded(msg.Answer, msg.Name, msg.Err, "", "")
+			return
+		}
+		m.tellResumedUnrecorded(msg.Answer, msg.Name, msg.Pane, false)
 		return
 	}
 	name := agentName(n)

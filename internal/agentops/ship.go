@@ -1047,21 +1047,24 @@ func (m *State) handleResumeDone(msg resumeDoneMsg) {
 		putBack = ". The worktree folder was put back at " + p.Worktree
 		back = " The worktree folder was put back at " + p.Worktree + "."
 	}
+	n := m.host.Tree().Get(p.ChildID)
+	if !stillResumed(n, msg.ClaimKey, msg.ID, msg.Pane) {
+		if msg.Err != nil {
+			m.tellNotResumedUnrecorded(msg.Answer, p.ChildName, msg.Err, putBack, "."+resumeFailedTail(msg.Err))
+			return
+		}
+		m.tellResumedUnrecorded(msg.Answer, p.ChildName, msg.Pane, msg.Rejoined)
+		return
+	}
 	if msg.Err != nil {
-		if n := m.host.Tree().Get(p.ChildID); n != nil {
-			m.startAnswered(n, msg.Err)
-			if m.takeReport(n, msg.Report) {
-				m.host.Persist()
-			}
+		m.startAnswered(n, msg.Err)
+		if m.takeReport(n, msg.Report) {
+			m.host.Persist()
 		}
 		m.tell(msg.Answer, startOutcome(notResumedLead, p.ChildName, msg.Err, 400, putBack, "."+resumeFailedTail(msg.Err)))
 		return
 	}
 	t := m.host.Tree()
-	n := t.Get(p.ChildID)
-	if n == nil {
-		return
-	}
 	if msg.Rejoined {
 		if why := m.rowTakenWhy(n, msg.Pane); why != "" {
 			m.tell(msg.Answer, Outcome{Kind: NotBack, Refusal: ConversationRuns, Lead: notResumedLead, Name: p.ChildName,
