@@ -29,18 +29,17 @@ func (r *frontRig) withAMovingHelper() {
 		}
 		r.bin, r.args, first = bin, "", "mkdir \"$HOME\"/.grok && cp '"+idle+"' \"$HOME\"/.grok/screen\n"
 	}
-	script := filepath.Join(r.t.TempDir(), "moving.sh")
+	dir := r.t.TempDir()
+	if out, err := exec.Command("go", "build", "-o", filepath.Join(dir, "painter"), "./testdata/fakepainter").CombinedOutput(); err != nil {
+		r.t.Fatalf("building the helper: %v %s", err, out)
+	}
+	script := filepath.Join(dir, "moving.sh")
 	body := fmt.Sprintf(`#!/bin/sh
 cd "$HOME" || exit
-%s(
-	n=0
-	while kill -0 $$ && printf '\0337\033[2;%%dH%%d \0338' $((90 + n %% 2 * 10)) $((n %% 10)); do
-		n=$((n + 1))
-		sleep 0.06
-	done
-) &
-exec '%s' "$@"
-`, first, r.bin)
+%[1]smkfifo '%[2]s/frames' || exit
+'%[2]s/painter' < '%[2]s/frames' &
+exec '%[3]s' "$@" > '%[2]s/frames'
+`, first, dir, r.bin)
 	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
 		r.t.Fatal(err)
 	}
