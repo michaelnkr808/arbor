@@ -23,11 +23,19 @@ func (r *cutRig) savedProject() agentsview.ProjectTree {
 
 func (r *cutRig) commandReads(command string) *agentsview.Headless {
 	r.t.Helper()
+	return r.commandReadsAfter(command, func() {})
+}
+
+func (r *cutRig) commandReadsAfter(command string, before func()) *agentsview.Headless {
+	r.t.Helper()
 	desk := tmuxdesk.New()
 	desk.Socket, desk.Getenv = r.socket, r.desk.Getenv
 	saved := r.savedProject()
 	c := agentsview.HeadlessConfig{Project: r.a, Tree: saved.Tree, UserHome: r.userHome, PollEvery: time.Second, Claude: r.client(), Desk: desk,
-		ReadTrees: func() []agentsview.ProjectTree { return []agentsview.ProjectTree{r.savedProject()} }}
+		ReadTrees: func() []agentsview.ProjectTree {
+			before()
+			return []agentsview.ProjectTree{r.savedProject()}
+		}}
 	if command == "list" {
 		c.Trees = []agentsview.ProjectTree{saved}
 	}

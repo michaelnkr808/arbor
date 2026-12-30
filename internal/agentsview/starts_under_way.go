@@ -112,13 +112,14 @@ func (m *State) startsUnderWay() startsAgain {
 			if !n.Paused && !n.AwaitsRestore() {
 				continue
 			}
+			stopping := m.starts.stopping[key] > 1 && m.starts.stopping[key] == tracking.ProcessOf(n).PID
 			if was := recordedOf(n); was.known() {
 				s.ran[was.paneProcess] = true
-				if n.Process.ReplacedPID > 1 {
+				if n.Process.ReplacedPID > 1 || stopping {
 					s.stopped[was] = true
 				}
 			}
-			sessions, panes := m.sessionsOfStart(n, made[n.ID]), m.panesOfStart(n, made[n.ID])
+			sessions, panes := m.sessionsOfStart(n, made[n.ID]), m.panesOfStart(n, made[n.ID], stopping)
 			if ws == nil || len(sessions)+len(panes) == 0 || !ws.RestoreClaimed(tracking.StartClaimKey(n, p.ID)) {
 				continue
 			}
@@ -138,11 +139,12 @@ func (m *State) startsUnderWay() startsAgain {
 }
 
 func (m *State) startUnseen(n *tree.Node) bool {
-	if n.Outside || !tracking.LiveClaim(n) || !programs.ByRuntime(n.AgentRuntime).RecordShowsStart() || !tracking.WrittenAfter(n, m.agents.panesAt) {
+	shows := m.readOnly || programs.ByRuntime(n.AgentRuntime).RecordShowsStart()
+	if n.Outside || !tracking.LiveClaim(n) || !shows || !tracking.WrittenAfter(n, m.agents.panesAt) {
 		return false
 	}
 	now := recordedOf(n)
-	return now.known() && !slices.ContainsFunc(slices.Concat(m.agents.CodexPanes, m.agents.OpenCodePanes, m.agents.BasicPanes), func(p CodexPane) bool {
+	return now.known() && len(m.sessionsOfStart(n, map[string]bool{now.pane: true})) == 0 && !slices.ContainsFunc(slices.Concat(m.agents.CodexPanes, m.agents.OpenCodePanes, m.agents.BasicPanes), func(p CodexPane) bool {
 		return p.PaneID == now.pane && (p.proc <= 1 || p.proc == now.pid)
 	})
 }
@@ -159,12 +161,12 @@ func (m *State) sessionsOfStart(n *tree.Node, made map[string]bool) []string {
 	return own
 }
 
-func (m *State) panesOfStart(n *tree.Node, made map[string]bool) []string {
+func (m *State) panesOfStart(n *tree.Node, made map[string]bool, stopping bool) []string {
 	var own []string
 	for pane := range made {
 		own = append(own, pane)
 	}
-	if was := recordedOf(n); m.starts.recorded[was] {
+	if was := recordedOf(n); was.known() && (stopping || m.starts.recorded[was]) {
 		own = append(own, was.pane)
 	}
 	return own

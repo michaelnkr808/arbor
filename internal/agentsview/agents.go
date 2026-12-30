@@ -49,6 +49,7 @@ const (
 // ClaudePollMsg is the answer to one "list the sessions" call.
 type ClaudePollMsg struct {
 	startsLook    startsLook
+	stopping      map[string]int
 	behind        map[string]BackgroundRun
 	Sessions      []claudecode.Session
 	ClaudeUnknown bool
@@ -469,6 +470,7 @@ func (m *State) pollNow() tea.Cmd {
 				}
 			}
 		}
+		msg.stopping = stopsUnderWay(ws, psStart)
 		msg.Codex, msg.OpenCode, msg.Basic = askAllPanes(callCtx, desk, ws) // independent of the Claude list
 		listedPanePIDs(callCtx, desk, psStart, &msg.Codex)
 		msg.startsLook = lookAtStarts(callCtx, desk, ws, psStart)
@@ -661,6 +663,9 @@ func (m *State) handlePoll(msg ClaudePollMsg) tea.Cmd {
 	msg.Sessions = m.withoutDeleted(msg.Sessions, msg.At) // agents_delete.go
 	m.rememberHistory()                                   // the facts about the agents before this poll replaces them (agents_history.go)
 	m.starts.see(msg.startsLook)
+	if msg.stopping != nil {
+		m.starts.stopping = msg.stopping
+	}
 	if msg.Codex.Ok { // a failed tmux call keeps the last answer
 		steadyThroughResize(a.autoCodex, msg.Codex.Panes)
 		a.autoCodex = msg.Codex.Panes
