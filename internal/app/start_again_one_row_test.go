@@ -2,9 +2,10 @@ package app
 
 import (
 	"fmt"
+	"math/rand"
 	"os"
 	"os/exec"
-	"slices"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -74,7 +75,20 @@ func (r *cutRig) pausedRecord() {
 			r.t.Fatalf("git %v: %v\n%s", args, err, out)
 		}
 	}
+	if !r.k.IsOpenCode() {
+		if err := os.RemoveAll(filepath.Join(r.userHome, ".codex", "sessions")); err != nil {
+			r.t.Fatal(err)
+		}
+		r.conv = ownConversation()
+		n := agentNamed(r.m.tree, "keen")
+		n.ResumeID, n.GivenID = r.conv, r.conv
+		r.keepConversation()
+	}
 	r.recordOf(skipRecord{})
+}
+
+func ownConversation() string {
+	return fmt.Sprintf("0199aaaa-0000-4000-8000-%012d", rand.Int63n(1e12))
 }
 
 func (r *cutRig) running() {
@@ -165,7 +179,7 @@ func TestAResumeRightAfterAPauseHasOneRowUntilTheProgramListsIt(t *testing.T) {
 		r.running()
 		r.pauses()
 		r.beforeTheAnswer(r.presses("w"), func() {
-			r.listing(fakeSession{ID: "c0000009", Name: "other", Cwd: t.TempDir(), Status: "idle", SessionID: cutNewConv})
+			r.listing(fakeSession{ID: "c0000009", Name: "other", Cwd: t.TempDir(), Status: "idle", SessionID: ownConversation()})
 			for range 2 {
 				r.m.agents.Inner().Polling = false
 				r.poll(t)
@@ -181,18 +195,21 @@ func TestAnotherAgentOfTheSameNameKeepsItsRowWhileOneStartsAgain(t *testing.T) {
 		r.pausedRecord()
 		theirs := []string{r.k.Process()}
 		if r.k.IsClaudeCode() {
-			theirs = append(theirs, "--session-id", cutNewConv)
+			theirs = append(theirs, "--session-id", ownConversation())
 		}
 		r.tmux(append([]string{"new-session", "-d", "-s", "keen", "-c", r.a.Path}, theirs...)...)
+		var run, rows []string
+		theirsShown := false
 		r.beforeTheAnswer(r.presses("w"), func() {
 			r.polls(2)
-			var keys []string
+			run = r.agents()
 			for _, row := range r.rowsOfKeen() {
-				keys = append(keys, row.TmuxName+"/"+row.State)
-			}
-			if len(r.agents()) != 2 || len(keys) != 2 || !slices.ContainsFunc(r.rowsOfKeen(), func(row agentsview.Row) bool { return row.NodeID == "" && row.TmuxName == "keen" }) {
-				t.Errorf("%d agents run, rows %q; want the record's row and the other agent's", len(r.agents()), keys)
+				rows = append(rows, row.TmuxName+"/"+row.State)
+				theirsShown = theirsShown || row.NodeID == "" && row.TmuxName == "keen"
 			}
 		})
+		if len(run) != 2 || len(rows) != 2 || !theirsShown {
+			t.Errorf("%d agents run, rows %q; want the record's row and the other agent's; notice %q", len(run), rows, r.m.notice)
+		}
 	})
 }
