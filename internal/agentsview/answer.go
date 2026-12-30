@@ -1200,7 +1200,7 @@ func (m *State) handleAnswerMsg(msg tea.Msg) tea.Cmd {
 		if msg.Err != nil {
 			if errors.Is(msg.Err, tmuxdesk.ErrLeftInBox) { // pasted, not sent: it is in the agent's box
 				a.Sending = nil
-				m.host.SetNotice("The message is sitting unsent in " + name + "'s input box; open the agent to send or clear it")
+				m.host.SetNotice("The message " + leftInBoxSays(name, msg.Err))
 			} else if errors.Is(msg.Err, tmuxdesk.ErrTypedAtShell) || errors.Is(msg.Err, tmuxdesk.ErrEndedWhilePasting) || errors.Is(msg.Err, tmuxdesk.ErrPasteUnknown) {
 				m.giveBackGone(atShellFailure(name, msg.Err), ". Your message stays in the box: copy it from there, or Esc drops it", msg.Box, quiet)
 			} else if errors.Is(msg.Err, tmuxdesk.ErrPasteTried) { // the paste was cut short: it may be in the agent's box; the text is kept for r
@@ -1340,6 +1340,16 @@ func howItLeft(err error) string {
 	return "ended"
 }
 
+func leftInBoxSays(name string, err error) string {
+	switch {
+	case errors.Is(err, tmuxdesk.ErrStoppedInBox):
+		return "was not sent, since " + name + " was stopped before Enter was pressed: continue it first (fg in its pane), then send or clear the text that waits in its input box"
+	case errors.Is(err, tmuxdesk.ErrPaneInMode):
+		return "is sitting unsent in " + name + "'s input box, since its pane is in copy mode: press q there, then send or clear it"
+	}
+	return "is sitting unsent in " + name + "'s input box; open the agent to send or clear it"
+}
+
 func atShellFailure(name string, err error) string {
 	if errors.Is(err, tmuxdesk.ErrTypedAtShell) {
 		return "The message went onto the shell's prompt in " + name + "'s pane, not to the agent, which " + howItLeft(err) + " as it was pasted; clear that line in " + name + "'s pane before pressing Enter there"
@@ -1418,7 +1428,7 @@ func answerFailure(what string, err error) string {
 	case errors.Is(err, tmuxdesk.ErrEndedWhilePasting):
 		return "The agent " + howItLeft(err) + " as the message was pasted, so the shell in its pane may have it; look at that pane and clear its prompt line before pressing Enter there"
 	case errors.Is(err, tmuxdesk.ErrLeftInBox): // before ErrScreenChanged, which it also is
-		return "The message is sitting unsent in the agent's input box; open the agent to send or clear it"
+		return "The message " + leftInBoxSays("the agent", err)
 	case errors.Is(err, tmuxdesk.ErrScreenChanged):
 		return "The screen changed; look again"
 	case errors.Is(err, tmuxdesk.ErrBoxHoldsPaste):

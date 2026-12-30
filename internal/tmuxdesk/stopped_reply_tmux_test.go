@@ -155,3 +155,118 @@ func TestAReplyToAProgramStoppedAsItIsTypedIsNeverSaidToHaveEnded(t *testing.T) 
 		}
 	})
 }
+
+func (f *foundShell) copyModeBefore(nth int) {
+	f.t.Helper()
+	dir, tmux := f.t.TempDir(), f.d.TmuxBin
+	script := fmt.Sprintf(`#!/bin/sh
+case "$*" in
+*"send-keys -t "*)
+	echo key >> '%[1]s/keys'
+	if [ "$(wc -l < '%[1]s/keys')" -eq %[2]d ]; then
+		'%[3]s' "$1" "$2" "$3" copy-mode -t '%[4]s'
+	fi ;;
+esac
+exec '%[3]s' "$@"
+`, dir, nth, tmux, f.pane)
+	f.d.TmuxBin = filepath.Join(dir, "tmux")
+	if err := os.WriteFile(f.d.TmuxBin, []byte(script), 0o755); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func (r *keysRig) interrupt(nth int, why error) {
+	r.t.Helper()
+	if why == ErrPaneInMode {
+		r.copyModeBefore(nth)
+	} else {
+		r.signalAt(nth, "STOP", false)
+	}
+}
+
+func saysWhyItIsInTheBox(t *testing.T, err, why error, pressed bool) {
+	t.Helper()
+	other := ErrStoppedInBox
+	if errors.Is(why, other) {
+		other = ErrPaneInMode
+	}
+	said := map[error]string{ErrStoppedInBox: "was stopped before Enter was pressed and must be continued first (fg in its pane)", ErrPaneInMode: "in copy mode (press q there)"}[why]
+	if !errors.Is(err, why) || errors.Is(err, other) || errors.Is(err, ErrEndedWhilePasting) || errors.Is(err, ErrEnterPressed) != pressed || errors.Is(err, ErrLeftInBox) == pressed || !errors.Is(err, ErrPasteTried) {
+		t.Fatalf("%v, want %v, Enter pressed %v", err, why, pressed)
+	}
+	if text := err.Error(); !strings.Contains(text, said) || strings.Contains(text, "screen changed") || strings.Contains(text, "nothing was typed") {
+		t.Errorf("it says %q, want %q", text, said)
+	}
+}
+
+func TestAReplyLeftInTheBoxSaysTheAgentWasStoppedOrItsPaneIsInCopyMode(t *testing.T) {
+	eachFrontRig(t, func(t *testing.T, r *frontRig) {
+		r.withAMovingHelper()
+		r.d.Timeout, r.d.EnterDelay = 20*time.Second, 200*time.Millisecond
+		agent, dir := r.begin(0)
+		group, err := syscall.Getpgid(agent.PID)
+		if err != nil || group == r.pid {
+			t.Fatalf("group %d of %d: %v", group, agent.PID, err)
+		}
+		t.Cleanup(func() { _ = syscall.Kill(-group, syscall.SIGKILL) })
+		target := Target{PaneID: r.pane, Session: "keen", RecordPID: agent.PID, RecordStart: agent.Start}
+		tmux := r.d.TmuxBin
+		for _, why := range []error{ErrPaneInMode, ErrStoppedInBox} {
+			keys := &keysRig{foundShell: r.foundShell, target: Target{PaneID: r.pane, Session: "keen", PID: agent.PID}, group: group}
+			keys.interrupt(1, why)
+			_, err = r.d.Reply(context.Background(), target, r.k.Program, shortReply)
+			r.d.TmuxBin = tmux
+			saysWhyItIsInTheBox(t, err, why, false)
+			if why == ErrPaneInMode {
+				r.run("send-keys", "-t", r.pane, "-X", "cancel")
+				r.run("send-keys", "-t", r.pane, "Enter")
+				r.waits("took its Enter", func() bool { return strings.Contains(took(t, dir), shortReply) })
+				if r.k.IsOpenCode() {
+					r.run("send-keys", "-t", r.pane, "BSpace")
+				}
+				r.waits("idle again", func() bool {
+					time.Sleep(100 * time.Millisecond)
+					ready, _ := ReplyReadiness(r.run("capture-pane", "-p", "-t", r.pane), r.k.Program)
+					return ready == Ready
+				})
+			}
+		}
+		r.shellStays()
+	})
+}
+
+func TestTextLeftInClaudesBoxSaysTheAgentWasStoppedOrItsPaneIsInCopyMode(t *testing.T) {
+	bin := buildFrames(t)
+	command := []string{slashIdle, "/close", slashMenu, "\r", slashCompleted, "\r", slashRunning}
+	reply := []string{slashIdle, shortReply, strings.Replace(slashPlain, "/close", shortReply, 1), "\r", slashRunning}
+	eachBelow(t, func(t *testing.T, below string) {
+		for _, why := range []error{ErrPaneInMode, ErrStoppedInBox} {
+			for _, c := range []struct {
+				when    string
+				nth     int
+				frames  []string
+				took    string
+				pressed bool
+			}{
+				{"a reply", 1, reply, shortReply, false},
+				{"/close, before Enter", 2, command, "/close", false},
+				{"/close, between the Enters", 3, command, "/close\r", true},
+			} {
+				t.Run(fmt.Sprintf("%s, copy mode %v", c.when, why == ErrPaneInMode), func(t *testing.T) {
+					r := newKeysRig(t, bin, keysAgent{below: below, tick: "1h", frames: c.frames})
+					r.interrupt(c.nth, why)
+					var err error
+					if c.nth == 1 {
+						_, err = r.d.Reply(context.Background(), r.target, ProgramClaude, shortReply)
+					} else {
+						err = r.d.SlashCommand(context.Background(), r.target, "/close")
+					}
+					saysWhyItIsInTheBox(t, err, why, c.pressed)
+					if got := r.took(); got != c.took {
+						t.Errorf("the agent took %q, want %q", got, c.took)
+					}
+				})
+			}
+		}
+	})
+}

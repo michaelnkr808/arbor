@@ -416,10 +416,11 @@ func (s *autopilotSender) SendCommand(ctx context.Context, t autopilot.Target, c
 		}
 		return err
 	}
-	if err = s.afterTyping(ctx, t, err); errors.Is(err, errPasteLeft) {
-		return errCommandLeft
+	after := s.afterTyping(ctx, t, err)
+	if errors.Is(after, errPasteLeft) {
+		return fmt.Errorf("%w: %w", errCommandLeft, err)
 	}
-	return err
+	return after
 }
 
 // ready is the look before anything is typed: Claude idle at its own input
@@ -538,6 +539,12 @@ type maybeSentError struct {
 
 func (e maybeSentError) Error() string {
 	if e.left {
+		for _, why := range []error{tmuxdesk.ErrStoppedInBox, tmuxdesk.ErrPaneInMode} {
+			if errors.Is(e.cause, why) {
+				said, _, _ := strings.Cut(why.Error(), ";")
+				return said + ": " + errPasteLeft.Error()
+			}
+		}
 		return errPasteLeft.Error()
 	}
 	return autopilot.ErrMaybeSent.Error() + ": " + e.cause.Error()

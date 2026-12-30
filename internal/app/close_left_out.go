@@ -50,7 +50,7 @@ func closeLeftOf(name, why string, unsent bool) closeLeft {
 	return l
 }
 
-var closeRemedies = strings.Fields("quit look send clear open answer rename give pick start try wait run end press show Enter if w :autopilot")
+var closeRemedies = strings.Fields("quit look continue send clear open answer rename give pick start try wait run end press show Enter if w :autopilot")
 
 func closeStartsRemedy(s string) bool {
 	word, _, ok := strings.Cut(s, " ")

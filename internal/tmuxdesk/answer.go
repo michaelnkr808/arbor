@@ -1402,7 +1402,7 @@ var ErrEnterPressed = errors.New("Enter was pressed, and the screen did not show
 
 type enterTried struct{ cause error }
 
-func (e enterTried) Error() string   { return ErrEnterPressed.Error() + ": " + e.cause.Error() }
+func (e enterTried) Error() string   { return ErrEnterPressed.Error() + ": " + whyOnly(e.cause) }
 func (e enterTried) Unwrap() []error { return []error{ErrEnterPressed, e.cause} }
 
 var ErrPaneEnded = errors.New("the agent ended while the text went in, and its pane is gone")
@@ -1555,6 +1555,8 @@ func (e closerCause) Error() string { return e.text }
 func (e closerCause) Unwrap() error { return e.kind }
 
 var ErrEndedInBox error = closerCause{"the agent ended with the text in its input box", ErrEndedWhilePasting}
+
+var ErrStoppedInBox error = closerCause{"the agent was stopped before Enter was pressed and must be continued first (fg in its pane)", ErrScreenChanged}
 
 var ErrStoppedAtShell error = closerCause{"the agent was stopped as the text was typed; the text is on the shell's line in its pane", ErrTypedAtShell}
 
@@ -2274,17 +2276,17 @@ func (d *Desk) pasteReply(ctx context.Context, t Target, program, text string, m
 		last = readOpenCodeLook(last).plain()
 	}
 	if !ok {
-		return d.notTaken(ctx, t, guard, last, text, false, leftInBox{ErrScreenChanged})
+		return d.notTaken(ctx, t, guard, last, text, false, ErrScreenChanged)
 	}
 	if err := d.enter(ctx, guard); errors.Is(err, errEnterRefused) {
-		return d.notTaken(ctx, t, guard, last, text, true, d.enterLeft(ctx, t))
+		return d.notTaken(ctx, t, guard, lastRow(last), text, true, ErrScreenChanged)
 	} else if err != nil {
 		return leftInBox{err}
 	}
 	return nil
 }
 
-func (d *Desk) notTaken(ctx context.Context, t Target, g agentGuard, last, text string, seen bool, inBox error) error {
+func (d *Desk) notTaken(ctx context.Context, t Target, g agentGuard, last, text string, seen bool, why error) error {
 	now, err := d.agentNow(ctx, t, g.pid, g.name)
 	atShell := onShellLine(last, text)
 	switch {
@@ -2300,15 +2302,16 @@ func (d *Desk) notTaken(ctx context.Context, t Target, g agentGuard, last, text 
 		return pasteTried{ErrStoppedAtShell}
 	case now.shell && !seen:
 		return pasteTried{ErrStoppedWhileTyping}
+	case now.shell:
+		return leftInBox{ErrStoppedInBox}
+	case why != ErrScreenChanged:
+		return why
+	case seen:
+		if in, err := d.PaneInMode(ctx, t.PaneID); err == nil && in {
+			return leftInBox{ErrPaneInMode}
+		}
 	}
-	return inBox
-}
-
-func (d *Desk) enterLeft(ctx context.Context, t Target) error {
-	if in, err := d.PaneInMode(ctx, t.PaneID); err == nil && in {
-		return leftInBox{ErrPaneInMode}
-	}
-	return leftInBox{ErrScreenChanged}
+	return leftInBox{why}
 }
 
 func (d *Desk) agentGone(ctx context.Context, t Target, pid int, name string) (bool, error) {
@@ -2948,12 +2951,12 @@ func (d *Desk) runTyped(ctx context.Context, t Target, g agentGuard, command str
 	case err != nil:
 		return err
 	case !box.shown:
-		return d.commandLeft(ctx, t, g, command, false, leftInBox{ErrScreenChanged})
+		return d.commandLeft(ctx, t, g, command, false, ErrScreenChanged)
 	case !box.menuOK:
 		return d.commandLeft(ctx, t, g, command, true, ErrCommandMenu)
 	}
 	if err := d.commandEnter(ctx, g); errors.Is(err, errEnterRefused) {
-		return d.commandLeft(ctx, t, g, command, true, d.enterLeft(ctx, t))
+		return d.commandLeft(ctx, t, g, command, true, ErrScreenChanged)
 	} else if err != nil || !box.menu {
 		return err
 	}
@@ -2965,20 +2968,32 @@ func (d *Desk) runTyped(ctx context.Context, t Target, g agentGuard, command str
 	case ran(box):
 		return nil
 	case !box.shown || box.menu:
-		return enterTried{d.commandLeft(ctx, t, g, command, true, ErrScreenChanged)}
+		return d.afterEnter(ctx, t, g, command)
 	}
 	if err := d.commandEnter(ctx, g); errors.Is(err, errEnterRefused) {
-		return enterTried{d.commandLeft(ctx, t, g, command, true, ErrScreenChanged)}
+		return d.afterEnter(ctx, t, g, command)
 	} else if err != nil {
 		return enterTried{err}
 	}
 	return nil
 }
 
-func (d *Desk) commandLeft(ctx context.Context, t Target, g agentGuard, command string, seen bool, inBox error) error {
+func (d *Desk) commandLeft(ctx context.Context, t Target, g agentGuard, command string, seen bool, why error) error {
 	screen, _ := d.CapturePaneByID(ctx, t.PaneID, answerLines)
+	return d.notTaken(ctx, t, g, lastRow(screen), command, seen, why)
+}
+
+func lastRow(screen string) string {
 	rows := strings.Split(strings.TrimRight(screen, " \n"), "\n")
-	return d.notTaken(ctx, t, g, rows[len(rows)-1], command, seen, inBox)
+	return rows[len(rows)-1]
+}
+
+func (d *Desk) afterEnter(ctx context.Context, t Target, g agentGuard, command string) error {
+	err := d.commandLeft(ctx, t, g, command, true, ErrScreenChanged)
+	if left := (leftInBox{}); errors.As(err, &left) {
+		err = left.cause
+	}
+	return enterTried{err}
 }
 
 func (d *Desk) commandLook(ctx context.Context, pane, command string, done func(commandScreen) bool) (commandScreen, error) {

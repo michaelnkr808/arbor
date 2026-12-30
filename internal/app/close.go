@@ -1140,7 +1140,8 @@ func (m *Model) closeUpdateOne(r *closeState, msg tea.Msg) (tea.Cmd, bool) {
 			// A close that ended meanwhile (cancelled): its command gave its
 			// claim back. Only "/close" left in a box is still worth a word.
 			if r.phase == closeNone && (errors.Is(msg.err, errCommandLeft) || errors.Is(msg.err, errCommandMenuLeft)) {
-				m.notice = "/close was left in " + common.CleanLine(msg.name, 30) + "'s input box without Enter; clear the box (or send it yourself)"
+				name := common.CleanLine(msg.name, 30)
+				m.notice = closeLeftWhy(name, "/close", msg.err, "/close was left in "+name+"'s input box without Enter; clear the box (or send it yourself)")
 			}
 			return nil, true
 		}
@@ -1179,9 +1180,9 @@ func (m *Model) closeUpdateOne(r *closeState, msg tea.Msg) (tea.Cmd, bool) {
 			m.notice = "Not closed: Claude's command menu in " + name + " does not put /close first, so Arbor did not press Enter; /close is left in its input box: clear it (is /close a command there?)"
 			return release, true
 		case errors.Is(msg.err, errCommandLeft):
-			_ = m.closeLog(r, "Close of "+common.Quoted(r.shown())+" stopped: /close was left in its box without Enter")
+			_ = m.closeLog(r, "Close of "+common.Quoted(r.shown())+" stopped: "+closeLeftWhy("it", "/close", msg.err, "/close was left in its box without Enter"))
 			release := m.closeClear(r)
-			m.notice = "Not closed: /close was left in " + name + "'s input box without Enter (the screen changed after it went in); send it yourself or clear the box. Arbor restarts nothing"
+			m.notice = "Not closed: " + closeLeftWhy(name, "/close", msg.err, "/close was left in "+name+"'s input box without Enter (the screen changed after it went in); send it yourself or clear the box") + ". Arbor restarts nothing"
 			return release, true
 		case errors.Is(msg.err, tmuxdesk.ErrPaneEnded):
 			ended := "ended while " + what + " went in, and its pane is gone: nothing is running there"
@@ -1192,10 +1193,10 @@ func (m *Model) closeUpdateOne(r *closeState, msg tea.Msg) (tea.Cmd, bool) {
 			return release, true
 		case errors.Is(msg.err, autopilot.ErrMaybeSent) && closePastedUnseen(msg.err):
 			went := r.ritual.went()
-			_ = m.closeLog(r, "Close of "+common.Quoted(r.shown())+" stopped: "+what+" was "+went+", but Arbor could not see it in its box, so Enter was not pressed")
+			_ = m.closeLog(r, "Close of "+common.Quoted(r.shown())+" stopped: "+closeLeftWhy("it", what, msg.err, what+" was "+went+", but Arbor could not see it in its box, so Enter was not pressed"))
 			r.maybeSent = true
 			release := m.closeClear(r)
-			m.notice = "Not closed: " + what + " was " + went + " into " + name + "'s input box, but Arbor could not see it there, so it did not press Enter. Look at " + name + "'s pane (send it yourself or clear the box) before you close it again; Arbor restarts nothing"
+			m.notice = "Not closed: " + closeLeftWhy(name, what, msg.err, what+" was "+went+" into "+name+"'s input box, but Arbor could not see it there, so it did not press Enter. Look at "+name+"'s pane (send it yourself or clear the box) before you close it again; Arbor restarts nothing")
 			return release, true
 		case errors.Is(msg.err, autopilot.ErrMaybeSent):
 			_ = m.closeLog(r, "Close of "+common.Quoted(r.shown())+" stopped: "+what+" may have been typed, and "+closeMaybeWhy(msg.err))
@@ -1345,7 +1346,7 @@ func (m *Model) closeUpdateOne(r *closeState, msg tea.Msg) (tea.Cmd, bool) {
 			r.lastTry = m.oneNow()
 			if errors.Is(msg.err, errPasteLeft) && !r.saidLeft {
 				r.saidLeft = true
-				m.notice = "Arbor's first message for " + name + " was left in its input box without Enter; send it yourself or clear the box"
+				m.notice = closeLeftWhy(name, "Arbor's first message", msg.err, "Arbor's first message for "+name+" was left in its input box without Enter; send it yourself or clear the box")
 			}
 			return nil, true
 		}

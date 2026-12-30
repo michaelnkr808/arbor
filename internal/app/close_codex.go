@@ -308,6 +308,16 @@ func closePastedUnseen(err error) bool {
 	return errors.Is(err, tmuxdesk.ErrLeftInBox) && (errors.Is(err, tmuxdesk.ErrScreenChanged) || errors.Is(err, tmuxdesk.ErrPaneInMode))
 }
 
+func closeLeftWhy(name, what string, err error, otherwise string) string {
+	switch {
+	case errors.Is(err, tmuxdesk.ErrStoppedInBox):
+		return name + " was stopped before Arbor pressed Enter; continue it first (fg in its pane), then send " + what + ", which waits in its input box, or clear the box"
+	case errors.Is(err, tmuxdesk.ErrPaneInMode):
+		return what + " was left in " + name + "'s input box without Enter (its pane is in copy mode); press q there, then send it yourself or clear the box"
+	}
+	return otherwise
+}
+
 func closeMaybeWhy(err error) string {
 	const running = "may be running there: "
 	var failed *tmuxdesk.Error
@@ -319,6 +329,10 @@ func closeMaybeWhy(err error) string {
 		return "Arbor pressed Enter, but the agent ended, and it is on the shell's line in its pane"
 	case pressed && errors.Is(err, tmuxdesk.ErrEndedWhilePasting):
 		return "Arbor pressed Enter, but the agent ended before the screen showed whether it ran"
+	case pressed && errors.Is(err, tmuxdesk.ErrStoppedInBox):
+		return "Arbor pressed Enter, but the agent was stopped before the screen showed whether it ran; continue it first (fg in its pane)"
+	case pressed && errors.Is(err, tmuxdesk.ErrPaneInMode):
+		return "Arbor pressed Enter, but its pane went into copy mode before the screen showed whether it ran; press q there"
 	case pressed && errors.Is(err, tmuxdesk.ErrPasteUnknown):
 		return "Arbor pressed Enter, but could not tell whether the agent still ran after that"
 	case errors.Is(err, tmuxdesk.ErrStoppedAtShell):

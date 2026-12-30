@@ -92,6 +92,8 @@ var heldWhys = []struct {
 	why string
 	err error
 }{
+	{"the agent was stopped before Enter; it waits in the input box", tmuxdesk.ErrStoppedInBox},
+	{"the pane went into copy mode before Enter; it waits in the input box", tmuxdesk.ErrPaneInMode},
 	{"the agent was stopped as it was pasted; it is on the shell's prompt", tmuxdesk.ErrStoppedAtShell},
 	{"the agent was stopped as it was pasted; the shell may have it", tmuxdesk.ErrStoppedWhileTyping},
 	{"the agent ended as it was pasted; it is on the shell's prompt", tmuxdesk.ErrTypedAtShell},
@@ -119,6 +121,8 @@ func heldWhyErr(why string) error {
 
 func heldNotSent(name string, err error) string {
 	switch {
+	case errors.Is(err, tmuxdesk.ErrStoppedInBox), errors.Is(err, tmuxdesk.ErrPaneInMode):
+		return leftInBoxSays(name, err)
 	case errors.Is(err, tmuxdesk.ErrTypedAtShell):
 		return "went onto the shell's prompt in " + name + "'s pane, not to the agent, which " + howItLeft(err) + " as it was pasted: clear that line in " + name + "'s pane before pressing Enter there"
 	case errors.Is(err, tmuxdesk.ErrEndedWhilePasting):
