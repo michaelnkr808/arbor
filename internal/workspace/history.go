@@ -88,9 +88,14 @@ func (w *Workspace) AppendHistoryOnce(rec HistoryRecord, since time.Time) (writt
 		return true, w.AppendHistory(rec)
 	}
 	defer lock.Release()
-	recs, err := w.ReadHistory(w.historyDay(rec))
+	day, err := time.Parse(DayLayout, w.historyDay(rec))
 	if err != nil {
 		return true, w.AppendHistory(rec)
+	}
+	var recs []HistoryRecord
+	for n := -1; n <= 1; n++ {
+		near, _ := w.ReadHistory(day.AddDate(0, 0, n).Format(DayLayout))
+		recs = append(recs, near...)
 	}
 	want := rec.clean()
 	for _, r := range recs {
