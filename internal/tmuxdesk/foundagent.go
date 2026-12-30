@@ -113,6 +113,7 @@ func (d *Desk) agentAt(ctx context.Context, pane string, panePID int, k programs
 			}
 		}
 	}
+	missed = slices.DeleteFunc(missed, func(pid int) bool { return pid == panePID })
 	none := func(why string) (readingAgent, string, error) {
 		return readingAgent{unread: d.anyRuns(ctx, missed)}, why, nil
 	}

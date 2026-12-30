@@ -910,6 +910,8 @@ func (d *Desk) PanePID(ctx context.Context, paneID string) (int, error) {
 	return ParsePanePID(out, paneID)
 }
 
+var errNoPaneProcess = errors.New("tmux did not say which process runs in the pane")
+
 func ParsePanePID(out, paneID string) (int, error) {
 	id, pid, _ := strings.Cut(strings.TrimSpace(out), "\t")
 	if paneID != "" && id != paneID || !paneIDPattern.MatchString(id) {
@@ -917,7 +919,7 @@ func ParsePanePID(out, paneID string) (int, error) {
 	}
 	n, err := strconv.Atoi(pid)
 	if err != nil || n <= 1 {
-		return 0, errors.New("tmux did not say which process runs in the pane")
+		return 0, errNoPaneProcess
 	}
 	return n, nil
 }
