@@ -824,7 +824,7 @@ type Row struct {
 	StartLate bool
 
 	StartsAgain bool
-	asksAs      string
+	standsFor   *Row
 
 	// StartProgram is the program Arbor started the agent with, on a
 	// "starting" row (unlistedRows); the row's program mark follows it.

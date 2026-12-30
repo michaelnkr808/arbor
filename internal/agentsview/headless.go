@@ -1,7 +1,6 @@
 package agentsview
 
 import (
-	"cmp"
 	"errors"
 	"strings"
 	"sync"
@@ -218,7 +217,7 @@ func (h *Headless) Rows() []HeadlessRow {
 			r.Label = st.LabelOf(r.Key)
 		}
 		hr := st.listedRow(rec, facts, names, r)
-		if id := cmp.Or(r.asksAs, r.ident()); id != r.Key {
+		if id := r.running().ident(); id != r.Key {
 			hr.Ident = id
 		}
 		if isAgentRow(r) {
