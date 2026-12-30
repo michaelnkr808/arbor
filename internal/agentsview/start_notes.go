@@ -50,6 +50,7 @@ type startBook struct {
 	marked   map[string]tracking.Pane
 	running  map[string]workspace.StartNote
 	recorded map[recordedAgent]bool
+	before   map[string]recordedAgent
 	after    []tea.Cmd
 	owed     []workspace.StartNote
 	greeted  map[string]time.Time

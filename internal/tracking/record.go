@@ -65,6 +65,10 @@ func WriteStarted(n *tree.Node, w Written, listed Proc, learn bool) {
 	}
 }
 
+func WrittenAfter(n *tree.Node, polledAt time.Time) bool {
+	return n.Process.ProcAt > 0 && !polledAt.IsZero() && time.UnixMilli(n.Process.ProcAt).After(polledAt)
+}
+
 func LearnsAtStart(first, listed Proc, conv, startConv string, qualifying int) bool {
 	return listed.Known() && listed.PID != first.PID && qualifying == 1 && (startConv == "" || conv == startConv)
 }

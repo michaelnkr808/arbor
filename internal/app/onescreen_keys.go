@@ -430,6 +430,10 @@ func (m *Model) oneOnAgent(row agentsview.Row, what string, act func()) {
 			m.notice = tracking.UnknownIdentityWords + "; " + what + " did nothing"
 			return
 		}
+		if why := m.agents.StartingWhy(row, what); id == "" && why != "" {
+			m.notice = why
+			return
+		}
 		if why := programRefusal(row, what); id == "" && why != "" {
 			m.notice = why
 			return

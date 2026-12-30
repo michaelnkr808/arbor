@@ -247,6 +247,7 @@ type Kind struct {
 	shows         bool
 	background    bool
 	cardOnly      bool
+	recordStarts  bool
 	skipFlag      string
 	promptFlag    string
 	process       string
@@ -276,6 +277,8 @@ func (k Kind) AnswersCardOnly() bool { return k.Known() && k.cardOnly }
 func (k Kind) ShowsBeside() bool { return k.Known() && k.shows }
 
 func (k Kind) MovesToBackground() bool { return k.Known() && k.background }
+
+func (k Kind) RecordShowsStart() bool { return k.Known() && k.recordStarts }
 
 func (k Kind) SkipFlag() string { return k.skipFlag }
 
@@ -573,7 +576,7 @@ var codex = Kind{
 // does not ask before it acts.
 var openCode = Kind{
 	ID: IDOpenCode, Runtime: "opencode", Program: "opencode", Name: "OpenCode",
-	Mark: "▢", Letter: "O", shows: true,
+	Mark: "▢", Letter: "O", shows: true, recordStarts: true,
 	AsksByDefault: false,
 	OwnMode:       "does not ask",
 	Warning:       "OpenCode does not ask before it edits files or runs commands",
@@ -643,7 +646,7 @@ var openCode = Kind{
 
 var grok = Kind{
 	ID: IDGrok, Runtime: "grok", Program: "grok", Name: "Grok Build",
-	Mark: "✕", Letter: "G", shows: true, cardOnly: true,
+	Mark: "✕", Letter: "G", shows: true, cardOnly: true, recordStarts: true,
 	AsksByDefault: true,
 	OwnMode:       "its own mode (auto-review)",
 	DefaultMayRun: true,
@@ -720,7 +723,7 @@ var grok = Kind{
 
 var antigravity = Kind{
 	ID: IDAntigravity, Runtime: "agy", Program: "agy", Name: "Antigravity",
-	Mark: "✦", Letter: "A", shows: true,
+	Mark: "✦", Letter: "A", shows: true, recordStarts: true,
 	AsksByDefault: true,
 	OwnMode:       "edits without asking",
 	OwnModeMore:   "and may run commands it considers safe",
@@ -779,7 +782,7 @@ var antigravity = Kind{
 
 var muse = Kind{
 	ID: IDMuse, Runtime: "muse", Program: "muse", Name: "Muse Code",
-	Mark: "❖", Letter: "M", shows: true,
+	Mark: "❖", Letter: "M", shows: true, recordStarts: true,
 	BriefTool:     "arbor_brief",
 	AsksByDefault: true,
 	OwnMode:       "its own mode (auto-review)",

@@ -162,6 +162,7 @@ type agentsState struct {
 	// PanesUnread is set while tmux could not list the panes, which is the
 	// list of every other program's agents: the rows are from the last one.
 	PanesUnread bool
+	panesAt     time.Time
 
 	Sessions []claudecode.Session    // the last list that worked
 	Groups   map[string]SessionGroup // project of each session, by id (the folders' answer with the m filings applied, see refile)
@@ -681,6 +682,9 @@ func (m *State) handlePoll(msg ClaudePollMsg) tea.Cmd {
 	a.ClaudeUnknown = msg.ClaudeUnknown
 	a.ClaudeListFailed = msg.Err != nil
 	a.PanesUnread = !msg.Codex.Ok || !msg.OpenCode.Ok || !msg.Basic.Ok
+	if !a.PanesUnread {
+		a.panesAt = msg.At
+	}
 	var events []common.AgentEvent // what happened this poll, given to the listeners at the end
 	var team tea.Cmd               // the team files' model questions (agents_team.go)
 	switch {
@@ -891,7 +895,7 @@ func (m *State) agentRowsWith(honorFolds bool) []Row {
 		}
 	}
 	for _, p := range m.host.ProjectTrees() { // every project's paused and stopped agents, under that project
-		if rows := withoutListed(p, arborRows(p), byGroup[p.ID], f.ix); len(rows) > 0 {
+		if rows := withoutListed(p, again.withUnseen(p, arborRows(p)), byGroup[p.ID], f.ix); len(rows) > 0 {
 			m.markBehind(p, rows)
 			for i := range rows {
 				again.drawOn(&rows[i])
@@ -1045,16 +1049,20 @@ func arborRows(p ProjectTree) []Row {
 			continue
 		}
 		if p.Undecided[n.ID] {
-			rows = append(rows, Row{
-				AgentRow:      ui.AgentRow{Name: arborRowName(n), State: LookingWords, Dim: true, Mark: recordMark(n)},
-				Key:           NodeRowKey(p.ID, n.ID),
-				NodeID:        n.ID,
-				ProjectID:     p.ID,
-				RecordRuntime: n.AgentRuntime,
-			})
+			rows = append(rows, recordRow(p, n, LookingWords))
 		}
 	}
 	return rows
+}
+
+func recordRow(p ProjectTree, n *tree.Node, state string) Row {
+	return Row{
+		AgentRow:      ui.AgentRow{Name: arborRowName(n), State: state, Dim: true, Mark: recordMark(n)},
+		Key:           NodeRowKey(p.ID, n.ID),
+		NodeID:        n.ID,
+		ProjectID:     p.ID,
+		RecordRuntime: n.AgentRuntime,
+	}
 }
 
 // recordMark is the faint word after a paused or stopped record's name: the

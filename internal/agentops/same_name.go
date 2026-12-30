@@ -55,7 +55,7 @@ func (m *State) nameLeft(project, key string, pid int, polledAt time.Time) bool 
 		if n.Type != tree.NodeAgent || !n.Kept || agentKey(n) != key {
 			continue
 		}
-		if n.Paused || n.StoppedByRestart || n.Process.TmuxPID == pid || writtenAfter(n, polledAt) || m.book().stopping[n.ID] || m.startClaimed(n, project) {
+		if n.Paused || n.StoppedByRestart || n.Process.TmuxPID == pid || tracking.WrittenAfter(n, polledAt) || m.book().stopping[n.ID] || m.startClaimed(n, project) {
 			return false
 		}
 		left = left || n.Process.TmuxPID > 1
@@ -65,10 +65,6 @@ func (m *State) nameLeft(project, key string, pid int, polledAt time.Time) bool 
 
 func recordsNothing(n *tree.Node) bool {
 	return !n.Kept && !n.Outside && n.Process.TmuxSession == ""
-}
-
-func writtenAfter(n *tree.Node, polledAt time.Time) bool {
-	return n.Process.ProcAt > 0 && !polledAt.IsZero() && time.UnixMilli(n.Process.ProcAt).After(polledAt)
 }
 
 func (m *State) nameTaken(project string, n *tree.Node, r tracking.SyncRecord, e AgentEntry) bool {

@@ -763,7 +763,7 @@ func (m *State) syncRecord(project string, n *tree.Node, polledAt time.Time) tra
 	// A process written after the poll began (a start, R, :restart, :close
 	// meanwhile) is one the poll could not have listed: the poll says
 	// nothing about it.
-	r.WrittenAfterPoll = writtenAfter(n, polledAt)
+	r.WrittenAfterPoll = tracking.WrittenAfter(n, polledAt)
 	r.SeenAlive = m.book().seenAlive[n.ID]
 	seen, have := m.book().seenServer[n.ID]
 	now, known := m.host.TmuxServer()

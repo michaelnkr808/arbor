@@ -272,6 +272,15 @@ func (m *State) DiffScroll(lines int) bool {
 	return true
 }
 
+func (m *State) noFolderYet() string {
+	if row, ok := m.CursorRow(); ok {
+		if why := m.StartingWhy(row, "D"); why != "" {
+			return why
+		}
+	}
+	return "Arbor doesn't know which folder that agent works in yet"
+}
+
 // agentsDiff is D in the Agents view.
 func (m *State) agentsDiff() tea.Cmd {
 	key := m.diffShownKey()
@@ -295,7 +304,7 @@ func (m *State) cycleDiff(key string) tea.Cmd {
 			m.host.SetNotice(why)
 			return nil
 		}
-		m.host.SetNotice("Arbor doesn't know which folder that agent works in yet")
+		m.host.SetNotice(m.noFolderYet())
 		return nil
 	}
 	d := &m.agents.Diff
@@ -448,7 +457,7 @@ func (m *State) cycleOutsideDiff(key string, info tree.BranchInfo) tea.Cmd {
 		cur = d.Mode
 	}
 	if !filepath.IsAbs(info.ClaudeCwd) {
-		m.host.SetNotice("Arbor doesn't know which folder that agent works in yet")
+		m.host.SetNotice(m.noFolderYet())
 		return nil
 	}
 	next := diffHead
