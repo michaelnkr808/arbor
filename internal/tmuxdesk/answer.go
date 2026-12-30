@@ -1611,7 +1611,7 @@ func (d *Desk) checkTarget(ctx context.Context, t Target, k programs.Kind) error
 
 func (d *Desk) checkedAgent(ctx context.Context, t Target, k programs.Kind) (pid int, current string, err error) {
 	if pid, current, err = d.agentIn(ctx, t, k); err == nil {
-		err = d.readsKeys(ctx, t, k, pid)
+		_, err = d.readsKeys(ctx, t, k, pid)
 	}
 	if err != nil {
 		return 0, "", err
@@ -2216,7 +2216,7 @@ func (d *Desk) pasteReply(ctx context.Context, t Target, program, text string, m
 			return ErrBoxNotEmpty
 		}
 	}
-	if err := d.readsKeys(ctx, t, k, pid); err != nil {
+	if pid, err = d.readsKeys(ctx, t, k, pid); err != nil {
 		return err
 	}
 	if f, ok := ctx.Value(beforePasteKey{}).(func() error); ok && f != nil {
