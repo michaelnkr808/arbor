@@ -86,6 +86,8 @@ func (m *State) filingRefusal(row Row, ok bool) string {
 		return "That agent has finished"
 	case row.NodeID != "" && !rowKind(row).Known():
 		return rowKind(row).Rule(programs.Pause).Reason
+	case row.StartsAgain:
+		return m.StartingWhy(row, "m")
 	case row.Worker || row.WorkersGroup || row.FinishedGroup || row.TmuxName == "" && row.Session == nil:
 		return "m files an agent that runs in tmux; this row is not one"
 	case row.TmuxName == "":

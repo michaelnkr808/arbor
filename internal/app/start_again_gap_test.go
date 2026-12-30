@@ -100,15 +100,19 @@ func TestKeysRightAfterAStartAnswersSayItIsStillStarting(t *testing.T) {
 		if r.k.RecordShowsStart() != r.rowsOfKeen()[0].StartsAgain {
 			t.Fatalf("the record's row stands: %v, and the programs table says %v", r.rowsOfKeen()[0].StartsAgain, r.k.RecordShowsStart())
 		}
-		if !r.k.RecordShowsStart() {
-			return
-		}
-		for _, key := range []string{"w", "P", "b", "u"} {
+		for _, key := range []string{"w", "P", "b", "u", "D", "m"} {
 			r.pointed()
 			r.m.notice = ""
 			press(r.m, key)
-			if want := agentsview.StartingWords("keen", key, false); r.m.notice != want {
+			if want := agentsview.StartingWords("keen", key, false); r.k.RecordShowsStart() && r.m.notice != want {
 				t.Errorf("%s says %q, want %q", key, r.m.notice, want)
+			}
+			if strings.Contains(r.m.notice, "has no record of that agent") {
+				t.Errorf("%s says %q", key, r.m.notice)
+			}
+			if !r.k.RecordShowsStart() {
+				press(r.m, "esc")
+				continue
 			}
 			if r.m.tv.ConfirmOpen() || strings.Contains(oneScreenText(r.m), "y/n") {
 				t.Errorf("%s asks something about an agent no look has seen", key)
