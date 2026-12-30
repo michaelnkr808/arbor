@@ -18,16 +18,29 @@ func (d *Desk) readsKeys(ctx context.Context, t Target, k programs.Kind, pid int
 		if holds, stopped, err := d.holdsTerminal(ctx, pid, t.PaneID); err == nil && holds && stopped {
 			return 0, ErrStoppedInFront
 		}
-	} else if d.ReadJob != nil && d.ReadArgv != nil && d.ReadProcessTable != nil {
-		if own, err := d.PanePID(ctx, t.PaneID); err == nil {
-			if at, _, err := d.agentAt(ctx, t.PaneID, own, k); err == nil && at.stopped {
-				return 0, ErrStoppedInFront
-			} else if err == nil {
-				pid = at.pid
-			}
+	} else {
+		at := d.readerIn(ctx, t.PaneID, k)
+		if at.stopped {
+			return 0, ErrStoppedInFront
 		}
+		pid = at.pid
 	}
 	return pid, d.recordInFront(ctx, t)
+}
+
+func (d *Desk) readerIn(ctx context.Context, pane string, k programs.Kind) readingAgent {
+	if d.ReadJob == nil || d.ReadArgv == nil || d.ReadProcessTable == nil {
+		return readingAgent{}
+	}
+	own, err := d.PanePID(ctx, pane)
+	if err != nil {
+		return readingAgent{}
+	}
+	at, _, err := d.agentAt(ctx, pane, own, k)
+	if err != nil {
+		return readingAgent{}
+	}
+	return at
 }
 
 func (d *Desk) recordInFront(ctx context.Context, t Target) error {
