@@ -6,6 +6,7 @@ import (
 
 	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
+	"github.com/michaelnkr808/arbor/internal/tree"
 )
 
 type OutcomeKind int
@@ -44,6 +45,14 @@ type Outcome struct {
 	Name    string
 	Reason  string
 	Tail    string
+	Moved   string
+}
+
+func (o Outcome) recordAt(asked string, n *tree.Node) Outcome {
+	if n.ID != asked {
+		o.Moved = n.ID
+	}
+	return o
 }
 
 func (o Outcome) Sentence() string { return o.Lead + o.named() + o.Tail }
