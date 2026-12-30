@@ -87,7 +87,11 @@ func (f *FirstMessage) Settle() {
 }
 
 func (f *FirstMessage) stay() bool {
-	if f.token == "" || f.left == nil || f.ws.KeepStartFirst(f.token) != nil {
+	return f.token != "" && f.ws.KeepStartFirst(f.token) == nil && f.leave()
+}
+
+func (f *FirstMessage) leave() bool {
+	if f == nil || f.token == "" || f.left == nil {
 		return false
 	}
 	f.stays = true
@@ -237,7 +241,9 @@ func (m *State) dropOlderFirst(projects, names []string, text string) {
 
 func (m *State) typeFirst(ctx context.Context, f *FirstMessage, session string) error {
 	err := m.typeCodexPrompt(f.Before(ctx), session, cmp.Or(f.typed, f.text))
-	if ctx.Err() != context.Canceled {
+	if ctx.Err() == context.Canceled {
+		f.leave()
+	} else {
 		err = m.holdFirst(f, cmp.Or(f.typed, f.text), err)
 		f.Settle()
 	}

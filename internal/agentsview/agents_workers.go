@@ -202,6 +202,7 @@ func (m *State) finishWorker(msg AgentStartedMsg) tea.Cmd {
 			_ = msg.first.Going()
 			err := ws.PostMail(workspace.MailMessage{ID: workspace.NewHeldID(), Project: msg.ProjectID, To: msg.Name, From: w.Parent, Text: workspace.WorkerTaskText(w.Parent, w.Task), At: now.UTC(), Pane: pane, PanePID: pid})
 			if err != nil {
+				msg.first.leave()
 				problems = append(problems, "its task was not queued as its first message ("+common.CleanLine(err.Error(), 80)+")")
 			} else {
 				msg.first.Settle()

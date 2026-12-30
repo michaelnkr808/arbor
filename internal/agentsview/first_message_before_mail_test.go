@@ -210,3 +210,28 @@ func TestAFirstMessageSaysWhatWaitsAheadOfIt(t *testing.T) {
 		}
 	}
 }
+
+func TestAFirstMessageWhoseTypingWasCalledOffIsOfferedAtOnce(t *testing.T) {
+	r := newCutStart(t, programs.ByID(programs.IDCodex))
+	n := r.stopped(t, "keen")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	r.s.SetCodexPromptTyper(func(context.Context, string, string) error {
+		cancel()
+		return ctx.Err()
+	})
+	if _, err := r.s.StartCodexFresh(ctx, r.alpha.Path, "keen", false, "", "Read your brief."); err != nil {
+		t.Fatal(err)
+	}
+	panes, err := r.s.desk.MarkedPanes(context.Background())
+	if err != nil || len(panes.Panes) != 1 {
+		t.Fatalf("%v, panes %+v", err, panes.Panes)
+	}
+	for _, p := range panes.Panes {
+		n.Paused, n.Process.TmuxPane, n.Process.TmuxPID = false, p.Pane, p.PID
+	}
+	r.heal(t)
+	if b := r.box(t, r.s); !strings.Contains(b.Input.Value(), "Read your brief.") {
+		t.Errorf("r opens %q", b.Input.Value())
+	}
+}
