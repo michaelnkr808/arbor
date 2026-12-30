@@ -1479,18 +1479,18 @@ func (d *Desk) answerKey(ctx context.Context, t Target, g agentGuard, key string
 	case err != nil:
 		return sendTried{err}
 	case refused:
-		return d.whyRefused(ctx, t)
+		return d.whyRefused(ctx, t, programs.ByProgram(ProgramClaude))
 	}
 	return nil
 }
 
 const keyRefused = "arbor-key-refused-"
 
-func (d *Desk) whyRefused(ctx context.Context, t Target) error {
+func (d *Desk) whyRefused(ctx context.Context, t Target, k programs.Kind) error {
 	if in, err := d.PaneInMode(ctx, t.PaneID); err == nil && in {
 		return ErrPaneInMode
 	}
-	if err := d.checkTarget(ctx, t, programs.ByProgram(ProgramClaude)); err != nil {
+	if err := d.checkTarget(ctx, t, k); err != nil {
 		return err
 	}
 	return ErrProcessUnread
@@ -2664,9 +2664,9 @@ var errEnterRefused = errors.New("the pane changed before Enter; Enter was not p
 var ErrPasteUnknown = errors.New("Arbor could not tell whether the agent was still running after the paste; the text may be in its box or on the shell's line in its pane")
 
 type agentGuard struct {
-	pane, token, name string
-	pid               int
-	load, look, front bool
+	pane, token, name, also  string
+	pid                      int
+	load, look, front, typed bool
 }
 
 var safeName = regexp.MustCompile(`^[A-Za-z0-9._+-]{1,64}$`)
@@ -2681,6 +2681,9 @@ func (g agentGuard) args(then, refused string, lines bool) []string {
 		alive = "set -- $(ps -o stat= -p " + strconv.Itoa(g.pid) + "); case \"$1\" in [TZ]*) false ;; *+*) ;; *) false ;; esac"
 	} else {
 		cond = "#{&&:#{==:#{" + pasteCheck + "}," + g.token + "|" + pasteState + "}," + cond + "}"
+	}
+	if g.also != "" {
+		cond = "#{&&:" + cond + "," + g.also + "}"
 	}
 	if safeName.MatchString(g.name) {
 		cond = "#{&&:" + cond + ",#{==:#{pane_current_command}," + g.name + "}}"
@@ -2707,7 +2710,11 @@ func (d *Desk) press(ctx context.Context, g agentGuard, keys, refusal string) (r
 // load-buffer's standard input. A failed call deletes the buffer.
 func (d *Desk) paste(ctx context.Context, g agentGuard, text string) error {
 	buffer := g.token
-	guarded := g.args("paste-buffer -p -d -b "+buffer+" -t "+g.pane, "delete-buffer -b "+buffer+" ; display-message -p "+pasteRefused, strings.Contains(text, "\n"))
+	how := "-p -d"
+	if g.typed {
+		how = "-d"
+	}
+	guarded := g.args("paste-buffer "+how+" -b "+buffer+" -t "+g.pane, "delete-buffer -b "+buffer+" ; display-message -p "+pasteRefused, strings.Contains(text, "\n"))
 	var out string
 	var err error
 	if len(text) < MaxSendBytes && !g.load {
@@ -2951,7 +2958,7 @@ func (d *Desk) SlashCommand(ctx context.Context, t Target, command string) error
 	g := agentGuard{pane: t.PaneID, pid: pid, name: name, front: true}
 	refused, err := d.press(ctx, g, "-l -- "+command, keyRefused+command)
 	if refused {
-		return d.whyRefused(ctx, t)
+		return d.whyRefused(ctx, t, programs.ByProgram(ProgramClaude))
 	}
 	if err == nil {
 		err = d.runTyped(ctx, t, g, command)

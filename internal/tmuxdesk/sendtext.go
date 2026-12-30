@@ -312,7 +312,7 @@ func (d *Desk) TypeFirstMessage(ctx context.Context, t Target, text string) erro
 		return e
 	}
 	k := programs.ByProgram(ProgramCodex)
-	pid, _, err := d.checkedAgent(ctx, t, k)
+	pid, name, err := d.checkedAgent(ctx, t, k)
 	if err != nil {
 		return err
 	}
@@ -334,13 +334,33 @@ func (d *Desk) TypeFirstMessage(ctx context.Context, t Target, text string) erro
 	case typed != "":
 		return ErrBoxNotEmpty
 	}
-	if _, err := d.readsKeys(ctx, t, k, pid); err != nil {
+	if pid, err = d.readsKeys(ctx, t, k, pid); err != nil {
 		return err
 	}
 	if err := beforePaste(ctx); err != nil {
 		return err
 	}
-	if err := d.SendText(ctx, t.PaneID, text); err != nil {
+	g := agentGuard{pane: t.PaneID, token: replyToken(), pid: pid, name: name, front: true, typed: true}
+	return d.paneEndedOr(ctx, t.PaneID, d.typeChecked(ctx, t, k, g, CleanSendText(text)))
+}
+
+func (d *Desk) typeChecked(ctx context.Context, t Target, k programs.Kind, g agentGuard, text string) error {
+	if text == "" {
+		return errors.New("nothing to send")
+	}
+	if err := d.paste(ctx, g, text); errors.Is(err, errPasteRefused) {
+		return d.whyRefused(ctx, t, k)
+	} else if err != nil {
+		return pasteTried{err}
+	}
+	if !sleepCtx(ctx, d.EnterDelay) {
+		return pasteTried{ctx.Err()}
+	}
+	if err := d.enter(ctx, g); errors.Is(err, errEnterRefused) {
+		styled, _ := d.CapturePaneStyled(ctx, t.PaneID, answerLines)
+		typed, _ := CodexInputText(styled)
+		return d.notTaken(ctx, t, g, lastRow(plainOf(styled)), text, typed != "", ErrScreenChanged)
+	} else if err != nil {
 		return pasteTried{err}
 	}
 	return nil

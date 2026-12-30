@@ -216,6 +216,9 @@ func doAct(ctx context.Context, ops actOps, req machines.ActRequest) machines.Ac
 			return refused("the question has no option " + strconv.Itoa(req.Choice))
 		}
 		label, err := ops.Answer(ctx, a.Target, p, req.Choice)
+		if errors.Is(err, tmuxdesk.ErrSendTried) {
+			return machines.ActResult{Said: "the answer to " + name + " may have arrived; look at it before answering again: " + err.Error(), Arrived: machines.ActArrivedMaybe}
+		}
 		if err != nil {
 			return refused("nothing chosen for " + name + ": " + err.Error())
 		}
