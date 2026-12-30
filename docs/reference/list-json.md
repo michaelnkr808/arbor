@@ -79,7 +79,7 @@ The Recent group (agents finished today), a lead's "finished" line and leftover 
 | `quiet` | It is working but its screen has not changed for a while. A guess that it is stuck; how long is the person's "Quiet after" setting, so it differs between machines. | No. Not counted. |
 | `working` | Busy with a turn (or a worker still running). | No. |
 | `idle` | Alive and waiting for the next message you choose to send. | No. |
-| `starting` | Started but not yet listed by Claude Code. | No. |
+| `starting` | Arbor is starting it again (a resume, a restart or a restore) and the start has not finished. The agent has this one entry meanwhile, never a paused one and a running one; when it already asks something, the entry says `needs_you`. A brand-new agent is known only to the Arbor window that starts it until a look at the running programs finds it, so `arbor list` does not have it before that; the `agent` object a [hook](hooks.md) gets can say `starting` for it. | No. |
 | `paused` | Stopped on purpose by a person (the `w` key). Its record stays. It comes back only when a person resumes it. | No. |
 | `background` | Its terminal is gone, but Claude Code still runs its conversation in the background. Arbor starts no second copy while it does. | No. |
 | `stopped_by_restart` | Its process ended because the machine or tmux restarted. Arbor offers to restore it, but does not on its own. | No. |

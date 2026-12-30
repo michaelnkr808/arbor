@@ -142,7 +142,7 @@ func openHeadless(configDir string) (*agentsview.Headless, error) {
 	return agentsview.NewHeadless(ws, agentsview.HeadlessConfig{
 		Project:    project,
 		Tree:       t,
-		SkipTrees:  saved.all,
+		ReadTrees:  saved.all,
 		UserHome:   userHome,
 		PollEvery:  settings.PollEvery(),
 		QuietAfter: settings.QuietAfter(),

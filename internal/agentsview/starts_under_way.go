@@ -71,7 +71,7 @@ func (s startsAgain) drawOn(row *Row) {
 	if !asks {
 		return
 	}
-	row.State, row.Warn, row.Rank, row.Asks = held.State, held.Warn, held.Rank, held.Asks
+	row.State, row.Warn, row.Rank, row.Asks, row.asksAs = held.State, held.Warn, held.Rank, held.Asks, held.ident()
 	if held.Session != nil && held.Session.Reason != held.State {
 		row.Asks = held.Session.Reason
 	}

@@ -31,7 +31,7 @@ const (
 	ListAsked      = "asked"              // idle, and its last message ended in a question (a guess)
 	ListWorking    = "working"            //
 	ListIdle       = "idle"               //
-	ListStarting   = "starting"           // started, not listed by Claude Code yet
+	ListStarting   = "starting"           // a start is under way
 	ListPaused     = "paused"             // stopped on purpose; its record stays
 	ListRestart    = "stopped_by_restart" // its process ended with a restart; R or w restores it
 	ListBackground = "background"

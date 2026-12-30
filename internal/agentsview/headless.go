@@ -1,6 +1,7 @@
 package agentsview
 
 import (
+	"cmp"
 	"errors"
 	"strings"
 	"sync"
@@ -50,7 +51,7 @@ type HeadlessConfig struct {
 	// name, project and origin need the record wherever it is filed). Nil
 	// keeps the one Tree, as arbor report has always read.
 	Trees     []ProjectTree
-	SkipTrees func() []ProjectTree
+	ReadTrees func() []ProjectTree
 }
 
 // Headless runs the Agents poll with no screen and no side effects.
@@ -107,7 +108,7 @@ func NewHeadless(ws *workspace.Workspace, c HeadlessConfig) *Headless {
 	if c.Desk != nil {
 		c.Desk.ReadOnly = true
 	}
-	h := &headlessHost{ws: ws, project: c.Project, tree: t, trees: c.Trees, userHome: c.UserHome, every: c.PollEvery, quiet: c.QuietAfter, readEvery: c.SkipTrees}
+	h := &headlessHost{ws: ws, project: c.Project, tree: t, trees: c.Trees, userHome: c.UserHome, every: c.PollEvery, quiet: c.QuietAfter, readEvery: c.ReadTrees}
 	st := &State{readOnly: true}
 	st.host = h // no listeners: registerAgentListeners is never called
 	h.st = st
@@ -136,7 +137,7 @@ func (h *Headless) Poll() bool {
 	}
 	h.tmuxOK, h.panesOK = msg.Tmux.Ok, msg.Codex.Ok
 	if h.host.readEvery != nil {
-		h.host.allTrees = h.host.readEvery()
+		h.host.takeTrees(h.host.readEvery())
 	}
 	_ = h.st.handlePoll(msg) // the next tick, the preview and the trust probe: dropped unrun
 	h.st.agents.TickPending = false
@@ -217,7 +218,7 @@ func (h *Headless) Rows() []HeadlessRow {
 			r.Label = st.LabelOf(r.Key)
 		}
 		hr := st.listedRow(rec, facts, names, r)
-		if id := r.ident(); id != r.Key {
+		if id := cmp.Or(r.asksAs, r.ident()); id != r.Key {
 			hr.Ident = id
 		}
 		if isAgentRow(r) {
@@ -380,8 +381,23 @@ func (h *headlessHost) recordOf(id string) (string, *tree.Node) {
 func (h *headlessHost) Persist()            {} // read-only: the session file is never written
 func (h *headlessHost) SyncNodes(time.Time) {}
 
-// ProjectTrees is the one tree the report was given (the other projects'
-// records are not read: the report lists agents, it keeps no records).
+func (h *headlessHost) takeTrees(all []ProjectTree) {
+	h.allTrees = all
+	for _, p := range all {
+		if p.ID == h.project.ID {
+			h.tree = p.Tree
+		}
+		for i := range h.trees {
+			if h.trees[i].ID == p.ID {
+				h.trees[i] = p
+			}
+		}
+	}
+}
+
+// ProjectTrees is the one tree the report was given, as last read (the other
+// projects' records are not listed: the report lists agents, it keeps no
+// records).
 func (h *headlessHost) ProjectTrees() []ProjectTree {
 	if len(h.trees) > 0 {
 		return h.trees

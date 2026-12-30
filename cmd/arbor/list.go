@@ -185,6 +185,7 @@ func openListPoll(home string, stderr io.Writer) (*agentsview.Headless, error) {
 		Project:    open,
 		Tree:       tree0,
 		Trees:      trees,
+		ReadTrees:  saved.all,
 		UserHome:   userHome,
 		PollEvery:  settings.PollEvery(),
 		QuietAfter: settings.QuietAfter(),
