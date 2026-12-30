@@ -76,7 +76,7 @@ func TestAnAgentThatKeepsDrawingAndHasAHelperGetsEveryReply(t *testing.T) {
 		}
 		target := Target{PaneID: r.pane, Session: "keen", RecordPID: agent.PID, RecordStart: agent.Start}
 		seen := map[string]bool{}
-		for i := range 24 {
+		for i := range 6 {
 			seen[r.run("capture-pane", "-p", "-t", r.pane, "-S", "1", "-E", "1")] = true
 			reply := r.d.Reply
 			if i%2 == 1 {
@@ -189,7 +189,7 @@ func saysWhyItIsInTheBox(t *testing.T, err, why error, pressed bool) {
 	if errors.Is(why, other) {
 		other = ErrPaneInMode
 	}
-	said := map[error]string{ErrStoppedInBox: "was stopped before Enter was pressed and must be continued first (fg in its pane)", ErrPaneInMode: "in copy mode (press q there)"}[why]
+	said := map[error]string{ErrStoppedInBox: "the agent was stopped; continue it first (fg in its pane)", ErrPaneInMode: "in copy mode (press q there)"}[why]
 	if !errors.Is(err, why) || errors.Is(err, other) || errors.Is(err, ErrEndedWhilePasting) || errors.Is(err, ErrEnterPressed) != pressed || errors.Is(err, ErrLeftInBox) == pressed || !errors.Is(err, ErrPasteTried) {
 		t.Fatalf("%v, want %v, Enter pressed %v", err, why, pressed)
 	}

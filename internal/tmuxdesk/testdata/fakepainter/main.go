@@ -21,7 +21,7 @@ func main() {
 			}
 		}
 	}()
-	tick := time.NewTicker(60 * time.Millisecond)
+	tick := time.NewTicker(15 * time.Millisecond)
 	for n := 0; ; {
 		select {
 		case frame, open := <-drawn:
