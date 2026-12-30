@@ -90,6 +90,7 @@ func (d *Desk) quitOnce(ctx context.Context, aim quitAim, q programs.Quit) (Quit
 			return notTyped("it can't confirm its program is what runs in its pane")
 		}
 	}
+	g := d.quitGuard(ctx, aim, q)
 	why, ok := d.quitCheck(ctx, pane, q)
 	if !ok {
 		return notTyped("it could not read its screen")
@@ -97,25 +98,27 @@ func (d *Desk) quitOnce(ctx context.Context, aim quitAim, q programs.Quit) (Quit
 	if why != "" {
 		return notTyped(why)
 	}
-	g := d.quitGuard(ctx, aim, q)
 	switch refused, err := d.press(ctx, g, "-l -- "+q.Typed, keyRefused+q.Typed); {
 	case err != nil:
 		return notTyped("tmux did not take the keys")
 	case refused:
-		return notTyped(quitNotInFront)
+		return notTyped(d.whyQuitRefused(ctx, aim, g))
 	}
 	if d.waitPicked(ctx, pane, q) {
 		switch refused, err := d.press(ctx, g, "Enter", keyRefused+"Enter"); {
 		case err != nil:
 			return QuitTry{Why: "Arbor typed " + q.Typed + " but tmux did not take its Enter"}, true
 		case refused:
-			return QuitTry{Why: "Arbor typed " + q.Typed + " but pressed no Enter: " + quitNotInFront}, true
+			return QuitTry{Why: "Arbor typed " + q.Typed + " but pressed no Enter: " + d.whyQuitRefused(ctx, aim, g)}, true
 		}
 		return QuitTry{Entered: true, Quit: d.waitQuit(ctx, aim)}, true
 	}
 	back := strings.TrimSpace(strings.Repeat("BSpace ", len([]rune(q.Typed))))
-	if refused, err := d.press(ctx, g, back, keyRefused+"BSpace"); err != nil || refused {
-		return QuitTry{Why: "Arbor typed " + q.Typed + " and could not take it back: " + quitNotInFront}, true
+	switch refused, err := d.press(ctx, g, back, keyRefused+"BSpace"); {
+	case err != nil:
+		return QuitTry{Why: "Arbor typed " + q.Typed + " and could not take it back: tmux did not take the keys"}, true
+	case refused:
+		return QuitTry{Why: "Arbor typed " + q.Typed + " and could not take it back: " + d.whyQuitRefused(ctx, aim, g)}, true
 	}
 	return QuitTry{Why: "Arbor took back the " + q.Typed + " it typed, as its list of commands did not have it picked"}, false
 }
@@ -132,7 +135,7 @@ func (d *Desk) quitPane(ctx context.Context, name, pane string, pid int) string 
 		}
 		switch {
 		case f[3] != "0":
-			return "its program has already ended"
+			return quitEnded
 		case f[0] != name:
 			return "its pane is shown outside its own session"
 		case f[2] != strconv.Itoa(pid):
@@ -218,7 +221,33 @@ func quitPicked(screen string, q programs.Quit) bool {
 	return false
 }
 
-const quitNotInFront = "its program was not running in front in its pane at that moment"
+const (
+	quitNotInFront = "its program was not running in front in its pane at that moment"
+	quitEnded      = "its program has already ended"
+)
+
+func (d *Desk) whyQuitRefused(ctx context.Context, aim quitAim, g agentGuard) string {
+	if why := d.quitPane(ctx, aim.name, aim.pane, aim.pid); why != "" {
+		return why
+	}
+	if d.processGone(ctx, g.pid) {
+		return quitEnded
+	}
+	holds, stopped, err := d.holdsTerminal(ctx, g.pid, aim.pane)
+	switch {
+	case err != nil:
+		return quitNotInFront
+	case stopped:
+		return "it" + stoppedWhy
+	case !holds || g.name == "":
+		return quitNotInFront
+	}
+	front, err := d.tmux(ctx, d.Timeout, "display-message", "-p", "-t", aim.pane, "#{pane_current_command}")
+	if front = strings.TrimSpace(front); err != nil || front == g.name || !safeName.MatchString(front) {
+		return quitNotInFront
+	}
+	return "tmux names " + front + ", not " + aim.kind.Name + ", as the program in front in its pane"
+}
 
 func (d *Desk) quitGuard(ctx context.Context, aim quitAim, q programs.Quit) agentGuard {
 	g := agentGuard{pane: aim.pane, pid: aim.pid, front: true, also: fmt.Sprintf("#{&&:#{==:%s,%d},#{==:#{session_name},%s}}", livePIDFormat, aim.pid, aim.name)}

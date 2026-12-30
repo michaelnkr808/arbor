@@ -63,7 +63,7 @@ func (f *foundShell) shellGotNothing() {
 	screen := f.run("capture-pane", "-p", "-t", f.pane)
 	bare, prompt := 0, strings.TrimSpace(keysPrompt)
 	for _, row := range strings.Split(screen, "\n") {
-		if strings.TrimSpace(row) == prompt {
+		if rest, ok := strings.CutPrefix(row, prompt); ok && (rest == "" || strings.HasPrefix(rest, "  ")) {
 			bare++
 		}
 	}
@@ -170,8 +170,9 @@ func TestNoQuitKeyGoesToTheShellWhenTheAgentEndsOrStops(t *testing.T) {
 					})
 					r.endsBeforeTyping(nth, agent.PID, signal)
 					try, _ := r.d.EndFound(context.Background(), "keen", r.pane, agent, r.k)
-					if try.Entered || !strings.Contains(try.Why, quitNotInFrontWords) {
-						t.Errorf("try %+v", try)
+					want := map[string]string{"KILL": "its program has already ended", "STOP": "it was stopped"}[signal]
+					if try.Entered || !strings.HasSuffix(try.Why, ": "+want) {
+						t.Errorf("try %+v, want %q", try, want)
 					}
 					r.shellGotNothing()
 				})
