@@ -281,6 +281,8 @@ func (m *State) projectRowWhy(r Row) (string, projectPick) {
 		return "on another computer", projectPick{}
 	case IsEndedRow(r):
 		return "ended", projectPick{}
+	case r.StartsAgain:
+		return "still starting", projectPick{}
 	case r.NodeID != "" && r.State == "paused":
 		return "paused", projectPick{}
 	case r.InBackground():

@@ -163,34 +163,51 @@ func (m *State) panesOfStart(n *tree.Node, made map[string]bool) []string {
 	return own
 }
 
+func (m *State) eachRecorded(do func(project, key string, n *tree.Node, a recordedAgent)) {
+	if m.host == nil {
+		return
+	}
+	for _, p := range m.host.ProjectTrees() {
+		for _, n := range ui.AllNodes(p.Tree) {
+			if a := recordedOf(n); n.Type == tree.NodeAgent && a.known() {
+				do(p.ID, NodeRowKey(p.ID, n.ID), n, a)
+			}
+		}
+	}
+}
+
+func (m *State) expectRecorded() {
+	before := map[string]recordedAgent{}
+	m.eachRecorded(func(_, key string, n *tree.Node, a recordedAgent) {
+		if was, seen := m.starts.before[key]; seen {
+			before[key] = was
+		} else if tracking.LiveClaim(n) {
+			before[key] = a
+		}
+	})
+	m.starts.before = before
+}
+
 func (m *State) followRecorded() {
 	listed := map[recordedAgent]bool{}
 	for _, p := range slices.Concat(m.agents.CodexPanes, m.agents.OpenCodePanes, m.agents.BasicPanes) {
-		listed[listedAgent(p)] = true
+		if a := listedAgent(p); a.known() {
+			listed[a] = true
+		}
 	}
 	recorded, before := map[recordedAgent]bool{}, map[string]recordedAgent{}
 	if m.host == nil {
 		return
 	}
 	ws := m.host.Workspace()
-	for _, p := range m.host.ProjectTrees() {
-		for _, n := range ui.AllNodes(p.Tree) {
-			a, key := recordedOf(n), NodeRowKey(p.ID, n.ID)
-			if n.Type != tree.NodeAgent || !a.known() {
-				continue
-			}
-			if !listed[a] {
-				if was := m.starts.before[key]; listed[was] {
-					before[key] = was
-				}
-				continue
-			}
-			before[key] = a
-			if tracking.LiveClaim(n) || m.starts.recorded[a] && ws != nil && ws.RestoreClaimed(tracking.StartClaimKey(n, p.ID)) {
-				recorded[a] = true
-			}
+	m.eachRecorded(func(project, key string, n *tree.Node, a recordedAgent) {
+		if was := m.starts.before[key]; listed[was] {
+			before[key] = was
 		}
-	}
+		if listed[a] && (tracking.LiveClaim(n) || m.starts.recorded[a] && ws != nil && ws.RestoreClaimed(tracking.StartClaimKey(n, project))) {
+			before[key], recorded[a] = a, true
+		}
+	})
 	m.starts.recorded, m.starts.before = recorded, before
 }
 

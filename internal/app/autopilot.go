@@ -994,6 +994,8 @@ func resumedAndDriven(runtime string) bool {
 func autopilotUsable(r agentsview.RestartRow, ownPane string) (autopilot.Target, string) {
 	name := common.Quoted(r.Name)
 	switch {
+	case r.NodeRow && r.State == agentsview.StartingState && resumedAndDriven(r.Runtime):
+		return autopilot.Target{}, name + " is still starting; try again in a moment"
 	case r.NodeRow && resumedAndDriven(r.Runtime): // first: a paused record's row carries its own word now, and "paused" is what it was always told
 		return autopilot.Target{}, name + " is paused (w resumes it)"
 	case !programs.ByRuntime(r.Runtime).Allows(programs.Drive):

@@ -388,6 +388,7 @@ func (m *State) pollNow() tea.Cmd {
 		return nil
 	}
 	a.Polling = true
+	m.expectRecorded()
 	lastClaude := slices.Clone(a.Sessions)
 	// Copy what the goroutine needs now. The function below runs later on
 	// another goroutine and must not read the model.
