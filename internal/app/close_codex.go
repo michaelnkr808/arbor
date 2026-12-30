@@ -308,13 +308,37 @@ func closePastedUnseen(err error) bool {
 	return errors.Is(err, tmuxdesk.ErrLeftInBox) && (errors.Is(err, tmuxdesk.ErrScreenChanged) || errors.Is(err, tmuxdesk.ErrPaneInMode))
 }
 
+func closeLeftWhy(name, what string, err error, otherwise string) string {
+	if why, first := tmuxdesk.WhyInBox(name, err); why != "" {
+		return why + "; " + first + ", then send " + what + ", which waits in its input box, or clear the box"
+	}
+	return otherwise
+}
+
 func closeMaybeWhy(err error) string {
 	const running = "may be running there: "
 	var failed *tmuxdesk.Error
 	pressed := errors.Is(err, tmuxdesk.ErrEnterPressed)
+	left, first := tmuxdesk.WhyInBox("the agent", err)
 	switch {
+	case pressed && errors.Is(err, tmuxdesk.ErrStoppedAtShell):
+		return "Arbor pressed Enter, but the agent was stopped, and it is on the shell's line in its pane"
+	case pressed && errors.Is(err, tmuxdesk.ErrTypedAtShell):
+		return "Arbor pressed Enter, but the agent ended, and it is on the shell's line in its pane"
+	case pressed && errors.Is(err, tmuxdesk.ErrEndedWhilePasting):
+		return "Arbor pressed Enter, but the agent ended before the screen showed whether it ran"
+	case pressed && left != "":
+		return "Arbor pressed Enter, but could not see whether it ran: " + left + "; " + first
+	case pressed && errors.Is(err, tmuxdesk.ErrPasteUnknown):
+		return "Arbor pressed Enter, but could not tell whether the agent still ran after that"
+	case errors.Is(err, tmuxdesk.ErrStoppedAtShell):
+		return "the agent was stopped as it went in, so it is on the shell's line in its pane"
 	case errors.Is(err, tmuxdesk.ErrTypedAtShell):
 		return "the agent ended as it went in, so it is on the shell's line in its pane"
+	case errors.Is(err, tmuxdesk.ErrEndedInBox):
+		return "the agent ended with it in its input box, before Arbor pressed Enter"
+	case errors.Is(err, tmuxdesk.ErrStoppedWhileTyping):
+		return "the agent was stopped as it went in, so the shell in its pane may have it"
 	case errors.Is(err, tmuxdesk.ErrEndedWhilePasting):
 		return "the agent ended as it went in, so the shell in its pane may have it"
 	case errors.Is(err, tmuxdesk.ErrPasteUnknown):
@@ -323,6 +347,8 @@ func closeMaybeWhy(err error) string {
 		return running + "tmux failed after it went in (" + common.CleanLine(failed.Error(), 120) + ")"
 	case pressed && errors.Is(err, tmuxdesk.ErrScreenChanged):
 		return running + "Arbor pressed Enter, but the screen did not show whether it ran"
+	case pressed && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)):
+		return running + "Arbor pressed Enter, and was cut short before the screen showed whether it ran"
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return running + "Arbor's typing was cut short after it went in"
 	}

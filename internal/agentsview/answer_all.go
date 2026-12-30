@@ -440,6 +440,8 @@ func allFailure(err error) string {
 		return "its pane shows Claude Code's list of agents"
 	case errors.Is(err, tmuxdesk.ErrOtherOnPane):
 		return "its pane may not show its conversation"
+	case errors.Is(err, tmuxdesk.ErrArrowSent):
+		return common.CleanLine(err.Error(), 200)
 	case errors.Is(err, context.Canceled):
 		return "Arbor stopped first"
 	}

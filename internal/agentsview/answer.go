@@ -225,6 +225,8 @@ func rowKind(row Row) programs.Kind {
 func (m *State) answerTargetOf(row Row) (answerTarget, string) {
 	a := &m.agents
 	switch {
+	case row.StartsAgain:
+		return answerTarget{}, m.StartingWhy(row, "r")
 	case row.NodeID != "" && !rowKind(row).Allows(programs.Reply):
 		return answerTarget{}, rowKind(row).Rule(programs.Reply).Reason
 	case row.Head || row.Worktree != "" || row.NodeID != "" || row.ProjectID == RecentKey:
@@ -1200,7 +1202,7 @@ func (m *State) handleAnswerMsg(msg tea.Msg) tea.Cmd {
 		if msg.Err != nil {
 			if errors.Is(msg.Err, tmuxdesk.ErrLeftInBox) { // pasted, not sent: it is in the agent's box
 				a.Sending = nil
-				m.host.SetNotice("The message is sitting unsent in " + name + "'s input box; open the agent to send or clear it")
+				m.host.SetNotice("The message " + leftInBoxSays(name, msg.Err))
 			} else if errors.Is(msg.Err, tmuxdesk.ErrTypedAtShell) || errors.Is(msg.Err, tmuxdesk.ErrEndedWhilePasting) || errors.Is(msg.Err, tmuxdesk.ErrPasteUnknown) {
 				m.giveBackGone(atShellFailure(name, msg.Err), ". Your message stays in the box: copy it from there, or Esc drops it", msg.Box, quiet)
 			} else if errors.Is(msg.Err, tmuxdesk.ErrPasteTried) { // the paste was cut short: it may be in the agent's box; the text is kept for r
@@ -1333,14 +1335,28 @@ func goneBoxNote(who answerTarget) string {
 	return common.CleanLine(who.shownName(), common.MaxTitleRunes) + "'s agent is gone, so nothing is sent from here; copy the message, or Esc drops it"
 }
 
+func howItLeft(err error) string {
+	if errors.Is(err, tmuxdesk.ErrStoppedAtShell) || errors.Is(err, tmuxdesk.ErrStoppedWhileTyping) {
+		return "was stopped"
+	}
+	return "ended"
+}
+
+func leftInBoxSays(name string, err error) string {
+	if why, first := tmuxdesk.WhyInBox(name, err); why != "" {
+		return "was not sent, since " + why + ": " + first + ", then send or clear the text that waits in its input box"
+	}
+	return "is sitting unsent in " + name + "'s input box; open the agent to send or clear it"
+}
+
 func atShellFailure(name string, err error) string {
 	if errors.Is(err, tmuxdesk.ErrTypedAtShell) {
-		return "The message went onto the shell's prompt in " + name + "'s pane, not to the agent, which ended as it was pasted; clear that line in " + name + "'s pane before pressing Enter there"
+		return "The message went onto the shell's prompt in " + name + "'s pane, not to the agent, which " + howItLeft(err) + " as it was pasted; clear that line in " + name + "'s pane before pressing Enter there"
 	}
 	if errors.Is(err, tmuxdesk.ErrPasteUnknown) {
 		return "The message may be in " + name + "'s input box or on the shell's line in its pane (Arbor could not tell whether the agent still runs); look at " + name + "'s pane before pressing Enter there"
 	}
-	return name + "'s agent ended as the message was pasted, so the shell in its pane may have it; look at " + name + "'s pane and clear its prompt line before pressing Enter there"
+	return name + "'s agent " + howItLeft(err) + " as the message was pasted, so the shell in its pane may have it; look at " + name + "'s pane and clear its prompt line before pressing Enter there"
 }
 
 func (m *State) StopWaitingReply() string {
@@ -1405,13 +1421,13 @@ func answerFailure(what string, err error) string {
 	case parkedRefusal(err) != "":
 		return parkedRefusal(err)
 	case errors.Is(err, tmuxdesk.ErrTypedAtShell):
-		return "The message went onto the shell's prompt in the agent's pane, not to the agent, which ended as it was pasted; clear that line there before pressing Enter in that pane"
+		return "The message went onto the shell's prompt in the agent's pane, not to the agent, which " + howItLeft(err) + " as it was pasted; clear that line there before pressing Enter in that pane"
 	case errors.Is(err, tmuxdesk.ErrPasteUnknown):
 		return "The message may be in the agent's input box or on the shell's line in its pane (Arbor could not tell whether the agent still runs); look at that pane before pressing Enter there"
 	case errors.Is(err, tmuxdesk.ErrEndedWhilePasting):
-		return "The agent ended as the message was pasted, so the shell in its pane may have it; look at that pane and clear its prompt line before pressing Enter there"
+		return "The agent " + howItLeft(err) + " as the message was pasted, so the shell in its pane may have it; look at that pane and clear its prompt line before pressing Enter there"
 	case errors.Is(err, tmuxdesk.ErrLeftInBox): // before ErrScreenChanged, which it also is
-		return "The message is sitting unsent in the agent's input box; open the agent to send or clear it"
+		return "The message " + leftInBoxSays("the agent", err)
 	case errors.Is(err, tmuxdesk.ErrScreenChanged):
 		return "The screen changed; look again"
 	case errors.Is(err, tmuxdesk.ErrBoxHoldsPaste):
@@ -1428,6 +1444,8 @@ func answerFailure(what string, err error) string {
 		return "That pane isn't running the agent any more; nothing was typed"
 	case errors.Is(err, tmuxdesk.ErrProcessUnread):
 		return "Arbor couldn't check the agent's process just now; nothing was typed, try again in a moment"
+	case errors.Is(err, tmuxdesk.ErrArrowSent):
+		return "Could not " + what + ": " + common.CleanLine(err.Error(), 200)
 	case errors.Is(err, tmuxdesk.ErrSendTried) && errors.Is(err, context.Canceled):
 		return "Stopped while the key was being sent, so it may have reached the agent; look at the agent before answering again"
 	case errors.Is(err, tmuxdesk.ErrSendTried):

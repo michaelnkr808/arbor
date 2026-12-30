@@ -209,7 +209,7 @@ func (m *State) SyncClaudeNodes(polledAt time.Time) {
 		listings = append(listings, l)
 	}
 	ix := m.host.TrackIndex()
-	m.forgetReplaced(ix)
+	m.forgetReplaced(ix, polledAt)
 	plan := tracking.Reconcile(ix, project, records, listings, m.host.MissesToRemove(), m.countMiss(nameTaken))
 
 	folders := sharedFolders(entries)
@@ -721,7 +721,7 @@ func (m *State) syncRecord(project string, n *tree.Node, polledAt time.Time) tra
 		r.Facts = tracking.RecordFacts{Project: project, Node: n.ID, ListID: n.ClaudeID, Live: !n.Paused && !n.StoppedByRestart &&
 			!n.EndedByYou && n.Status != tree.StatusKilled && n.Status != tree.StatusFolded, Pane: tracking.Pane{Session: n.Process.TmuxSession}}
 		r.Starting = !r.Facts.Live && (m.startClaimed(n, project) || m.book().cut.held[n.ID])
-		r.PausedAfterPoll = (n.Paused || n.StoppedByRestart) && (m.book().stopping[n.ID] || m.book().stops.under[n.ID] || !polledAt.IsZero() && m.book().pausedAt[n.ID].After(polledAt))
+		r.PausedAfterPoll = m.pausedAfter(n, polledAt)
 		r.Paused = n.Paused || r.PausedAfterPoll
 		r.StartedSincePause = n.Paused && m.book().startedUnder[n.ID]
 		if restartCandidate(n) && n.Process.TmuxPID > 1 {
@@ -787,12 +787,17 @@ func (m *State) learn(ix *tracking.Index, project string, n *tree.Node) bool {
 	return true
 }
 
+func (m *State) pausedAfter(n *tree.Node, polledAt time.Time) bool {
+	return (n.Paused || n.StoppedByRestart) && (m.book().stopping[n.ID] || m.book().stops.under[n.ID] || !polledAt.IsZero() && m.book().pausedAt[n.ID].After(polledAt))
+}
+
 // forgetReplaced forgets, on every record, the process a start of it
 // replaced once no listing shows that process any more (memory only: rule
-// row 2 is over for it).
-func (m *State) forgetReplaced(ix *tracking.Index) {
+// row 2 is over for it). A poll that began before the record was paused
+// can't say so.
+func (m *State) forgetReplaced(ix *tracking.Index, polledAt time.Time) {
 	for _, n := range m.agentNodes() {
-		if n.Process.ReplacedPID > 1 && !ix.Listed(tracking.Proc{PID: n.Process.ReplacedPID, Start: n.Process.ReplacedStart}) {
+		if n.Process.ReplacedPID > 1 && !m.pausedAfter(n, polledAt) && !ix.Listed(tracking.Proc{PID: n.Process.ReplacedPID, Start: n.Process.ReplacedStart}) {
 			tracking.ForgetReplaced(n)
 		}
 	}

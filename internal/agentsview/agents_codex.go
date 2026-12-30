@@ -274,14 +274,18 @@ func askAllPanes(ctx context.Context, desk *tmuxdesk.Desk, ws *workspace.Workspa
 		oc[i].Program = programs.ByID(programs.IDOpenCode).Program
 	}
 	all := paneResult(ctx, desk, ws, slices.Concat(cx, oc, bs), true).Panes
+	closed := func(CodexPane) bool { return false }
 	if len(all) > 0 {
 		if sizes, pids, err := desk.PaneSizesAndPIDs(ctx); err == nil {
 			for i := range all {
 				all[i].Size, all[i].proc = sizes[all[i].PaneID], pids[all[i].PaneID]
 			}
+			closed = func(p CodexPane) bool { return len(pids) > 0 && pids[p.PaneID] == 0 }
 		}
 	}
-	part := func(from, n int) CodexResult { return CodexResult{Ok: true, Panes: slices.Clone(all[from : from+n])} }
+	part := func(from, n int) CodexResult {
+		return CodexResult{Ok: true, Panes: slices.DeleteFunc(slices.Clone(all[from:from+n]), closed)}
+	}
 	return part(0, len(cx)), part(len(cx), len(oc)), part(len(cx)+len(oc), len(bs))
 }
 
@@ -395,41 +399,28 @@ func (m *State) claudeTmuxNames() map[string]bool {
 // addCodexRows adds a row for each Codex agent to the rows of its project
 // (byGroup is keyed by project id, "" for Other; names maps project ids to
 // their names for the heading).
-func (m *State) addCodexRows(byGroup map[string][]Row, names map[string]string) {
+func (m *State) addCodexRows(byGroup map[string][]Row, names map[string]string, again startsAgain) {
 	claude := m.claudeTmuxNames()
-	for _, p := range m.agents.CodexPanes {
-		if claude[p.Name] {
-			continue
+	add := func(panes []CodexPane, rowOf func(CodexPane) Row) {
+		for _, p := range panes {
+			if claude[p.Name] {
+				continue
+			}
+			if again.standsForPane(p) {
+				again.hear(p.PaneID, rowOf(p))
+				continue
+			}
+			id := ""
+			if p.Found {
+				id = p.ProjectID
+				names[id] = p.ProjectName
+			}
+			byGroup[id] = append(byGroup[id], rowOf(p))
 		}
-		id := ""
-		if p.Found {
-			id = p.ProjectID
-			names[id] = p.ProjectName
-		}
-		byGroup[id] = append(byGroup[id], m.codexRow(p))
 	}
-	for _, p := range m.agents.OpenCodePanes {
-		if claude[p.Name] {
-			continue
-		}
-		id := ""
-		if p.Found {
-			id = p.ProjectID
-			names[id] = p.ProjectName
-		}
-		byGroup[id] = append(byGroup[id], m.openCodeRow(p))
-	}
-	for _, p := range m.agents.BasicPanes {
-		if claude[p.Name] {
-			continue
-		}
-		id := ""
-		if p.Found {
-			id = p.ProjectID
-			names[id] = p.ProjectName
-		}
-		byGroup[id] = append(byGroup[id], m.basicRow(p))
-	}
+	add(m.agents.CodexPanes, m.codexRow)
+	add(m.agents.OpenCodePanes, m.openCodeRow)
+	add(m.agents.BasicPanes, m.basicRow)
 }
 
 func (m *State) basicDetail(row Row) ui.ClaudeDetail {
