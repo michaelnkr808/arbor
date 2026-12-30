@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [rest, app-1, app-2]
+        part: [rest, app-1, app-2, app-3]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7

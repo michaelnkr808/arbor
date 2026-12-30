@@ -11,17 +11,17 @@
 # Option: --only PART runs just that part. "unit" is everything above the
 # scenario suite (gofmt, vet, exhaustive, race tests of every other package,
 # the no-real-AI guard); "scenarios" is the scenario suite and its guard. CI
-# runs "unit" in three parts side by side, since internal/app alone takes most
-# of the time: "app-1" and "app-2" each run a share of internal/app's tests,
-# and "rest" is "unit" for every other package, followed by the third share of
-# internal/app's tests in a go test run of its own. With no option it runs
-# everything, in the order above.
+# runs "unit" in four parts side by side, since internal/app alone takes most
+# of the time: "app-1", "app-2" and "app-3" each run a share of internal/app's
+# tests, and "rest" is "unit" for every other package, followed by the fourth
+# share of internal/app's tests in a go test run of its own. With no option it
+# runs everything, in the order above.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
 usage() {
-	echo "usage: scripts/check.sh [--only unit|rest|app-1|app-2|scenarios]" >&2
+	echo "usage: scripts/check.sh [--only unit|rest|app-1|app-2|app-3|scenarios]" >&2
 	exit 2
 }
 only=""
@@ -30,7 +30,7 @@ case "${1:-}" in
 --only)
 	only="${2:-}"
 	case "$only" in
-	unit | rest | app-1 | app-2 | scenarios) ;;
+	unit | rest | app-1 | app-2 | app-3 | scenarios) ;;
 	*) usage ;;
 	esac
 	if [ "$#" -gt 2 ]; then usage; fi
@@ -48,8 +48,10 @@ want() {
 
 app_names='^(Test|Fuzz|Example)'
 rest_letters='C-E'
-app1_ends='d-n'
+app1_ends='a-cef'
+app2_ends='r-t'
 app1_names="${app_names}[^${rest_letters}].*[${app1_ends}]\$"
+app2_names="${app_names}[^${rest_letters}].*[${app2_ends}]\$"
 
 start_load="$({ cat /proc/loadavg 2>/dev/null || sysctl -n vm.loadavg 2>/dev/null; } | tr -d '{}' | awk 'NF { print $1; exit }')"
 start_load="${start_load:-0}"
@@ -138,7 +140,7 @@ no_real_ai() {
 	fi
 }
 
-if want unit rest app-1 app-2; then
+if want unit rest app-1 app-2 app-3; then
 step="go test -race"
 echo "== go test -race (AI key variables unset)"
 # Every package but the scenario suite, which has a step of its own below.
@@ -147,7 +149,8 @@ share=()
 case "$only" in
 rest) pkgs="$(grep -v '/internal/app$' <<<"$pkgs")" ;;
 app-1) pkgs=./internal/app share=(-run "$app1_names") ;;
-app-2) pkgs=./internal/app share=(-skip "${app_names}[${rest_letters}]|${app1_names}") ;;
+app-2) pkgs=./internal/app share=(-run "$app2_names") ;;
+app-3) pkgs=./internal/app share=(-skip "${app_names}[${rest_letters}]|${app1_names}|${app2_names}") ;;
 esac
 cores="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)"
 unit_timeout="$(awk -v c="$cores" -v l="$start_load" 'BEGIN { f = l / (c / 2); if (f < 1) f = 1; t = int(25 * f + 0.999); if (t > 60) t = 60; print t }')"
