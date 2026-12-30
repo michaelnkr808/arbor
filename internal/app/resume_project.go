@@ -293,10 +293,10 @@ func (m *Model) resumeAllSettled(it *pauseItem) bool {
 // read now (another window holds the project's lock for a moment): the run
 // then looks again on its next tick, and never calls it "not back" on that.
 func (m *Model) resumeAllIsBack(it *pauseItem) (back, known bool) {
-	if back, said := it.answeredBack(); said {
+	gone, paused, known := m.resumeAllRecord(it)
+	if back, said := it.answeredBack(); said && known {
 		return back, true
 	}
-	gone, paused, known := m.resumeAllRecord(it)
 	return !gone && !paused, known
 }
 

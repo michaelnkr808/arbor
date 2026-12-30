@@ -9,6 +9,7 @@ import (
 
 	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/programs"
+	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
 	"github.com/michaelnkr808/arbor/internal/tracking"
 	"github.com/michaelnkr808/arbor/internal/tree"
 )
@@ -267,7 +268,7 @@ func (m *State) startOutsideResume(n *tree.Node) tea.Cmd {
 			out.Pane.First.Start, out.Pane.Server = identify(ctx, out.Pane.First.PID)
 			why, unsure := resumeEndedAtOnce(ctx, identify, out.Pane.First.PID, out.Pane.First.Start, startedGone(host))
 			if why != "" {
-				out.Err = errors.New(why)
+				out.Err = tmuxdesk.NothingStarted(errors.New(why))
 			}
 			out.Unsure = unsure
 		}

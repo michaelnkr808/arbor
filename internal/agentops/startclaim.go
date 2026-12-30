@@ -53,7 +53,7 @@ const recordRemoved = "its record was removed or changed while it started"
 const noRecordChanged = ". Its record was removed or changed while it started, so Arbor changed no record"
 
 func (m *State) tellResumedUnrecorded(a *Answer, name string, pane tracking.Pane, rejoined bool, unsure string) {
-	how := " in tmux session " + common.CleanLine(pane.Session, 40) + ", but " + recordRemoved + ", so Arbor changed no record; it gets a row of its own"
+	how := " in tmux session " + common.CleanLine(pane.Session, 40) + ", but " + recordRemoved + ", so Arbor changed no record"
 	switch {
 	case rejoined:
 		how = ": its conversation was already running in " + common.CleanLine(pane.Session, 40) + noRecordChanged + " and started nothing"
@@ -77,7 +77,7 @@ func (m *State) tellNotResumedUnrecorded(a *Answer, name string, err error, putB
 		if runs {
 			o.Reason = "it runs, in tmux session " + common.CleanLine(session, 40) + ", though tmux did not say so in time"
 		}
-		o.Tail = noRecordChanged + "; if it runs, it gets a row of its own"
+		o.Tail = noRecordChanged
 	case runs:
 		o.Tail = noRecordChanged
 	case tmuxdesk.StartedNothing(err):
@@ -85,7 +85,7 @@ func (m *State) tellNotResumedUnrecorded(a *Answer, name string, err error, putB
 		o.Tail = noRecordChanged
 	default:
 		o.Reason += putBack
-		o.Tail = noRecordChanged + ". It may have started anyway; if it runs, it gets a row of its own"
+		o.Tail = noRecordChanged + ". It may have started anyway"
 	}
 	m.host.LogEvent("Agent " + common.Quoted(name) + ": " + o.Sentence())
 	o.Kind = NotBack
