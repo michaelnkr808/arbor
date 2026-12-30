@@ -34,11 +34,11 @@ func (d *Desk) readerIn(ctx context.Context, pane string, k programs.Kind) readi
 	}
 	own, err := d.PanePID(ctx, pane)
 	if err != nil {
-		return readingAgent{}
+		return readingAgent{unread: !PaneGone(err)}
 	}
 	at, _, err := d.agentAt(ctx, pane, own, k)
 	if err != nil {
-		return readingAgent{}
+		return readingAgent{unread: true}
 	}
 	return at
 }

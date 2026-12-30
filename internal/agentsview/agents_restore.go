@@ -749,6 +749,14 @@ func (m *State) RestoreAgent(ctx context.Context, spec RestoreSpec) (Restored, e
 				m.setRoleNote(common.CleanLine(st.Name, 20) + " gets its first message later: " + common.CleanLine(err.Error(), 200))
 				return Restored{Name: st.Name, Pane: st.Pane, PID: st.PID, Reused: reused, Running: st.Running, Fresh: fresh, NewID: newID}, nil
 			}
+			if FirstMayBeIn(err) {
+				what := "its " + common.CleanLine(spec.Role, 20) + " identity's prompt"
+				if plain {
+					what = "its project lines"
+				}
+				m.setRoleNote(common.CleanLine(st.Name, 20) + " started, but Arbor can't tell whether " + what + " went in (" + common.CleanLine(err.Error(), 80) + "): look at its pane")
+				return Restored{Name: st.Name, Pane: st.Pane, PID: st.PID, Reused: reused, Running: st.Running, Fresh: fresh, NewID: newID}, nil
+			}
 			lost := "its " + common.CleanLine(spec.Role, 20) + " identity: its prompt was"
 			if plain {
 				lost = "its project lines: they were"

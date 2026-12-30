@@ -96,17 +96,28 @@ func (f *FirstMessage) Before(ctx context.Context) context.Context {
 	return tmuxdesk.WithBeforePaste(ctx, f.Going)
 }
 
-type firstHeldError struct{ err error }
+type firstHeldError struct {
+	err    error
+	byHand bool
+}
 
 func (e firstHeldError) Error() string {
-	why := strings.TrimSuffix(e.err.Error(), "; nothing was typed")
+	why, _, _ := strings.Cut(e.err.Error(), "; nothing was typed")
 	if e.err == tmuxdesk.ErrNotAgent {
 		why = "Arbor does not see the agent in front in its pane"
+	}
+	if e.byHand {
+		return why + ", and " + processUnread + "; Arbor keeps it and does not type it by itself: r opens it"
 	}
 	return why + "; Arbor keeps it and types it once the agent is at rest with an empty input box"
 }
 
 func (e firstHeldError) Unwrap() error { return e.err }
+
+const (
+	processUnread = "Arbor can't tell which process runs in its pane"
+	noProcess     = "unread"
+)
 
 func FirstHeld(err error) bool {
 	var held firstHeldError
@@ -125,7 +136,7 @@ func (m *State) holdFirst(f *FirstMessage, text string, err error) error {
 			f.older()
 		}
 		f.late()
-		return firstHeldError{err}
+		return firstHeldError{err: err}
 	}
 	if m.desk == nil {
 		return err
@@ -133,14 +144,17 @@ func (m *State) holdFirst(f *FirstMessage, text string, err error) error {
 	ctx, cancel := context.WithTimeout(m.agents.Ctx, callTimeout)
 	defer cancel()
 	process, perr := m.desk.PaneProcess(ctx, f.to.Pane)
-	if perr != nil {
+	if tmuxdesk.PaneGone(perr) {
 		return err
 	}
 	e, held := f.to, false
+	if perr != nil {
+		process, e.Stopped = noProcess, processUnread
+	}
 	e.ID, e.State, e.Process, e.Text, e.At, e.First = workspace.NewHeldID(), workspace.HeldWaiting, process, tmuxdesk.CleanSendText(text), m.now().UTC(), true
 	key := workspace.HeldKey(e.Project, e.Agent)
 	_, herr := m.host.Workspace().ChangeHeld(func(all map[string]workspace.HeldMessage) {
-		if cur, ok := all[key]; ok && (!cur.First || cur.Edited || cur.Process == process || lacksTask(f.text, cur.Text)) {
+		if cur, ok := all[key]; ok && (!cur.First || cur.Edited || perr == nil && cur.Process == process || lacksTask(f.text, cur.Text)) {
 			return
 		}
 		all[key], held = e, true
@@ -148,8 +162,10 @@ func (m *State) holdFirst(f *FirstMessage, text string, err error) error {
 	if herr != nil || !held {
 		return err
 	}
-	return firstHeldError{err}
+	return firstHeldError{err: err, byHand: perr != nil}
 }
+
+func FirstMayBeIn(err error) bool { return errors.Is(err, tmuxdesk.ErrPasteTried) }
 
 func lacksTask(text, kept string) bool {
 	return strings.Contains(kept, workspace.WorkerTaskHead) && !strings.Contains(text, workspace.WorkerTaskHead)
