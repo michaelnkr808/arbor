@@ -3,6 +3,7 @@ package agentsview
 import (
 	"slices"
 
+	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/tracking"
 	"github.com/michaelnkr808/arbor/internal/tree"
 	"github.com/michaelnkr808/arbor/internal/ui"
@@ -14,16 +15,54 @@ type paneProcess struct {
 	pid  int
 }
 
+type recordedAgent struct {
+	paneProcess
+	program string
+}
+
+func recordedOf(n *tree.Node) recordedAgent {
+	return recordedAgent{paneProcess{n.Process.TmuxPane, n.Process.TmuxPID}, programs.ByRuntime(n.AgentRuntime).ID}
+}
+
+func listedAgent(p CodexPane) recordedAgent {
+	return recordedAgent{paneProcess{p.PaneID, p.proc}, programs.ByRuntime(p.Runtime).ID}
+}
+
+func (a recordedAgent) known() bool { return a.pane != "" && a.pid > 1 }
+
 type startsAgain struct {
 	sessions map[string]bool
 	starting map[string]bool
 	panes    map[string]bool
-	stopped  map[paneProcess]bool
+	made     map[string]string
+	asks     map[string]Row
+	stopped  map[recordedAgent]bool
 	ran      map[paneProcess]bool
 }
 
 func (s startsAgain) standsForPane(p CodexPane) bool {
-	return p.PaneID != "" && (s.panes[p.PaneID] || p.proc > 1 && s.stopped[paneProcess{p.PaneID, p.proc}])
+	return p.PaneID != "" && (s.panes[p.PaneID] || s.stopped[listedAgent(p)])
+}
+
+func (s startsAgain) hear(pane string, held Row) {
+	if key := s.made[pane]; key != "" && held.NeedsYou() {
+		s.asks[key] = held
+	}
+}
+
+func (s startsAgain) drawOn(row *Row) {
+	if !s.starting[row.Key] {
+		return
+	}
+	row.State, row.Dim, row.StartsAgain = StartingState, false, true
+	held, asks := s.asks[row.Key]
+	if !asks {
+		return
+	}
+	row.State, row.Warn, row.Rank, row.Asks = held.State, held.Warn, held.Rank, held.Asks
+	if held.Session != nil && held.Session.Reason != held.State {
+		row.Asks = held.Session.Reason
+	}
 }
 
 func (s startsAgain) standsForStart(st StartedAgent) bool {
@@ -31,7 +70,8 @@ func (s startsAgain) standsForStart(st StartedAgent) bool {
 }
 
 func (m *State) startsUnderWay() startsAgain {
-	s := startsAgain{sessions: map[string]bool{}, starting: map[string]bool{}, panes: map[string]bool{}, stopped: map[paneProcess]bool{}, ran: map[paneProcess]bool{}}
+	s := startsAgain{sessions: map[string]bool{}, starting: map[string]bool{}, panes: map[string]bool{}, made: map[string]string{}, asks: map[string]Row{},
+		stopped: map[recordedAgent]bool{}, ran: map[paneProcess]bool{}}
 	if m.host == nil {
 		return s
 	}
@@ -42,9 +82,8 @@ func (m *State) startsUnderWay() startsAgain {
 			if n.Type != tree.NodeAgent || !n.Paused && !n.AwaitsRestore() {
 				continue
 			}
-			if n.Process.TmuxPane != "" && n.Process.TmuxPID > 1 {
-				was := paneProcess{n.Process.TmuxPane, n.Process.TmuxPID}
-				s.ran[was] = true
+			if was := recordedOf(n); was.known() {
+				s.ran[was.paneProcess] = true
 				if n.Process.ReplacedPID > 1 {
 					s.stopped[was] = true
 				}
@@ -59,7 +98,11 @@ func (m *State) startsUnderWay() startsAgain {
 			for _, pane := range panes {
 				s.panes[pane] = true
 			}
-			s.starting[NodeRowKey(p.ID, n.ID)] = true
+			key := NodeRowKey(p.ID, n.ID)
+			for pane := range made[n.ID] {
+				s.made[pane] = key
+			}
+			s.starting[key] = true
 		}
 	}
 	return s
@@ -82,12 +125,34 @@ func (m *State) panesOfStart(n *tree.Node, made map[string]bool) []string {
 	for pane := range made {
 		own = append(own, pane)
 	}
-	for _, p := range slices.Concat(m.agents.CodexPanes, m.agents.OpenCodePanes, m.agents.BasicPanes) {
-		if p.PaneID != "" && p.proc > 1 && p.PaneID == n.Process.TmuxPane && p.proc == n.Process.TmuxPID {
-			own = append(own, p.PaneID)
-		}
+	if was := recordedOf(n); m.starts.recorded[was] {
+		own = append(own, was.pane)
 	}
 	return own
+}
+
+func (m *State) followRecorded() {
+	listed := map[recordedAgent]bool{}
+	for _, p := range slices.Concat(m.agents.CodexPanes, m.agents.OpenCodePanes, m.agents.BasicPanes) {
+		listed[listedAgent(p)] = true
+	}
+	recorded := map[recordedAgent]bool{}
+	if m.host == nil {
+		return
+	}
+	ws := m.host.Workspace()
+	for _, p := range m.host.ProjectTrees() {
+		for _, n := range ui.AllNodes(p.Tree) {
+			a := recordedOf(n)
+			if n.Type != tree.NodeAgent || !a.known() || !listed[a] {
+				continue
+			}
+			if tracking.LiveClaim(n) || m.starts.recorded[a] && ws != nil && ws.RestoreClaimed(tracking.StartClaimKey(n, p.ID)) {
+				recorded[a] = true
+			}
+		}
+	}
+	m.starts.recorded = recorded
 }
 
 func (m *State) panesOfStarts(p ProjectTree) map[string]map[string]bool {

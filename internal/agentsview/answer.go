@@ -225,6 +225,8 @@ func rowKind(row Row) programs.Kind {
 func (m *State) answerTargetOf(row Row) (answerTarget, string) {
 	a := &m.agents
 	switch {
+	case row.StartsAgain:
+		return answerTarget{}, m.StartingWhy(row, "r")
 	case row.NodeID != "" && !rowKind(row).Allows(programs.Reply):
 		return answerTarget{}, rowKind(row).Rule(programs.Reply).Reason
 	case row.Head || row.Worktree != "" || row.NodeID != "" || row.ProjectID == RecentKey:

@@ -677,6 +677,7 @@ func (m *State) handlePoll(msg ClaudePollMsg) tea.Cmd {
 		a.autoBasic = msg.Basic.Panes
 		a.BasicPanes = m.filedCodex(msg.Basic.Panes)
 	}
+	m.followRecorded()
 	a.ClaudeUnknown = msg.ClaudeUnknown
 	a.ClaudeListFailed = msg.Err != nil
 	a.PanesUnread = !msg.Codex.Ok || !msg.OpenCode.Ok || !msg.Basic.Ok
@@ -818,6 +819,8 @@ type Row struct {
 	// be waiting on a prompt in its pane.
 	StartLate bool
 
+	StartsAgain bool
+
 	// StartProgram is the program Arbor started the agent with, on a
 	// "starting" row (unlistedRows); the row's program mark follows it.
 	StartProgram string
@@ -865,6 +868,7 @@ func (m *State) agentRowsWith(honorFolds bool) []Row {
 			continue // the process w or p just stopped, until the next poll drops it: its paused row stands for it (tracking rule row 2)
 		}
 		if again.sessions[s.ID] {
+			again.hear(m.agents.TmuxPanes[s.ID], m.sessionRow(f, s))
 			continue
 		}
 		g := m.agents.Groups[s.ID]
@@ -890,9 +894,7 @@ func (m *State) agentRowsWith(honorFolds bool) []Row {
 		if rows := withoutListed(p, arborRows(p), byGroup[p.ID], f.ix); len(rows) > 0 {
 			m.markBehind(p, rows)
 			for i := range rows {
-				if again.starting[rows[i].Key] {
-					rows[i].State, rows[i].Dim = "starting", false
-				}
+				again.drawOn(&rows[i])
 			}
 			byGroup[p.ID] = append(rows, byGroup[p.ID]...)
 		}
@@ -1714,7 +1716,7 @@ func (m *State) enterRow(row Row, ok bool) tea.Cmd {
 		m.host.SetNotice("A worker's folder: :review reviews its branch")
 		return nil
 	case row.NodeID != "":
-		if why := LookingWhy(row, "Enter"); why != "" {
+		if why := m.StartingWhy(row, "Enter"); why != "" {
 			m.host.SetNotice(why)
 			return nil
 		}

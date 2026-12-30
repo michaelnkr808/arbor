@@ -43,16 +43,17 @@ type startAnswer struct {
 }
 
 type startBook struct {
-	mu      sync.Mutex
-	open    map[string]bool
-	answers map[string]startAnswer
-	waits   map[string]bool
-	marked  map[string]tracking.Pane
-	running map[string]workspace.StartNote
-	after   []tea.Cmd
-	owed    []workspace.StartNote
-	greeted map[string]time.Time
-	chosen  map[string]bool
+	mu       sync.Mutex
+	open     map[string]bool
+	answers  map[string]startAnswer
+	waits    map[string]bool
+	marked   map[string]tracking.Pane
+	running  map[string]workspace.StartNote
+	recorded map[recordedAgent]bool
+	after    []tea.Cmd
+	owed     []workspace.StartNote
+	greeted  map[string]time.Time
+	chosen   map[string]bool
 }
 
 func (b *startBook) markedIn(pane string) tracking.Pane { return b.marked[pane] }
