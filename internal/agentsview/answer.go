@@ -1341,11 +1341,8 @@ func howItLeft(err error) string {
 }
 
 func leftInBoxSays(name string, err error) string {
-	switch {
-	case errors.Is(err, tmuxdesk.ErrStoppedInBox):
-		return "was not sent, since " + name + " was stopped before Enter was pressed: continue it first (fg in its pane), then send or clear the text that waits in its input box"
-	case errors.Is(err, tmuxdesk.ErrPaneInMode):
-		return "is sitting unsent in " + name + "'s input box, since its pane is in copy mode: press q there, then send or clear it"
+	if why, first := tmuxdesk.WhyInBox(name, err); why != "" {
+		return "was not sent, since " + why + ": " + first + ", then send or clear the text that waits in its input box"
 	}
 	return "is sitting unsent in " + name + "'s input box; open the agent to send or clear it"
 }

@@ -1516,7 +1516,7 @@ func WithBeforePaste(ctx context.Context, f func() error) context.Context {
 // pane is in a tmux mode (copy mode, say): tmux gives a paste to the program
 // but keeps Enter for the mode, so a reply would sit unsent while Arbor said
 // it was sent (checked on tmux 3.6b).
-var ErrPaneInMode = errors.New("the agent's pane is in copy mode (press q there); nothing was typed")
+var ErrPaneInMode = errors.New("the agent" + inModeWhy + " (" + inModeFirst + "); nothing was typed")
 
 // PaneInMode reports whether the pane is in a tmux mode (#{pane_in_mode}).
 func (d *Desk) PaneInMode(ctx context.Context, paneID string) (bool, error) {
@@ -1556,7 +1556,24 @@ func (e closerCause) Unwrap() error { return e.kind }
 
 var ErrEndedInBox error = closerCause{"the agent ended with the text in its input box", ErrEndedWhilePasting}
 
-var ErrStoppedInBox error = closerCause{"the agent was stopped before Enter was pressed and must be continued first (fg in its pane)", ErrScreenChanged}
+const (
+	stoppedWhy   = " was stopped"
+	stoppedFirst = "continue it first (fg in its pane)"
+	inModeWhy    = "'s pane is in copy mode"
+	inModeFirst  = "press q there"
+)
+
+var ErrStoppedInBox error = closerCause{"the agent" + stoppedWhy + "; " + stoppedFirst, ErrScreenChanged}
+
+func WhyInBox(who string, err error) (why, first string) {
+	switch {
+	case errors.Is(err, ErrStoppedInBox):
+		return who + stoppedWhy, stoppedFirst
+	case errors.Is(err, ErrPaneInMode):
+		return who + inModeWhy, inModeFirst
+	}
+	return "", ""
+}
 
 var ErrStoppedAtShell error = closerCause{"the agent was stopped as the text was typed; the text is on the shell's line in its pane", ErrTypedAtShell}
 

@@ -92,13 +92,18 @@ var heldWhys = []struct {
 	why string
 	err error
 }{
-	{"the agent was stopped before Enter; it waits in the input box", tmuxdesk.ErrStoppedInBox},
-	{"the pane went into copy mode before Enter; it waits in the input box", tmuxdesk.ErrPaneInMode},
+	{waitsInBox(tmuxdesk.ErrStoppedInBox), tmuxdesk.ErrStoppedInBox},
+	{waitsInBox(tmuxdesk.ErrPaneInMode), tmuxdesk.ErrPaneInMode},
 	{"the agent was stopped as it was pasted; it is on the shell's prompt", tmuxdesk.ErrStoppedAtShell},
 	{"the agent was stopped as it was pasted; the shell may have it", tmuxdesk.ErrStoppedWhileTyping},
 	{"the agent ended as it was pasted; it is on the shell's prompt", tmuxdesk.ErrTypedAtShell},
 	{"the agent ended as it was pasted; the shell may have it", tmuxdesk.ErrEndedWhilePasting},
 	{"Arbor could not tell whether the agent still ran after the paste", tmuxdesk.ErrPasteUnknown},
+}
+
+func waitsInBox(err error) string {
+	why, _ := tmuxdesk.WhyInBox("the agent", err)
+	return why + "; it waits in the input box"
 }
 
 func heldWhy(err error) string {

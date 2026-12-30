@@ -18,11 +18,11 @@ func TestACloseWhoseEnterWasNotPressedSaysTheAgentWasStoppedOrItsPaneIsInCopyMod
 		env, says, log string
 	}{
 		"stopped": {"FAKE_TMUX_PANEINFO=$(printf 'lead\\tzsh\\t100\\tclaude'); export FAKE_TMUX_PANEINFO",
-			"Not closed: spec was stopped before Arbor pressed Enter; continue it first (fg in its pane), then send /close, which waits in its input box, or clear the box. Arbor restarts nothing",
-			"it was stopped before Arbor pressed Enter; continue it first"},
+			"Not closed: spec was stopped; continue it first (fg in its pane), then send /close, which waits in its input box, or clear the box. Arbor restarts nothing",
+			"the agent was stopped; continue it first"},
 		"copy mode": {"FAKE_TMUX_INMODE=1; export FAKE_TMUX_INMODE",
-			"Not closed: /close was left in spec's input box without Enter (its pane is in copy mode); press q there, then send it yourself or clear the box. Arbor restarts nothing",
-			"its pane is in copy mode"},
+			"Not closed: spec's pane is in copy mode; press q there, then send /close, which waits in its input box, or clear the box. Arbor restarts nothing",
+			"the agent's pane is in copy mode; press q there"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newCloseEnv(t)
@@ -65,8 +65,8 @@ func leftInTheBox(why error) error {
 func TestEachProgramsCloseSaysWhatHoldsTheTextInItsBox(t *testing.T) {
 	eachClosingProgram(t, func(t *testing.T, k programs.Kind) {
 		for why, want := range map[error]struct{ log, todo string }{
-			tmuxdesk.ErrStoppedInBox: {"it was stopped before Arbor pressed Enter", "continue it first (fg in its pane), then send "},
-			tmuxdesk.ErrPaneInMode:   {"without Enter (its pane is in copy mode)", "press q there, then send it yourself or clear the box"},
+			tmuxdesk.ErrStoppedInBox: {"the agent was stopped; ", "continue it first (fg in its pane), then send "},
+			tmuxdesk.ErrPaneInMode:   {"the agent's pane is in copy mode; ", "press q there, then send "},
 		} {
 			for _, left := range []bool{false, true} {
 				c := turnCloseOf(t, k.ID, "specialist")
@@ -87,8 +87,8 @@ func TestEachProgramsCloseSaysWhatHoldsTheTextInItsBox(t *testing.T) {
 
 func TestACloseSaysWhatStoodInTheWayAfterEnter(t *testing.T) {
 	for why, want := range map[error]string{
-		tmuxdesk.ErrStoppedInBox: "Arbor pressed Enter, but the agent was stopped before the screen showed whether it ran; continue it first (fg in its pane)",
-		tmuxdesk.ErrPaneInMode:   "Arbor pressed Enter, but its pane went into copy mode before the screen showed whether it ran; press q there",
+		tmuxdesk.ErrStoppedInBox: "Arbor pressed Enter, but could not see whether it ran: the agent was stopped; continue it first (fg in its pane)",
+		tmuxdesk.ErrPaneInMode:   "Arbor pressed Enter, but could not see whether it ran: the agent's pane is in copy mode; press q there",
 	} {
 		if got := closeMaybeWhy(maybeSentError{cause: fmt.Errorf("%w: %w", tmuxdesk.ErrEnterPressed, why)}); got != want {
 			t.Errorf("%v: %q, want %q", why, got, want)
@@ -98,8 +98,8 @@ func TestACloseSaysWhatStoodInTheWayAfterEnter(t *testing.T) {
 
 func TestAMessageLeftInTheBoxSaysTheAgentWasStoppedOrItsPaneIsInCopyMode(t *testing.T) {
 	for why, want := range map[error]string{
-		tmuxdesk.ErrStoppedInBox: "the agent was stopped before Enter was pressed and must be continued first (fg in its pane): ",
-		tmuxdesk.ErrPaneInMode:   "the agent's pane is in copy mode (press q there): ",
+		tmuxdesk.ErrStoppedInBox: "the agent was stopped; continue it first (fg in its pane): ",
+		tmuxdesk.ErrPaneInMode:   "the agent's pane is in copy mode; press q there: ",
 	} {
 		err := maybeSentError{left: true, cause: leftInTheBox(why)}
 		if text := err.Error(); text != want+errPasteLeft.Error() || !errors.Is(err, autopilot.ErrMaybeSent) {

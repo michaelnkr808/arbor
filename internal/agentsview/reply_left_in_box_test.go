@@ -12,13 +12,13 @@ import (
 var leftInBoxWords = map[string]struct{ env, says, row string }{
 	"stopped": {
 		"FAKE_TMUX_PANEINFO=$(printf 'ag\\tzsh\\t100\\tclaude'); export FAKE_TMUX_PANEINFO",
-		"was not sent, since ag was stopped before Enter was pressed: continue it first (fg in its pane), then send or clear the text that waits in its input box",
-		"was stopped before Enter was pressed: continue it first (fg in its pane)",
+		"was not sent, since ag was stopped: continue it first (fg in its pane), then send or clear the text that waits in its input box",
+		"was stopped: continue it first (fg in its pane)",
 	},
 	"copy mode": {
 		"FAKE_TMUX_INMODE=1; export FAKE_TMUX_INMODE",
-		"is sitting unsent in ag's input box, since its pane is in copy mode: press q there, then send or clear it",
-		"its pane is in copy mode: press q there",
+		"was not sent, since ag's pane is in copy mode: press q there, then send or clear the text that waits in its input box",
+		"ag's pane is in copy mode: press q there",
 	},
 }
 
@@ -81,7 +81,7 @@ func TestAHeldMessageLeftInTheBoxSaysWhyItsEnterWasNotPressed(t *testing.T) {
 
 func TestAnAnswerLeftInTheBoxSaysStoppedOrCopyMode(t *testing.T) {
 	for cause, want := range map[error]string{
-		tmuxdesk.ErrStoppedInBox: "The message was not sent, since the agent was stopped before Enter was pressed: continue it first (fg in its pane)",
+		tmuxdesk.ErrStoppedInBox: "The message was not sent, since the agent was stopped: continue it first (fg in its pane)",
 		tmuxdesk.ErrLeftInBox:    "The message is sitting unsent in the agent's input box; open the agent to send or clear it",
 	} {
 		if got := answerFailure("send the reply", leftWith{cause}); !strings.HasPrefix(got, want) {

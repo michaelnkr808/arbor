@@ -539,11 +539,8 @@ type maybeSentError struct {
 
 func (e maybeSentError) Error() string {
 	if e.left {
-		switch {
-		case errors.Is(e.cause, tmuxdesk.ErrStoppedInBox):
-			return tmuxdesk.ErrStoppedInBox.Error() + ": " + errPasteLeft.Error()
-		case errors.Is(e.cause, tmuxdesk.ErrPaneInMode):
-			return "the agent's pane is in copy mode (press q there): " + errPasteLeft.Error()
+		if why, first := tmuxdesk.WhyInBox("the agent", e.cause); why != "" {
+			return why + "; " + first + ": " + errPasteLeft.Error()
 		}
 		return errPasteLeft.Error()
 	}
