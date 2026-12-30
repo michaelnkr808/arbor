@@ -661,7 +661,8 @@ func (m *State) handlePoll(msg ClaudePollMsg) tea.Cmd {
 	msg.Sessions, left = m.withoutLeftPanes(msg)
 	msg.Sessions = m.withoutDeleted(msg.Sessions, msg.At) // agents_delete.go
 	m.rememberHistory()                                   // the facts about the agents before this poll replaces them (agents_history.go)
-	if msg.Codex.Ok {                                     // a failed tmux call keeps the last answer
+	m.starts.see(msg.startsLook)
+	if msg.Codex.Ok { // a failed tmux call keeps the last answer
 		steadyThroughResize(a.autoCodex, msg.Codex.Panes)
 		a.autoCodex = msg.Codex.Panes
 		a.CodexPanes = m.filedCodex(msg.Codex.Panes) // agents_filing.go
@@ -676,6 +677,7 @@ func (m *State) handlePoll(msg ClaudePollMsg) tea.Cmd {
 		a.autoBasic = msg.Basic.Panes
 		a.BasicPanes = m.filedCodex(msg.Basic.Panes)
 	}
+	m.followRecorded()
 	a.ClaudeUnknown = msg.ClaudeUnknown
 	a.ClaudeListFailed = msg.Err != nil
 	a.PanesUnread = !msg.Codex.Ok || !msg.OpenCode.Ok || !msg.Basic.Ok
@@ -817,6 +819,8 @@ type Row struct {
 	// be waiting on a prompt in its pane.
 	StartLate bool
 
+	StartsAgain bool
+
 	// StartProgram is the program Arbor started the agent with, on a
 	// "starting" row (unlistedRows); the row's program mark follows it.
 	StartProgram string
@@ -858,12 +862,13 @@ func (m *State) agentRowsWith(honorFolds bool) []Row {
 	byGroup := map[string][]Row{} // sessions by project id, "" for Other
 	names := map[string]string{}
 	f := m.readWhoFacts()
-	heldBack, starting := m.startsUnderWay()
+	again := m.startsUnderWay()
 	for _, s := range m.agents.Sessions {
 		if f.ix.Stopped(s.ID) {
 			continue // the process w or p just stopped, until the next poll drops it: its paused row stands for it (tracking rule row 2)
 		}
-		if heldBack[s.ID] {
+		if again.sessions[s.ID] {
+			again.hear(m.agents.TmuxPanes[s.ID], m.sessionRow(f, s))
 			continue
 		}
 		g := m.agents.Groups[s.ID]
@@ -874,8 +879,12 @@ func (m *State) agentRowsWith(honorFolds bool) []Row {
 		}
 		byGroup[id] = append(byGroup[id], m.sessionRow(f, s))
 	}
-	m.addCodexRows(byGroup, names)
+	m.addCodexRows(byGroup, names, again)
 	for id, unlisted := range m.unlistedRows() {
+		unlisted = slices.DeleteFunc(unlisted, func(r Row) bool { return again.standsForStart(m.agents.Started[r.TmuxName]) })
+		if len(unlisted) == 0 {
+			continue
+		}
 		byGroup[id] = append(byGroup[id], unlisted...)
 		if _, ok := names[id]; !ok && id != "" {
 			names[id] = m.projectNameOf(id)
@@ -885,9 +894,7 @@ func (m *State) agentRowsWith(honorFolds bool) []Row {
 		if rows := withoutListed(p, arborRows(p), byGroup[p.ID], f.ix); len(rows) > 0 {
 			m.markBehind(p, rows)
 			for i := range rows {
-				if starting[rows[i].Key] {
-					rows[i].State, rows[i].Dim = "starting", false
-				}
+				again.drawOn(&rows[i])
 			}
 			byGroup[p.ID] = append(rows, byGroup[p.ID]...)
 		}
@@ -993,40 +1000,6 @@ func withoutListed(p ProjectTree, rows, live []Row, ix *tracking.Index) []Row {
 		return n.Process.TmuxSession != "" && listed[n.Process.TmuxSession] ||
 			n.ResumeID != "" && conversations[n.ResumeID]
 	})
-}
-
-func (m *State) startsUnderWay() (heldBack, starting map[string]bool) {
-	heldBack, starting = map[string]bool{}, map[string]bool{}
-	if m.host == nil || len(m.agents.Sessions) == 0 {
-		return heldBack, starting
-	}
-	ws := m.host.Workspace()
-	if ws == nil {
-		return heldBack, starting
-	}
-	for _, p := range m.host.ProjectTrees() {
-		for _, n := range ui.AllNodes(p.Tree) {
-			if n.Type != tree.NodeAgent || !n.Paused && !n.AwaitsRestore() {
-				continue
-			}
-			var own []string
-			for _, s := range m.agents.Sessions {
-				sameConv := n.ResumeID != "" && s.SessionID == n.ResumeID
-				otherConv := n.ResumeID != "" && s.SessionID != "" && s.SessionID != n.ResumeID
-				if sameConv || !otherConv && n.Process.TmuxSession != "" && m.tmuxNameOf(s.ID) == n.Process.TmuxSession {
-					own = append(own, s.ID)
-				}
-			}
-			if len(own) == 0 || !ws.RestoreClaimed(tracking.StartClaimKey(n, p.ID)) {
-				continue
-			}
-			for _, id := range own {
-				heldBack[id] = true
-			}
-			starting[NodeRowKey(p.ID, n.ID)] = true
-		}
-	}
-	return heldBack, starting
 }
 
 // arborRows lists one project's paused agents and agents stopped by a
@@ -1743,7 +1716,7 @@ func (m *State) enterRow(row Row, ok bool) tea.Cmd {
 		m.host.SetNotice("A worker's folder: :review reviews its branch")
 		return nil
 	case row.NodeID != "":
-		if why := LookingWhy(row, "Enter"); why != "" {
+		if why := m.StartingWhy(row, "Enter"); why != "" {
 			m.host.SetNotice(why)
 			return nil
 		}

@@ -847,7 +847,7 @@ func (m *Model) oneDraw() string {
 		case r.Remote != nil: // the title counts this computer's projects and agents
 		case r.Head && r.ProjectID != "" && r.ProjectID != agentsview.RecentKey:
 			projects++
-		case oneIsAgent(r) && !r.Worker && r.ProjectID != agentsview.RecentKey && (r.NodeID == "" && !r.Dim || r.InBackground() || r.State == agentsview.StoppedByRestartWords || r.State == agentsview.LookingWords):
+		case oneIsAgent(r) && !r.Worker && r.ProjectID != agentsview.RecentKey && (r.NodeID == "" && !r.Dim || r.InBackground() || r.State == agentsview.StoppedByRestartWords || r.State == agentsview.LookingWords || r.StartsAgain):
 			agents++
 		}
 	}

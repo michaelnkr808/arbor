@@ -38,7 +38,7 @@ func (m *State) StartingWhy(row Row, what string) string {
 	if why := m.EndedWhy(row, what); why != "" {
 		return why
 	}
-	if !IsStartingRow(row) {
+	if !IsStartingRow(row) && !row.StartsAgain {
 		return ""
 	}
 	return StartingWords(common.CleanLine(firstText(row.Name, row.TmuxName), 30), what, row.StartLate)
