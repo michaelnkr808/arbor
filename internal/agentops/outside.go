@@ -140,6 +140,7 @@ type outsideResumeMsg struct {
 	Err    error
 	// ClaimKey is the start claim given back with this answer (startclaim.go).
 	ClaimKey string
+	Mark     startMark
 	Held     string
 	HeldOpen bool
 	Left     tracking.Left
@@ -249,11 +250,11 @@ func (m *State) startOutsideResume(n *tree.Node) tea.Cmd {
 	identify, runs, panes, held := m.host.Identifier(), m.conversationHeld(), m.host.PaneReader(), n.Process.TmuxSession
 	left := m.leftOutIn(n, name, id, dir)
 	m.host.SetNotice("Resuming " + name + "... (checking that no other Claude has its conversation)" + left.Words())
-	launched, answer := tracking.LaunchedOf(n), m.asked
+	launched, answer, mark := tracking.LaunchedOf(n), m.asked, markOf(n)
 	job := m.trackStart(key, name, func() tea.Msg {
 		ctx, cancel := context.WithTimeout(tracking.StartAgainContext(tracking.WithLaunched(context.Background(), launched), left), 3*foldTimeout)
 		defer cancel()
-		out := outsideResumeMsg{NodeID: nodeID, Name: name, Project: project, ClaimKey: key, Held: held, Left: left, Answer: answer}
+		out := outsideResumeMsg{NodeID: nodeID, Name: name, Project: project, ClaimKey: key, Mark: mark, Held: held, Left: left, Answer: answer}
 		if err := runs(id, dir); err != nil {
 			out.Err = err
 			return out
@@ -301,13 +302,13 @@ func resumedWhere(held, session string, heldOpen bool) string {
 func (m *State) handleOutsideResume(msg outsideResumeMsg) {
 	defer m.releaseStart(msg.ClaimKey) // after the answer is written, under the project's lock (startclaim.go)
 	t := m.host.Tree()
-	n := t.Get(msg.NodeID)
-	if !stillResumed(n, msg.ClaimKey, msg.ClaimKey, msg.Pane) {
+	n := m.recordStillAt(msg.Mark, resumable)
+	if n == nil {
 		if msg.Err != nil {
-			m.tellNotResumedUnrecorded(msg.Answer, msg.Name, msg.Err, "", "")
+			m.tellNotResumedUnrecorded(msg.Answer, msg.Name, msg.Err, "")
 			return
 		}
-		m.tellResumedUnrecorded(msg.Answer, msg.Name, msg.Pane, false)
+		m.tellResumedUnrecorded(msg.Answer, msg.Name, msg.Pane, false, msg.Unsure)
 		return
 	}
 	name := agentName(n)

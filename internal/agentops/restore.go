@@ -1124,24 +1124,38 @@ func putBackWorktree(ctx context.Context, g foldGit, repoDir, worktree, branch s
 	return added, nil
 }
 
-// restoredNode is the node a finished restore is for, or nil when no node is
-// that agent any more. It is the agent the restore was started for when it is
-// still an agent link stopped by a restart with the same conversation
-// (ResumeID), the same tmux session name and the same recorded process id as
-// when the restore began: an id alone is a position and comes back for
-// another agent after a delete. The node at the item's id is tried first,
-// then every node (a reload may have moved it).
+func markOf(n *tree.Node) startMark {
+	return startMark{NodeID: n.ID, Conv: n.ResumeID, Session: n.Process.TmuxSession, PID: n.Process.TmuxPID}
+}
+
+type startMark struct {
+	NodeID, Conv, Session string
+	PID                   int
+}
+
 func (m *State) restoredNode(it restoreItem) *tree.Node {
 	kept := it.Spec.ID
 	if it.FoundSince != "" {
 		kept = ""
 	}
+	return m.recordStillAt(startMark{NodeID: it.NodeID, Conv: kept, Session: it.Spec.Name, PID: it.Spec.OldPID},
+		func(n *tree.Node) bool { return n.StoppedByRestart })
+}
+
+// recordStillAt is the node a finished start is for, or nil when no node is
+// that agent any more. It is the agent the start was for when it is still an
+// agent link that waits for it, with the same conversation (ResumeID), the
+// same tmux session name and the same recorded process id as when the start
+// began: an id alone is a position and comes back for another agent after a
+// delete. The node at the mark's id is tried first, then every node (a reload
+// may have moved it).
+func (m *State) recordStillAt(was startMark, waits func(*tree.Node) bool) *tree.Node {
 	same := func(n *tree.Node) bool {
-		return n != nil && n.Type == tree.NodeAgent && n.StoppedByRestart && n.ResumeID == kept &&
-			n.Process.TmuxSession == it.Spec.Name && n.Process.TmuxPID == it.Spec.OldPID
+		return n != nil && n.Type == tree.NodeAgent && waits(n) && n.ResumeID == was.Conv &&
+			n.Process.TmuxSession == was.Session && n.Process.TmuxPID == was.PID
 	}
 	t := m.host.Tree()
-	if n := t.Get(it.NodeID); same(n) {
+	if n := t.Get(was.NodeID); same(n) {
 		return n
 	}
 	var found []*tree.Node

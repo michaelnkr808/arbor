@@ -11,6 +11,7 @@ import (
 
 	"github.com/michaelnkr808/arbor/internal/claudecode"
 	"github.com/michaelnkr808/arbor/internal/common"
+	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
 	"github.com/michaelnkr808/arbor/internal/tracking"
 	"github.com/michaelnkr808/arbor/internal/tree"
 )
@@ -47,33 +48,47 @@ func startClaimKey(n *tree.Node, project string) string {
 	return tracking.StartClaimKey(n, project)
 }
 
-func stillResumed(n *tree.Node, key, conv string, pane tracking.Pane) bool {
-	switch {
-	case n == nil:
-		return false
-	case n.ResumeID != "":
-		return n.ResumeID == conv || n.ResumeID == key
-	}
-	return n.Paused || pane.ID != "" && n.Process.TmuxPane == pane.ID && n.Process.TmuxPID == pane.First.PID
-}
+const recordRemoved = "its record was removed or changed while it started"
 
-const recordRemoved = "its record was removed while it started"
+const noRecordChanged = ". Its record was removed or changed while it started, so Arbor changed no record"
 
-func (m *State) tellResumedUnrecorded(a *Answer, name string, pane tracking.Pane, rejoined bool) {
+func (m *State) tellResumedUnrecorded(a *Answer, name string, pane tracking.Pane, rejoined bool, unsure string) {
 	how := " in tmux session " + common.CleanLine(pane.Session, 40) + ", but " + recordRemoved + ", so Arbor changed no record; it gets a row of its own"
-	if rejoined {
-		how = ": its conversation was already running in " + common.CleanLine(pane.Session, 40) + ", but its record was removed meanwhile, so nothing was started and no record changed"
-	}
-	if pane.Session == "" {
+	switch {
+	case rejoined:
+		how = ": its conversation was already running in " + common.CleanLine(pane.Session, 40) + noRecordChanged + " and started nothing"
+	case pane.Session == "":
 		how = ", but " + recordRemoved + ", so Arbor changed no record"
 	}
+	kind := CameBack
+	if unsure != "" {
+		kind, how = CameBackUnsure, how+". "+unsure
+	}
 	m.host.LogEvent("Agent " + common.Quoted(name) + " resumed" + how)
-	m.tell(a, cameBack(CameBackUnsure, name, how))
+	m.tell(a, cameBack(kind, name, how))
 }
 
-func (m *State) tellNotResumedUnrecorded(a *Answer, name string, err error, more, tail string) {
-	m.host.LogEvent("Agent " + common.Quoted(name) + " was not resumed, and " + recordRemoved + ": " + common.CleanLine(err.Error(), 160))
-	m.tell(a, startOutcome(notResumedLead, name, err, 400, more, tail+". Its record was removed meanwhile, so Arbor changed no record"))
+func (m *State) tellNotResumedUnrecorded(a *Answer, name string, err error, putBack string) {
+	o := startOutcome(notResumedLead, name, err, 400, "", "")
+	session, runs := tmuxdesk.RunsIn(err)
+	switch {
+	case tmuxdesk.StartUnsure(err):
+		o.Reason = "Arbor can't tell whether it started"
+		if runs {
+			o.Reason = "it runs, in tmux session " + common.CleanLine(session, 40) + ", though tmux did not say so in time"
+		}
+		o.Tail = noRecordChanged + "; if it runs, it gets a row of its own"
+	case runs:
+		o.Tail = noRecordChanged
+	case tmuxdesk.StartedNothing(err):
+		o.Reason += putBack
+		o.Tail = noRecordChanged
+	default:
+		o.Reason += putBack
+		o.Tail = noRecordChanged + ". It may have started anyway; if it runs, it gets a row of its own"
+	}
+	m.host.LogEvent("Agent " + common.Quoted(name) + ": " + o.Sentence())
+	m.tell(a, o)
 }
 
 // claimStart takes the start claim of key for the agent name; it says why

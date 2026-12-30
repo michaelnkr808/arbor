@@ -141,13 +141,14 @@ type agentFold struct {
 	Ask     bool   // y asks the parent to merge (the merge itself is not possible)
 	Why     string // why a merge is not possible, "" when it is
 	Cancel  context.CancelFunc
-	Merged  string      // after a merge: the merge commit and the undo line
-	Short   string      // after a merge: Merged without the folder, for the bottom line
-	Untold  string      // after a merge: why the parent was not told, "" when it was or may yet be
-	Done    string      // a ship that stopped part-way: what it did already (a commit, a push)
-	Sending bool        // after a merge: the summary is on its way to the parent
-	Told    bool        // after a merge: the summary reached the parent
-	Mode    foldMode    // what the pane is for (ship.go); the zero value is a fold
+	Merged  string   // after a merge: the merge commit and the undo line
+	Short   string   // after a merge: Merged without the folder, for the bottom line
+	Untold  string   // after a merge: why the parent was not told, "" when it was or may yet be
+	Done    string   // a ship that stopped part-way: what it did already (a commit, a push)
+	Sending bool     // after a merge: the summary is on its way to the parent
+	Told    bool     // after a merge: the summary reached the parent
+	Mode    foldMode // what the pane is for (ship.go); the zero value is a fold
+	Resume  *resumeStart
 	Finish  bool        // the pane finishes a fold the parent already merged (foldfinish.go)
 	Restart *restartRun // :restart's plan and progress (restartall.go)
 	Left    tracking.Left

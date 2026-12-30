@@ -64,6 +64,11 @@ const shipSummaryPrompt = "Your work in this branch is about to be committed and
 
 // The messages of P, pause and resume. Each carries the agent's node id, so an
 // answer for a pane that was closed meanwhile is dropped.
+type resumeStart struct {
+	Plan foldPlan
+	Mark startMark
+}
+
 type (
 	shipDoneMsg struct {
 		NodeID    string
@@ -86,6 +91,7 @@ type (
 		Noted     string
 	}
 	resumeDoneMsg struct {
+		Of      *resumeStart
 		Told    bool
 		NodeID  string
 		Project string
@@ -939,7 +945,8 @@ func (m *State) startResume(n *tree.Node) tea.Cmd {
 		m.refuse(held)
 		return nil
 	}
-	m.fold = &agentFold{Plan: plan, Phase: foldWorking, Mode: modeResume}
+	of := &resumeStart{Plan: plan, Mark: markOf(n)}
+	m.fold = &agentFold{Plan: plan, Phase: foldWorking, Mode: modeResume, Resume: of}
 	words := resumingWords(plan.ChildName, programs.ByRuntime(runtime))
 	if reported {
 		words = reportedResumingWords(plan.ChildName, programs.ByRuntime(runtime))
@@ -954,7 +961,7 @@ func (m *State) startResume(n *tree.Node) tea.Cmd {
 	job := m.trackStart(key, plan.ChildName, func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*foldTimeout)
 		defer cancel()
-		out := resumeDoneMsg{Left: left, NodeID: plan.ChildID, Project: plan.Project, ClaimKey: key, Attempt: attempt, ID: id, Answer: answer}
+		out := resumeDoneMsg{Of: of, Left: left, NodeID: plan.ChildID, Project: plan.Project, ClaimKey: key, Attempt: attempt, ID: id, Answer: answer}
 		ctx = tracking.WithHandover(tracking.StartAgainContext(tmuxdesk.WithAttempt(ctx, attempt), left), handover, &out.Told)
 		ctx = tmuxdesk.WithReportSink(ctx, &out.Report)
 		if reported {
@@ -1033,27 +1040,38 @@ func (m *State) handleResumeDone(msg resumeDoneMsg) {
 	// project's lock, so another window sees what is written here before it
 	// can take the claim. Every answer gives it back, whatever it says.
 	defer m.releaseStart(msg.ClaimKey)
-	if msg.Attempt != nil {
-		defer m.answerAttempt(msg.Attempt, msg.Project, msg.NodeID, msg.Err)
-	}
 	f := m.foldOf(msg.NodeID)
-	if f == nil || f.Mode != modeResume {
+	mine := f != nil && f.Mode == modeResume && f.Resume == msg.Of
+	var p foldPlan
+	switch {
+	case msg.Of != nil:
+		p = msg.Of.Plan
+	case mine:
+		p = f.Plan
+	}
+	if msg.Attempt != nil {
+		defer m.answerAttempt(msg.Attempt, msg.Project, msg.NodeID, p.ChildName, msg.Err)
+	}
+	if mine {
+		m.fold = nil
+	} else if msg.Of == nil {
 		return
 	}
-	p := f.Plan
-	m.fold = nil
 	back, putBack := "", ""
 	if msg.Added {
 		putBack = ". The worktree folder was put back at " + p.Worktree
 		back = " The worktree folder was put back at " + p.Worktree + "."
 	}
 	n := m.host.Tree().Get(p.ChildID)
-	if !stillResumed(n, msg.ClaimKey, msg.ID, msg.Pane) {
+	if msg.Of != nil {
+		n = m.recordStillAt(msg.Of.Mark, func(n *tree.Node) bool { return n.Paused })
+	}
+	if n == nil {
 		if msg.Err != nil {
-			m.tellNotResumedUnrecorded(msg.Answer, p.ChildName, msg.Err, putBack, "."+resumeFailedTail(msg.Err))
+			m.tellNotResumedUnrecorded(msg.Answer, p.ChildName, msg.Err, putBack)
 			return
 		}
-		m.tellResumedUnrecorded(msg.Answer, p.ChildName, msg.Pane, msg.Rejoined)
+		m.tellResumedUnrecorded(msg.Answer, p.ChildName, msg.Pane, msg.Rejoined, msg.Unsure)
 		return
 	}
 	if msg.Err != nil {
