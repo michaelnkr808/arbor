@@ -215,7 +215,7 @@ func FieldKeysOf(kind RoleKind) []string {
 
 type HelperLeft struct {
 	File, Worker, Why, Print string
-	Broken, Filled           bool
+	Broken, Filled, InFiles  bool
 	Native                   []string
 	Own, In, Other           string
 	Spare                    *HelperWorker
@@ -228,9 +228,11 @@ func (l HelperLeft) settingWords(program string) string {
 	case len(parts) == 0:
 		return ""
 	case l.Own != "":
-		return "helpers get your own " + nativeNames(parts)
+		return "some helpers get your own " + nativeNames(parts)
 	case slices.Contains(l.Native, def.Prompt):
 		return l.Why
+	case l.InFiles:
+		return "some helpers go without its " + nativeNames(parts)
 	}
 	return "without its " + nativeNames(parts)
 }
@@ -262,9 +264,11 @@ func (l HelperLeft) settingLine(program, on string) string {
 		if len(l.Native) == len(def.Keys()) {
 			rest = ", not those of your worker " + l.Worker
 		}
-		return on + words + rest + ": " + nativeNames(l.Native) + " in " + l.Own
+		return on + words + rest + ": " + nativeNames(l.Native) + " in " + l.Own + ". They are " + def.Beyond
 	case slices.Contains(l.Native, def.Prompt):
 		return on + words
+	case l.InFiles:
+		return on + "some helpers get your worker " + l.Worker + " without its " + nativeNames(def.Plain(l.Native)) + ": " + l.Why + ". They are " + def.Beyond
 	}
 	return on + "helpers get your worker " + l.Worker + " " + words + ": " + l.Why
 }

@@ -186,6 +186,7 @@ type lister struct {
 
 	mu      sync.Mutex
 	entries map[string]*entry
+	last    map[string]Result
 }
 
 func placeOf(kind programs.Kind, env []string) string {
@@ -229,6 +230,7 @@ func newLister() *lister {
 		ttl:     CacheFor,
 		now:     time.Now,
 		entries: map[string]*entry{},
+		last:    map[string]Result{},
 	}
 }
 
@@ -311,6 +313,13 @@ func (l *lister) lookup(ctx context.Context, kind programs.Kind, cat programs.Mo
 
 func Known(kind programs.Kind) (Result, bool) { return shared.known(kind) }
 
+func LastRead(kind programs.Kind) (Result, bool) {
+	shared.mu.Lock()
+	defer shared.mu.Unlock()
+	res, ok := shared.last[kind.ID]
+	return copyResult(res), ok
+}
+
 func (l *lister) known(kind programs.Kind) (Result, bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -369,6 +378,9 @@ func (l *lister) run(ctx context.Context, timeout time.Duration, kind programs.K
 	f.cancel(nil)
 	l.mu.Lock()
 	f.res, f.err = res, err
+	if err == nil && !res.Builtin {
+		l.last[kind.ID] = res
+	}
 	if e.flight == f {
 		if err == nil {
 			e.res = res

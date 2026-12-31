@@ -269,6 +269,7 @@ type Kind struct {
 type HelperDefaults struct {
 	Prompt, Model, Effort, Since string
 	RunsModel, RunsEffort        string
+	Beyond                       string
 }
 
 func (h HelperDefaults) Set() bool { return h.Prompt != "" }
@@ -604,6 +605,7 @@ var codex = Kind{
 
 		RunsModel:  "model",
 		RunsEffort: "model_reasoning_effort",
+		Beyond:     "the ones given the whole conversation, Codex's own explorer and your own",
 	},
 }
 

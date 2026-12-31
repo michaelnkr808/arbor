@@ -204,13 +204,13 @@ func placeParts(a HelperAnswers, r Role, program, who string, show func(path str
 	if handed {
 		runs, def := r.WorkerOn(program), k.HelperDefaults()
 		for _, l := range on.Kept {
-			if l.File != r.File || l.In != "" || !def.Set() {
+			if l.File != r.File || l.In != "" || l.Own != "" || l.InFiles || !def.Set() || slices.Contains(l.Native, def.Prompt) {
 				continue
 			}
-			if slices.Contains(l.Native, def.Model) && (l.Own != "" || !slices.Contains(l.Native, def.Prompt)) {
+			if slices.Contains(l.Native, def.Model) {
 				runs.Model = ""
 			}
-			if slices.Contains(l.Native, def.Effort) && (l.Own != "" || !slices.Contains(l.Native, def.Prompt)) {
+			if slices.Contains(l.Native, def.Effort) {
 				runs.Effort = ""
 			}
 		}

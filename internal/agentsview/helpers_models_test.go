@@ -70,8 +70,8 @@ func TestTheBuiltInModelListVouchesOnlyForWhatItNames(t *testing.T) {
 	if why := helperFits("codex", "gpt-c", "max"); !strings.Contains(why, "doesn't have the model gpt-c") {
 		t.Errorf("one it does not: %q", why)
 	}
-	if helperListOld("codex") == "" || helperUsualEffort("codex", "gpt-a") != "low" {
-		t.Errorf("old %q, usual %q", helperListOld("codex"), helperUsualEffort("codex", "gpt-a"))
+	if helperListOld("codex") == "" || helperModelOf("codex", "gpt-a").Usual != "low" {
+		t.Errorf("old %q, usual %q", helperListOld("codex"), helperModelOf("codex", "gpt-a").Usual)
 	}
 }
 
@@ -116,5 +116,37 @@ func TestAModelListThatHangsLeavesTimeForTheBuiltInOne(t *testing.T) {
 	loadHelperModels("codex")
 	if took := time.Since(from); took > 2*time.Second || known != 1 {
 		t.Errorf("the next start waited %s", took)
+	}
+}
+
+func TestAGoodListReadLaterReplacesTheBadAnswer(t *testing.T) {
+	forgetHelperLists(t)
+	dir := t.TempDir()
+	put := func(script string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, "codex"), []byte("#!/bin/sh\n"+script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put("exit 1\n")
+	t.Setenv("PATH", dir+":/usr/bin:/bin")
+	loadHelperModels("codex")
+	if why := helperFits("codex", "gpt-a", "low"); !strings.Contains(why, "asks again in a few minutes") {
+		t.Errorf("a failed read: %q", why)
+	}
+	put("echo '{\"models\":[{\"slug\":\"gpt-a\",\"visibility\":\"list\",\"supported_reasoning_levels\":[{\"effort\":\"low\"}]}]}'\n")
+	if _, err := listModels(context.Background(), programs.ByID("codex")); err != nil {
+		t.Fatal(err)
+	}
+	was := knownModels
+	t.Cleanup(func() { knownModels = was })
+	knownModels = func(programs.Kind) (modellist.Result, bool) { return modellist.Result{}, false }
+	if why := helperFits("codex", "gpt-a", "low"); why != "" {
+		t.Errorf("after the picker read a good one: %q", why)
+	}
+	for model, checked := range map[string]bool{"gpt-a-old": true, "mine/gpt-a": true, "qwen3": false} {
+		if got := helperModelOf("codex", model); !got.Missing || got.Checked != checked {
+			t.Errorf("%s: %+v", model, got)
+		}
 	}
 }

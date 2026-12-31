@@ -180,7 +180,7 @@ func TestAPersonsOwnCodexSettingWinsOneAtATime(t *testing.T) {
 					}
 				}
 				wantSettings(t, codexStart(t, d, StartOptions{Dir: dir}), want)
-				said := "On Codex, helpers get your own " + settingWord[key] + " and the rest of your worker Mine: " + key + " in " + path
+				said := "On Codex, some helpers get your own " + settingWord[key] + " and the rest of your worker Mine: " + key + " in " + path + ". They are " + programs.ByID("codex").HelperDefaults().Beyond
 				if notes := TakeHelperNotes(); !slices.Equal(notes, []string{said}) {
 					t.Errorf("notes %q, want %q", notes, said)
 				}
@@ -303,7 +303,7 @@ func TestAModelOrEffortCodexWouldRefuseIsLeftOutAndSaid(t *testing.T) {
 			}
 			wantSettings(t, codexStart(t, d, StartOptions{Model: c.lead}), want)
 			notes := strings.Join(TakeHelperNotes(), "\n")
-			if said := strings.Contains(notes, "On Codex, helpers get your worker Mine without its "+c.left+": no fit"); said != (c.left != "") || strings.Contains(notes, "no fit") != said {
+			if said := strings.Contains(notes, "On Codex, some helpers get your worker Mine without its "+c.left+": no fit"); said != (c.left != "") || strings.Contains(notes, "no fit") != said {
 				t.Errorf("notes %q", notes)
 			}
 			if page := pageOf(d); c.lead == "" && strings.Contains(page, "no fit") != (c.left != "") {
@@ -316,6 +316,9 @@ func TestAModelOrEffortCodexWouldRefuseIsLeftOutAndSaid(t *testing.T) {
 func TestTheFilesLeaveOutAnEffortTheirModelLacks(t *testing.T) {
 	d, _ := codexRig(t, "0.180.0", ownFileOf("Mine", onCodex))
 	HelperFits = fitsOnly("gpt-5")
+	was := HelperModelOf
+	t.Cleanup(func() { HelperModelOf = was })
+	HelperModelOf = func(string, string) HelperModel { return HelperModel{Listed: true} }
 	o, args := preparedArgs(t, d, StartOptions{Program: ProgramCodex, Name: "x", Dir: t.TempDir()})
 	for name, text := range namesHanded(t, "codex", o, args) {
 		if strings.Contains(text, "model_reasoning_effort") || !strings.Contains(text, "model = \"gpt-5\"") {

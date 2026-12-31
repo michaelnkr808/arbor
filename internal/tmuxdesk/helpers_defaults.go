@@ -12,11 +12,16 @@ import (
 )
 
 var (
-	HelperFits        func(program, model, effort string) (why string)
-	HelperUsualEffort func(program, model string) (effort string)
-	HelperListOld     func(program string) (why string)
-	LoadHelperModels  func(program string)
+	HelperFits       func(program, model, effort string) (why string)
+	HelperModelOf    func(program, model string) HelperModel
+	HelperListOld    func(program string) (why string)
+	LoadHelperModels func(program string)
 )
+
+type HelperModel struct {
+	Listed, Missing, Checked bool
+	Usual                    string
+}
 
 type ownDefault struct{ path, value string }
 
@@ -55,11 +60,22 @@ func helperMisfit(k programs.Kind, model string, efforts ...string) string {
 	return ""
 }
 
-func usualEffort(k programs.Kind, model string) string {
-	if HelperUsualEffort == nil {
-		return ""
+func modelOf(k programs.Kind, model string) HelperModel {
+	if HelperModelOf == nil || model == "" {
+		return HelperModel{}
 	}
-	return HelperUsualEffort(k.ID, model)
+	return HelperModelOf(k.ID, model)
+}
+
+func refused(k programs.Kind, models, efforts []string) (why string) {
+	for _, model := range models {
+		for _, effort := range efforts {
+			if why = helperMisfit(k, model, effort); why == "" || !modelOf(k, model).Listed {
+				return ""
+			}
+		}
+	}
+	return why
 }
 
 func ownDefaults(settings []ownFile, keys ...string) (map[string][]ownDefault, error) {
@@ -114,11 +130,8 @@ func valuesOwn(own []ownDefault) []string {
 }
 
 func (d *Desk) leadModels(k programs.Kind, o StartOptions, settings []ownFile) ([]string, error) {
-	switch {
-	case o.Model != "":
+	if o.Model != "" {
 		return []string{o.Model}, nil
-	case o.Resume != "" || o.Fork != nil:
-		return nil, nil
 	}
 	s, key := k.SettingsFiles(), k.HelperDefaults().RunsModel
 	system, preferences := filepath.Join(systemRoot, s.System.On(runtime.GOOS)), preferencePaths(s.Preferences.Domain)
@@ -200,9 +213,18 @@ func (d *Desk) helperDefaults(k programs.Kind, workers []workspace.HelperWorker,
 	if err != nil {
 		return nil, set, nil, err
 	}
+	offList := ""
 	roles, err := d.fileRoles(k, o, workers)
 	if err != nil {
 		return nil, set, nil, err
+	}
+	for _, m := range leads {
+		if modelOf(k, m).Missing && modelOf(k, h.Model).Listed && len(own[def.Model]) == 0 {
+			offList = "its lead runs on " + m + ", which " + k.Name + " doesn't list, and the lead's provider may not have " + h.Model
+		}
+	}
+	if o.Model == "" && (o.Resume != "" || o.Fork != nil) {
+		leads = nil
 	}
 	left = keptDefaults(h, def, own)
 	set = defaultsGiven{h.Model, h.Effort, h.Prompt, h}
@@ -219,6 +241,10 @@ func (d *Desk) helperDefaults(k programs.Kind, workers []workspace.HelperWorker,
 		l := leftOut(h, why)
 		l.Native = keys
 		left = append(left, l)
+	}
+	if offList != "" {
+		leave(offList, def.Model)
+		set.model = ""
 	}
 	if set.model != "" {
 		if why := helperMisfit(k, set.model, append([]string{""}, valuesOwn(own[def.Effort])...)...); why != "" {
@@ -246,7 +272,33 @@ func (d *Desk) helperDefaults(k programs.Kind, workers []workspace.HelperWorker,
 		}
 	}
 	files = slices.Clone(workers)
-	files[at].Model, files[at].Effort = set.model, set.effort
+	mine := &files[at]
+	for mine.Model+mine.Effort != "" {
+		models, efforts := []string{mine.Model}, []string{mine.Effort}
+		if mine.Model == "" {
+			if models = valuesOwn(own[def.Model]); len(models) == 0 {
+				models = leads
+			}
+		}
+		if mine.Effort == "" {
+			efforts = valuesOwn(own[def.Effort])
+		}
+		why := refused(k, models, efforts)
+		if why == "" {
+			break
+		}
+		if mine.Effort == "" {
+			mine.Model = ""
+			continue
+		}
+		mine.Effort = ""
+		if len(own[def.Effort]) > 0 {
+			leave(why, def.Effort)
+		}
+	}
+	for i, l := range left {
+		left[i].InFiles = l.Own != "" || !(slices.Contains(l.Native, def.Model) && mine.Model == "" || slices.Contains(l.Native, def.Effort) && mine.Effort == "")
+	}
 	for _, r := range roles {
 		if _, why := roleMisfit(k, set, r, len(own[def.Effort]) > 0); why != "" {
 			files[r.worker].Model, files[r.worker].Effort, _ = wholeRole(k, r, leads)
@@ -286,7 +338,7 @@ func effortMisfit(k programs.Kind, set defaultsGiven, ownModels, leads []string)
 	case len(ownModels) > 0:
 		runs = ownModels
 	case len(leads) == 0:
-		return "it has no model set for " + k.Name + ", and Arbor doesn't know which model this conversation runs on"
+		return "it has no model set for " + k.Name + ", and the last start continued a conversation, whose model Arbor doesn't know"
 	default:
 		lead = true
 		if HelperListOld != nil {
@@ -317,18 +369,22 @@ func roleMisfit(k programs.Kind, set defaultsGiven, r fileRole, ownEffort bool) 
 		}
 		return def.Model, why
 	}
-	key, effort := def.Effort, set.effort
+	key, effort, usual := def.Effort, set.effort, ""
+	if m := modelOf(k, r.model); m.Missing && !m.Checked {
+		return "", ""
+	}
 	if effort == "" {
 		if set.model == "" || ownEffort {
 			return "", ""
 		}
-		key, effort = def.Model, usualEffort(k, set.model)
+		key, effort = def.Model, modelOf(k, set.model).Usual
+		usual = ", the usual effort of " + set.model
 	}
 	if effort == "" {
 		return "", ""
 	}
 	if why = helperMisfit(k, r.model, effort); why != "" {
-		why += ", and " + r.said() + " sets that model and no effort"
+		why += usual + ", and " + r.said() + " sets that model and no effort"
 	}
 	return key, why
 }
@@ -354,7 +410,7 @@ func wholeRole(k programs.Kind, r fileRole, leads []string) (model, effort strin
 		model = leads[0]
 	}
 	if effort == "" {
-		effort = usualEffort(k, model)
+		effort = modelOf(k, model).Usual
 	}
 	return model, effort, model != "" && effort != "" && helperMisfit(k, model, effort) == ""
 }

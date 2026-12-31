@@ -30,7 +30,7 @@ func EnableHelpers(ctx context.Context, ws *workspace.Workspace, userHome string
 	folder := filepath.Join(home, "helpers")
 	tmuxdesk.HelpersDir = folder
 	tmuxdesk.HelperFits, tmuxdesk.LoadHelperModels = helperFits, loadHelperModels
-	tmuxdesk.HelperUsualEffort, tmuxdesk.HelperListOld = helperUsualEffort, helperListOld
+	tmuxdesk.HelperModelOf, tmuxdesk.HelperListOld = helperModelOf, helperListOld
 	go func() {
 		if ctx.Err() != nil {
 			return
@@ -61,6 +61,9 @@ func lastHelperList(k programs.Kind) (helperList, bool) {
 	helperLists.Lock()
 	defer helperLists.Unlock()
 	l, ok := helperLists.by[k.ID]
+	if good, read := modellist.LastRead(k); read && good.At.After(l.at) {
+		return helperList{res: good, at: good.At}, true
+	}
 	return l, ok
 }
 
@@ -97,16 +100,27 @@ func helperModel(l helperList, name string) (modellist.Model, bool) {
 	return catalogModel(listedModels{state: fetchDone, models: slices.Concat(l.res.Models, l.res.Unlisted)}, name)
 }
 
-func helperUsualEffort(program, model string) string {
+func helperModelOf(program, model string) tmuxdesk.HelperModel {
 	l, _ := helperModels(programs.ByID(program))
-	m, _ := helperModel(l, model)
-	return m.DefaultEffort
+	m, listed := helperModel(l, model)
+	base := model
+	if _, name, ok := strings.Cut(model, "/"); ok && !strings.Contains(name, "/") {
+		base = name
+	}
+	return tmuxdesk.HelperModel{
+		Listed: listed, Missing: !listed && !l.bad && !l.res.Builtin && len(l.res.Models) > 0, Usual: m.DefaultEffort,
+		Checked: slices.ContainsFunc(slices.Concat(l.res.Models, l.res.Unlisted), func(m modellist.Model) bool {
+			return strings.HasPrefix(model, m.Name) || strings.HasPrefix(base, m.Name)
+		}),
+	}
 }
+
+const asksAgain = " (it asks again in a few minutes)"
 
 func helperListOld(program string) string {
 	k := programs.ByID(program)
 	if l, _ := helperModels(k); l.res.Builtin {
-		return "Arbor could read only the model list built into " + k.Name + ", so it can't tell what the lead's model takes"
+		return "Arbor could read only the model list built into " + k.Name + ", so it can't tell what the lead's model takes" + asksAgain
 	}
 	return ""
 }
@@ -116,7 +130,7 @@ func helperFits(program, model, effort string) string {
 	l, read := helperModels(k)
 	switch {
 	case l.bad:
-		return "Arbor could not read " + k.Name + "'s model list, so it can't tell whether it works"
+		return "Arbor could not read " + k.Name + "'s model list, so it can't tell whether it works" + asksAgain
 	case !read || len(l.res.Models) == 0:
 		return ""
 	}
@@ -130,7 +144,7 @@ func helperFits(program, model, effort string) string {
 	m, found := helperModel(l, model)
 	switch {
 	case !found && l.res.Builtin:
-		return "the model list built into " + k.Name + ", the only one Arbor could read, doesn't have the model " + common.CleanLine(model, 60)
+		return "the model list built into " + k.Name + ", the only one Arbor could read, doesn't have the model " + common.CleanLine(model, 60) + asksAgain
 	case !found:
 		return k.Name + " doesn't list the model " + common.CleanLine(model, 60)
 	case effort != "" && !slices.Contains(modellist.Efforts(k, m), effort):

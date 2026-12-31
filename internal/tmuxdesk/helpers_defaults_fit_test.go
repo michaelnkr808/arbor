@@ -2,12 +2,14 @@ package tmuxdesk
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/workspace"
 )
 
@@ -19,8 +21,8 @@ var levelsOf = map[string][]string{
 
 func codexTakes(t *testing.T) {
 	t.Helper()
-	fits, usual, old := HelperFits, HelperUsualEffort, HelperListOld
-	t.Cleanup(func() { HelperFits, HelperUsualEffort, HelperListOld = fits, usual, old })
+	fits, of, old := HelperFits, HelperModelOf, HelperListOld
+	t.Cleanup(func() { HelperFits, HelperModelOf, HelperListOld = fits, of, old })
 	HelperFits = func(_, model, effort string) string {
 		levels, known := levelsOf[model]
 		switch {
@@ -37,11 +39,11 @@ func codexTakes(t *testing.T) {
 		}
 		return ""
 	}
-	HelperUsualEffort = func(_, model string) string {
+	HelperModelOf = func(_, model string) HelperModel {
 		if levels := levelsOf[model]; len(levels) > 0 {
-			return levels[0]
+			return HelperModel{Listed: true, Checked: true, Usual: levels[0]}
 		}
-		return ""
+		return HelperModel{Missing: true}
 	}
 }
 
@@ -79,7 +81,7 @@ func TestAnEffortAloneFollowsTheModelTheLeadRunsOn(t *testing.T) {
 		"a project's lacks it":                 {home: model("gpt-5"), project: model("gpt-old"), said: "gpt-old lacks max"},
 		"a project Codex may not trust":        {home: model("gpt-old"), project: model("gpt-5"), said: "gpt-old lacks max"},
 		"no model anywhere":                    {said: "not every model takes max"},
-		"continued, no model named":            {home: model("gpt-5"), start: StartOptions{Resume: id}, said: "which model this conversation runs on"},
+		"continued, no model named":            {home: model("gpt-5"), start: StartOptions{Resume: id}, said: "the last start continued a conversation"},
 		"continued with a model":               {start: StartOptions{Resume: id, Model: "gpt-5"}, handed: true},
 		"only the list built into the program": {home: model("gpt-5"), old: "only the built-in list", said: "only the built-in list"},
 	} {
@@ -103,7 +105,7 @@ func TestAnEffortAloneFollowsTheModelTheLeadRunsOn(t *testing.T) {
 			}
 			wantSettings(t, got, want)
 			for name, text := range files {
-				if strings.Contains(text, "model_reasoning_effort") != c.handed {
+				if lost := c.said == "gpt-old lacks max" && c.project == ""; strings.Contains(text, "model_reasoning_effort") == lost {
 					t.Errorf("%s: %q", name, text)
 				}
 			}
@@ -123,7 +125,7 @@ func TestTheWorkersSettingsNeverSpoilAHelperOfTheirOwn(t *testing.T) {
 	}{
 		"only a model that lacks the effort":  {both, "model = \"gpt-old\"\n", map[string]string{modelKey: "gpt-5"}, effortKey},
 		"only a model that takes it":          {both, "model = \"gpt-deep\"\n", map[string]string{modelKey: "gpt-5", effortKey: "max"}, ""},
-		"only a model Codex doesn't know":     {both, "model = \"qwen3\"\n", nil, modelKey},
+		"only a model Codex doesn't know":     {both, "model = \"qwen3\"\n", map[string]string{modelKey: "gpt-5", effortKey: "max"}, ""},
 		"only an effort the model lacks":      {"model.codex: gpt-old\neffort.codex: low\n", "model_reasoning_effort = \"max\"\n", nil, modelKey},
 		"both, whatever they are":             {both, "model = \"gpt-old\"\nmodel_reasoning_effort = \"high\"\n", map[string]string{modelKey: "gpt-5", effortKey: "max"}, ""},
 		"neither":                             {both, "", map[string]string{modelKey: "gpt-5", effortKey: "max"}, ""},
@@ -147,12 +149,12 @@ func TestTheWorkersSettingsNeverSpoilAHelperOfTheirOwn(t *testing.T) {
 				}
 				wantSettings(t, got, want)
 				for name, text := range files {
-					if strings.Contains(text, "\nmodel = ") != (got[modelKey] != "") || strings.Contains(text, "model_reasoning_effort") != (got[effortKey] != "") {
-						t.Errorf("%s does not match the settings: %q", name, text)
+					if !strings.Contains(text, "\nmodel = ") || strings.Contains(text, "model_reasoning_effort") != strings.Contains(c.more, "effort.codex") {
+						t.Errorf("%s lost a line that works: %q", name, text)
 					}
 				}
 				for place, text := range map[string]string{"notes": strings.Join(TakeHelperNotes(), "\n"), "page": pageOf(d)} {
-					if (text == "") != (c.left == "") || c.left != "" && (!strings.Contains(text, "without its "+settingWord[c.left]) || !strings.Contains(text, path)) {
+					if (text == "") != (c.left == "") || c.left != "" && (!strings.Contains(text, "some helpers get your worker Mine without its "+settingWord[c.left]) || !strings.Contains(text, path) || strings.Contains(text, "low, the usual effort of gpt-5") != (what == "a model that lacks the usual effort")) {
 						t.Errorf("%s %q", place, text)
 					}
 				}
@@ -171,7 +173,7 @@ func TestAnotherWorkersFileIsMadeWhole(t *testing.T) {
 	}{
 		"only a model":                  {both, "model.codex: gpt-old\n", "", map[string]string{modelKey: "gpt-5", effortKey: "max"}, "gpt-old", "low"},
 		"a model that takes the effort": {both, "model.codex: gpt-deep\n", "", map[string]string{modelKey: "gpt-5", effortKey: "max"}, "gpt-deep", ""},
-		"a model Codex doesn't know":    {both, "model.codex: gpt-new\n", "", map[string]string{}, "gpt-new", ""},
+		"a model Codex doesn't know":    {both, "model.codex: gpt-new\n", "", map[string]string{modelKey: "gpt-5", effortKey: "max"}, "gpt-new", ""},
 		"only an effort, lead known":    {"model.codex: gpt-old\n", "effort.codex: max\n", "gpt-5", map[string]string{modelKey: "gpt-old"}, "gpt-5", "max"},
 		"only an effort, lead unknown":  {"model.codex: gpt-old\n", "effort.codex: max\n", "", map[string]string{}, "", "max"},
 	} {
@@ -200,7 +202,7 @@ func TestAProjectsOwnHelperIsOnThePageWithItsProject(t *testing.T) {
 		t.Errorf("without the project: %q", page)
 	}
 	before := pageOf(d, dir)
-	if !strings.HasPrefix(before, "On Codex in "+dir+", helpers get your worker Mine without its effort") || strings.Count(before, "without its") != 1 {
+	if !strings.HasPrefix(before, "On Codex in "+dir+", some helpers get your worker Mine without its effort") || strings.Count(before, "without its effort") != 1 {
 		t.Errorf("the page says %q", before)
 	}
 	codexStart(t, d, StartOptions{Dir: dir})
@@ -248,4 +250,117 @@ func TestTheModelListIsAskedForAWorkerThatStandsIn(t *testing.T) {
 		t.Errorf("asked %d times", asked)
 	}
 	_ = d.HelperAnswers(context.Background())
+}
+
+func TestAWorkerOnAModelTheLeadsProviderMayLack(t *testing.T) {
+	d, _ := codexRig(t, "0.180.0", ownFileOf("Mine", "model.codex: gpt-5\neffort.codex: low\n"))
+	codexTakes(t)
+	writeOwn(t, inHome("config.toml"), "model = \"qwen3\"\nmodel_provider = \"ollama\"\n")
+	for what, o := range map[string]StartOptions{"new": {}, "continued": {Resume: "00000000-0000-4000-8000-000000000001"}} {
+		got, files := filesOf(t, d, o)
+		wantSettings(t, got, map[string]string{promptKey: workerPromptText})
+		if text := files["default"]; !strings.Contains(text, "\nmodel = \"gpt-5\"") || !strings.Contains(text, "_effort = \"low\"") {
+			t.Errorf("%s: %q", what, text)
+		}
+		if notes := strings.Join(TakeHelperNotes(), "\n"); !strings.Contains(notes, "its lead runs on qwen3, which Codex doesn't list") {
+			t.Errorf("%s: notes %q", what, notes)
+		}
+	}
+}
+
+func TestTheFilesKeepTheWorkersModelBesideAnOwnDefault(t *testing.T) {
+	d, _ := codexRig(t, "0.180.0", ownFileOf("Mine", "model.codex: gpt-5\neffort.codex: max\n"))
+	codexTakes(t)
+	writeOwn(t, inHome("config.toml"), "[agents]\ndefault_subagent_model = \"gpt-deep\"\n")
+	_, files := filesOf(t, d, StartOptions{})
+	if text := files["default"]; !strings.Contains(text, "\nmodel = \"gpt-5\"") || !strings.Contains(text, "_effort = \"max\"") {
+		t.Errorf("%q", text)
+	}
+}
+
+type pair struct{ model, effort string }
+
+func codexStarts(set, role, lead pair) bool {
+	runs := lead
+	takes := func(model, effort string) bool { return slices.Contains(levelsOf[model], effort) }
+	if set.model != "" {
+		if levelsOf[set.model] == nil || levelsOf[lead.model] == nil {
+			return false
+		}
+		runs = pair{set.model, levelsOf[set.model][0]}
+	}
+	if set.effort != "" {
+		if runs.effort = set.effort; !takes(runs.model, runs.effort) {
+			return false
+		}
+	}
+	before := runs
+	if role.model != "" {
+		runs.model = role.model
+	}
+	if role.effort != "" {
+		runs.effort = role.effort
+	}
+	return runs == before || levelsOf[runs.model] == nil || takes(runs.model, runs.effort)
+}
+
+func TestNoHelperFailsThatStartedAndNothingIsLeftOutForNothing(t *testing.T) {
+	d, _ := codexRig(t, "0.180.0")
+	codexTakes(t)
+	program, err := d.lookProgram("codex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	every := []string{"low", "high", "max"}
+	breaks := func(set, was, now pair, lead string, efforts []string) bool {
+		return slices.ContainsFunc(efforts, func(effort string) bool {
+			return codexStarts(pair{}, was, pair{lead, effort}) && !codexStarts(set, now, pair{lead, effort})
+		})
+	}
+	var all []pair
+	for _, model := range []string{"", "gpt-5", "gpt-old", "gpt-deep", "qwen3"} {
+		for _, effort := range []string{"", "low", "max"} {
+			all = append(all, pair{model, effort})
+		}
+	}
+	for _, role := range all {
+		writeOwn(t, inHome("agents", "reviewer.toml"), "name = \"reviewer\"\nmodel = \""+role.model+"\"\nmodel_reasoning_effort = \""+role.effort+"\"\n")
+		for _, mine := range all {
+			for _, lead := range []string{"gpt-5", "gpt-old", "qwen3"} {
+				for _, second := range []bool{false, true} {
+					workers := []workspace.HelperWorker{{File: "a.md", Worker: "Mine", Native: []string{"default"}, Model: mine.model, Effort: mine.effort}}
+					o, now := StartOptions{Program: ProgramCodex, Model: lead}, role
+					if second {
+						o.ExtraEnv = map[string]string{"CODEX_HOME": filepath.Dir(HelpersDir)}
+						workers = append(workers, workspace.HelperWorker{File: "b.md", Worker: "Other", Slug: "other", Model: role.model, Effort: role.effort})
+					}
+					files, given, _, err := d.helperDefaults(programs.ByID("codex"), workers, o, program)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if second {
+						now = pair{files[1].Model, files[1].Effort}
+					}
+					set, own := pair{given.model, given.effort}, pair{files[0].Model, files[0].Effort}
+					spoils := func(set pair, efforts []string) bool {
+						return breaks(set, pair{}, pair{}, lead, efforts) || breaks(set, role, now, lead, efforts)
+					}
+					real := every
+					if levelsOf[lead] != nil {
+						real = levelsOf[lead]
+					}
+					where := fmt.Sprintf("%q", []any{mine, pair{lead, ""}, role, set, own})
+					if spoils(set, real) || breaks(set, mine, own, lead, real) {
+						t.Errorf("a helper that started fails: %s", where)
+					}
+					if set.model != mine.model && !spoils(pair{mine.model, set.effort}, every) || set.model == mine.model && set.effort != mine.effort && !spoils(pair{set.model, mine.effort}, every) {
+						t.Errorf("a setting is left out for nothing: %s", where)
+					}
+					if own != mine && codexStarts(set, mine, pair{lead, "low"}) {
+						t.Errorf("a line is taken out of the files for nothing: %s", where)
+					}
+				}
+			}
+		}
+	}
 }
