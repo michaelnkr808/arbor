@@ -107,9 +107,9 @@ func TestTheShortRowKeepsTheOwedFirstMessageWhilePanesCannotBeRead(t *testing.T)
 		r.owes(t, true)
 		r.holdsFirst(t, func(e *workspace.HeldMessage) { e.First, e.From, e.Text = false, "lead", MailText("lead", "use the new parser") })
 		r.s.agents.Answer.Held.All, _ = r.h.ws.LoadHeld()
-		r.s.agents.PanesUnread = true
+		r.s.agents.PanesUnread, r.s.agents.ClaudeUnknown = true, true
 		line := r.s.HeldShort(r.agRow(t))
-		if _, why := r.s.listUnreadWords(r.k.Program); why != "" && !strings.Contains(line, "gone · waits: "+why) {
+		if _, why := r.s.listUnreadWords(r.k.Program); why == "" || !strings.Contains(line, "gone · waits: "+why) {
 			t.Errorf("row %q", line)
 		}
 		if !strings.Contains(ansi.Truncate(line, 44, ""), "first message not in: r offers it once") {
