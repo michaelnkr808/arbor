@@ -17,7 +17,9 @@ func forgetHelperLists(t *testing.T) {
 	t.Helper()
 	clear := func() { helperLists.Lock(); defer helperLists.Unlock(); helperLists.by = nil }
 	clear()
-	t.Cleanup(clear)
+	was := lastRead
+	lastRead = func(programs.Kind) (modellist.Result, bool) { return modellist.Result{}, false }
+	t.Cleanup(func() { clear(); lastRead = was })
 }
 
 func helperAsks(t *testing.T, res modellist.Result, err error) *int {
@@ -120,7 +122,9 @@ func TestAModelListThatHangsLeavesTimeForTheBuiltInOne(t *testing.T) {
 }
 
 func TestAGoodListReadLaterReplacesTheBadAnswer(t *testing.T) {
+	real := lastRead
 	forgetHelperLists(t)
+	lastRead = real
 	dir := t.TempDir()
 	put := func(script string) {
 		t.Helper()

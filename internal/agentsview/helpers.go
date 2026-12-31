@@ -52,6 +52,8 @@ type helperList struct {
 	at  time.Time
 }
 
+var lastRead = modellist.LastRead
+
 var helperLists struct {
 	sync.Mutex
 	by map[string]helperList
@@ -61,7 +63,7 @@ func lastHelperList(k programs.Kind) (helperList, bool) {
 	helperLists.Lock()
 	defer helperLists.Unlock()
 	l, ok := helperLists.by[k.ID]
-	if good, read := modellist.LastRead(k); read && good.At.After(l.at) {
+	if good, read := lastRead(k); read && good.At.After(l.at) {
 		return helperList{res: good, at: good.At}, true
 	}
 	return l, ok

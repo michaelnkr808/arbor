@@ -9,6 +9,7 @@ import (
 )
 
 func TestAWorkersModelAndEffortAreCheckedAgainstTheProgramsList(t *testing.T) {
+	forgetHelperLists(t)
 	was := knownModels
 	t.Cleanup(func() { knownModels = was })
 	list := modellist.Result{Names: []string{"gpt-a", "gpt-b"}, Models: []modellist.Model{
