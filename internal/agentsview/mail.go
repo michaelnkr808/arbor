@@ -117,7 +117,16 @@ func (m *State) mailNext() tea.Cmd {
 	a := &m.agents
 	h := &a.Answer.Held
 	mail := append([]workspace.MailMessage(nil), h.Mail...)
-	sort.SliceStable(mail, func(i, j int) bool { return mail[i].At.Before(mail[j].At) })
+	lines := map[string]bool{}
+	for _, e := range mail {
+		lines[e.ID] = projectMessage(m.host.Workspace(), e.Project, e.From, e.To, e.Text)
+	}
+	sort.SliceStable(mail, func(i, j int) bool {
+		if a, b := lines[mail[i].ID], lines[mail[j].ID]; a != b {
+			return a
+		}
+		return mail[i].At.Before(mail[j].At)
+	})
 	now := m.now()
 	busy := map[string]bool{}
 	for _, e := range mail {
@@ -338,6 +347,9 @@ func (m *State) moveMail(key string, e workspace.MailMessage, held workspace.Hel
 			held.Process = p
 		}
 		if held.ID != "" && ws.OwesFirst(e.Project, e.To, e.Text) {
+			return res
+		}
+		if res.err = ws.SettleFirstKeptAs(e.ID); res.err != nil {
 			return res
 		}
 		moved := false

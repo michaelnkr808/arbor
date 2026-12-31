@@ -1004,6 +1004,10 @@ func (m *State) sendHeld(key string, e workspace.HeldMessage, t answerTarget, ag
 				return stop(heldOtherConversation(name))
 			}
 		}
+		if err := ws.SettleFirstKeptAs(e.ID); e.First && err != nil {
+			res.wait = "waiting: Arbor can't write its start journal (" + common.CleanLine(err.Error(), 80) + ")"
+			return res
+		}
 		// Marked as being sent by this window before anything is typed, stamped
 		// with the time of the mark: only a message still held can be taken, so
 		// it can't go twice.
@@ -1444,7 +1448,7 @@ func (m *State) heldDraft(e workspace.HeldMessage) bool {
 // the mark, the message's first line and what happens to it.
 func (m *State) HeldLine(row Row) string {
 	if held, _ := m.HeldOf(row); !held {
-		return ""
+		return m.behindFirst(m.heldRow(row))
 	}
 	row = m.heldRow(row)
 	key, e, ok := m.heldFor(row.ProjectID, row.TmuxName)
@@ -1467,6 +1471,24 @@ func (m *State) HeldLine(row Row) string {
 		status += "; " + waitsBehind(n)
 	}
 	return ui.HeldMark + " held: " + common.CleanLine(first, 60) + " · " + status
+}
+
+func (m *State) behindFirst(row Row) string {
+	n := m.mailBehind(workspace.HeldMessage{Project: row.ProjectID, Agent: row.TmuxName})
+	if n == 0 || row.TmuxName == "" || row.Remote != nil || row.Head {
+		return ""
+	}
+	for _, g := range m.starts.going {
+		if g.Project != row.ProjectID || !workspace.SameAgentName(g.Session, row.TmuxName) {
+			continue
+		}
+		waits := common.Plural(n, "message") + " to it can't go in before that"
+		if m.starts.isFirstDone(g.Token) {
+			return ui.HeldMark + " its first message went in, but Arbor can't write that in its start journal yet; " + waits
+		}
+		return ui.HeldMark + " its first message is not in yet; " + waits
+	}
+	return ""
 }
 
 func waitsBehind(n int) string {

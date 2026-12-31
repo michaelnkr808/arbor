@@ -6,6 +6,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/michaelnkr808/arbor/internal/filelock"
@@ -248,6 +249,11 @@ func (w *Workspace) KeepStartFirst(token string) error {
 	return w.changeStartFirst(token, func(n *StartNote) { n.First.Going = false })
 }
 
+func (w *Workspace) FirstAhead(project, agent, but string) bool {
+	all, _ := w.LoadHeld()
+	return all[HeldKey(project, agent)].First || w.OwesFirst(project, agent, but)
+}
+
 func (w *Workspace) OwesFirst(project, session, but string) bool {
 	if !w.HasStartJournal() {
 		return false
@@ -265,7 +271,35 @@ func (w *Workspace) OwesFirst(project, session, but string) bool {
 }
 
 func (w *Workspace) SettleStartFirst(token string) error {
-	return w.changeStartFirst(token, func(n *StartNote) { n.First = nil })
+	if !w.HasStartJournal() {
+		return nil
+	}
+	return w.changeStartFile(func(f *startJournalFile) {
+		n, ok := f.Notes[token]
+		switch {
+		case !ok || n.First == nil:
+		case n.Taken:
+			delete(f.Notes, token)
+		default:
+			n.First = nil
+			f.Notes[token] = n
+		}
+	})
+}
+
+func (w *Workspace) SettleFirstKeptAs(id string) error {
+	if !w.HasStartJournal() {
+		return nil
+	}
+	notes, _ := w.StartNotes()
+	for token, n := range notes {
+		if n.First != nil && strings.HasPrefix(token, id) {
+			if err := w.SettleStartFirst(token); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func (w *Workspace) DropOwedFirsts(project, session string) error {

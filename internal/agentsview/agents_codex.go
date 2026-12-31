@@ -675,14 +675,7 @@ func (m *State) sendFirstMessageCmd(session, text string, cut bool, linesCut str
 	return func() tea.Msg {
 		callCtx, cancel := context.WithTimeout(ctx, CodexComposerWait+desk.SettleDelay+callTimeout)
 		defer cancel()
-		err := desk.SendFirstMessage(first.Before(callCtx), session, text, CodexComposerWait)
-		if ctx.Err() == nil {
-			err = m.holdFirst(first, text, err)
-			first.Settle()
-		}
-		if err == nil {
-			first.wentIn()
-		}
+		err := m.firstEnded(ctx, first, text, desk.SendFirstMessage(first.Before(callCtx), session, text, CodexComposerWait))
 		return PromptSentMsg{Name: session, Cut: cut, LinesCut: linesCut, Err: err, Task: task, Lines: lines}
 	}
 }

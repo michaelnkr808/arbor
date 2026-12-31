@@ -21,6 +21,7 @@ import (
 
 func (m *State) takeCutStarts(look startsLook) tea.Cmd {
 	m.starts.waits, m.starts.after, m.starts.marked = nil, nil, map[string]tracking.Pane{}
+	look.notes, look.owed = m.settleFirsts(look)
 	if look.owed != nil {
 		m.starts.owed = look.owed
 	}
@@ -37,6 +38,37 @@ func (m *State) takeCutStarts(look startsLook) tea.Cmd {
 		}
 	}
 	return tea.Batch(m.starts.after...)
+}
+
+func (m *State) settleFirsts(look startsLook) (notes, owed []workspace.StartNote) {
+	m.starts.going = nil
+	owes := func(n workspace.StartNote) bool { return n.First != nil }
+	if !slices.ContainsFunc(look.notes, owes) && !slices.ContainsFunc(look.owed, owes) {
+		return look.notes, look.owed
+	}
+	ws := m.host.Workspace()
+	held, mail, _ := ws.LoadHeldMail()
+	kept := func(token string) bool {
+		for _, e := range held {
+			if strings.HasPrefix(token, e.ID) {
+				return true
+			}
+		}
+		return slices.ContainsFunc(mail, func(e workspace.MailMessage) bool { return strings.HasPrefix(token, e.ID) })
+	}
+	settled := func(n workspace.StartNote) bool {
+		return owes(n) && (m.starts.isFirstDone(n.Token) || kept(n.Token)) && ws.SettleStartFirst(n.Token) == nil
+	}
+	for _, n := range look.notes {
+		if settled(n) {
+			n.First = nil
+		}
+		if owes(n) {
+			m.starts.going = append(m.starts.going, n)
+		}
+		notes = append(notes, n)
+	}
+	return notes, slices.DeleteFunc(slices.Clone(look.owed), settled)
 }
 
 func (m *State) sayStartJournalsSetAside() {
@@ -76,10 +108,12 @@ func (m *State) settleStart(n workspace.StartNote, look startsLook) bool {
 				}
 			})
 		}
+		untyped, left := m.starts.leftFirst(n.Token)
 		switch {
 		case n.First == nil:
 			m.dropStart(n)
-		case m.starts.leftFirst(n.Token):
+		case left && untyped && n.First.Going && m.host.Workspace().KeepStartFirst(n.Token) != nil:
+		case left:
 			m.takeNote(n, p.Session)
 		case !own, answer.may && !waits:
 			m.tookStart(n, tracking.Pane{Session: p.Session, ID: p.Pane, First: tracking.Proc{PID: p.PID}}, own)

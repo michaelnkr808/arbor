@@ -29,7 +29,7 @@ type FirstMessage struct {
 	older       func()
 	former      []string
 	lines       bool
-	left        func(token string)
+	book        *startBook
 	stays       bool
 	to          workspace.HeldMessage
 }
@@ -81,22 +81,36 @@ func (f *FirstMessage) Going() error {
 }
 
 func (f *FirstMessage) Settle() {
-	if f != nil && f.token != "" && !f.stays {
-		_ = f.ws.SettleStartFirst(f.token)
+	if f == nil || f.token == "" || f.stays {
+		return
+	}
+	if f.ws.SettleStartFirst(f.token) != nil && f.book != nil {
+		f.book.firstDone(f.token)
 	}
 }
 
 func (f *FirstMessage) stay() bool {
-	return f.token != "" && f.ws.KeepStartFirst(f.token) == nil && f.leave()
+	if f != nil && f.token != "" {
+		_ = f.ws.KeepStartFirst(f.token)
+	}
+	return f.leave(true)
 }
 
-func (f *FirstMessage) leave() bool {
-	if f == nil || f.token == "" || f.left == nil {
+func (f *FirstMessage) leave(untyped bool) bool {
+	if f == nil || f.token == "" || f.book == nil {
 		return false
 	}
 	f.stays = true
-	f.left(f.token)
+	f.book.leaveFirst(f.token, untyped)
 	return true
+}
+
+func (f *FirstMessage) keptID() string {
+	id := workspace.NewHeldID()
+	if f != nil && len(f.token) >= len(id) {
+		return f.token[:len(id)]
+	}
+	return id
 }
 
 func (f *FirstMessage) wentIn() {
@@ -116,11 +130,15 @@ type firstHeldError struct {
 	err    error
 	byHand bool
 	behind string
+	unheld string
 }
 
 func (e firstHeldError) Error() string {
 	if e.behind != "" {
 		return e.behind + "; Arbor keeps this one and does not type it by itself: once the other is sent or dropped, r opens it"
+	}
+	if e.unheld != "" {
+		return "Arbor could not hold it (" + e.unheld + "); Arbor keeps it and does not type it by itself: r opens it"
 	}
 	why, _, _ := strings.Cut(e.err.Error(), "; nothing was typed")
 	if e.err == tmuxdesk.ErrNotAgent {
@@ -155,6 +173,12 @@ func (m *State) holdFirst(f *FirstMessage, text string, err error) error {
 		if f.older != nil {
 			f.older()
 		}
+		key := workspace.HeldKey(f.to.Project, f.to.Agent)
+		_, _ = m.host.Workspace().ChangeHeldMail(func(all map[string]workspace.HeldMessage, mail *[]workspace.MailMessage) {
+			if m.fromAgent(all[key]) {
+				backToMail(all, mail, key)
+			}
+		})
 		f.late()
 		return firstHeldError{err: err}
 	}
@@ -171,7 +195,7 @@ func (m *State) holdFirst(f *FirstMessage, text string, err error) error {
 	if perr != nil {
 		process, e.Stopped = noProcess, processUnread
 	}
-	e.ID, e.State, e.Process, e.Text, e.At, e.First = workspace.NewHeldID(), workspace.HeldWaiting, process, tmuxdesk.CleanSendText(text), m.now().UTC(), true
+	e.ID, e.State, e.Process, e.Text, e.At, e.First = f.keptID(), workspace.HeldWaiting, process, tmuxdesk.CleanSendText(text), m.now().UTC(), true
 	key := workspace.HeldKey(e.Project, e.Agent)
 	_, herr := m.host.Workspace().ChangeHeldMail(func(all map[string]workspace.HeldMessage, mail *[]workspace.MailMessage) {
 		cur, ok := all[key]
@@ -182,6 +206,8 @@ func (m *State) holdFirst(f *FirstMessage, text string, err error) error {
 		all[key], held = e, true
 	})
 	switch {
+	case herr != nil && f.stay():
+		return firstHeldError{err: err, byHand: true, unheld: common.CleanLine(herr.Error(), 100)}
 	case herr != nil:
 		return err
 	case held:
@@ -240,13 +266,17 @@ func (m *State) dropOlderFirst(projects, names []string, text string) {
 }
 
 func (m *State) typeFirst(ctx context.Context, f *FirstMessage, session string) error {
-	err := m.typeCodexPrompt(f.Before(ctx), session, cmp.Or(f.typed, f.text))
-	if ctx.Err() == context.Canceled {
-		f.leave()
-	} else {
-		err = m.holdFirst(f, cmp.Or(f.typed, f.text), err)
-		f.Settle()
+	text := cmp.Or(f.typed, f.text)
+	return m.firstEnded(ctx, f, text, m.typeCodexPrompt(f.Before(ctx), session, text))
+}
+
+func (m *State) firstEnded(ctx context.Context, f *FirstMessage, text string, err error) error {
+	if err != nil && ctx.Err() == context.Canceled {
+		f.leave(false)
+		return err
 	}
+	err = m.holdFirst(f, text, err)
+	f.Settle()
 	if err == nil {
 		f.wentIn()
 	}

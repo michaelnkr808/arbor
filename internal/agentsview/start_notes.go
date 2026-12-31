@@ -57,6 +57,8 @@ type startBook struct {
 	greeted  map[string]time.Time
 	chosen   map[string]bool
 	left     map[string]bool
+	went     map[string]bool
+	going    []workspace.StartNote
 }
 
 func (b *startBook) markedIn(pane string) tracking.Pane { return b.marked[pane] }
@@ -84,19 +86,35 @@ func (b *startBook) takeChosen(name string) bool {
 	return skip
 }
 
-func (b *startBook) leaveFirst(token string) {
+func (b *startBook) leaveFirst(token string, untyped bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.left == nil {
 		b.left = map[string]bool{}
 	}
-	b.left[token] = true
+	b.left[token] = untyped
 }
 
-func (b *startBook) leftFirst(token string) bool {
+func (b *startBook) leftFirst(token string) (untyped, left bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.left[token]
+	untyped, left = b.left[token]
+	return untyped, left
+}
+
+func (b *startBook) firstDone(token string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.went == nil {
+		b.went = map[string]bool{}
+	}
+	b.went[token] = true
+}
+
+func (b *startBook) isFirstDone(token string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.went[token]
 }
 
 func (b *startBook) begin(token string) {
@@ -130,6 +148,7 @@ func (b *startBook) forget(token string) {
 	delete(b.open, token)
 	delete(b.answers, token)
 	delete(b.left, token)
+	delete(b.went, token)
 }
 
 func (b *startBook) of(token string) (open bool, a startAnswer, own bool) {
@@ -189,7 +208,7 @@ func (m *State) noted(ctx context.Context, n workspace.StartNote, first *FirstMe
 			return err
 		}
 		if first.note() != nil {
-			first.left = book.leaveFirst
+			first.book = book
 		}
 		first.noted(ws, token)
 		return nil
