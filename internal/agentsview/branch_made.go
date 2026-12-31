@@ -200,11 +200,7 @@ func (m *State) sendFirstReplyCmd(msg AgentStartedMsg) tea.Cmd {
 	return func() tea.Msg {
 		callCtx, cancel := context.WithTimeout(ctx, firstRestWait+callTimeout)
 		defer cancel()
-		err := desk.TypeFirstReply(msg.first.Before(callCtx), tmuxdesk.Target{PaneID: msg.Pane, Session: msg.Name, RecordPID: msg.PID, RecordStart: msg.Wt.Start}, msg.Program, msg.FirstMessage, firstRestWait)
-		if ctx.Err() == nil {
-			err = m.holdFirst(msg.first, msg.FirstMessage, err)
-			msg.first.Settle()
-		}
+		err := m.firstEnded(ctx, msg.first, msg.FirstMessage, desk.TypeFirstReply(msg.first.Before(callCtx), tmuxdesk.Target{PaneID: msg.Pane, Session: msg.Name, RecordPID: msg.PID, RecordStart: msg.Wt.Start}, msg.Program, msg.FirstMessage, firstRestWait))
 		return PromptSentMsg{Name: msg.Name, Err: err, Own: true}
 	}
 }

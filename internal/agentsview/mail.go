@@ -2,6 +2,8 @@ package agentsview
 
 import (
 	"sort"
+	"strconv"
+	"strings"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -88,13 +90,43 @@ func MailProblem(from, text, program string) string {
 	return ""
 }
 
+func mailOf(e workspace.HeldMessage) (workspace.MailMessage, bool) {
+	text, ours := strings.CutPrefix(e.Text, MailText(e.From, ""))
+	pid := e.PID
+	if own, _, found := strings.Cut(e.Process, "/"); found {
+		if n, err := strconv.Atoi(own); err == nil {
+			pid = n
+		}
+	}
+	return workspace.MailMessage{ID: workspace.NewHeldID(), Project: e.Project, To: e.Agent, From: e.From, Text: text, At: e.At, Pane: e.Pane, PanePID: pid},
+		ours && e.From != "" && e.State == workspace.HeldWaiting && pid > 1
+}
+
+func backToMail(all map[string]workspace.HeldMessage, mail *[]workspace.MailMessage, key string) bool {
+	e, ok := mailOf(all[key])
+	if ok {
+		*mail = append(*mail, e)
+		delete(all, key)
+	}
+	return ok
+}
+
 func mailKey(e workspace.MailMessage) string { return "mail\x00" + e.ID }
 
 func (m *State) mailNext() tea.Cmd {
 	a := &m.agents
 	h := &a.Answer.Held
 	mail := append([]workspace.MailMessage(nil), h.Mail...)
-	sort.SliceStable(mail, func(i, j int) bool { return mail[i].At.Before(mail[j].At) })
+	lines := map[string]bool{}
+	for _, e := range mail {
+		lines[e.ID] = projectMessage(m.host.Workspace(), e.Project, e.From, e.To, e.Text)
+	}
+	sort.SliceStable(mail, func(i, j int) bool {
+		if a, b := lines[mail[i].ID], lines[mail[j].ID]; a != b {
+			return a
+		}
+		return mail[i].At.Before(mail[j].At)
+	})
 	now := m.now()
 	busy := map[string]bool{}
 	for _, e := range mail {
@@ -286,6 +318,7 @@ func mailRestarted(name string) string {
 
 func (m *State) moveMail(key string, e workspace.MailMessage, held workspace.HeldMessage, drop string, same bool) tea.Cmd {
 	ws, desk, ctx, now := m.host.Workspace(), m.desk, m.agents.Ctx, m.now()
+	turn := m.lastTurn(e.Project, e.To)
 	lose := func() tea.Msg { return nil }
 	if held.ID != "" {
 		lose = m.loseMail(key, e, mailRestarted(firstText(held.Shown, e.To)))
@@ -313,6 +346,12 @@ func (m *State) moveMail(key string, e workspace.MailMessage, held workspace.Hel
 				return res
 			}
 			held.Process = p
+		}
+		if held.ID != "" && ws.OwesFirst(e.Project, e.To, e.Text, turn) {
+			return res
+		}
+		if res.err = ws.SettleFirstKeptAs(e.ID); res.err != nil {
+			return res
 		}
 		moved := false
 		res.pruned, res.err = ws.ChangeHeldMail(func(all map[string]workspace.HeldMessage, mail *[]workspace.MailMessage) {

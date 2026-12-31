@@ -9,6 +9,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -29,6 +30,8 @@ type FirstMessage struct {
 	older       func()
 	former      []string
 	lines       bool
+	book        *startBook
+	stays       bool
 	to          workspace.HeldMessage
 }
 
@@ -50,6 +53,14 @@ func firstMessageOf(typed string, w *WorkerStarted) *FirstMessage {
 		typed = workspace.WorkerTaskText(w.Parent, w.Task)
 	}
 	return NewFirstMessage(typed)
+}
+
+func (f *FirstMessage) brings(o tmuxdesk.StartOptions) string {
+	text := strings.Join(o.Args, " ")
+	if f != nil {
+		text += " " + f.text
+	}
+	return text
 }
 
 func (f *FirstMessage) note() *workspace.StartFirst {
@@ -79,9 +90,36 @@ func (f *FirstMessage) Going() error {
 }
 
 func (f *FirstMessage) Settle() {
-	if f != nil && f.token != "" {
-		_ = f.ws.SettleStartFirst(f.token)
+	if f == nil || f.token == "" || f.stays {
+		return
 	}
+	if f.ws.SettleStartFirst(f.token) != nil && f.book != nil {
+		f.book.firstDone(f.token)
+	}
+}
+
+func (f *FirstMessage) stay() bool {
+	if f != nil && f.token != "" {
+		_ = f.ws.KeepStartFirst(f.token)
+	}
+	return f.leave(true)
+}
+
+func (f *FirstMessage) leave(untyped bool) bool {
+	if f == nil || f.token == "" || f.book == nil {
+		return false
+	}
+	f.stays = true
+	f.book.leaveFirst(f.token, untyped)
+	return true
+}
+
+func (f *FirstMessage) keptID() string {
+	id := workspace.NewHeldID()
+	if f != nil && len(f.token) >= len(id) {
+		return f.token[:len(id)]
+	}
+	return id
 }
 
 func (f *FirstMessage) wentIn() {
@@ -100,9 +138,17 @@ func (f *FirstMessage) Before(ctx context.Context) context.Context {
 type firstHeldError struct {
 	err    error
 	byHand bool
+	behind string
+	unheld string
 }
 
 func (e firstHeldError) Error() string {
+	if e.behind != "" {
+		return e.behind + "; Arbor keeps this one and does not type it by itself: once the other is sent or dropped, r opens it"
+	}
+	if e.unheld != "" {
+		return "Arbor could not hold it (" + e.unheld + "); Arbor keeps it and does not type it by itself: r opens it"
+	}
 	why, _, _ := strings.Cut(e.err.Error(), "; nothing was typed")
 	if e.err == tmuxdesk.ErrNotAgent {
 		why = "Arbor does not see the agent in front in its pane"
@@ -136,6 +182,12 @@ func (m *State) holdFirst(f *FirstMessage, text string, err error) error {
 		if f.older != nil {
 			f.older()
 		}
+		key := workspace.HeldKey(f.to.Project, f.to.Agent)
+		_, _ = m.host.Workspace().ChangeHeldMail(func(all map[string]workspace.HeldMessage, mail *[]workspace.MailMessage) {
+			if m.fromAgent(all[key]) {
+				backToMail(all, mail, key)
+			}
+		})
 		f.late()
 		return firstHeldError{err: err}
 	}
@@ -148,22 +200,45 @@ func (m *State) holdFirst(f *FirstMessage, text string, err error) error {
 	if tmuxdesk.PaneGone(perr) {
 		return err
 	}
-	e, held := f.to, false
+	e, held, behind := f.to, false, ""
 	if perr != nil {
 		process, e.Stopped = noProcess, processUnread
 	}
-	e.ID, e.State, e.Process, e.Text, e.At, e.First = workspace.NewHeldID(), workspace.HeldWaiting, process, tmuxdesk.CleanSendText(text), m.now().UTC(), true
+	e.ID, e.State, e.Process, e.Text, e.At, e.First = f.keptID(), workspace.HeldWaiting, process, tmuxdesk.CleanSendText(text), m.now().UTC(), true
 	key := workspace.HeldKey(e.Project, e.Agent)
-	_, herr := m.host.Workspace().ChangeHeld(func(all map[string]workspace.HeldMessage) {
-		if cur, ok := all[key]; ok && (!cur.First || cur.Edited || perr == nil && cur.Process == process || lacksTask(f.text, cur.Text)) {
+	_, herr := m.host.Workspace().ChangeHeldMail(func(all map[string]workspace.HeldMessage, mail *[]workspace.MailMessage) {
+		cur, ok := all[key]
+		if ok && !backToMail(all, mail, key) && (!cur.First || workspace.SparesFirst(cur.Text, cur.Edited, f.text) || perr == nil && cur.Process == process) {
+			behind = waitsAhead(cur)
 			return
 		}
 		all[key], held = e, true
 	})
-	if herr != nil || !held {
+	switch {
+	case herr != nil && f.stay():
+		return firstHeldError{err: err, byHand: true, unheld: common.CleanLine(herr.Error(), 100)}
+	case herr != nil:
 		return err
+	case held:
+		return firstHeldError{err: err, byHand: perr != nil}
+	case f.stay():
+		return firstHeldError{err: err, byHand: true, behind: behind}
 	}
-	return firstHeldError{err: err, byHand: perr != nil}
+	return errors.New(behind + ", so Arbor did not type this one")
+}
+
+func waitsAhead(e workspace.HeldMessage) string {
+	switch {
+	case e.State == workspace.HeldSending:
+		return "another message is being typed into it now"
+	case e.State == workspace.HeldInBox:
+		return "an earlier message may still be in its input box"
+	case e.From != "":
+		return "a message from " + common.CleanLine(e.From, common.MaxTitleRunes) + " waits for it already"
+	case e.First && !e.Edited:
+		return "an earlier first message waits for it already"
+	}
+	return "a message you wrote waits for it already"
 }
 
 func FirstMayBeIn(err error) bool { return errors.Is(err, tmuxdesk.ErrPasteTried) }
@@ -179,14 +254,10 @@ func firstByHand(err error) bool {
 	return errors.As(err, &held) && held.byHand
 }
 
-func lacksTask(text, kept string) bool {
-	return strings.Contains(kept, workspace.WorkerTaskHead) && !strings.Contains(text, workspace.WorkerTaskHead)
-}
-
 func (m *State) dropOlderFirst(projects, names []string, text string) {
 	ws, now := m.host.Workspace(), m.now()
 	older := func(_ string, h workspace.HeldMessage) bool {
-		return h.First && !h.Edited && slices.Contains(projects, h.Project) && !lacksTask(text, h.Text) &&
+		return h.First && !workspace.SparesFirst(h.Text, h.Edited, text) && slices.Contains(projects, h.Project) &&
 			(h.State != workspace.HeldSending || heldStale(h.SendingAt, now)) &&
 			slices.ContainsFunc(names, func(name string) bool { return workspace.SameAgentName(h.Agent, name) })
 	}
@@ -200,11 +271,17 @@ func (m *State) dropOlderFirst(projects, names []string, text string) {
 }
 
 func (m *State) typeFirst(ctx context.Context, f *FirstMessage, session string) error {
-	err := m.typeCodexPrompt(f.Before(ctx), session, cmp.Or(f.typed, f.text))
-	if ctx.Err() != context.Canceled {
-		err = m.holdFirst(f, cmp.Or(f.typed, f.text), err)
-		f.Settle()
+	text := cmp.Or(f.typed, f.text)
+	return m.firstEnded(ctx, f, text, m.typeCodexPrompt(f.Before(ctx), session, text))
+}
+
+func (m *State) firstEnded(ctx context.Context, f *FirstMessage, text string, err error) error {
+	if err != nil && ctx.Err() == context.Canceled {
+		f.leave(false)
+		return err
 	}
+	err = m.holdFirst(f, text, err)
+	f.Settle()
 	if err == nil {
 		f.wentIn()
 	}
@@ -232,6 +309,67 @@ func (m *State) owedFirst(row Row) (owed workspace.StartNote, ok bool) {
 		}
 	}
 	return owed, ok
+}
+
+func (m *State) lastTurnOf(row Row) time.Time {
+	at := m.agents.LastAt[row.Key]
+	if fig := m.agents.Tokens[row.Key]; fig.Tokens > 0 && fig.LastActive.After(at) {
+		at = fig.LastActive
+	}
+	return at
+}
+
+func (m *State) lastTurn(project, agent string) time.Time {
+	_, row, _, _, _ := m.heldAgent(workspace.HeldMessage{Project: project, Agent: agent})
+	return m.lastTurnOf(row)
+}
+
+func onlyByHand(e workspace.HeldMessage, now time.Time) bool {
+	return e.Stopped != "" || e.State == workspace.HeldInBox || now.Sub(e.At) > heldMaxAge
+}
+
+func FirstAheadSays(ws *workspace.Workspace, project, agent, program, text string, now time.Time) string {
+	all, _ := ws.LoadHeld()
+	held := all[workspace.HeldKey(project, agent)]
+	byHand := onlyByHand(held, now)
+	switch {
+	case held.First && !byHand, ws.OwesFirst(project, agent, text, now):
+		return " " + agent + "'s own first message goes in before it."
+	case held.First, ws.OwesFirst(project, agent, text, time.Time{}):
+		says := " " + agent + "'s own first message waits for the person to send it: this one goes in after that"
+		if programs.ByProgram(program).Rule(programs.Usage).Allowed {
+			says += ", or once " + agent + " has worked since its start"
+		}
+		return says + "."
+	}
+	return ""
+}
+
+func (m *State) stepsAside(key string, e workspace.HeldMessage) bool {
+	h, now := &m.agents.Answer.Held, m.now()
+	last, tried := h.tried[key]
+	return e.First && e.From == "" && e.State != workspace.HeldSending && !e.Gone && m.heldDraft(e) && !m.heldOpen(key) &&
+		!(tried && now.Sub(last) < heldRetryGap) && m.mailBehind(e) > 0 && m.lastTurn(e.Project, e.Agent).After(e.At)
+}
+
+func (m *State) stepAside(key string, e workspace.HeldMessage) tea.Cmd {
+	ws, h := m.host.Workspace(), &m.agents.Answer.Held
+	h.sending, h.tried[key] = key, m.now()
+	n := workspace.StartNote{Token: workspace.AsideToken(e.ID), Project: e.Project, Program: e.Program, Name: e.Agent, Session: e.Agent, At: e.At, Taken: true, First: &workspace.StartFirst{Text: e.Text, Going: e.State == workspace.HeldInBox, Edited: e.Edited}}
+	return func() tea.Msg {
+		res := heldMsg{kind: heldStopped, key: key, name: e.Shown, agent: e.Agent}
+		var kept error
+		res.pruned, res.err = ws.ChangeHeld(func(all map[string]workspace.HeldMessage) {
+			if cur := all[key]; cur.ID != e.ID || cur.State != e.State || cur.Stopped != e.Stopped || !cur.At.Equal(e.At) || cur.Text != e.Text {
+				return
+			}
+			if kept = ws.PutStartNote(n); kept == nil {
+				delete(all, key)
+			}
+		})
+		res.err = cmp.Or(res.err, kept)
+		return res
+	}
 }
 
 func (m *State) owedNote(row Row, f *workspace.StartFirst) string {
