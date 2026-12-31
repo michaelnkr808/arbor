@@ -6,6 +6,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/michaelnkr808/arbor/internal/programs"
 )
 
 const (
@@ -26,7 +28,8 @@ const (
 	openCodeCursorMark  = "arbor-cursor"
 	OpenCodeAskingWhy   = "It's asking you something; answer it in its pane"
 	openCodeNoBox       = "OpenCode is not showing its input box"
-	openCodeNarrow      = "its pane is narrower than 44 columns"
+	OpenCodeTooNarrow   = "narrower than 44 columns"
+	openCodeNarrow      = "its pane is " + OpenCodeTooNarrow
 	openCodeHalfKey     = "it is waiting for the rest of a key"
 	openCodeOver        = "a list or dialog is open over its input box"
 	openCodeUnread      = "Arbor could not read where its cursor is"
@@ -335,11 +338,11 @@ func openCodeAtBox(rows []string) (openCodeBox, NotReady, string) {
 	case !ok:
 		return box, NotReadyNoInput, openCodeNoBox
 	case !openCodeStatusIdle(box.status):
-		return box, NotReadyNoInput, "OpenCode is not idle at its input box"
+		return box, NotReadyNoInput, "OpenCode is not idle at its input box, or its pane is " + OpenCodeTooNarrow
 	}
 	meta, _ := openCodeBordered(rows[box.meta], box.col, box.width)
 	if !strings.Contains(meta, openCodeMetaDot) {
-		return box, NotReadyNoInput, "OpenCode is not showing its input box as Arbor reads it (its shell mode, or a pane narrower than 44 columns)"
+		return box, NotReadyNoInput, "OpenCode is not showing its input box as Arbor reads it (its shell mode, or a pane " + OpenCodeTooNarrow + ")"
 	}
 	return box, Ready, ""
 }
@@ -351,6 +354,30 @@ func OpenCodeInputText(styled string) (typed string, found bool) {
 		return "", false
 	}
 	return l.typed(box)
+}
+
+func InputUnreadWhy(styled, program string) string {
+	if !programs.ByProgram(program).IsOpenCode() {
+		return ""
+	}
+	l := readOpenCodeLook(styled)
+	box, ok := openCodeFindBox(l.rows)
+	if !ok {
+		return ""
+	}
+	return openCodeStopWords(l.hintWhy(box))
+}
+
+type NotAtBoxError struct{ Why string }
+
+func (e NotAtBoxError) Error() string { return e.Why }
+func (e NotAtBoxError) Unwrap() error { return ErrScreenChanged }
+
+func openCodeRefusal(l openCodeLook) error {
+	if why := openCodeStopWords(openCodeQuitReady(l)); why != "" {
+		return NotAtBoxError{why}
+	}
+	return ErrScreenChanged
 }
 
 func OpenCodeAnswer(screen string) string {
@@ -458,20 +485,28 @@ func (l openCodeLook) metaColours(box openCodeBox) (muted, base string, ok bool)
 	return row[at+1].fg, row[model].fg, true
 }
 
+func (l openCodeLook) hintWhy(box openCodeBox) string {
+	switch muted, base, ok := l.metaColours(box); {
+	case !ok || muted == base && base == "":
+		return openCodeHint
+	case muted == base:
+		return openCodeHalfKey
+	}
+	return ""
+}
+
 func (l openCodeLook) atBox() (openCodeBox, NotReady, string) {
 	box, r, why := openCodeAtBox(l.rows)
 	if r != Ready {
 		return box, r, why
 	}
-	switch muted, base, ok := l.metaColours(box); {
+	switch hint := l.hintWhy(box); {
 	case !l.read:
 		return box, NotReadyNoInput, openCodeUnread
 	case l.width < openCodeMinWidth:
 		return box, NotReadyNoInput, openCodeNarrow
-	case !ok || muted == base && base == "":
-		return box, NotReadyNoInput, openCodeHint
-	case muted == base:
-		return box, NotReadyNoInput, openCodeHalfKey
+	case hint != "":
+		return box, NotReadyNoInput, hint
 	}
 	row := l.cursorRow()
 	if !l.cursor || row < box.top || row >= box.top+len(box.text) || l.x < box.col+openCodeTextIndent {

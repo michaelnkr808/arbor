@@ -1173,7 +1173,10 @@ func heldCopyMode(name string) (wait, note string) {
 
 // heldRefusal is why a held message was not typed, in words.
 func heldRefusal(err error) string {
+	var box tmuxdesk.NotAtBoxError
 	switch {
+	case errors.As(err, &box):
+		return box.Why
 	case errors.Is(err, tmuxdesk.ErrBoxHoldsPaste):
 		return "the agent's input box holds a pasted text"
 	case errors.Is(err, tmuxdesk.ErrBoxNotEmpty):

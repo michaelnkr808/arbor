@@ -9,6 +9,7 @@ import (
 
 	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/programs"
+	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
 	"github.com/michaelnkr808/arbor/internal/tracking"
 	"github.com/michaelnkr808/arbor/internal/ui"
 )
@@ -139,7 +140,7 @@ func closeNeverSettles(why string) bool {
 	}
 	return slices.ContainsFunc([]string{
 		"Arbor did not start", "not on the list any more", "Arbor has no record", "can't read how it was started",
-		"can't carry over", "can't give a new conversation", "path is so long",
+		"can't carry over", "can't give a new conversation", "path is so long", tmuxdesk.OnlyDEnds,
 	}, func(no string) bool { return strings.Contains(why, no) })
 }
 

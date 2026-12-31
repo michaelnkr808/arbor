@@ -482,6 +482,9 @@ func (s *autopilotSender) readyIn(ctx context.Context, t autopilot.Target, progr
 	}
 	switch {
 	case !found:
+		if why := tmuxdesk.InputUnreadWhy(styled, program); why != "" {
+			return errors.New(why)
+		}
 		return errors.New(who + " is not showing its input line")
 	case typed != "":
 		return errInputNotEmpty
