@@ -486,6 +486,9 @@ func (m *State) heldNext() tea.Cmd {
 		if why := m.heldLost(key, e, stands); why != "" {
 			return m.giveUpHeld(key, e, why)
 		}
+		if m.stepsAside(key, e) {
+			return m.stepAside(key, e)
+		}
 		switch {
 		case e.State == workspace.HeldSending:
 			if heldStale(e.SendingAt, now) {
@@ -897,6 +900,7 @@ func (m *State) sendHeld(key string, e workspace.HeldMessage, t answerTarget, ag
 	cards, _ := m.cardOps()
 	now := m.now()
 	clock := m.now
+	turn := m.lastTurn(e.Project, e.Agent)
 	tell, agents := m.mailSender(e.Project, e.From, e.Agent, e.At), m.fromAgent(e)
 	return func() tea.Msg {
 		res := heldMsg{kind: heldTried, key: key, name: t.shownName(), agent: t.Name}
@@ -916,7 +920,7 @@ func (m *State) sendHeld(key string, e workspace.HeldMessage, t answerTarget, ag
 				return true
 			})
 		}
-		if mail, ours := mailOf(e); ours && ws.OwesFirst(e.Project, e.Agent, mail.Text) {
+		if mail, ours := mailOf(e); ours && ws.OwesFirst(e.Project, e.Agent, mail.Text, turn) {
 			res.gone = true
 			res.pruned, res.err = ws.ChangeHeldMail(func(all map[string]workspace.HeldMessage, mail *[]workspace.MailMessage) {
 				if all[key].ID == e.ID {
@@ -1457,8 +1461,8 @@ func (m *State) HeldLine(row Row) string {
 			return ui.HeldMark + " " + owedSays(n.First)
 		}
 		line := ui.HeldMark + " " + owedSays(n.First) + "; r opens it, and you send it"
-		if n := m.mailBehind(workspace.HeldMessage{Project: row.ProjectID, Agent: row.TmuxName}); n > 0 {
-			line += "; " + waitsBehind(n)
+		if waits := m.mailBehind(workspace.HeldMessage{Project: row.ProjectID, Agent: row.TmuxName}); waits > 0 && !m.lastTurnOf(row).After(n.At) {
+			line += "; " + waitsBehind(waits)
 		}
 		return line
 	}

@@ -249,12 +249,7 @@ func (w *Workspace) KeepStartFirst(token string) error {
 	return w.changeStartFirst(token, func(n *StartNote) { n.First.Going = false })
 }
 
-func (w *Workspace) FirstAhead(project, agent, but string) bool {
-	all, _ := w.LoadHeld()
-	return all[HeldKey(project, agent)].First || w.OwesFirst(project, agent, but)
-}
-
-func (w *Workspace) OwesFirst(project, session, but string) bool {
+func (w *Workspace) OwesFirst(project, session, but string, turn time.Time) bool {
 	if !w.HasStartJournal() {
 		return false
 	}
@@ -263,7 +258,7 @@ func (w *Workspace) OwesFirst(project, session, but string) bool {
 		return false
 	}
 	for _, n := range notes {
-		if n.First != nil && n.First.Text != but && n.Project == project && SameAgentName(n.Session, session) {
+		if n.First != nil && n.First.Text != but && !(n.Taken && turn.After(n.At)) && n.Project == project && SameAgentName(n.Session, session) {
 			return true
 		}
 	}

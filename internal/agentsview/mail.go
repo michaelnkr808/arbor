@@ -318,6 +318,7 @@ func mailRestarted(name string) string {
 
 func (m *State) moveMail(key string, e workspace.MailMessage, held workspace.HeldMessage, drop string, same bool) tea.Cmd {
 	ws, desk, ctx, now := m.host.Workspace(), m.desk, m.agents.Ctx, m.now()
+	turn := m.lastTurn(e.Project, e.To)
 	lose := func() tea.Msg { return nil }
 	if held.ID != "" {
 		lose = m.loseMail(key, e, mailRestarted(firstText(held.Shown, e.To)))
@@ -346,7 +347,7 @@ func (m *State) moveMail(key string, e workspace.MailMessage, held workspace.Hel
 			}
 			held.Process = p
 		}
-		if held.ID != "" && ws.OwesFirst(e.Project, e.To, e.Text) {
+		if held.ID != "" && ws.OwesFirst(e.Project, e.To, e.Text, turn) {
 			return res
 		}
 		if res.err = ws.SettleFirstKeptAs(e.ID); res.err != nil {

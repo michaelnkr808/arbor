@@ -84,12 +84,12 @@ func TestAFirstMessageThatWentInBlocksNoMailOnceItCanBeWrittenDown(t *testing.T)
 	}
 	r.mailWaits(t, r.records(t, "keen"))
 	r.heal(t)
-	if line := r.s.HeldLine(r.row()); !r.h.ws.OwesFirst(r.alpha.ID, "keen", "") || !strings.Contains(line, "its first message went in, but Arbor can't write that") || !strings.Contains(line, "1 message to it can't go in before that") {
+	if line := r.s.HeldLine(r.row()); !r.h.ws.OwesFirst(r.alpha.ID, "keen", "", time.Time{}) || !strings.Contains(line, "its first message went in, but Arbor can't write that") || !strings.Contains(line, "1 message to it can't go in before that") {
 		t.Fatalf("the row says %q", line)
 	}
 	free()
 	r.heal(t)
-	if held, _ := r.s.HeldOf(r.row()); r.h.ws.OwesFirst(r.alpha.ID, "keen", "") || held || r.s.HeldLine(r.row()) != "" {
+	if held, _ := r.s.HeldOf(r.row()); r.h.ws.OwesFirst(r.alpha.ID, "keen", "", time.Time{}) || held || r.s.HeldLine(r.row()) != "" {
 		t.Errorf("still in the way; the row says %q", r.s.HeldLine(r.row()))
 	}
 }
@@ -154,7 +154,7 @@ func TestAFirstMessageThatWentInAsTheStartWasCalledOffIsNotOffered(t *testing.T)
 	r.closesWith(t, ctx, func() error { cancel(); return nil })
 	r.records(t, "keen")
 	r.heal(t)
-	if held, _ := r.s.HeldOf(r.row()); held || r.h.ws.OwesFirst(r.alpha.ID, "keen", "") {
+	if held, _ := r.s.HeldOf(r.row()); held || r.h.ws.OwesFirst(r.alpha.ID, "keen", "", time.Time{}) {
 		t.Errorf("the row says %q", r.s.HeldLine(r.row()))
 	}
 }
@@ -209,7 +209,7 @@ func TestAHeldFirstMessageIsTypedOnlyOnceItsNoteIsSettled(t *testing.T) {
 	}
 	free()
 	r.looks(t, 2)
-	if got := strings.Join(r.typed(), "\n"); strings.Count(got, "You are Px. ") != 1 || r.h.ws.OwesFirst(project, "ag", "") {
+	if got := strings.Join(r.typed(), "\n"); strings.Count(got, "You are Px. ") != 1 || r.h.ws.OwesFirst(project, "ag", "", time.Time{}) {
 		t.Errorf("typed %q", got)
 	}
 }

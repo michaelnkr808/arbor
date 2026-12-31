@@ -3,6 +3,7 @@ package main
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/michaelnkr808/arbor/internal/workspace"
 )
@@ -19,6 +20,14 @@ func TestSendSaysWhenTheMessageWaitsBehindTheAgentsFirst(t *testing.T) {
 	}
 	if code, out, errOut := e.send("%1", "", "cx", "run the tests"); code != 0 || !strings.Contains(out, says) {
 		t.Errorf("owed: code %d, %q %q", code, out, errOut)
+	}
+	if _, _, err := e.ws.TakeStartNote(note.Token, "cx"); err != nil {
+		t.Fatal(err)
+	}
+	e.now = e.now.Add(time.Minute)
+	const byHand = "cx's own first message waits for the person to send it: this one goes in after that, or once cx has worked since its start."
+	if code, out, errOut := e.send("%1", "", "cx", "run the tests"); code != 0 || !strings.Contains(out, byHand) || strings.Contains(out, says) {
+		t.Errorf("only the person can send it: code %d, %q %q", code, out, errOut)
 	}
 	if err := e.ws.SettleStartFirst(note.Token); err != nil {
 		t.Fatal(err)

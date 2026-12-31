@@ -117,12 +117,7 @@ func runSend(args []string, stdin io.Reader, stdout, stderr io.Writer, ops reque
 	if why := agentsview.MailProblem(from, text, target.Program); why != "" {
 		return refuse(errors.New("the message " + why))
 	}
-	behind := func() string {
-		if ws.FirstAhead(project.ID, target.Name, text) {
-			return " " + target.Name + "'s own first message goes in before it."
-		}
-		return ""
-	}
+	behind := func() string { return agentsview.FirstAheadSays(ws, project.ID, target.Name, text, ops.Now()) }
 	unseen := func(to *workspace.MailMember) bool {
 		if ops.Unseen == nil {
 			return false

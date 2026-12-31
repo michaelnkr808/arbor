@@ -9,6 +9,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -304,6 +305,61 @@ func (m *State) owedFirst(row Row) (owed workspace.StartNote, ok bool) {
 		}
 	}
 	return owed, ok
+}
+
+func (m *State) lastTurnOf(row Row) time.Time {
+	at := m.agents.LastAt[row.Key]
+	if fig := m.agents.Tokens[row.Key]; fig.Tokens > 0 && fig.LastActive.After(at) {
+		at = fig.LastActive
+	}
+	return at
+}
+
+func (m *State) lastTurn(project, agent string) time.Time {
+	_, row, _, _, _ := m.heldAgent(workspace.HeldMessage{Project: project, Agent: agent})
+	return m.lastTurnOf(row)
+}
+
+func FirstAheadSays(ws *workspace.Workspace, project, agent, text string, now time.Time) string {
+	all, _ := ws.LoadHeld()
+	held := all[workspace.HeldKey(project, agent)]
+	byHand := held.Stopped != "" || now.Sub(held.At) > heldMaxAge
+	switch {
+	case held.First && !byHand, ws.OwesFirst(project, agent, text, now):
+		return " " + agent + "'s own first message goes in before it."
+	case held.First, ws.OwesFirst(project, agent, text, time.Time{}):
+		return " " + agent + "'s own first message waits for the person to send it: this one goes in after that, or once " + agent + " has worked since its start."
+	}
+	return ""
+}
+
+func (m *State) stepsAside(key string, e workspace.HeldMessage) bool {
+	h, now := &m.agents.Answer.Held, m.now()
+	last, tried := h.tried[key]
+	return e.First && e.From == "" && e.State == workspace.HeldWaiting && !e.Gone && m.heldDraft(e) && !m.heldOpen(key) &&
+		!(tried && now.Sub(last) < heldRetryGap) && m.mailBehind(e) > 0 && m.lastTurn(e.Project, e.Agent).After(e.At)
+}
+
+func (m *State) stepAside(key string, e workspace.HeldMessage) tea.Cmd {
+	ws, h := m.host.Workspace(), &m.agents.Answer.Held
+	h.sending, h.tried[key] = key, m.now()
+	back := []byte(e.ID)
+	slices.Reverse(back)
+	n := workspace.StartNote{Token: string(back) + e.ID, Project: e.Project, Program: e.Program, Name: e.Agent, Session: e.Agent, At: e.At, Taken: true, First: &workspace.StartFirst{Text: e.Text}}
+	return func() tea.Msg {
+		res := heldMsg{kind: heldStopped, key: key, name: e.Shown, agent: e.Agent}
+		var kept error
+		res.pruned, res.err = ws.ChangeHeld(func(all map[string]workspace.HeldMessage) {
+			if cur := all[key]; cur.ID != e.ID || cur.State != e.State || cur.Stopped != e.Stopped || !cur.At.Equal(e.At) || cur.Text != e.Text {
+				return
+			}
+			if kept = ws.PutStartNote(n); kept == nil {
+				delete(all, key)
+			}
+		})
+		res.err = cmp.Or(res.err, kept)
+		return res
+	}
 }
 
 func (m *State) owedNote(row Row, f *workspace.StartFirst) string {
