@@ -356,6 +356,9 @@ func TestNoHelperFailsThatStartedAndNothingIsLeftOutForNothing(t *testing.T) {
 					if set.model != mine.model && !spoils(pair{mine.model, set.effort}, every) || set.model == mine.model && set.effort != mine.effort && !spoils(pair{set.model, mine.effort}, every) {
 						t.Errorf("a setting is left out for nothing: %s", where)
 					}
+					if own.effort != "" && !codexStarts(set, own, pair{lead, "none"}) {
+						t.Errorf("the files keep a line Codex refuses: %s", where)
+					}
 					if own != mine && codexStarts(set, mine, pair{lead, "low"}) {
 						t.Errorf("a line is taken out of the files for nothing: %s", where)
 					}
@@ -374,15 +377,25 @@ func TestAContinuedConversationIsJudgedLikeAPlainStart(t *testing.T) {
 			o      StartOptions
 			handed bool
 		}{
-			"plain":                        {StartOptions{}, handed},
-			"continued":                    {StartOptions{Resume: id}, handed},
-			"branch":                       {StartOptions{Fork: &ForkOptions{From: id, Instruction: "go"}}, handed},
-			"branch of one Arbor knows":    {StartOptions{Fork: &ForkOptions{From: id, Instruction: "go", Runs: "gpt-5"}}, true},
-			"branch of one that lacks all": {StartOptions{Fork: &ForkOptions{From: id, Instruction: "go", Runs: "gpt-old"}}, false},
+			"plain":     {StartOptions{}, handed},
+			"continued": {StartOptions{Resume: id}, handed},
+			"branch":    {StartOptions{Fork: &ForkOptions{From: id, Instruction: "go"}}, handed},
 		} {
 			if got := codexStart(t, d, c.o); (got[effortKey] == effort) != c.handed {
 				t.Errorf("%s at %s: %q", what, effort, got[effortKey])
 			}
+		}
+	}
+}
+
+func TestABranchIsJudgedByTheSettingsFilesNotItsParent(t *testing.T) {
+	d, _ := codexRig(t, "0.180.0", ownFileOf("Mine", "effort.codex: max\n"))
+	HelperFits = fitsOnly("max", "gpt-parent max", "gpt-5 max")
+	from := &ForkOptions{From: "00000000-0000-4000-8000-000000000001", Instruction: "go"}
+	for model, want := range map[string]string{"gpt-5": "max", "gpt-old": ""} {
+		writeOwn(t, inHome("config.toml"), "model = \""+model+"\"\n")
+		if got := codexStart(t, d, StartOptions{Fork: from})[effortKey]; got != want {
+			t.Errorf("%s in the settings: %q, want %q", model, got, want)
 		}
 	}
 }

@@ -130,11 +130,8 @@ func valuesOwn(own []ownDefault) []string {
 }
 
 func (d *Desk) leadModels(k programs.Kind, o StartOptions, settings []ownFile) ([]string, error) {
-	switch {
-	case o.Model != "":
+	if o.Model != "" {
 		return []string{o.Model}, nil
-	case o.Fork != nil && o.Fork.Runs != "":
-		return []string{o.Fork.Runs}, nil
 	}
 	s, key := k.SettingsFiles(), k.HelperDefaults().RunsModel
 	system, preferences := filepath.Join(systemRoot, s.System.On(runtime.GOOS)), preferencePaths(s.Preferences.Domain)
