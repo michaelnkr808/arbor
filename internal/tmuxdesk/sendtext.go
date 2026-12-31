@@ -369,7 +369,7 @@ func (d *Desk) typeGuarded(ctx context.Context, t Target, k programs.Kind, pid i
 	if err := beforePaste(ctx); err != nil {
 		return err
 	}
-	g := agentGuard{pane: t.PaneID, token: replyToken(), pid: pid, name: name, front: true, typed: true}
+	g := agentGuard{pane: t.PaneID, token: replyToken(), pid: pid, name: name, front: true}
 	return d.paneEndedOr(ctx, t.PaneID, d.typeChecked(ctx, t, k, g, CleanSendText(text)))
 }
 
@@ -382,18 +382,10 @@ func (d *Desk) typeChecked(ctx context.Context, t Target, k programs.Kind, g age
 	} else if err != nil {
 		return pasteTried{err}
 	}
-	if !sleepCtx(ctx, d.EnterDelay) {
-		return pasteTried{ctx.Err()}
-	}
-	if err := d.enter(ctx, g); errors.Is(err, errEnterRefused) {
-		styled, _ := d.CapturePaneStyled(ctx, t.PaneID, answerLines)
-		typed, _ := CodexInputText(styled)
-		return d.notTaken(ctx, t, g, lastRow(plainOf(styled)), text, typed != "", ErrScreenChanged)
-	} else if err != nil {
-		return pasteTried{err}
-	}
-	return nil
+	return d.enterOnceShown(ctx, t, k, g, text, func(after string) bool { return codexPasted(after, text) }, pasteTried{ErrTextNotShown})
 }
+
+var ErrTextNotShown = errors.New("Codex did not show the text in its input box in time, so Arbor did not press Enter; the text may be in the box")
 
 // codexPaneOf finds the id of the codex pane of a session.
 func (d *Desk) codexPaneOf(ctx context.Context, session string) (string, error) {

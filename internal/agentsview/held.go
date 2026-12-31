@@ -1106,6 +1106,8 @@ func (m *State) sendHeld(key string, e workspace.HeldMessage, t answerTarget, ag
 				res.wait, res.note = heldCopyMode(name)
 			case errors.Is(err, context.Canceled), errors.As(err, &stampErr):
 				res.err = err
+			case errors.Is(err, tmuxdesk.ErrAgentNotTold):
+				res.wait = "waiting: Arbor can't tell which process in " + name + "'s pane is the agent"
 			case errors.Is(err, errHeldTakenOver), errors.Is(err, tmuxdesk.ErrProcessUnread):
 			default:
 				res.refused = heldRefusal(err)

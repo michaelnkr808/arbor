@@ -18,23 +18,23 @@ import (
 func pastedInto(call []string, pane, text string) bool {
 	return len(call) > 6 && call[0] == "set-buffer" && call[1] == "-b" && call[3] == "--" && call[4] == text && call[5] == ";" &&
 		slices.ContainsFunc(call[6:], func(arg string) bool {
-			return strings.Contains(arg, "paste-buffer -d -b "+call[2]+" -t "+pane)
+			return strings.Contains(arg, "paste-buffer -p -d -b "+call[2]+" -t "+pane)
 		})
 }
 
-func eachOwnCodex(t *testing.T, run func(t *testing.T, begin func(t *testing.T, bin string) (*frontRig, string), bin string)) {
+func eachOwnCodex(t *testing.T, run func(t *testing.T, begin func(t *testing.T, bin string, env ...string) (*frontRig, string), bin string)) {
 	t.Helper()
 	eachFrontRig(t, func(t *testing.T, r *frontRig) {
 		if r.k.FirstPrompt != programs.PromptTyped {
 			t.Skip("its first message goes in as a reply does")
 		}
 		k := r.k
-		run(t, func(t *testing.T, bin string) (*frontRig, string) {
+		run(t, func(t *testing.T, bin string, env ...string) (*frontRig, string) {
 			t.Helper()
 			r := &frontRig{foundShell: newFoundShell(t), k: k, bin: bin}
 			r.d.Timeout, r.d.EnterDelay = 20*time.Second, 200*time.Millisecond
 			r.run("set-option", "-p", "-t", r.pane, "remain-on-exit", "on")
-			dir := r.startsAs(bin)
+			dir := r.startsAs(bin, env...)
 			r.waits("an empty box", func() bool {
 				typed, found := CodexInputText(r.run("capture-pane", "-p", "-e", "-t", r.pane))
 				_, err := os.Stat(filepath.Join(dir, "codex.pid"))
@@ -67,7 +67,7 @@ func (r *frontRig) shellTakesOverBefore(nth int, dir string) {
 }
 
 func TestNoFirstMessageGoesToWhatFollowsACodexThatWasThePanesOwnProcess(t *testing.T) {
-	eachOwnCodex(t, func(t *testing.T, begin func(*testing.T, string) (*frontRig, string), bin string) {
+	eachOwnCodex(t, func(t *testing.T, begin func(*testing.T, string, ...string) (*frontRig, string), bin string) {
 		for name, argv := range map[string]func(int) ([]string, error){
 			"found by its command line": nil,
 			"named by tmux only":        func(int) ([]string, error) { return []string{"other"}, nil },
@@ -100,7 +100,7 @@ func TestNoFirstMessageGoesToWhatFollowsACodexThatWasThePanesOwnProcess(t *testi
 }
 
 func TestACodexStoppedAsThePanesOwnProcessGetsTheWholeFirstMessageOrARefusal(t *testing.T) {
-	eachOwnCodex(t, func(t *testing.T, begin func(*testing.T, string) (*frontRig, string), bin string) {
+	eachOwnCodex(t, func(t *testing.T, begin func(*testing.T, string, ...string) (*frontRig, string), bin string) {
 		for nth, when := range map[int]string{1: "before the text", 2: "before Enter"} {
 			t.Run(when, func(t *testing.T) {
 				r, dir := begin(t, bin)
@@ -129,7 +129,7 @@ func TestAnOrdinaryStartGetsItsWholeFirstMessageOnce(t *testing.T) {
 	for i := 0; len(long) < MaxSendBytes-100; i++ {
 		long += fmt.Sprintf("line %d of the task;\n", i)
 	}
-	eachOwnCodex(t, func(t *testing.T, begin func(*testing.T, string) (*frontRig, string), bin string) {
+	eachOwnCodex(t, func(t *testing.T, begin func(*testing.T, string, ...string) (*frontRig, string), bin string) {
 		for name, text := range map[string]string{
 			"short":     "read the brief, then start",
 			"long":      long,
@@ -159,7 +159,7 @@ func TestAnOrdinaryStartGetsItsWholeFirstMessageOnce(t *testing.T) {
 }
 
 func TestAnOrdinaryStartArborCannotReadIsServedWhenTmuxNamesCodex(t *testing.T) {
-	eachOwnCodex(t, func(t *testing.T, begin func(*testing.T, string) (*frontRig, string), bin string) {
+	eachOwnCodex(t, func(t *testing.T, begin func(*testing.T, string, ...string) (*frontRig, string), bin string) {
 		r, dir := begin(t, bin)
 		r.d.ReadArgv = func(int) ([]string, error) { return []string{"other"}, nil }
 		if err := r.d.SendFirstMessage(context.Background(), "keen", "at the start", 20*time.Second); err != nil {
@@ -170,7 +170,7 @@ func TestAnOrdinaryStartArborCannotReadIsServedWhenTmuxNamesCodex(t *testing.T) 
 }
 
 func TestNoFirstMessageGoesToAProcessNothingNamesAsCodex(t *testing.T) {
-	eachOwnCodex(t, func(t *testing.T, begin func(*testing.T, string) (*frontRig, string), bin string) {
+	eachOwnCodex(t, func(t *testing.T, begin func(*testing.T, string, ...string) (*frontRig, string), bin string) {
 		other := filepath.Join(t.TempDir(), "helper")
 		if out, err := exec.Command("cp", bin, other).CombinedOutput(); err != nil {
 			t.Fatalf("%v %s", err, out)
@@ -195,7 +195,7 @@ func TestNoFirstMessageGoesToAProcessNothingNamesAsCodex(t *testing.T) {
 }
 
 func TestAnOrdinaryStartsFirstMessageThatFailedOnTheWayMayHaveArrived(t *testing.T) {
-	eachOwnCodex(t, func(t *testing.T, begin func(*testing.T, string) (*frontRig, string), bin string) {
+	eachOwnCodex(t, func(t *testing.T, begin func(*testing.T, string, ...string) (*frontRig, string), bin string) {
 		for nth, when := range map[int]string{1: "with the text", 2: "with Enter"} {
 			t.Run(when, func(t *testing.T) {
 				r, _ := begin(t, bin)
@@ -206,4 +206,83 @@ func TestAnOrdinaryStartsFirstMessageThatFailedOnTheWayMayHaveArrived(t *testing
 			})
 		}
 	})
+}
+
+func TestALongFirstMessageIsSentAndNotLeftInTheBox(t *testing.T) {
+	eachOwnCodex(t, func(t *testing.T, begin func(*testing.T, string, ...string) (*frontRig, string), bin string) {
+		for way, send := range firstWays {
+			for _, n := range []int{900, 1001, 2500, 6880} {
+				t.Run(fmt.Sprintf("%s, %d", way, n), func(t *testing.T) {
+					r, dir := begin(t, bin)
+					text := strings.Repeat("a task ", n/7+1)[:n-1] + "."
+					if err := send(r, text); err != nil {
+						t.Fatal(err)
+					}
+					r.waits("took the message", func() bool {
+						got, _ := os.ReadFile(filepath.Join(dir, "codex-got"))
+						return string(got) == text+"\n"
+					})
+				})
+			}
+		}
+	})
+}
+
+func TestAFirstMessageThatNeverShowsGetsNoEnter(t *testing.T) {
+	eachOwnCodex(t, func(t *testing.T, begin func(*testing.T, string, ...string) (*frontRig, string), bin string) {
+		for way, send := range firstWays {
+			for _, text := range []string{"at the start", strings.Repeat("a task ", 400)} {
+				t.Run(fmt.Sprintf("%s, %d", way, len(text)), func(t *testing.T) {
+					r, dir := begin(t, bin, "FAKECODEX_BLIND=1")
+					err := send(r, text)
+					if !errors.Is(err, ErrTextNotShown) || !errors.Is(err, ErrPasteTried) || strings.Contains(err.Error(), "nothing was typed") {
+						t.Errorf("err = %v", err)
+					}
+					time.Sleep(500 * time.Millisecond)
+					if got, err := os.ReadFile(filepath.Join(dir, "codex-got")); err == nil {
+						t.Errorf("Enter was pressed; it took %.80q", got)
+					}
+				})
+			}
+		}
+	})
+}
+
+var firstWays = map[string]func(r *frontRig, text string) error{
+	"right after the start": func(r *frontRig, text string) error {
+		return r.d.SendFirstMessage(context.Background(), "keen", text, 20*time.Second)
+	},
+	"held": func(r *frontRig, text string) error {
+		return r.d.TypeFirstMessage(context.Background(), Target{PaneID: r.pane, Session: "keen"}, text)
+	},
+}
+
+func TestARefusedFirstMessagePutsNoTextInThePane(t *testing.T) {
+	for name, c := range map[string]struct{ screen, mode, own, before string }{
+		"another screen":   {screen: updateScreen},
+		"a draft":          {screen: codexDraftScreen},
+		"copy mode":        {screen: idleScreen, mode: "1"},
+		"Arbor's own pane": {screen: idleScreen, own: "%7"},
+		"the note failed":  {screen: idleScreen, before: "the note could not be written"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d, log := codexDesk(t, c.screen)
+			t.Setenv("FAKE_TMUX_INMODE", c.mode)
+			d.Getenv = func(name string) string { return map[string]string{"TMUX_PANE": c.own}[name] }
+			ctx := context.Background()
+			if c.before != "" {
+				ctx = WithBeforePaste(ctx, func() error { return errors.New(c.before) })
+			}
+			if err := d.SendFirstMessage(ctx, "cx", "Be the lead.", 50*time.Millisecond); err == nil || errors.Is(err, ErrPasteTried) {
+				t.Errorf("err = %v", err)
+			}
+			for _, call := range calls(t, log) {
+				if slices.ContainsFunc(call, func(arg string) bool {
+					return strings.Contains(arg, "Be the lead") || strings.Contains(arg, "paste-buffer") || strings.Contains(arg, "send-keys")
+				}) {
+					t.Errorf("typed %q", call)
+				}
+			}
+		})
+	}
 }

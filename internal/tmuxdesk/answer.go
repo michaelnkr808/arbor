@@ -1073,8 +1073,12 @@ func pastedStartCodex(screen, text string) bool {
 	return startShown(shown, text)
 }
 
+func codexPasted(screen, text string) bool {
+	return pastedReady(screen, ProgramCodex, text) && pastedStartCodex(screen, text)
+}
+
 // codexBoxRows is codexInput without the footer: the input line and the rows
-// under it up to the first empty one, which Codex draws below its box.
+// under it up to the first empty one or rule, which Codex draws below its box.
 func codexBoxRows(screen string) string {
 	lines, at := strings.Split(screen, "\n"), -1
 	clean := func(line string) string { return strings.Join(cleanLines(line), "") }
@@ -1088,7 +1092,7 @@ func codexBoxRows(screen string) string {
 	}
 	b := strings.TrimPrefix(strings.TrimSpace(clean(lines[at])), composerMark)
 	for _, line := range lines[at+1:] {
-		if line = clean(line); line == "" {
+		if line = clean(line); line == "" || plainRule(line) {
 			break
 		}
 		b += line
@@ -2297,20 +2301,22 @@ func (d *Desk) pasteReply(ctx context.Context, t Target, program, text string, m
 		if k.IsGrok() {
 			return grokPasted(after, text)
 		}
-		ready := pastedReady(after, program, text)
-		started := pastedStart
 		if k.IsCodex() {
-			started = pastedStartCodex
+			return codexPasted(after, text)
 		}
-		return ready && started(after, text) || scrolled
+		return pastedReady(after, program, text) && pastedStart(after, text) || scrolled
 	}
+	return d.enterOnceShown(ctx, t, k, guard, text, shown, ErrScreenChanged)
+}
+
+func (d *Desk) enterOnceShown(ctx context.Context, t Target, k programs.Kind, g agentGuard, text string, shown func(string) bool, unseen error) error {
 	// Looking again is worth it only while the agent is still at rest at its
 	// input line: one that works or asks something is not waited for.
 	atRest := func(after string) bool {
-		return pastedReady(after, program, text)
+		return pastedReady(after, k.Program, text)
 	}
-	guard.token = token + "-enter"
-	ok, last, err := d.lookAgain(ctx, guard, shown, atRest)
+	g.token += "-enter"
+	ok, last, err := d.lookAgain(ctx, g, shown, atRest)
 	if err != nil {
 		return pasteTried{fmt.Errorf("%w (%v)", ErrPasteUnknown, err)}
 	}
@@ -2318,10 +2324,10 @@ func (d *Desk) pasteReply(ctx context.Context, t Target, program, text string, m
 		last = readOpenCodeLook(last).plain()
 	}
 	if !ok {
-		return d.notTaken(ctx, t, guard, last, text, false, ErrScreenChanged)
+		return d.notTaken(ctx, t, g, last, text, false, unseen)
 	}
-	if err := d.enter(ctx, guard); errors.Is(err, errEnterRefused) {
-		return d.notTaken(ctx, t, guard, lastRow(last), text, true, ErrScreenChanged)
+	if err := d.enter(ctx, g); errors.Is(err, errEnterRefused) {
+		return d.notTaken(ctx, t, g, lastRow(last), text, true, ErrScreenChanged)
 	} else if err != nil {
 		return leftInBox{err}
 	}
@@ -2695,8 +2701,7 @@ var ErrPasteUnknown = errors.New("Arbor could not tell whether the agent was sti
 type agentGuard struct {
 	pane, token, name, also  string
 	pid                      int
-	load, look, front, typed bool
-	still                    bool
+	load, look, front, still bool
 }
 
 var safeName = regexp.MustCompile(`^[A-Za-z0-9._+-]{1,64}$`)
@@ -2749,11 +2754,7 @@ func (d *Desk) pressSaying(ctx context.Context, g agentGuard, keys, refusal stri
 // load-buffer's standard input. A failed call deletes the buffer.
 func (d *Desk) paste(ctx context.Context, g agentGuard, text string) error {
 	buffer := g.token
-	how := "-p -d"
-	if g.typed {
-		how = "-d"
-	}
-	guarded := g.args("paste-buffer "+how+" -b "+buffer+" -t "+g.pane, "delete-buffer -b "+buffer+" ; display-message -p "+pasteRefused, strings.Contains(text, "\n"))
+	guarded := g.args("paste-buffer -p -d -b "+buffer+" -t "+g.pane, "delete-buffer -b "+buffer+" ; display-message -p "+pasteRefused, strings.Contains(text, "\n"))
 	var out string
 	var err error
 	if len(text) < MaxSendBytes && !g.load {
