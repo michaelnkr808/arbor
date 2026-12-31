@@ -425,6 +425,10 @@ func (m *Model) remoteActDone(msg remoteActDoneMsg) tea.Cmd {
 		m.remoteReplyDone(msg, where)
 		return nil
 	}
+	if msg.err != nil && msg.act == machines.ActAnswer && remoteMayHaveArrived(msg) {
+		m.notice = remoteLostWords(msg, where, "answer", "answering it again")
+		return nil
+	}
 	if msg.err != nil {
 		lead := map[string]string{
 			machines.ActPrompt:  "Couldn't read " + msg.name + "'s question on " + where,
@@ -478,7 +482,7 @@ func (m *Model) remoteReplyDone(msg remoteActDoneMsg, where string) {
 	maybe := remoteMayHaveArrived(msg)
 	switch {
 	case msg.err != nil && maybe:
-		m.notice = "No answer from " + where + ": your reply to " + msg.name + " may have arrived (" + common.CleanLine(msg.err.Error(), 160) + "). Look at " + msg.name + " before sending it again"
+		m.notice = remoteLostWords(msg, where, "reply", "sending it again")
 	case msg.err != nil:
 		m.notice = "Not sent to " + msg.name + " on " + where + ": " + common.CleanLine(msg.err.Error(), 200)
 	case maybe:
@@ -494,15 +498,19 @@ func (m *Model) remoteReplyDone(msg remoteActDoneMsg, where string) {
 	s.keep(*d)
 }
 
-// remoteMayHaveArrived reports whether a reply that did not go through may
-// still be with the agent: the connection gave no answer, or the other side
-// says so. An older Arbor there doesn't say, and then only a refusal known to
-// come before anything is typed counts as not sent.
+func remoteLostWords(msg remoteActDoneMsg, where, what, again string) string {
+	return "No answer from " + where + ": your " + what + " to " + msg.name + " may have arrived (" + common.CleanLine(msg.err.Error(), 160) + "). Look at " + msg.name + " before " + again
+}
+
+// remoteMayHaveArrived reports whether a reply or an answer that did not go
+// through may still be with the agent: a connection that was made, or may have
+// been, gave no answer, or the other side says so. An older Arbor there doesn't say, and then only a refusal
+// known to come before anything is typed counts as not sent.
 func remoteMayHaveArrived(msg remoteActDoneMsg) bool {
 	var ae *machines.ActError
 	switch {
 	case errors.As(msg.err, &ae):
-		return ae.Phase == machines.Unreachable
+		return ae.Phase == machines.Unreachable && !ae.NeverConnected
 	case msg.err != nil:
 		return false
 	case msg.res.Arrived != "":

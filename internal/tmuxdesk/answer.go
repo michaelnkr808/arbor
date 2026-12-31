@@ -2652,7 +2652,7 @@ func (d *Desk) captureWith(ctx context.Context, pane string, styled, cursor bool
 	if cursor {
 		args = append(args, ";", "display-message", "-p", "-t", pane, openCodeCursorFormat())
 	}
-	args = append(args, ";", "set-option", "-p", "-t", pane, "-F", pasteCheck, token+"|"+pasteState)
+	args = append(args, markState(pane, token)...)
 	out, err := d.tmux(ctx, d.Timeout, args...)
 	if err != nil {
 		return "", err
@@ -2662,6 +2662,10 @@ func (d *Desk) captureWith(ctx context.Context, pane string, styled, cursor bool
 		return tailBytes(body, MaxCaptureBytes) + "\n" + openCodeCursorMark + " " + mark, nil
 	}
 	return tailBytes(out, MaxCaptureBytes), nil
+}
+
+func markState(pane, token string) []string {
+	return []string{";", "set-option", "-p", "-t", pane, "-F", pasteCheck, token + "|" + pasteState}
 }
 
 const pasteRefused = "arbor-paste-refused"
@@ -2678,6 +2682,7 @@ type agentGuard struct {
 	pane, token, name, also  string
 	pid                      int
 	load, look, front, typed bool
+	still                    bool
 }
 
 var safeName = regexp.MustCompile(`^[A-Za-z0-9._+-]{1,64}$`)
@@ -2686,12 +2691,17 @@ func replyToken() string {
 	return fmt.Sprintf("arbor-reply-%d-%d", time.Now().UnixNano(), atomic.AddInt64(&replyCounter, 1))
 }
 
+func (g agentGuard) asSeen() string {
+	return "#{==:#{" + pasteCheck + "}," + g.token + "|" + pasteState + "}"
+}
+
 func (g agentGuard) args(then, refused string, lines bool) []string {
 	cond, alive := "#{==:#{pane_in_mode},0}", "kill -0 "+strconv.Itoa(g.pid)
 	if g.front {
 		alive = "set -- $(ps -o stat= -p " + strconv.Itoa(g.pid) + "); case \"$1\" in [TZ]*) false ;; *+*) ;; *) false ;; esac"
-	} else {
-		cond = "#{&&:#{==:#{" + pasteCheck + "}," + g.token + "|" + pasteState + "}," + cond + "}"
+	}
+	if !g.front || g.still {
+		cond = "#{&&:" + g.asSeen() + "," + cond + "}"
 	}
 	if g.also != "" {
 		cond = "#{&&:" + cond + "," + g.also + "}"
@@ -2710,8 +2720,12 @@ func (g agentGuard) args(then, refused string, lines bool) []string {
 }
 
 func (d *Desk) press(ctx context.Context, g agentGuard, keys, refusal string) (refused bool, err error) {
-	out, err := d.tmux(ctx, d.Timeout, g.args("send-keys -t "+g.pane+" "+keys, "display-message -p "+refusal, false)...)
+	out, err := d.pressSaying(ctx, g, keys, refusal)
 	return err == nil && strings.Contains(out, refusal), err
+}
+
+func (d *Desk) pressSaying(ctx context.Context, g agentGuard, keys, refusal string) (string, error) {
+	return d.tmux(ctx, d.Timeout, g.args("send-keys -t "+g.pane+" "+keys, "display-message -p "+refusal, false)...)
 }
 
 // paste puts text into a paste buffer and pastes it into the pane in one

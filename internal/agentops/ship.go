@@ -809,6 +809,10 @@ func stopOwnAgent(ctx context.Context, host Host, runtime, session, pane string,
 			return "", errors.New(why + "; Arbor left it as it was")
 		}
 	}
+	ctx = tmuxdesk.WithQuitKeepingText(ctx)
+	if onlyIdle {
+		ctx = tmuxdesk.WithQuitOnlyAtRest(ctx)
+	}
 	stop, try, err := q.QuitStartedAgent(ctx, session, pane, pid, k.Quit())
 	if err != nil {
 		return "", err

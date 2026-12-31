@@ -202,6 +202,30 @@ func MuseInputText(screen string) (typed string, found bool) {
 	return museTyped(rows), true
 }
 
+func museTypedOverList(screen string) (typed string, found bool) {
+	rows, _, ok := museBox(cleanLines(screen))
+	if !ok {
+		return "", false
+	}
+	return museTyped(museOverList(rows)), true
+}
+
+func museOverList(rows []string) []string {
+	first := strings.TrimSpace(strings.TrimPrefix(rows[0], musePrompt))
+	if strings.HasPrefix(first, "/") && !strings.Contains(first, " ") && len(rows) > 1 && strings.HasPrefix(strings.TrimSpace(rows[1]), "/") {
+		return rows[:1]
+	}
+	return rows
+}
+
+func museBoxEnd(lines []string) int {
+	rows, top, ok := museBox(lines)
+	if !ok {
+		return -1
+	}
+	return top + len(museOverList(rows))
+}
+
 func musePasted(screen, text string) bool {
 	if !museAtBox(screen) {
 		return false
