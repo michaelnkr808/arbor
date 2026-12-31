@@ -1242,9 +1242,9 @@ func (m *State) openHold(t answerTarget, row Row, mode holdMode) {
 			}
 		} else if n, owed := m.owedFirst(row); owed {
 			box.HoldOwed, box.HoldNote, e.Text, e.First = &n, m.owedNote(row, n.First), n.First.Text, true
-			box.HoldCut = m.longPromptFile(row, n.First)
+			box.HoldCut, e.Edited = m.longPromptFile(row, n.First), n.First.Edited
 			if k := m.agents.Answer.takeKept(func(k *keptReply) bool { return k.Owed == n.Token }); k != nil {
-				e.Edited = strings.TrimSpace(k.Text) != strings.TrimSpace(e.Text)
+				e.Edited = e.Edited || strings.TrimSpace(k.Text) != strings.TrimSpace(e.Text)
 				e.Text = k.Text
 			}
 		}
@@ -1445,7 +1445,7 @@ func (m *State) heldRow(row Row) Row {
 
 // heldDraft reports whether e is not to be sent until r, Enter.
 func (m *State) heldDraft(e workspace.HeldMessage) bool {
-	return e.Stopped != "" || e.State == workspace.HeldInBox || m.now().Sub(e.At) > heldMaxAge
+	return onlyByHand(e, m.now())
 }
 
 // HeldLine is the row's line about its held message ("" when it has none):
@@ -1461,7 +1461,7 @@ func (m *State) HeldLine(row Row) string {
 			return ui.HeldMark + " " + owedSays(n.First)
 		}
 		line := ui.HeldMark + " " + owedSays(n.First) + "; r opens it, and you send it"
-		if waits := m.mailBehind(workspace.HeldMessage{Project: row.ProjectID, Agent: row.TmuxName}); waits > 0 && !m.lastTurnOf(row).After(n.At) {
+		if waits := m.mailBehind(workspace.HeldMessage{Project: row.ProjectID, Agent: row.TmuxName, Text: n.First.Text}); waits > 0 && !m.lastTurnOf(row).After(n.At) {
 			line += "; " + waitsBehind(waits)
 		}
 		return line
@@ -1474,16 +1474,34 @@ func (m *State) HeldLine(row Row) string {
 	if n := m.mailBehind(e); n > 0 && m.heldDraft(e) {
 		status += "; " + waitsBehind(n)
 	}
-	return ui.HeldMark + " held: " + common.CleanLine(first, 60) + " · " + status
+	return ui.HeldMark + " " + m.owedToo(row) + "held: " + common.CleanLine(first, 60) + " · " + status
+}
+
+func (m *State) owedToo(row Row) string {
+	n, owed := m.owedFirst(row)
+	if !owed {
+		return ""
+	}
+	says := "first message not in"
+	if n.First.Going {
+		says = "first message may not be in"
+	}
+	if !IsLookingRow(row) {
+		says += ": r offers it once this one is gone"
+	}
+	return says + " · "
 }
 
 func (m *State) behindFirst(row Row) string {
-	n := m.mailBehind(workspace.HeldMessage{Project: row.ProjectID, Agent: row.TmuxName})
-	if n == 0 || row.TmuxName == "" || row.Remote != nil || row.Head {
+	if row.TmuxName == "" || row.Remote != nil || row.Head {
 		return ""
 	}
 	for _, g := range m.starts.going {
 		if g.Project != row.ProjectID || !workspace.SameAgentName(g.Session, row.TmuxName) {
+			continue
+		}
+		n := m.mailBehind(workspace.HeldMessage{Project: row.ProjectID, Agent: row.TmuxName, Text: g.First.Text})
+		if n == 0 {
 			continue
 		}
 		waits := common.Plural(n, "message") + " to it can't go in before that"
@@ -1501,7 +1519,7 @@ func waitsBehind(n int) string {
 
 func (m *State) mailBehind(e workspace.HeldMessage) (n int) {
 	for _, mail := range m.agents.Answer.Held.Mail {
-		if mail.Project == e.Project && mail.To == e.Agent {
+		if mail.Project == e.Project && mail.To == e.Agent && mail.Text != e.Text {
 			n++
 		}
 	}
@@ -1517,7 +1535,7 @@ func (m *State) HeldShort(row Row) string {
 		return line
 	}
 	first, _, _ := strings.Cut(e.Text, "\n")
-	return "waits: " + why + " · " + common.CleanLine(first, 60)
+	return m.owedToo(row) + "waits: " + why + " · " + common.CleanLine(first, 60)
 }
 
 // heldStatus says what happens to e, in words.

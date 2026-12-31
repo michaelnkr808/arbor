@@ -239,7 +239,7 @@ func (m *State) noted(ctx context.Context, n workspace.StartNote, first *FirstMe
 			case n.First != nil && first.keeps:
 				_ = ws.DropOwedFirst(n.Project, n.Session, n.First.Text)
 			case len(n.New) > 0 || n.First != nil:
-				_ = ws.DropOwedFirsts(n.Project, n.Session)
+				_ = ws.DropOlderFirsts(n.Project, n.Session, first.says())
 			}
 			return nil, false
 		}

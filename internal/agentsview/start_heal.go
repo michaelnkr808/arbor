@@ -48,16 +48,19 @@ func (m *State) settleFirsts(look startsLook) (notes, owed []workspace.StartNote
 	}
 	ws := m.host.Workspace()
 	held, mail, _ := ws.LoadHeldMail()
-	kept := func(token string) bool {
-		for _, e := range held {
-			if strings.HasPrefix(token, e.ID) {
-				return true
-			}
-		}
-		return slices.ContainsFunc(mail, func(e workspace.MailMessage) bool { return strings.HasPrefix(token, e.ID) })
+	var ids []string
+	for _, e := range held {
+		ids = append(ids, e.ID)
+	}
+	for _, e := range mail {
+		ids = append(ids, e.ID)
 	}
 	settled := func(n workspace.StartNote) bool {
-		return owes(n) && (m.starts.isFirstDone(n.Token) || kept(n.Token)) && ws.SettleStartFirst(n.Token) == nil
+		if !owes(n) || m.starts.isFirstDone(n.Token) {
+			return owes(n) && ws.SettleStartFirst(n.Token) == nil
+		}
+		at := slices.IndexFunc(ids, func(id string) bool { return workspace.FirstKeptAs(n.Token, id) })
+		return at >= 0 && ws.SettleFirstKeptAs(ids[at]) == nil
 	}
 	for _, n := range look.notes {
 		if settled(n) {

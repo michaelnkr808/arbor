@@ -55,6 +55,13 @@ func firstMessageOf(typed string, w *WorkerStarted) *FirstMessage {
 	return NewFirstMessage(typed)
 }
 
+func (f *FirstMessage) says() string {
+	if f == nil {
+		return ""
+	}
+	return f.text
+}
+
 func (f *FirstMessage) note() *workspace.StartFirst {
 	if f == nil || f.text == "" {
 		return nil
@@ -200,7 +207,7 @@ func (m *State) holdFirst(f *FirstMessage, text string, err error) error {
 	key := workspace.HeldKey(e.Project, e.Agent)
 	_, herr := m.host.Workspace().ChangeHeldMail(func(all map[string]workspace.HeldMessage, mail *[]workspace.MailMessage) {
 		cur, ok := all[key]
-		if ok && !backToMail(all, mail, key) && (!cur.First || cur.Edited || perr == nil && cur.Process == process || lacksTask(f.text, cur.Text)) {
+		if ok && !backToMail(all, mail, key) && (!cur.First || workspace.SparesFirst(cur.Text, cur.Edited, f.text) || perr == nil && cur.Process == process) {
 			behind = waitsAhead(cur)
 			return
 		}
@@ -246,14 +253,10 @@ func firstByHand(err error) bool {
 	return errors.As(err, &held) && held.byHand
 }
 
-func lacksTask(text, kept string) bool {
-	return strings.Contains(kept, workspace.WorkerTaskHead) && !strings.Contains(text, workspace.WorkerTaskHead)
-}
-
 func (m *State) dropOlderFirst(projects, names []string, text string) {
 	ws, now := m.host.Workspace(), m.now()
 	older := func(_ string, h workspace.HeldMessage) bool {
-		return h.First && !h.Edited && slices.Contains(projects, h.Project) && !lacksTask(text, h.Text) &&
+		return h.First && !workspace.SparesFirst(h.Text, h.Edited, text) && slices.Contains(projects, h.Project) &&
 			(h.State != workspace.HeldSending || heldStale(h.SendingAt, now)) &&
 			slices.ContainsFunc(names, func(name string) bool { return workspace.SameAgentName(h.Agent, name) })
 	}
@@ -320,15 +323,23 @@ func (m *State) lastTurn(project, agent string) time.Time {
 	return m.lastTurnOf(row)
 }
 
-func FirstAheadSays(ws *workspace.Workspace, project, agent, text string, now time.Time) string {
+func onlyByHand(e workspace.HeldMessage, now time.Time) bool {
+	return e.Stopped != "" || e.State == workspace.HeldInBox || now.Sub(e.At) > heldMaxAge
+}
+
+func FirstAheadSays(ws *workspace.Workspace, project, agent, program, text string, now time.Time) string {
 	all, _ := ws.LoadHeld()
 	held := all[workspace.HeldKey(project, agent)]
-	byHand := held.Stopped != "" || now.Sub(held.At) > heldMaxAge
+	byHand := onlyByHand(held, now)
 	switch {
 	case held.First && !byHand, ws.OwesFirst(project, agent, text, now):
 		return " " + agent + "'s own first message goes in before it."
 	case held.First, ws.OwesFirst(project, agent, text, time.Time{}):
-		return " " + agent + "'s own first message waits for the person to send it: this one goes in after that, or once " + agent + " has worked since its start."
+		says := " " + agent + "'s own first message waits for the person to send it: this one goes in after that"
+		if programs.ByProgram(program).Rule(programs.Usage).Allowed {
+			says += ", or once " + agent + " has worked since its start"
+		}
+		return says + "."
 	}
 	return ""
 }
@@ -336,16 +347,14 @@ func FirstAheadSays(ws *workspace.Workspace, project, agent, text string, now ti
 func (m *State) stepsAside(key string, e workspace.HeldMessage) bool {
 	h, now := &m.agents.Answer.Held, m.now()
 	last, tried := h.tried[key]
-	return e.First && e.From == "" && e.State == workspace.HeldWaiting && !e.Gone && m.heldDraft(e) && !m.heldOpen(key) &&
+	return e.First && e.From == "" && e.State != workspace.HeldSending && !e.Gone && m.heldDraft(e) && !m.heldOpen(key) &&
 		!(tried && now.Sub(last) < heldRetryGap) && m.mailBehind(e) > 0 && m.lastTurn(e.Project, e.Agent).After(e.At)
 }
 
 func (m *State) stepAside(key string, e workspace.HeldMessage) tea.Cmd {
 	ws, h := m.host.Workspace(), &m.agents.Answer.Held
 	h.sending, h.tried[key] = key, m.now()
-	back := []byte(e.ID)
-	slices.Reverse(back)
-	n := workspace.StartNote{Token: string(back) + e.ID, Project: e.Project, Program: e.Program, Name: e.Agent, Session: e.Agent, At: e.At, Taken: true, First: &workspace.StartFirst{Text: e.Text}}
+	n := workspace.StartNote{Token: workspace.AsideToken(e.ID), Project: e.Project, Program: e.Program, Name: e.Agent, Session: e.Agent, At: e.At, Taken: true, First: &workspace.StartFirst{Text: e.Text, Going: e.State == workspace.HeldInBox, Edited: e.Edited}}
 	return func() tea.Msg {
 		res := heldMsg{kind: heldStopped, key: key, name: e.Shown, agent: e.Agent}
 		var kept error

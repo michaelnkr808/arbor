@@ -6,6 +6,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -64,8 +65,23 @@ type StartNote struct {
 }
 
 type StartFirst struct {
-	Text  string `json:"text"`
-	Going bool   `json:"going,omitempty"`
+	Text   string `json:"text"`
+	Going  bool   `json:"going,omitempty"`
+	Edited bool   `json:"edited,omitempty"`
+}
+
+func SparesFirst(older string, edited bool, newer string) bool {
+	return edited || strings.Contains(older, WorkerTaskHead) && !strings.Contains(newer, WorkerTaskHead)
+}
+
+func AsideToken(id string) string {
+	back := []byte(id)
+	slices.Reverse(back)
+	return string(back) + id
+}
+
+func FirstKeptAs(token, id string) bool {
+	return id != "" && (strings.HasPrefix(token, id) || token == AsideToken(id))
 }
 
 const (
@@ -287,28 +303,41 @@ func (w *Workspace) SettleFirstKeptAs(id string) error {
 		return nil
 	}
 	notes, _ := w.StartNotes()
-	for token, n := range notes {
-		if n.First != nil && strings.HasPrefix(token, id) {
-			if err := w.SettleStartFirst(token); err != nil {
-				return err
+	maps.DeleteFunc(notes, func(token string, n StartNote) bool { return n.First == nil || !FirstKeptAs(token, id) })
+	if len(notes) == 0 {
+		return nil
+	}
+	var unsettled error
+	_, err := w.ChangeHeldMail(func(all map[string]HeldMessage, mail *[]MailMessage) {
+		held := slices.ContainsFunc(*mail, func(e MailMessage) bool { return e.ID == id })
+		for _, e := range all {
+			held = held || e.ID == id
+		}
+		for token := range notes {
+			if held {
+				unsettled = errors.Join(unsettled, w.SettleStartFirst(token))
 			}
 		}
-	}
-	return nil
+	})
+	return errors.Join(unsettled, err)
 }
 
 func (w *Workspace) DropOwedFirsts(project, session string) error {
-	return w.dropOwedFirsts(project, session, func(string) bool { return true })
+	return w.dropOwedFirsts(project, session, func(StartFirst) bool { return true })
+}
+
+func (w *Workspace) DropOlderFirsts(project, session, text string) error {
+	return w.dropOwedFirsts(project, session, func(f StartFirst) bool { return !SparesFirst(f.Text, f.Edited, text) })
 }
 
 func (w *Workspace) DropOwedFirst(project, session, text string) error {
-	return w.dropOwedFirsts(project, session, func(t string) bool { return t == text })
+	return w.dropOwedFirsts(project, session, func(f StartFirst) bool { return f.Text == text })
 }
 
-func (w *Workspace) dropOwedFirsts(project, session string, drops func(text string) bool) error {
+func (w *Workspace) dropOwedFirsts(project, session string, drops func(StartFirst) bool) error {
 	return w.changeStartFile(func(f *startJournalFile) {
 		maps.DeleteFunc(f.Notes, func(_ string, n StartNote) bool {
-			return n.Taken && n.Project == project && n.Session == session && (n.First == nil || drops(n.First.Text))
+			return n.Taken && n.Project == project && n.Session == session && (n.First == nil || drops(*n.First))
 		})
 	})
 }
