@@ -9,6 +9,7 @@ import (
 )
 
 func HideFromPath(names ...string) func() {
+	restoreTraces := keepTracesOut()
 	original := os.Getenv("PATH")
 	root := ""
 	var dirs []string
@@ -51,6 +52,7 @@ func HideFromPath(names ...string) func() {
 		if root != "" {
 			os.RemoveAll(root)
 		}
+		restoreTraces()
 	}
 }
 
