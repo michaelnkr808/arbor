@@ -229,6 +229,9 @@ type branchPlan struct {
 	BigOK bool
 	Snap  *gitwork.SnapshotResult
 	Base  string
+
+	recorded, recordedFrom string
+	shown                  shownModel
 }
 
 // BranchSource is what an agent branch can fork from.
@@ -555,6 +558,7 @@ func (m *State) BeginAgentBranch(project workspace.Project, parent *tree.Node) t
 	plan := &branchPlan{
 		ParentID: parent.ID, ParentKey: key, ParentName: common.CleanLine(firstText(parent.ClaudeName, parent.Title), 60),
 		Runtime: src.Runtime, ForkID: src.Fork, Dir: src.Dir, Model: src.Model, Role: role, ModelFrom: from, Effort: effort, ParentPane: src.Pane, BaseHint: parent.BaseBranch,
+		recorded: parent.AgentModel, recordedFrom: parent.ModelFrom, shown: shownOf(parent),
 		Project: project, RepoDir: project.Path, Outside: parent.Outside,
 	}
 	cmd := m.host.OpenClaudePrompt(StageBranchInstruction, "")
@@ -927,6 +931,11 @@ func (m *State) startBranch(plan *branchPlan) tea.Cmd {
 			opts.SeriesOf = asked
 		}
 		if programs.ByRuntime(plan.Runtime).IsCodex() {
+			opts.Model = plan.recorded
+			m.modelNow(cctx, &opts, "", plan.recordedFrom, plan.shown)
+			if opts.Model != plan.recorded || !plan.shown.changedFrom(plan.recorded) {
+				fork.Runs = opts.Model
+			}
 			opts.Model = ""
 		}
 		m.openCodeIdentityBack(&opts, plan.Role, plan.ModelFrom)

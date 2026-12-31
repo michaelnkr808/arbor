@@ -605,7 +605,7 @@ var codex = Kind{
 
 		RunsModel:  "model",
 		RunsEffort: "model_reasoning_effort",
-		Beyond:     "the ones given the whole conversation, Codex's own explorer and your own",
+		Beyond:     "full copies of the lead, Codex's own explorer and your own helpers",
 	},
 }
 

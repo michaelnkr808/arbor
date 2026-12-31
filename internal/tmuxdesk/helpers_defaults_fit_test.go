@@ -81,7 +81,7 @@ func TestAnEffortAloneFollowsTheModelTheLeadRunsOn(t *testing.T) {
 		"a project's lacks it":                 {home: model("gpt-5"), project: model("gpt-old"), said: "gpt-old lacks max"},
 		"a project Codex may not trust":        {home: model("gpt-old"), project: model("gpt-5"), said: "gpt-old lacks max"},
 		"no model anywhere":                    {said: "not every model takes max"},
-		"continued, no model named":            {home: model("gpt-5"), start: StartOptions{Resume: id}, said: "the last start continued a conversation"},
+		"continued, no model named":            {home: model("gpt-5"), start: StartOptions{Resume: id}, said: "not every model takes max"},
 		"continued with a model":               {start: StartOptions{Resume: id, Model: "gpt-5"}, handed: true},
 		"only the list built into the program": {home: model("gpt-5"), old: "only the built-in list", said: "only the built-in list"},
 	} {
@@ -360,6 +360,28 @@ func TestNoHelperFailsThatStartedAndNothingIsLeftOutForNothing(t *testing.T) {
 						t.Errorf("a line is taken out of the files for nothing: %s", where)
 					}
 				}
+			}
+		}
+	}
+}
+
+func TestAContinuedConversationIsJudgedLikeAPlainStart(t *testing.T) {
+	id := "00000000-0000-4000-8000-000000000001"
+	for effort, handed := range map[string]bool{"low": true, "max": false} {
+		d, _ := codexRig(t, "0.180.0", ownFileOf("Mine", "effort.codex: "+effort+"\n"))
+		HelperFits = fitsOnly("low", "gpt-5 low", "gpt-5 max")
+		for what, c := range map[string]struct {
+			o      StartOptions
+			handed bool
+		}{
+			"plain":                        {StartOptions{}, handed},
+			"continued":                    {StartOptions{Resume: id}, handed},
+			"branch":                       {StartOptions{Fork: &ForkOptions{From: id, Instruction: "go"}}, handed},
+			"branch of one Arbor knows":    {StartOptions{Fork: &ForkOptions{From: id, Instruction: "go", Runs: "gpt-5"}}, true},
+			"branch of one that lacks all": {StartOptions{Fork: &ForkOptions{From: id, Instruction: "go", Runs: "gpt-old"}}, false},
+		} {
+			if got := codexStart(t, d, c.o); (got[effortKey] == effort) != c.handed {
+				t.Errorf("%s at %s: %q", what, effort, got[effortKey])
 			}
 		}
 	}

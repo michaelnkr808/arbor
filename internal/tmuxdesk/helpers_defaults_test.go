@@ -180,7 +180,7 @@ func TestAPersonsOwnCodexSettingWinsOneAtATime(t *testing.T) {
 					}
 				}
 				wantSettings(t, codexStart(t, d, StartOptions{Dir: dir}), want)
-				said := "On Codex, some helpers get your own " + settingWord[key] + " and the rest of your worker Mine: " + key + " in " + path + ". They are " + programs.ByID("codex").HelperDefaults().Beyond
+				said := "On Codex, " + programs.ByID("codex").HelperDefaults().Beyond + " get your own " + settingWord[key] + " and the rest of your worker Mine: " + key + " in " + path
 				if notes := TakeHelperNotes(); !slices.Equal(notes, []string{said}) {
 					t.Errorf("notes %q, want %q", notes, said)
 				}

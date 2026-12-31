@@ -130,8 +130,11 @@ func valuesOwn(own []ownDefault) []string {
 }
 
 func (d *Desk) leadModels(k programs.Kind, o StartOptions, settings []ownFile) ([]string, error) {
-	if o.Model != "" {
+	switch {
+	case o.Model != "":
 		return []string{o.Model}, nil
+	case o.Fork != nil && o.Fork.Runs != "":
+		return []string{o.Fork.Runs}, nil
 	}
 	s, key := k.SettingsFiles(), k.HelperDefaults().RunsModel
 	system, preferences := filepath.Join(systemRoot, s.System.On(runtime.GOOS)), preferencePaths(s.Preferences.Domain)
@@ -167,6 +170,9 @@ func (d *Desk) leadModels(k programs.Kind, o StartOptions, settings []ownFile) (
 				models = append(models, m.value)
 			}
 			if slices.Contains(preferences, f.path) || dir == system || dir == usual && !slices.Contains(s.Managed, name) && !delivered(name) {
+				if o.childEnv() {
+					models = append(models, "")
+				}
 				return models, nil
 			}
 		}
@@ -222,9 +228,6 @@ func (d *Desk) helperDefaults(k programs.Kind, workers []workspace.HelperWorker,
 		if modelOf(k, m).Missing && modelOf(k, h.Model).Listed && len(own[def.Model]) == 0 {
 			offList = "its lead runs on " + m + ", which " + k.Name + " doesn't list, and the lead's provider may not have " + h.Model
 		}
-	}
-	if o.Model == "" && (o.Resume != "" || o.Fork != nil) {
-		leads = nil
 	}
 	left = keptDefaults(h, def, own)
 	set = defaultsGiven{h.Model, h.Effort, h.Prompt, h}
@@ -337,8 +340,6 @@ func effortMisfit(k programs.Kind, set defaultsGiven, ownModels, leads []string)
 		runs = []string{set.model}
 	case len(ownModels) > 0:
 		runs = ownModels
-	case len(leads) == 0:
-		return "it has no model set for " + k.Name + ", and the last start continued a conversation, whose model Arbor doesn't know"
 	default:
 		lead = true
 		if HelperListOld != nil {

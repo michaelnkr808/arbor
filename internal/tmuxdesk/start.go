@@ -174,6 +174,7 @@ type ForkOptions struct {
 	Still       func() string
 	Worktree    string
 	Ref         string
+	Runs        string
 }
 
 var (

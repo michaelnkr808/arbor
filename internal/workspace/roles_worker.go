@@ -228,7 +228,7 @@ func (l HelperLeft) settingWords(program string) string {
 	case len(parts) == 0:
 		return ""
 	case l.Own != "":
-		return "some helpers get your own " + nativeNames(parts)
+		return def.Beyond + " get your own " + nativeNames(parts)
 	case slices.Contains(l.Native, def.Prompt):
 		return l.Why
 	case l.InFiles:
@@ -262,9 +262,9 @@ func (l HelperLeft) settingLine(program, on string) string {
 	case l.Own != "":
 		rest := " and the rest of your worker " + l.Worker
 		if len(l.Native) == len(def.Keys()) {
-			rest = ", not those of your worker " + l.Worker
+			return on + words + ", not your worker " + l.Worker + "'s: " + l.Own
 		}
-		return on + words + rest + ": " + nativeNames(l.Native) + " in " + l.Own + ". They are " + def.Beyond
+		return on + words + rest + ": " + nativeNames(l.Native) + " in " + l.Own
 	case slices.Contains(l.Native, def.Prompt):
 		return on + words
 	case l.InFiles:
