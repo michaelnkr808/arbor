@@ -179,10 +179,11 @@ only once Codex's input line (the `›` line) is on screen. Line breaks become
 spaces and the text is cut at 8000 bytes (about 8000 characters of plain
 English, fewer with accented or non-Latin letters), so a long, formatted prompt
 arrives as one paragraph; it is also an ordinary first message, so Codex will
-answer it. The caveat: if Codex is showing something else first (an update
-notice, the "do you trust this folder?" question), nothing is typed, and the
-status bar says "Codex is showing a prompt; show it with Enter to answer it, then paste
-the identity prompt yourself". Answer the question and paste the prompt by hand.
+answer it. If Codex is showing something else first (an update
+notice, the "do you trust this folder?" question), or Arbor does not see it in
+front in its pane, nothing is typed yet: Arbor keeps the text as a held message,
+says so on the bottom line, and types it once Codex is at rest at an empty input
+line. `r` on the agent opens a held message.
 In a project, the same first message carries, after the identity's prompt, the project's rules and the agent's position, brief and team lines, the text a Claude Code agent gets in its prompt file and a Grok Build or Antigravity identity in its launch argument; all of it is cut at the same 8000 bytes, from the end (the lines go before the rules, and both before the identity's prompt), and the bottom line says what did not fit, also when `R` brings an agent back as a new conversation. A prompt file is read only up to its first 64 KB; when a first message from a longer one is still owed, the box `r` opens says "Prompt over 64 KB: only its start is here". A Codex agent started with no identity gets its position, brief and team lines typed as its first message (with your rules before them), and nothing when its project has none.
 The identity is saved on the agent's record at its start and kept on every start again, so the list and the Pipeline page name it; `w` and `:restart` continue the same conversation and type nothing, and the new conversation of `:close` gets the identity's prompt, with the project's rules and lines after it, typed in again as its first message, with where its last conversation left off at the end.
 

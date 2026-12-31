@@ -219,7 +219,10 @@ func (m *Model) closeStartedCodex(r *closeState, msg closeStartedMsg) tea.Cmd {
 	if st.Note != "" {
 		line += "; " + st.Note + " (" + st.Name + ")"
 	}
-	if r.lead && fresh.PromptErr != nil {
+	mayBeIn := agentsview.FirstMayBeIn(fresh.PromptErr)
+	if r.lead && mayBeIn {
+		line += "; its first message may have gone in (" + common.CleanLine(fresh.PromptErr.Error(), 100) + ")"
+	} else if r.lead && fresh.PromptErr != nil {
 		line += "; its first message was not typed (" + common.CleanLine(fresh.PromptErr.Error(), 100) + ")"
 	} else if r.lead {
 		line += "; its first message was typed"
@@ -242,6 +245,16 @@ func (m *Model) closeStartedCodex(r *closeState, msg closeStartedMsg) tea.Cmd {
 	switch {
 	case agentsview.FirstHeld(fresh.PromptErr):
 		m.notice += "; its first message waits: " + common.CleanLine(fresh.PromptErr.Error(), 200)
+	case mayBeIn && lead:
+		m.notice = "Closed " + name + ", but " + agentsview.MayBeInSays("its first message", fresh.PromptErr) + "; if it did not, " + closeBriefHint(path) + said
+	case mayBeIn:
+		what := "its project lines"
+		if fresh.Prompted {
+			what = "its identity prompt"
+		} else if fresh.Handed {
+			what = "its first message, which says where it left off,"
+		}
+		m.notice += "; " + agentsview.MayBeInSays(what, fresh.PromptErr)
 	case lead && fresh.PromptErr != nil:
 		m.notice = "Closed " + name + ", but Arbor could not type its first message (" + common.CleanLine(fresh.PromptErr.Error(), 80) + "): " + closeBriefHint(path) + said
 	case lead:

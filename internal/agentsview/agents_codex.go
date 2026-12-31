@@ -723,6 +723,8 @@ func (m *State) HandlePromptSent(msg PromptSentMsg) tea.Cmd {
 		}
 	case FirstHeld(msg.Err):
 		m.host.SetNotice(name + " can't take " + what + " yet: " + common.CleanLine(msg.Err.Error(), 200))
+	case FirstMayBeIn(msg.Err):
+		m.host.SetNotice(name + " started, but " + MayBeInSays(what, msg.Err))
 	case errors.Is(msg.Err, tmuxdesk.ErrComposerNotShown):
 		m.host.SetNotice(strings.Replace(codexPromptBlocked, "the identity prompt", what, 1))
 	default:

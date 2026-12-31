@@ -12,6 +12,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
 	"github.com/michaelnkr808/arbor/internal/workspace"
@@ -96,13 +97,28 @@ func (f *FirstMessage) Before(ctx context.Context) context.Context {
 	return tmuxdesk.WithBeforePaste(ctx, f.Going)
 }
 
-type firstHeldError struct{ err error }
+type firstHeldError struct {
+	err    error
+	byHand bool
+}
 
 func (e firstHeldError) Error() string {
-	return strings.TrimSuffix(e.err.Error(), "; nothing was typed") + "; Arbor keeps it and types it once the agent is at rest with an empty input box"
+	why, _, _ := strings.Cut(e.err.Error(), "; nothing was typed")
+	if e.err == tmuxdesk.ErrNotAgent {
+		why = "Arbor does not see the agent in front in its pane"
+	}
+	if e.byHand {
+		return why + ", and " + processUnread + "; Arbor keeps it and does not type it by itself: r opens it"
+	}
+	return why + "; Arbor keeps it and types it once the agent is at rest with an empty input box"
 }
 
 func (e firstHeldError) Unwrap() error { return e.err }
+
+const (
+	processUnread = "Arbor can't tell which process runs in its pane"
+	noProcess     = "unread"
+)
 
 func FirstHeld(err error) bool {
 	var held firstHeldError
@@ -110,7 +126,7 @@ func FirstHeld(err error) bool {
 }
 
 func (m *State) holdFirst(f *FirstMessage, text string, err error) error {
-	if f == nil || f.to.Pane == "" || errors.Is(err, tmuxdesk.ErrPasteTried) || !errors.Is(err, tmuxdesk.ErrNotAtRest) && !errors.Is(err, tmuxdesk.ErrComposerNotShown) && !errors.Is(err, tmuxdesk.ErrBoxNotEmpty) && !errors.Is(err, tmuxdesk.ErrPaneInMode) {
+	if err == nil || f == nil || f.to.Pane == "" || errors.Is(err, tmuxdesk.ErrPasteTried) {
 		return err
 	}
 	if f.lines {
@@ -121,7 +137,7 @@ func (m *State) holdFirst(f *FirstMessage, text string, err error) error {
 			f.older()
 		}
 		f.late()
-		return firstHeldError{err}
+		return firstHeldError{err: err}
 	}
 	if m.desk == nil {
 		return err
@@ -129,14 +145,17 @@ func (m *State) holdFirst(f *FirstMessage, text string, err error) error {
 	ctx, cancel := context.WithTimeout(m.agents.Ctx, callTimeout)
 	defer cancel()
 	process, perr := m.desk.PaneProcess(ctx, f.to.Pane)
-	if perr != nil {
+	if tmuxdesk.PaneGone(perr) {
 		return err
 	}
 	e, held := f.to, false
+	if perr != nil {
+		process, e.Stopped = noProcess, processUnread
+	}
 	e.ID, e.State, e.Process, e.Text, e.At, e.First = workspace.NewHeldID(), workspace.HeldWaiting, process, tmuxdesk.CleanSendText(text), m.now().UTC(), true
 	key := workspace.HeldKey(e.Project, e.Agent)
 	_, herr := m.host.Workspace().ChangeHeld(func(all map[string]workspace.HeldMessage) {
-		if cur, ok := all[key]; ok && (!cur.First || cur.Edited || cur.Process == process || lacksTask(f.text, cur.Text)) {
+		if cur, ok := all[key]; ok && (!cur.First || cur.Edited || perr == nil && cur.Process == process || lacksTask(f.text, cur.Text)) {
 			return
 		}
 		all[key], held = e, true
@@ -144,7 +163,20 @@ func (m *State) holdFirst(f *FirstMessage, text string, err error) error {
 	if herr != nil || !held {
 		return err
 	}
-	return firstHeldError{err}
+	return firstHeldError{err: err, byHand: perr != nil}
+}
+
+func FirstMayBeIn(err error) bool { return errors.Is(err, tmuxdesk.ErrPasteTried) }
+
+func MayBeInSays(what string, err error) string {
+	return cantTellIn(what) + " (" + common.ClaudeErrorText(err) + "): look at its pane"
+}
+
+func cantTellIn(what string) string { return "Arbor can't tell whether " + what + " went in" }
+
+func firstByHand(err error) bool {
+	var held firstHeldError
+	return errors.As(err, &held) && held.byHand
 }
 
 func lacksTask(text, kept string) bool {
@@ -188,7 +220,7 @@ func startFailed(err error) error {
 
 func owedSays(f *workspace.StartFirst) string {
 	if f.Going {
-		return "Arbor can't tell whether its first message went in"
+		return cantTellIn("its first message")
 	}
 	return "it started without its first message"
 }

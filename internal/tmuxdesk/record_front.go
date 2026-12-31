@@ -14,18 +14,20 @@ var ErrOtherInFront = fmt.Errorf("%w: the program in front there is not the one 
 var ErrStoppedInFront = fmt.Errorf("%w: it is stopped and reads nothing until it is continued", ErrNotAgent)
 
 func (d *Desk) readsKeys(ctx context.Context, t Target, k programs.Kind, pid int) (int, error) {
+	at, err := d.readerNow(ctx, t, k, pid)
+	return at.pid, err
+}
+
+func (d *Desk) readerNow(ctx context.Context, t Target, k programs.Kind, pid int) (readingAgent, error) {
+	at := readingAgent{pid: pid}
 	if pid > 1 {
 		if holds, stopped, err := d.holdsTerminal(ctx, pid, t.PaneID); err == nil && holds && stopped {
-			return 0, ErrStoppedInFront
+			return readingAgent{}, ErrStoppedInFront
 		}
-	} else {
-		at := d.readerIn(ctx, t.PaneID, k)
-		if at.stopped {
-			return 0, ErrStoppedInFront
-		}
-		pid = at.pid
+	} else if at = d.readerIn(ctx, t.PaneID, k); at.stopped {
+		return readingAgent{}, ErrStoppedInFront
 	}
-	return pid, d.recordInFront(ctx, t)
+	return at, d.recordInFront(ctx, t)
 }
 
 func (d *Desk) readerIn(ctx context.Context, pane string, k programs.Kind) readingAgent {
@@ -34,11 +36,11 @@ func (d *Desk) readerIn(ctx context.Context, pane string, k programs.Kind) readi
 	}
 	own, err := d.PanePID(ctx, pane)
 	if err != nil {
-		return readingAgent{}
+		return readingAgent{unread: !PaneGone(err) && !errors.Is(err, errNoPaneProcess)}
 	}
 	at, _, err := d.agentAt(ctx, pane, own, k)
 	if err != nil {
-		return readingAgent{}
+		return readingAgent{unread: true}
 	}
 	return at
 }
