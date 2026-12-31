@@ -183,7 +183,9 @@ answer it. If Codex is showing something else first (an update
 notice, the "do you trust this folder?" question), or Arbor does not see it in
 front in its pane, nothing is typed yet: Arbor keeps the text as a held message,
 says so on the bottom line, and types it once Codex is at rest at an empty input
-line. `r` on the agent opens a held message. A message another agent sent it
+line. When Arbor can't read which process runs in the pane, it waits for you to
+send it with `r` (see [Safety](safety.md)). `r` on the agent opens a held
+message. A message another agent sent it
 meanwhile waits behind that text. When a message you wrote is held for the agent
 already, yours keeps its place: the bottom line says so, and once yours is sent
 or dropped, `r` opens the first message for you to send.
