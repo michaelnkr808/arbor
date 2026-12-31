@@ -55,11 +55,12 @@ func firstMessageOf(typed string, w *WorkerStarted) *FirstMessage {
 	return NewFirstMessage(typed)
 }
 
-func (f *FirstMessage) says() string {
-	if f == nil {
-		return ""
+func (f *FirstMessage) brings(o tmuxdesk.StartOptions) string {
+	text := strings.Join(o.Args, " ")
+	if f != nil {
+		text += " " + f.text
 	}
-	return f.text
+	return text
 }
 
 func (f *FirstMessage) note() *workspace.StartFirst {

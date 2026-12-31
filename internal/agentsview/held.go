@@ -1008,7 +1008,7 @@ func (m *State) sendHeld(key string, e workspace.HeldMessage, t answerTarget, ag
 				return stop(heldOtherConversation(name))
 			}
 		}
-		if err := ws.SettleFirstKeptAs(e.ID); e.First && err != nil {
+		if err := ws.SettleFirstKeptAs(e.ID); err != nil {
 			res.wait = "waiting: Arbor can't write its start journal (" + common.CleanLine(err.Error(), 80) + ")"
 			return res
 		}
