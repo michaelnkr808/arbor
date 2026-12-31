@@ -6,8 +6,6 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
-
-	"github.com/michaelnkr808/arbor/internal/programs"
 )
 
 const (
@@ -356,10 +354,7 @@ func OpenCodeInputText(styled string) (typed string, found bool) {
 	return l.typed(box)
 }
 
-func InputUnreadWhy(styled, program string) string {
-	if !programs.ByProgram(program).IsOpenCode() {
-		return ""
-	}
+func OpenCodeUntoldWhy(styled string) string {
 	l := readOpenCodeLook(styled)
 	box, ok := openCodeFindBox(l.rows)
 	if !ok {

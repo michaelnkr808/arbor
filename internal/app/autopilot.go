@@ -435,15 +435,16 @@ func (s *autopilotSender) ready(ctx context.Context, t autopilot.Target) error {
 type inputBox func(styled string) (typed string, found bool)
 
 var inputBoxes = map[string]struct {
-	read inputBox
-	name string
+	read   inputBox
+	name   string
+	untold func(styled string) string
 }{
-	programs.IDClaudeCode:  {tmuxdesk.ClaudeInputText, "Claude"},
-	programs.IDCodex:       {tmuxdesk.CodexInputText, "Codex"},
-	programs.IDOpenCode:    {tmuxdesk.OpenCodeInputText, "OpenCode"},
-	programs.IDGrok:        {tmuxdesk.GrokInputText, "Grok Build"},
-	programs.IDAntigravity: {tmuxdesk.AntigravityInputText, "Antigravity"},
-	programs.IDMuse:        {museInputBox, "Muse Code"},
+	programs.IDClaudeCode:  {tmuxdesk.ClaudeInputText, "Claude", nil},
+	programs.IDCodex:       {tmuxdesk.CodexInputText, "Codex", nil},
+	programs.IDOpenCode:    {tmuxdesk.OpenCodeInputText, "OpenCode", tmuxdesk.OpenCodeUntoldWhy},
+	programs.IDGrok:        {tmuxdesk.GrokInputText, "Grok Build", nil},
+	programs.IDAntigravity: {tmuxdesk.AntigravityInputText, "Antigravity", nil},
+	programs.IDMuse:        {museInputBox, "Muse Code", nil},
 }
 
 // boxOf is how the input box of a program's agent is read, and the
@@ -482,8 +483,10 @@ func (s *autopilotSender) readyIn(ctx context.Context, t autopilot.Target, progr
 	}
 	switch {
 	case !found:
-		if why := tmuxdesk.InputUnreadWhy(styled, program); why != "" {
-			return errors.New(why)
+		if untold := inputBoxes[programs.ByProgram(program).ID].untold; untold != nil {
+			if why := untold(styled); why != "" {
+				return errors.New(why)
+			}
 		}
 		return errors.New(who + " is not showing its input line")
 	case typed != "":
