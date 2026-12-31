@@ -239,13 +239,23 @@ func (d *Desk) SendFirstMessage(ctx context.Context, session, text string, wait 
 			}
 		}
 		if refused == nil {
-			if err := d.checkTarget(ctx, target, programs.ByProgram(ProgramCodex)); err != nil {
+			k := programs.ByProgram(ProgramCodex)
+			pid, name, err := d.checkedAgent(ctx, target, k)
+			if err != nil {
 				return err
 			}
-			if err := beforePaste(ctx); err != nil {
+			at, err := d.readerNow(ctx, target, k, pid)
+			if err != nil {
 				return err
+			} else if at.pid <= 1 && at.unread {
+				return ErrProcessUnread
 			}
-			return d.SendText(ctx, pane, text)
+			if own, err := d.mayBePanesOwn(ctx, pane, at.pid); err != nil {
+				return err
+			} else if own {
+				return d.typeUnguarded(ctx, pane, text)
+			}
+			return d.typeGuarded(ctx, target, k, at.pid, name, text)
 		}
 		if !time.Now().Before(deadline) {
 			return refused
@@ -254,6 +264,24 @@ func (d *Desk) SendFirstMessage(ctx context.Context, session, text string, wait 
 			return ctx.Err()
 		}
 	}
+}
+
+func (d *Desk) mayBePanesOwn(ctx context.Context, pane string, pid int) (bool, error) {
+	if pid <= 1 {
+		return true, nil
+	}
+	own, err := d.PanePID(ctx, pane)
+	return own == pid, err
+}
+
+func (d *Desk) typeUnguarded(ctx context.Context, pane, text string) error {
+	if err := beforePaste(ctx); err != nil {
+		return err
+	}
+	if err := d.SendText(ctx, pane, text); err != nil {
+		return pasteTried{err}
+	}
+	return nil
 }
 
 var ErrNotAtRest = errors.New("the agent is not idle at an empty input box; nothing was typed")
@@ -337,6 +365,10 @@ func (d *Desk) TypeFirstMessage(ctx context.Context, t Target, text string) erro
 	if pid, err = d.readsKeys(ctx, t, k, pid); err != nil {
 		return err
 	}
+	return d.typeGuarded(ctx, t, k, pid, name, text)
+}
+
+func (d *Desk) typeGuarded(ctx context.Context, t Target, k programs.Kind, pid int, name, text string) error {
 	if err := beforePaste(ctx); err != nil {
 		return err
 	}

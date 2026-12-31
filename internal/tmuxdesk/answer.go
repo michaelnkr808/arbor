@@ -910,6 +910,8 @@ func (d *Desk) PanePID(ctx context.Context, paneID string) (int, error) {
 	return ParsePanePID(out, paneID)
 }
 
+var errNoPaneProcess = errors.New("tmux did not say which process runs in the pane")
+
 func ParsePanePID(out, paneID string) (int, error) {
 	id, pid, _ := strings.Cut(strings.TrimSpace(out), "\t")
 	if paneID != "" && id != paneID || !paneIDPattern.MatchString(id) {
@@ -917,7 +919,7 @@ func ParsePanePID(out, paneID string) (int, error) {
 	}
 	n, err := strconv.Atoi(pid)
 	if err != nil || n <= 1 {
-		return 0, errors.New("tmux did not say which process runs in the pane")
+		return 0, errNoPaneProcess
 	}
 	return n, nil
 }
@@ -1582,8 +1584,9 @@ var ErrStoppedWhileTyping error = closerCause{"the agent was stopped as the text
 var ErrProcessUnread = errors.New("Arbor could not check the agent's process just now; nothing was typed, try again in a moment")
 
 // Target is a pane Arbor may type into: the pane's id, the tmux session it is
-// in, and the agent's process id (Claude Code; 0 for Codex, which is found by
-// the program tmux runs in the pane). The caller got them from the poll that
+// in, and the agent's process id (Claude Code; 0 for the other programs, which
+// are found by the program tmux runs in the pane or, when a shell is in front
+// there, by their own process below it). The caller got them from the poll that
 // identified the agent (the process followed up through its parents to the
 // pane). Cards and Conversation, for a target that is the pane's shell, are
 // the session card folder and the conversation the claude below must be in.
@@ -1602,19 +1605,22 @@ func (t Target) SameAgent(o Target) bool {
 	return t.PaneID == o.PaneID && t.Session == o.Session && t.PID == o.PID
 }
 
-// shells are the programs a pane runs when the agent is gone; Arbor never
-// types into them.
+// shells are the programs a pane runs when the agent is gone, or while a
+// wrapper script runs it as a child. Arbor types into a pane with one in front
+// only once it has found the agent's own process below it.
 var shells = map[string]bool{"sh": true, "bash": true, "zsh": true, "fish": true, "dash": true, "ksh": true, "tcsh": true, "csh": true, "nu": true, "pwsh": true, "login": true}
 
 // checkTarget refuses anything that is not the agent in a plain pane: a bad
 // id, Arbor's own pane (or, only when tmux does not say which pane Arbor is
 // in, Arbor's whole session), a pane that is in
-// another session than the poll said, a pane whose program is a shell (for
-// Claude Code, unless the agent process below that shell, or the one claude
-// below it when the target is the shell itself, still runs claude and is in
-// the foreground process group on the pane's terminal: runsClaude,
-// foregroundIn), an agent process that is gone or no longer inside that pane,
-// or (Codex, Antigravity) a pane that does not run that program.
+// another session than the poll said, a pane whose program is a shell (unless
+// the agent runs below that shell, in the foreground process group on the
+// pane's terminal: for Claude Code the agent process, or the one claude below
+// the shell when the target is the shell itself, still running claude,
+// runsClaude and holdsTerminal; for every other program its one process there,
+// readerIn), an agent process that is stopped, gone or no longer inside that
+// pane, or (every program but Claude Code) a pane that does not run that
+// program. A process that can't be read below a shell is ErrProcessUnread.
 //
 // One pane in another session passes: an agent shown beside Arbor. Showing it
 // moves its pane into Arbor's own session, so tmux names Arbor's session, but
@@ -1684,14 +1690,19 @@ func (d *Desk) agentIn(ctx context.Context, t Target, k programs.Kind) (pid int,
 	start := f[3]
 	isShell := shells[filepath.Base(strings.TrimPrefix(strings.TrimSpace(current), "-"))]
 	panePID, _ := strconv.Atoi(f[2])
-	if k.IsCodex() {
-		if isShell || !IsCodexCommand(current, start) {
+	if !k.IsClaudeCode() {
+		if isShell {
+			switch at := d.readerIn(ctx, t.PaneID, k); {
+			case at.stopped:
+				return 0, "", ErrStoppedInFront
+			case at.pid > 1 && !at.wrapper:
+				return at.pid, current, nil
+			case at.unread:
+				return 0, "", ErrProcessUnread
+			}
 			return 0, "", ErrNotAgent
 		}
-		return 0, current, nil
-	}
-	if !k.IsClaudeCode() {
-		if isShell || !IsProgramCommand(k.Program, current, start) {
+		if !IsProgramCommand(k.Program, current, start) {
 			return 0, "", ErrNotAgent
 		}
 		return 0, current, nil

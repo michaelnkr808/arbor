@@ -746,7 +746,19 @@ func (m *State) RestoreAgent(ctx context.Context, spec RestoreSpec) (Restored, e
 		if err := m.typeFirst(ctx, message, st.Name); err != nil {
 			went = ""
 			if FirstHeld(err) {
-				m.setRoleNote(common.CleanLine(st.Name, 20) + " gets its first message later: " + common.CleanLine(err.Error(), 200))
+				when := " gets its first message later: "
+				if firstByHand(err) {
+					when = " started, and its first message waits for you: "
+				}
+				m.setRoleNote(common.CleanLine(st.Name, 20) + when + common.CleanLine(err.Error(), 200))
+				return Restored{Name: st.Name, Pane: st.Pane, PID: st.PID, Reused: reused, Running: st.Running, Fresh: fresh, NewID: newID}, nil
+			}
+			if FirstMayBeIn(err) {
+				what := "its " + common.CleanLine(spec.Role, 20) + " identity's prompt"
+				if plain {
+					what = "its project lines"
+				}
+				m.setRoleNote(common.CleanLine(st.Name, 20) + " started, but " + MayBeInSays(what, err))
 				return Restored{Name: st.Name, Pane: st.Pane, PID: st.PID, Reused: reused, Running: st.Running, Fresh: fresh, NewID: newID}, nil
 			}
 			lost := "its " + common.CleanLine(spec.Role, 20) + " identity: its prompt was"
