@@ -183,7 +183,12 @@ answer it. If Codex is showing something else first (an update
 notice, the "do you trust this folder?" question), or Arbor does not see it in
 front in its pane, nothing is typed yet: Arbor keeps the text as a held message,
 says so on the bottom line, and types it once Codex is at rest at an empty input
-line. `r` on the agent opens a held message.
+line. When Arbor can't read which process runs in the pane, it waits for you to
+send it with `r` (see [Safety](safety.md)). `r` on the agent opens a held
+message. A message another agent sent it
+meanwhile waits behind that text. When a message you wrote is held for the agent
+already, yours keeps its place: the bottom line says so, and once yours is sent
+or dropped, `r` opens the first message for you to send.
 In a project, the same first message carries, after the identity's prompt, the project's rules and the agent's position, brief and team lines, the text a Claude Code agent gets in its prompt file and a Grok Build or Antigravity identity in its launch argument; all of it is cut at the same 8000 bytes, from the end (the lines go before the rules, and both before the identity's prompt), and the bottom line says what did not fit, also when `R` brings an agent back as a new conversation. A prompt file is read only up to its first 64 KB; when a first message from a longer one is still owed, the box `r` opens says "Prompt over 64 KB: only its start is here". A Codex agent started with no identity gets its position, brief and team lines typed as its first message (with your rules before them), and nothing when its project has none.
 The identity is saved on the agent's record at its start and kept on every start again, so the list and the Pipeline page name it; `w` and `:restart` continue the same conversation and type nothing, and the new conversation of `:close` gets the identity's prompt, with the project's rules and lines after it, typed in again as its first message, with where its last conversation left off at the end.
 

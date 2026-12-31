@@ -56,6 +56,9 @@ type startBook struct {
 	owed     []workspace.StartNote
 	greeted  map[string]time.Time
 	chosen   map[string]bool
+	left     map[string]bool
+	went     map[string]bool
+	going    []workspace.StartNote
 }
 
 func (b *startBook) markedIn(pane string) tracking.Pane { return b.marked[pane] }
@@ -81,6 +84,37 @@ func (b *startBook) takeChosen(name string) bool {
 	skip := b.chosen[name]
 	delete(b.chosen, name)
 	return skip
+}
+
+func (b *startBook) leaveFirst(token string, untyped bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.left == nil {
+		b.left = map[string]bool{}
+	}
+	b.left[token] = untyped
+}
+
+func (b *startBook) leftFirst(token string) (untyped, left bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	untyped, left = b.left[token]
+	return untyped, left
+}
+
+func (b *startBook) firstDone(token string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.went == nil {
+		b.went = map[string]bool{}
+	}
+	b.went[token] = true
+}
+
+func (b *startBook) isFirstDone(token string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.went[token]
 }
 
 func (b *startBook) begin(token string) {
@@ -113,6 +147,8 @@ func (b *startBook) forget(token string) {
 	defer b.mu.Unlock()
 	delete(b.open, token)
 	delete(b.answers, token)
+	delete(b.left, token)
+	delete(b.went, token)
 }
 
 func (b *startBook) of(token string) (open bool, a startAnswer, own bool) {
@@ -155,7 +191,7 @@ func withStartNode(ctx context.Context, node string) context.Context {
 	return context.WithValue(ctx, startNodeKey{}, node)
 }
 
-func (m *State) noted(ctx context.Context, n workspace.StartNote, first *FirstMessage) (context.Context, func(error) (error, bool), error) {
+func (m *State) noted(ctx context.Context, n workspace.StartNote, first *FirstMessage, brings string) (context.Context, func(error) (error, bool), error) {
 	token, err := tmuxdesk.NewAttemptToken()
 	if err != nil {
 		return ctx, nil, tmuxdesk.NothingStarted(err)
@@ -170,6 +206,9 @@ func (m *State) noted(ctx context.Context, n workspace.StartNote, first *FirstMe
 		book.begin(token)
 		if err := ws.PutStartNote(n); err != nil {
 			return err
+		}
+		if first.note() != nil {
+			first.book = book
 		}
 		first.noted(ws, token)
 		return nil
@@ -200,7 +239,7 @@ func (m *State) noted(ctx context.Context, n workspace.StartNote, first *FirstMe
 			case n.First != nil && first.keeps:
 				_ = ws.DropOwedFirst(n.Project, n.Session, n.First.Text)
 			case len(n.New) > 0 || n.First != nil:
-				_ = ws.DropOwedFirsts(n.Project, n.Session)
+				_ = ws.DropOlderFirsts(n.Project, n.Session, brings)
 			}
 			return nil, false
 		}
@@ -263,7 +302,7 @@ func (m *State) notedNew(start starter) starter {
 			return tmuxdesk.Started{}, tmuxdesk.NothingStarted(err)
 		}
 		ctx, done, err := m.noted(ctx, workspace.StartNote{Project: msg.ProjectID, Program: programOf(o.Program), Name: firstText(msg.Requested, o.Name),
-			Dir: o.Dir, NewConv: o.SessionID, New: data}, ns.first)
+			Dir: o.Dir, NewConv: o.SessionID, New: data}, ns.first, ns.first.brings(o))
 		if err != nil {
 			return tmuxdesk.Started{}, err
 		}
@@ -309,7 +348,7 @@ func (m *State) notedAgain(start restorer) restorer {
 		}
 		first := firstMessageIn(ctx)
 		n.Greets = first.note() != nil || programs.ByProgram(o.Program).FirstPromptIsTurn() && len(o.Args) > 0
-		ctx, done, err := m.noted(ctx, n, first)
+		ctx, done, err := m.noted(ctx, n, first, first.brings(o))
 		if err != nil {
 			return tmuxdesk.Started{}, false, err
 		}

@@ -486,6 +486,9 @@ func (m *State) heldNext() tea.Cmd {
 		if why := m.heldLost(key, e, stands); why != "" {
 			return m.giveUpHeld(key, e, why)
 		}
+		if m.stepsAside(key, e) {
+			return m.stepAside(key, e)
+		}
 		switch {
 		case e.State == workspace.HeldSending:
 			if heldStale(e.SendingAt, now) {
@@ -897,6 +900,7 @@ func (m *State) sendHeld(key string, e workspace.HeldMessage, t answerTarget, ag
 	cards, _ := m.cardOps()
 	now := m.now()
 	clock := m.now
+	turn := m.lastTurn(e.Project, e.Agent)
 	tell, agents := m.mailSender(e.Project, e.From, e.Agent, e.At), m.fromAgent(e)
 	return func() tea.Msg {
 		res := heldMsg{kind: heldTried, key: key, name: t.shownName(), agent: t.Name}
@@ -915,6 +919,15 @@ func (m *State) sendHeld(key string, e workspace.HeldMessage, t answerTarget, ag
 				cur.Stopped = why
 				return true
 			})
+		}
+		if mail, ours := mailOf(e); ours && ws.OwesFirst(e.Project, e.Agent, mail.Text, turn) {
+			res.gone = true
+			res.pruned, res.err = ws.ChangeHeldMail(func(all map[string]workspace.HeldMessage, mail *[]workspace.MailMessage) {
+				if all[key].ID == e.ID {
+					backToMail(all, mail, key)
+				}
+			})
+			return res
 		}
 		if long := heldTooLong(t.Program, e.Text, e.First); long != nil {
 			why := "it is too long (" + long.Sizes() + ")"
@@ -994,6 +1007,10 @@ func (m *State) sendHeld(key string, e workspace.HeldMessage, t answerTarget, ag
 				}
 				return stop(heldOtherConversation(name))
 			}
+		}
+		if err := ws.SettleFirstKeptAs(e.ID); err != nil {
+			res.wait = "waiting: Arbor can't write its start journal (" + common.CleanLine(err.Error(), 80) + ")"
+			return res
 		}
 		// Marked as being sent by this window before anything is typed, stamped
 		// with the time of the mark: only a message still held can be taken, so
@@ -1225,9 +1242,9 @@ func (m *State) openHold(t answerTarget, row Row, mode holdMode) {
 			}
 		} else if n, owed := m.owedFirst(row); owed {
 			box.HoldOwed, box.HoldNote, e.Text, e.First = &n, m.owedNote(row, n.First), n.First.Text, true
-			box.HoldCut = m.longPromptFile(row, n.First)
+			box.HoldCut, e.Edited = m.longPromptFile(row, n.First), n.First.Edited
 			if k := m.agents.Answer.takeKept(func(k *keptReply) bool { return k.Owed == n.Token }); k != nil {
-				e.Edited = strings.TrimSpace(k.Text) != strings.TrimSpace(e.Text)
+				e.Edited = e.Edited || strings.TrimSpace(k.Text) != strings.TrimSpace(e.Text)
 				e.Text = k.Text
 			}
 		}
@@ -1428,14 +1445,14 @@ func (m *State) heldRow(row Row) Row {
 
 // heldDraft reports whether e is not to be sent until r, Enter.
 func (m *State) heldDraft(e workspace.HeldMessage) bool {
-	return e.Stopped != "" || e.State == workspace.HeldInBox || m.now().Sub(e.At) > heldMaxAge
+	return onlyByHand(e, m.now())
 }
 
 // HeldLine is the row's line about its held message ("" when it has none):
 // the mark, the message's first line and what happens to it.
 func (m *State) HeldLine(row Row) string {
 	if held, _ := m.HeldOf(row); !held {
-		return ""
+		return m.behindFirst(m.heldRow(row))
 	}
 	row = m.heldRow(row)
 	key, e, ok := m.heldFor(row.ProjectID, row.TmuxName)
@@ -1443,7 +1460,11 @@ func (m *State) HeldLine(row Row) string {
 		if IsLookingRow(row) {
 			return ui.HeldMark + " " + owedSays(n.First)
 		}
-		return ui.HeldMark + " " + owedSays(n.First) + "; r opens it, and you send it"
+		line := ui.HeldMark + " " + owedSays(n.First) + "; r opens it, and you send it"
+		if waits := m.mailBehind(workspace.HeldMessage{Project: row.ProjectID, Agent: row.TmuxName, Text: n.First.Text}); waits > 0 && !m.lastTurnOf(row).After(n.At) {
+			line += "; " + waitsBehind(waits)
+		}
+		return line
 	}
 	first, _, _ := strings.Cut(e.Text, "\n")
 	status := m.heldStatus(e)
@@ -1451,14 +1472,54 @@ func (m *State) HeldLine(row Row) string {
 		status = w
 	}
 	if n := m.mailBehind(e); n > 0 && m.heldDraft(e) {
-		status += "; " + common.Plural(n, "message") + " to it can't go in before this one is sent or dropped"
+		status += "; " + waitsBehind(n)
 	}
-	return ui.HeldMark + " held: " + common.CleanLine(first, 60) + " · " + status
+	return ui.HeldMark + " " + m.owedToo(row) + "held: " + common.CleanLine(first, 60) + " · " + status
+}
+
+func (m *State) owedToo(row Row) string {
+	n, owed := m.owedFirst(row)
+	if !owed {
+		return ""
+	}
+	says := "first message not in"
+	if n.First.Going {
+		says = "first message may not be in"
+	}
+	if !IsLookingRow(row) {
+		says += ": r offers it once this one is gone"
+	}
+	return says + " · "
+}
+
+func (m *State) behindFirst(row Row) string {
+	if row.TmuxName == "" || row.Remote != nil || row.Head {
+		return ""
+	}
+	for _, g := range m.starts.going {
+		if g.Project != row.ProjectID || !workspace.SameAgentName(g.Session, row.TmuxName) {
+			continue
+		}
+		n := m.mailBehind(workspace.HeldMessage{Project: row.ProjectID, Agent: row.TmuxName, Text: g.First.Text})
+		if n == 0 {
+			continue
+		}
+		waits := common.Plural(n, "message") + " to it can't go in before that"
+		if m.starts.isFirstDone(g.Token) {
+			return ui.HeldMark + " its first message went in, but Arbor can't write that in its start journal yet; " + waits
+		}
+		return ui.HeldMark + " its first message is not in yet; " + waits
+	}
+	return ""
+}
+
+func waitsBehind(n int) string {
+	return common.Plural(n, "message") + " to it can't go in before this one is sent or dropped"
 }
 
 func (m *State) mailBehind(e workspace.HeldMessage) (n int) {
 	for _, mail := range m.agents.Answer.Held.Mail {
-		if mail.Project == e.Project && mail.To == e.Agent {
+		if mail.Project == e.Project && mail.To == e.Agent && mail.Text != e.Text {
 			n++
 		}
 	}
@@ -1474,7 +1535,7 @@ func (m *State) HeldShort(row Row) string {
 		return line
 	}
 	first, _, _ := strings.Cut(e.Text, "\n")
-	return "waits: " + why + " · " + common.CleanLine(first, 60)
+	return m.owedToo(row) + "waits: " + why + " · " + common.CleanLine(first, 60)
 }
 
 // heldStatus says what happens to e, in words.

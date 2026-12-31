@@ -98,12 +98,11 @@ func (m *State) noteTold(first *FirstMessage, typed bool, opts tmuxdesk.StartOpt
 	if projectID == "" {
 		projectID = m.projectOfDir(opts.Dir)
 	}
-	projects, names, text := []string{projectID}, []string{st.Name}, strings.Join(opts.Args, " ")
+	projects, names, text := []string{projectID}, []string{st.Name}, first.brings(opts)
 	if opts.ProjectID != "" {
 		projects = append(projects, opts.ProjectID)
 	}
 	if first != nil {
-		text += " " + first.text
 		for _, name := range first.former {
 			if name != st.Name && !m.sharedName(projectID, name) {
 				names = append(names, name)

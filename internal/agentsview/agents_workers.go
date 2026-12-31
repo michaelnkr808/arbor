@@ -200,9 +200,13 @@ func (m *State) finishWorker(msg AgentStartedMsg) tea.Cmd {
 		}
 		if w.Kickoff {
 			_ = msg.first.Going()
-			err := ws.PostMail(workspace.MailMessage{ID: workspace.NewHeldID(), Project: msg.ProjectID, To: msg.Name, From: w.Parent, Text: workspace.WorkerTaskText(w.Parent, w.Task), At: now.UTC(), Pane: pane, PanePID: pid})
+			err := ws.PostMail(workspace.MailMessage{ID: msg.first.keptID(), Project: msg.ProjectID, To: msg.Name, From: w.Parent, Text: workspace.WorkerTaskText(w.Parent, w.Task), At: now.UTC(), Pane: pane, PanePID: pid})
 			if err != nil {
-				problems = append(problems, "its task was not queued as its first message ("+common.CleanLine(err.Error(), 80)+")")
+				problem := "its task was not queued as its first message (" + common.CleanLine(err.Error(), 80) + ")"
+				if msg.first.stay() {
+					problem += ": Arbor keeps it, and r opens it"
+				}
+				problems = append(problems, problem)
 			} else {
 				msg.first.Settle()
 			}
