@@ -923,6 +923,18 @@ func OpenCodeNotIdle(screen string) string {
 	return OpenCodeUnreadWhy
 }
 
+func openCodeRestWhy(screen string) string {
+	why := OpenCodeNotIdle(screen)
+	if why != OpenCodeUnreadWhy {
+		return why
+	}
+	switch _, plain := OpenCodeReadiness(screen); plain {
+	case OpenCodeDialogWhy, OpenCodeNarrowWhy, OpenCodeShellWhy, BoxHeldWhy:
+		return plain
+	}
+	return why
+}
+
 func OpenCodeHomeIdle(screen string) bool {
 	rows := openCodePlainRows(screen)
 	box, r, _ := openCodeAtBox(rows)

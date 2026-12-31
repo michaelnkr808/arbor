@@ -3,6 +3,8 @@ package tmuxdesk
 import (
 	"strings"
 	"testing"
+
+	"github.com/michaelnkr808/arbor/internal/programs"
 )
 
 func TestOpenCodeAtWorkIsNamedInARefusal(t *testing.T) {
@@ -13,6 +15,26 @@ func TestOpenCodeAtWorkIsNamedInARefusal(t *testing.T) {
 	}
 	if why := look.stopBlocked(); why != OpenCodeWorkingWhy {
 		t.Errorf(":restart says %q", why)
+	}
+}
+
+func TestARowOfOpenCodeNamesWhatIsInTheWay(t *testing.T) {
+	for name, want := range map[string]string{
+		"home-empty-120":   "",
+		"home-draft-120":   OpenCodeDraftWhy,
+		"home-empty-30":    OpenCodeNarrowWhy,
+		"palette-120":      OpenCodeDialogWhy,
+		"shell-mode-120":   OpenCodeShellWhy,
+		"command-list-120": BoxHeldWhy,
+		"after-exit-120":   OpenCodeUnreadWhy,
+	} {
+		why, _ := NotIdle(programs.ByID(programs.IDOpenCode), realOpenCode(t, name).plain())
+		if why != want {
+			t.Errorf("%s: %q, want %q", name, why, want)
+		}
+		if _, waits := CopyWaits(why); waits != (want != "" && want != OpenCodeDraftWhy) {
+			t.Errorf("%s: a branch waits %v", name, waits)
+		}
 	}
 }
 
