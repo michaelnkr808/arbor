@@ -1235,14 +1235,7 @@ func (m *Model) closeUpdateOne(r *closeState, msg tea.Msg) (tea.Cmd, bool) {
 				return release, true
 			}
 			why := common.CleanLine(msg.err.Error(), 120)
-			if closeNeverSettles(why) {
-				m.notice = "Not closed: " + name + ": " + why
-				return release, true
-			}
-			m.notice = "Not closed: Arbor typed nothing into " + name + " (" + why + "); try again when it is idle with an empty box"
-			if strings.Contains(why, tmuxdesk.OpenCodeTooNarrow) {
-				m.notice += " in a wider pane"
-			}
+			m.notice = closeNothingTyped(name, why)
 			return release, true
 		}
 		m.keeper().hold(r.claimKey, workspace.CloseClaim{Token: r.token, Session: r.target.Session, Pane: r.target.Pane, Until: r.claimUntil})

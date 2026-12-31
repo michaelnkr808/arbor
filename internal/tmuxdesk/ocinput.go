@@ -229,9 +229,9 @@ func openCodeFindBox(rows []string) (openCodeBox, bool) {
 	return box, true
 }
 
-func openCodeHoldsCommand(rows []string) bool {
+func openCodeHoldsText(rows []string) bool {
 	box, ok := openCodeBoxUnderList(rows)
-	return ok && strings.HasPrefix(box.text[0], "/")
+	return ok && !openCodeBoxEmpty(box)
 }
 
 func openCodeBoxUnderList(rows []string) (openCodeBox, bool) {
@@ -331,18 +331,41 @@ func openCodeAtBox(rows []string) (openCodeBox, NotReady, string) {
 	switch {
 	case !ok && openCodeAsks(rows):
 		return box, NotReadyAsking, OpenCodeAskingWhy
-	case !ok && openCodeHoldsCommand(rows):
+	case !ok && openCodeHoldsText(rows):
 		return box, NotReadyNoInput, BoxHeldWhy
+	case !ok && openCodeCovered(rows):
+		return box, NotReadyNoInput, OpenCodeDialogWhy
 	case !ok:
 		return box, NotReadyNoInput, openCodeNoBox
-	case !openCodeStatusIdle(box.status):
-		return box, NotReadyNoInput, "OpenCode is not idle at its input box, or its pane is " + OpenCodeTooNarrow
+	case strings.HasSuffix(box.status, openCodeShellKeys):
+		return box, NotReadyNoInput, OpenCodeShellWhy
 	}
 	meta, _ := openCodeBordered(rows[box.meta], box.col, box.width)
-	if !strings.Contains(meta, openCodeMetaDot) {
-		return box, NotReadyNoInput, "OpenCode is not showing its input box as Arbor reads it (its shell mode, or a pane " + OpenCodeTooNarrow + ")"
+	idle, dot := openCodeStatusIdle(box.status), strings.Contains(meta, openCodeMetaDot)
+	switch {
+	case idle && dot:
+		return box, Ready, ""
+	case openCodeDrawnWidth(rows, box) < openCodeMinWidth:
+		return box, NotReadyNoInput, OpenCodeNarrowWhy
+	case !idle:
+		return box, NotReadyNoInput, "OpenCode is not idle at its input box"
 	}
-	return box, Ready, ""
+	return box, NotReadyNoInput, "OpenCode is not showing its input box as Arbor reads it"
+}
+
+func openCodeDrawnWidth(rows []string, box openCodeBox) int {
+	width := 2*box.col + 1 + box.width
+	for _, row := range rows {
+		width = max(width, utf8.RuneCountInString(row))
+	}
+	return width
+}
+
+func openCodeCovered(rows []string) bool {
+	return slices.ContainsFunc(rows, func(row string) bool {
+		parts := openCodeGap(row)
+		return len(parts) == 2 && parts[1] == strings.TrimSpace(openCodeEsc)
+	})
 }
 
 func OpenCodeInputText(styled string) (typed string, found bool) {
@@ -360,7 +383,7 @@ func OpenCodeUntoldWhy(styled string) string {
 	if !ok {
 		return ""
 	}
-	return openCodeStopWords(l.hintWhy(box))
+	return openCodeHintWords(l.hintWhy(box))
 }
 
 type NotAtBoxError struct{ Why string }
@@ -368,8 +391,44 @@ type NotAtBoxError struct{ Why string }
 func (e NotAtBoxError) Error() string { return e.Why }
 func (e NotAtBoxError) Unwrap() error { return ErrScreenChanged }
 
+func openCodeHintWords(why string) string {
+	switch why {
+	case openCodeHalfKey:
+		return OpenCodeHalfKeyWhy
+	case openCodeHint:
+		return OpenCodeHintWhy
+	}
+	return ""
+}
+
+func (l openCodeLook) inTheWay() string {
+	why := openCodeQuitReady(l)
+	if said := openCodeHintWords(why); said != "" {
+		return said
+	}
+	switch _, r, plain := openCodeAtBox(l.rows); {
+	case why == "" || r == NotReadyAsking:
+	case r == NotReadyWorking:
+		return OpenCodeWorkingWhy
+	case l.read && l.width < openCodeMinWidth:
+		return OpenCodeNarrowWhy
+	case plain == BoxHeldWhy:
+		return OpenCodeDraftWhy
+	case plain == OpenCodeShellWhy || plain == OpenCodeDialogWhy:
+		return plain
+	}
+	return openCodeStopWords(why)
+}
+
+func (l openCodeLook) stopBlocked() string {
+	if why := openCodeQuitReady(l); openCodeHintWords(why) != "" {
+		return openCodeStopWords(why)
+	}
+	return l.inTheWay()
+}
+
 func openCodeRefusal(l openCodeLook) error {
-	if why := openCodeStopWords(openCodeQuitReady(l)); why != "" {
+	if why := l.inTheWay(); why != "" {
 		return NotAtBoxError{why}
 	}
 	return ErrScreenChanged
@@ -840,6 +899,11 @@ const (
 	OpenCodeUnreadWhy  = "Arbor can't read OpenCode's screen as idle at an empty box"
 	OpenCodeDialogWhy  = "a dialog or list is open in OpenCode"
 	OpenCodeWorkingWhy = "OpenCode is working"
+	OpenCodeHalfKeyWhy = "OpenCode waits for a second key, or draws its hint like typed text"
+	OpenCodeHintWhy    = "OpenCode draws its hint like typed text, so Arbor can't tell a draft"
+	OpenCodeNarrowWhy  = "OpenCode's pane is " + OpenCodeTooNarrow
+	OpenCodeShellWhy   = "OpenCode is in its shell mode; press Esc in it to leave it"
+	openCodeShellKeys  = "esc exit shell mode"
 )
 
 func OpenCodeNotIdle(screen string) string {

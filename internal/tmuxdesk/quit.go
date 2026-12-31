@@ -654,7 +654,7 @@ func (d *Desk) QuitBlocked(ctx context.Context, name, pane string, pid int, q pr
 	if !ok {
 		return OpenCodeUnreadWhy
 	}
-	return openCodeStopWords(openCodeQuitReady(look))
+	return look.stopBlocked()
 }
 
 const OnlyDEnds = "(d still ends it)"
@@ -671,10 +671,8 @@ func openCodeStopWords(why string) string {
 		return OpenCodeDraftWhy
 	case openCodeOver, openCodeNotAtTop:
 		return OpenCodeDialogWhy
-	case openCodeHalfKey:
-		return "OpenCode waits for a second key, or draws its hint like typed text " + OnlyDEnds
-	case openCodeHint:
-		return "OpenCode draws its hint like typed text, so Arbor can't tell a draft " + OnlyDEnds
+	case openCodeHalfKey, openCodeHint:
+		return openCodeHintWords(why) + " " + OnlyDEnds
 	}
 	return OpenCodeUnreadWhy + " (" + why + ")"
 }

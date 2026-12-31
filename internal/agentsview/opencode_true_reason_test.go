@@ -8,7 +8,7 @@ import (
 )
 
 func TestAReplyThatCantTellOpenCodesBoxSaysWhy(t *testing.T) {
-	why := "OpenCode draws its hint like typed text, so Arbor can't tell a draft " + tmuxdesk.OnlyDEnds
+	why := tmuxdesk.OpenCodeHintWhy
 	err := tmuxdesk.NotAtBoxError{Why: why}
 	if got := answerFailure("send the reply", err); got != "Nothing was typed: "+why {
 		t.Errorf("r says %q", got)

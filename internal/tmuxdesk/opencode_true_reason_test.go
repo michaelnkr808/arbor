@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
-	"strings"
 	"testing"
 
 	"github.com/michaelnkr808/arbor/internal/programs"
@@ -27,23 +26,27 @@ func TestAReplyOpenCodeCantTakeSaysTheReasonAStopSays(t *testing.T) {
 		}
 	}
 	real := r.screens
-	for i, c := range []struct{ name, screen, dir, says string }{
-		{"no colours", "home-empty-120", bare, "OpenCode draws its hint like typed text"},
-		{"half a key", "leader-key-120", real, "OpenCode waits for a second key"},
-		{"a dialog", "status-dialog-120", real, OpenCodeDialogWhy},
-		{"a list", "palette-120", real, OpenCodeUnreadWhy},
-		{"too narrow", "home-empty-44", real, OpenCodeTooNarrow},
+	for i, c := range []struct{ name, screen, dir, says, stop string }{
+		{"no colours", "home-empty-120", bare, OpenCodeHintWhy, " " + OnlyDEnds},
+		{"half a key", "leader-key-120", real, OpenCodeHalfKeyWhy, " " + OnlyDEnds},
+		{"a dialog", "status-dialog-120", real, OpenCodeDialogWhy, ""},
+		{"a list", "palette-120", real, OpenCodeDialogWhy, ""},
+		{"the command list", "command-list-120", real, OpenCodeDraftWhy, ""},
+		{"the file list", "pasted-at-file-list-120", real, OpenCodeDraftWhy, ""},
+		{"shell mode", "shell-mode-120", real, OpenCodeShellWhy, ""},
+		{"far too narrow", "home-empty-30", real, OpenCodeNarrowWhy, ""},
+		{"too narrow", "home-empty-44", real, OpenCodeNarrowWhy, ""},
 	} {
 		r.screens = c.dir
 		a := r.start("oc"+strconv.Itoa(i), c.screen)
-		if c.name == "too narrow" {
-			if _, err := r.tmux("resize-window", "-t", a.name, "-x", "43", "-y", "40"); err != nil {
+		if width := map[string]string{"too narrow": "43", "far too narrow": "30"}[c.name]; width != "" {
+			if _, err := r.tmux("resize-window", "-t", a.name, "-x", width, "-y", "40"); err != nil {
 				t.Fatal(err)
 			}
 		}
 		stop := r.d.QuitBlocked(context.Background(), a.name, a.pane, a.pid, programs.ByID(programs.IDOpenCode).Quit())
 		err := a.reply("hello from arbor, a short reply")
-		if err == nil || !errors.Is(err, ErrScreenChanged) || err.Error() != stop || !strings.Contains(stop, c.says) {
+		if err == nil || !errors.Is(err, ErrScreenChanged) || err.Error() != c.says || stop != c.says+c.stop {
 			t.Errorf("%s: the reply says %v, the stop %q", c.name, err, stop)
 		}
 		if got := a.keys(); got != "" {

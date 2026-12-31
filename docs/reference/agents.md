@@ -632,7 +632,8 @@ kept." The agent is also marked ended by you, so a restart never offers it back
   colours, or with a theme that draws the model's name under the box like the
   dot before it, it can't (the theme gives the same reason as a half-pressed
   key): `:restart` and `:close` then leave the agent alone and say that `d`
-  still ends it.
+  still ends it. For the reason a half-pressed key gives, `:close` says to
+  finish or cancel that key and close it again first.
 - A Grok Build agent Arbor started in tmux: the same as Antigravity, with
   Grok Build's own reading of its screen (the one `r` uses). Arbor types
   `/exit` only while it sits idle at an empty input box that has the focus,
