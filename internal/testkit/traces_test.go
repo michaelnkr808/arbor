@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -21,7 +22,7 @@ func tmuxOn(t *testing.T, socket string, env []string, args ...string) (string, 
 func needTmux(t *testing.T) {
 	t.Helper()
 	if _, err := exec.LookPath("tmux"); err != nil {
-		t.Skip("tmux is not installed")
+		t.Fatal("tmux is not installed")
 	}
 }
 
@@ -41,7 +42,10 @@ func TestAnInteractiveShellWritesNoHistory(t *testing.T) {
 		t.Run(filepath.Base(shell), func(t *testing.T) {
 			path, err := exec.LookPath(shell)
 			if err != nil {
-				t.Skip(shell + " is not installed")
+				if shell == "zsh" && runtime.GOOS != "darwin" {
+					t.Skip("zsh is not installed")
+				}
+				t.Fatal(shell + " is not installed")
 			}
 			home := t.TempDir()
 			userRC := map[string]string{".zshrc": "HISTFILE=$HOME/.zsh_history\n"}
