@@ -102,6 +102,22 @@ func TestTheRowSaysAFirstMessageIsOwedWhileAnotherMessageIsHeld(t *testing.T) {
 	}
 }
 
+func TestTheShortRowKeepsTheOwedFirstMessageWhilePanesCannotBeRead(t *testing.T) {
+	eachMailRig(t, func(t *testing.T, r *mailRig) {
+		r.owes(t, true)
+		r.holdsFirst(t, func(e *workspace.HeldMessage) { e.First, e.From, e.Text = false, "lead", MailText("lead", "use the new parser") })
+		r.s.agents.Answer.Held.All, _ = r.h.ws.LoadHeld()
+		r.s.agents.PanesUnread = true
+		line := r.s.HeldShort(r.agRow(t))
+		if _, why := r.s.listUnreadWords(r.k.Program); why != "" && !strings.Contains(line, "gone · waits: "+why) {
+			t.Errorf("row %q", line)
+		}
+		if !strings.Contains(ansi.Truncate(line, 44, ""), "first message not in: r offers it once") {
+			t.Errorf("row %q", line)
+		}
+	})
+}
+
 func TestALaterStartSparesTheSameFirstMessagesOwedAndHeld(t *testing.T) {
 	task := workspace.WorkerTaskText("boss", "fix the login page")
 	for name, c := range map[string]struct {
