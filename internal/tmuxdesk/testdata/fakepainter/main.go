@@ -39,7 +39,7 @@ func main() {
 			}
 		case <-tick.C:
 			n++
-			fmt.Printf("\x1b7\x1b[2;%dH%d \x1b8", 90+n%2*10, n%10)
+			fmt.Printf("\x1b7\x1b[2;%dH%d \x1b8", 90+n%2*10, n)
 		}
 	}
 }
