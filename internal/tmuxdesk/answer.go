@@ -2691,13 +2691,17 @@ func replyToken() string {
 	return fmt.Sprintf("arbor-reply-%d-%d", time.Now().UnixNano(), atomic.AddInt64(&replyCounter, 1))
 }
 
+func (g agentGuard) asSeen() string {
+	return "#{==:#{" + pasteCheck + "}," + g.token + "|" + pasteState + "}"
+}
+
 func (g agentGuard) args(then, refused string, lines bool) []string {
 	cond, alive := "#{==:#{pane_in_mode},0}", "kill -0 "+strconv.Itoa(g.pid)
 	if g.front {
 		alive = "set -- $(ps -o stat= -p " + strconv.Itoa(g.pid) + "); case \"$1\" in [TZ]*) false ;; *+*) ;; *) false ;; esac"
 	}
 	if !g.front || g.still {
-		cond = "#{&&:#{==:#{" + pasteCheck + "}," + g.token + "|" + pasteState + "}," + cond + "}"
+		cond = "#{&&:" + g.asSeen() + "," + cond + "}"
 	}
 	if g.also != "" {
 		cond = "#{&&:" + cond + "," + g.also + "}"

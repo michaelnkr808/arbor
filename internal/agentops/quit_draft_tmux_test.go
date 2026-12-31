@@ -56,6 +56,7 @@ func TestAStopAtRestSeesADraftThatRepeatsThePlaceholder(t *testing.T) {
 	for _, runtime := range []string{"opencode", "grok", "muse"} {
 		for _, draft := range []string{"A", "As", "Ask", "Ask anything", "my draft"} {
 			t.Run(runtime+" "+draft, func(t *testing.T) {
+				t.Parallel()
 				h := newDeskHost(t, &fakeHost{}, runtime, drawnStandIn(t, runtime)...)
 				h.beforeKey(1, h.types("-l '"+draft+"'"))
 				stop, err := stopOwnAgent(context.Background(), h, runtime, deskName, h.pane, h.pid, true)
@@ -76,6 +77,7 @@ func TestAStopAtRestSeesADraftThatRepeatsThePlaceholder(t *testing.T) {
 func TestAStopAtRestLeavesTextTypedAfterItsExit(t *testing.T) {
 	for _, runtime := range []string{"opencode", "grok", "muse"} {
 		t.Run(runtime, func(t *testing.T) {
+			t.Parallel()
 			h := newDeskHost(t, &fakeHost{}, runtime, drawnStandIn(t, runtime)...)
 			h.beforeKey(1, "( sleep 0.7\n"+h.types("-l ' and my words'")+"\n) >/dev/null 2>&1 &")
 			h.d.PollEvery = 1500 * time.Millisecond
@@ -99,6 +101,7 @@ func TestAStopAtRestLeavesTextTypedAfterItsExit(t *testing.T) {
 func TestAStopAtRestSaysThatItsExitIsStillInTheBox(t *testing.T) {
 	for _, runtime := range []string{"opencode", "grok", "muse"} {
 		t.Run(runtime, func(t *testing.T) {
+			t.Parallel()
 			h := newDeskHost(t, &fakeHost{}, runtime, drawnStandIn(t, runtime)...)
 			h.beforeKey(2, h.copyMode())
 			_, err := stopOwnAgent(context.Background(), h, runtime, deskName, h.pane, h.pid, true)
@@ -112,6 +115,7 @@ func TestAStopAtRestSaysThatItsExitIsStillInTheBox(t *testing.T) {
 func TestAStopAtRestNamesACopyModeThatWasLeftAgain(t *testing.T) {
 	for _, runtime := range []string{"opencode", "grok", "muse"} {
 		t.Run(runtime, func(t *testing.T) {
+			t.Parallel()
 			h := newDeskHost(t, &fakeHost{}, runtime, drawnStandIn(t, runtime)...)
 			h.beforeKey(1, "true")
 			wrapper, err := os.ReadFile(h.d.TmuxBin)
@@ -137,6 +141,7 @@ func TestAStopAtRestNamesACopyModeThatWasLeftAgain(t *testing.T) {
 func TestAStopAtRestLooksAtThePaneAgainWhenItsScreenCannotBeRead(t *testing.T) {
 	for _, runtime := range []string{"opencode", "grok", "muse"} {
 		t.Run(runtime, func(t *testing.T) {
+			t.Parallel()
 			h := newDeskHost(t, &fakeHost{}, runtime, drawnStandIn(t, runtime)...)
 			wrapper := filepath.Join(t.TempDir(), "tmux")
 			script := fmt.Sprintf("#!/bin/sh\ncase \"$*\" in\n*capture-pane*)\n%s\nexit 1 ;;\nesac\nexec '%s' \"$@\"\n", h.copyMode(), h.tmuxBin)

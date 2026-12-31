@@ -468,7 +468,9 @@ func (l openCodeLook) atBox() (openCodeBox, NotReady, string) {
 		return box, NotReadyNoInput, openCodeUnread
 	case l.width < openCodeMinWidth:
 		return box, NotReadyNoInput, openCodeNarrow
-	case !ok || muted == base:
+	case !ok || muted == base && base == "":
+		return box, NotReadyNoInput, openCodeHint
+	case muted == base:
 		return box, NotReadyNoInput, openCodeHalfKey
 	}
 	row := l.cursorRow()
@@ -546,11 +548,29 @@ func (l openCodeLook) atTop() string {
 	return ""
 }
 
-func (l openCodeLook) notHint() (string, bool) {
-	box, ok := openCodeFindBox(l.rows)
-	if !ok {
-		box, ok = openCodeBoxUnderList(l.rows)
+func (l openCodeLook) box() (openCodeBox, bool) {
+	if box, ok := openCodeFindBox(l.rows); ok {
+		return box, true
 	}
+	return openCodeBoxUnderList(l.rows)
+}
+
+func (l openCodeLook) lastRow(ends string) (line string, at int, open, ok bool) {
+	box, found := l.box()
+	muted, base, read := l.metaColours(box)
+	at = box.top + len(box.text) - 1
+	if !found || !read || muted == base || at < 0 || at >= len(l.rows) || !strings.HasSuffix(strings.TrimSpace(typedIn(l.cells[at], box, muted)), ends) {
+		return "", 0, false, false
+	}
+	row, end := []rune(l.rows[at]), box.col+1+box.width
+	if len(row) > end && strings.TrimSpace(string(row[end:])) != "" {
+		return string(row[:end]), at, true, true
+	}
+	return strings.TrimRight(string(row), " "), at, false, true
+}
+
+func (l openCodeLook) notHint() (string, bool) {
+	box, ok := l.box()
 	if !ok {
 		return "", false
 	}
@@ -558,16 +578,21 @@ func (l openCodeLook) notHint() (string, bool) {
 	if !ok || muted == base || box.top+len(box.text) > len(l.cells) {
 		return "", false
 	}
-	var b strings.Builder
-	for _, row := range l.cells[box.top : box.top+len(box.text)] {
-		for _, c := range row[min(len(row), box.col+1):min(len(row), box.col+1+box.width)] {
-			if c.fg != muted {
-				b.WriteRune(c.r)
-			}
-		}
-		b.WriteRune(' ')
+	parts := make([]string, len(box.text))
+	for i := range parts {
+		parts[i] = typedIn(l.cells[box.top+i], box, muted)
 	}
-	return strings.TrimSpace(b.String()), true
+	return strings.TrimSpace(strings.Join(parts, " ")), true
+}
+
+func typedIn(row []openCodeCell, box openCodeBox, muted string) string {
+	var b strings.Builder
+	for _, c := range row[min(len(row), box.col+1):min(len(row), box.col+1+box.width)] {
+		if c.fg != muted {
+			b.WriteRune(c.r)
+		}
+	}
+	return b.String()
 }
 
 func openCodeSpace(r rune) bool {

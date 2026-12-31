@@ -182,6 +182,7 @@ func TestAStopOnlyAtRestLeavesTheAgentToThePersonWhoTookItsPane(t *testing.T) {
 		{"muse", "a draft before /exit", 1, (*deskHost).draft, []string{hasDraft}},
 	} {
 		t.Run(c.runtime+" "+c.name, func(t *testing.T) {
+			t.Parallel()
 			h := newDeskHost(t, &fakeHost{}, c.runtime, deskStandIn(t, c.runtime)...)
 			h.beforeKey(c.nth, c.do(h))
 			stop, err := stopOwnAgent(context.Background(), h, c.runtime, deskName, h.pane, h.pid, true)
@@ -208,6 +209,7 @@ func TestAStopOnlyAtRestLeavesTheAgentToThePersonWhoTookItsPane(t *testing.T) {
 func TestAStopAtRestStillStopsAnAgentWhoseExitIsRefusedEveryTime(t *testing.T) {
 	for _, runtime := range []string{"opencode", "grok", "muse"} {
 		t.Run(runtime, func(t *testing.T) {
+			t.Parallel()
 			agent := deskStandIn(t, runtime)
 			last := len(agent) - 1
 			if runtime != "grok" {
@@ -238,6 +240,7 @@ func TestAStopAtRestStillStopsAnAgentWhoseExitIsRefusedEveryTime(t *testing.T) {
 func TestAStopAtRestOfAnAgentThatEndedMeanwhileSaysSo(t *testing.T) {
 	for _, runtime := range []string{"opencode", "grok", "muse"} {
 		t.Run(runtime, func(t *testing.T) {
+			t.Parallel()
 			h := newDeskHost(t, &fakeHost{}, runtime, deskStandIn(t, runtime)...)
 			h.beforeKey(1, fmt.Sprintf("kill -9 %d", h.pid))
 			stop, err := stopOwnAgent(context.Background(), h, runtime, deskName, h.pane, h.pid, true)

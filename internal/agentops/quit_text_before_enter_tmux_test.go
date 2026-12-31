@@ -33,6 +33,7 @@ func TestTextTypedBetweenExitAndItsEnterIsNotSent(t *testing.T) {
 	for _, runtime := range []string{"opencode", "grok", "muse"} {
 		for _, only := range []bool{true, false} {
 			t.Run(fmt.Sprintf("%s only at rest %v", runtime, only), func(t *testing.T) {
+				t.Parallel()
 				agent := drawnStandIn(t, runtime)
 				h := newDeskHost(t, &fakeHost{}, runtime, agent...)
 				h.beforeKey(2, h.types("-l 'my draft'"))
@@ -57,6 +58,7 @@ func TestTextTypedBetweenExitAndItsEnterIsNotSent(t *testing.T) {
 func TestDeleteSendsNoTextTypedBetweenExitAndItsEnter(t *testing.T) {
 	for _, runtime := range []string{"opencode", "grok", "muse"} {
 		t.Run(runtime, func(t *testing.T) {
+			t.Parallel()
 			agent := drawnStandIn(t, runtime)
 			h := newDeskHost(t, &fakeHost{}, runtime, agent...)
 			h.beforeKey(2, h.types("-l 'my draft'"))
@@ -77,6 +79,7 @@ func TestDeleteSendsNoTextTypedBetweenExitAndItsEnter(t *testing.T) {
 func TestAScreenThatNeverStandsStillStillTakesItsExit(t *testing.T) {
 	for _, runtime := range []string{"opencode", "grok", "muse"} {
 		t.Run(runtime, func(t *testing.T) {
+			t.Parallel()
 			agent := drawnStandIn(t, runtime)
 			h := newDeskHost(t, &fakeHost{}, runtime, agent...)
 			wrapper := filepath.Join(t.TempDir(), "tmux")
