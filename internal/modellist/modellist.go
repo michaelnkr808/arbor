@@ -60,7 +60,8 @@ type Result struct {
 	At      time.Time
 	// Models are the listed models with what the program's catalog says of
 	// each, in Names' order; nil for a program whose list is names only.
-	Models []Model
+	Models   []Model
+	Unlisted []Model
 	// Builtin says the answer is the list built into the program (its row's
 	// Fallback), read because the program's own refreshed list failed: it
 	// may be out of date.
@@ -185,6 +186,7 @@ type lister struct {
 
 	mu      sync.Mutex
 	entries map[string]*entry
+	last    map[string]Result
 }
 
 func placeOf(kind programs.Kind, env []string) string {
@@ -228,6 +230,7 @@ func newLister() *lister {
 		ttl:     CacheFor,
 		now:     time.Now,
 		entries: map[string]*entry{},
+		last:    map[string]Result{},
 	}
 }
 
@@ -310,6 +313,13 @@ func (l *lister) lookup(ctx context.Context, kind programs.Kind, cat programs.Mo
 
 func Known(kind programs.Kind) (Result, bool) { return shared.known(kind) }
 
+func LastRead(kind programs.Kind) (Result, bool) {
+	shared.mu.Lock()
+	defer shared.mu.Unlock()
+	res, ok := shared.last[kind.ID]
+	return copyResult(res), ok
+}
+
 func (l *lister) known(kind programs.Kind) (Result, bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -334,16 +344,21 @@ func (l *lister) waiting(id string) int {
 
 func copyResult(r Result) Result {
 	r.Names = slices.Clone(r.Names)
-	if r.Models != nil {
-		models := make([]Model, len(r.Models))
-		for i, m := range r.Models {
-			m.Efforts = slices.Clone(m.Efforts)
-			m.Variants = maps.Clone(m.Variants)
-			models[i] = m
-		}
-		r.Models = models
-	}
+	r.Models, r.Unlisted = copyModels(r.Models), copyModels(r.Unlisted)
 	return r
+}
+
+func copyModels(from []Model) []Model {
+	if from == nil {
+		return nil
+	}
+	models := make([]Model, len(from))
+	for i, m := range from {
+		m.Efforts = slices.Clone(m.Efforts)
+		m.Variants = maps.Clone(m.Variants)
+		models[i] = m
+	}
+	return models
 }
 
 func ctxError(ctx context.Context) error {
@@ -363,6 +378,9 @@ func (l *lister) run(ctx context.Context, timeout time.Duration, kind programs.K
 	f.cancel(nil)
 	l.mu.Lock()
 	f.res, f.err = res, err
+	if err == nil && !res.Builtin {
+		l.last[kind.ID] = res
+	}
 	if e.flight == f {
 		if err == nil {
 			e.res = res
@@ -448,7 +466,11 @@ func (l *lister) read(ctx context.Context, timeout time.Duration, kind programs.
 	if len(names) == 0 {
 		return Result{Refused: refused}, ErrNoModels
 	}
-	return Result{Names: names, Models: models, Refused: refused, At: l.now()}, nil
+	res := Result{Names: names, Models: models, Refused: refused, At: l.now()}
+	if form.unlisted != nil {
+		res.Unlisted = form.unlisted(out)
+	}
+	return res, nil
 }
 
 var passedEnv = []string{

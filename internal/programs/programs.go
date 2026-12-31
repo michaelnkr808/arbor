@@ -262,8 +262,36 @@ type Kind struct {
 	settingsAsSet  bool
 	settingsPlain  bool
 	settingsFiles  SettingsFiles
+	helperDefaults HelperDefaults
 	copyWorktree   CopyWorktree
 }
+
+type HelperDefaults struct {
+	Prompt, Model, Effort, Since string
+	RunsModel, RunsEffort        string
+	Beyond                       string
+}
+
+func (h HelperDefaults) Set() bool { return h.Prompt != "" }
+
+func (h HelperDefaults) Keys() []string { return []string{h.Prompt, h.Model, h.Effort} }
+
+func (h HelperDefaults) Plain(keys []string) (words []string) {
+	for _, key := range keys {
+		switch key {
+		case "":
+		case h.Prompt:
+			words = append(words, "prompt")
+		case h.Model:
+			words = append(words, "model")
+		case h.Effort:
+			words = append(words, "effort")
+		}
+	}
+	return words
+}
+
+func (k Kind) HelperDefaults() HelperDefaults { return k.helperDefaults }
 
 // Known reports whether k is a program Arbor has a row for.
 func (k Kind) Known() bool { return k.ID != "" && k.rules != nil }
@@ -545,8 +573,8 @@ var codex = Kind{
 		Order: []Part{PartModel, PartEffort, PartSandbox, PartSkip},
 		Helpers: HelperGive{Way: HelpersFiles, Flag: "-c", Key: "agents", Prefix: "arbor-",
 			Native: []string{"default", "worker"},
-			Advice: "Give each one files of its own. Leave fork_turns at \"none\" for work you hand it: with \"all\" you get a full copy of yourself, not this worker.",
-			Copies: "a helper that is given the whole conversation (fork_turns \"all\") stays a full copy of the agent that starts it",
+			Advice: "Give each one files of its own. Leave fork_turns at \"none\" unless the work needs this whole conversation.",
+			Copies: "a helper that is given the whole conversation (fork_turns \"all\") gets what Arbor hands over of this worker's prompt, model and effort, from Codex 0.175.0 on; on an older one it stays a full copy of the agent that starts it. On a model that uses Codex's first helper system it keeps that agent's prompt: that is every model that does not ask for the second one (gpt-5.5 and gpt-5.6-luna, for example, and those of a provider of your own), unless multi_agent_v2 is on in your Codex settings",
 			Own:    OwnHelpers{Folders: []string{"agents"}, Projects: []string{".codex/agents"}, Above: AboveToRepo, Keys: []string{"agents"}, FileKey: "config_file"}},
 		SkipFlag:        "--dangerously-bypass-approvals-and-sandbox",
 		SandboxFlag:     "--sandbox",
@@ -569,6 +597,16 @@ var codex = Kind{
 	settingsFiles: SettingsFiles{Own: []string{"config.toml", "managed_config.toml"}, Managed: []string{"managed_config.toml"}, Project: []string{".codex/config.toml"}, Above: AboveToRepo, RootKey: "project_root_markers",
 		System: SystemFolder{Mac: "/etc/codex", Linux: "/etc/codex"}, Preferences: Preferences{Domain: "com.openai.codex", Base64Key: "config_toml_base64"},
 		Delivered: Delivered{Files: []string{"cloud-config-bundle-cache.json", "managed-config-*.json"}, At: []string{"signed_payload", "bundle", "config_toml", "enterprise_managed"}, Text: "contents"}},
+	helperDefaults: HelperDefaults{
+		Prompt: "features.multi_agent_v2.subagent_developer_instructions",
+		Model:  "agents.default_subagent_model",
+		Effort: "agents.default_subagent_reasoning_effort",
+		Since:  "0.175.0",
+
+		RunsModel:  "model",
+		RunsEffort: "model_reasoning_effort",
+		Beyond:     "full copies of the lead, Codex's own explorer and your own helpers",
+	},
 }
 
 // openCode is the OpenCode CLI. It always runs with --standalone (a bare

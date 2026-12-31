@@ -13,7 +13,7 @@ import (
 
 var lastLeft struct {
 	sync.Mutex
-	by    map[string]map[string]workspace.HelperLeft
+	by    map[string]map[string][]workspace.HelperLeft
 	flags map[string]StartOptions
 }
 
@@ -25,16 +25,16 @@ func helperPrint(h workspace.HelperWorker) string {
 }
 
 func rememberLeft(k programs.Kind, left []workspace.HelperLeft) {
-	why := map[string]workspace.HelperLeft{}
+	why := map[string][]workspace.HelperLeft{}
 	for _, l := range left {
 		if l.Print != "" {
-			why[l.Print] = l
+			why[l.Print] = append(why[l.Print], l)
 		}
 	}
 	lastLeft.Lock()
 	defer lastLeft.Unlock()
 	if lastLeft.by == nil {
-		lastLeft.by = map[string]map[string]workspace.HelperLeft{}
+		lastLeft.by = map[string]map[string][]workspace.HelperLeft{}
 	}
 	lastLeft.by[k.ID] = why
 }
@@ -67,10 +67,14 @@ func (d *Desk) keptByFlags(k programs.Kind, h workspace.HelperWorker) []workspac
 	return left
 }
 
-func leftLast(k programs.Kind, h workspace.HelperWorker) workspace.HelperLeft {
+func leftLast(k programs.Kind, h workspace.HelperWorker) []workspace.HelperLeft {
 	lastLeft.Lock()
 	defer lastLeft.Unlock()
-	return lastLeft.by[k.ID][helperPrint(h)]
+	return slices.Clone(lastLeft.by[k.ID][helperPrint(h)])
+}
+
+func sameLeft(a, b workspace.HelperLeft) bool {
+	return a.File == b.File && a.Own == b.Own && a.Why == b.Why && slices.Equal(a.Native, b.Native)
 }
 
 func (d *Desk) HelperAnswers(ctx context.Context, projects ...string) map[string]workspace.HelperAnswer {
@@ -104,8 +108,8 @@ func (d *Desk) helperAnswer(ctx context.Context, k programs.Kind, projects []str
 	}
 	for _, l := range left {
 		if l.Spare != nil {
-			if last := leftLast(k, *l.Spare); last.Why != "" {
-				l = last
+			if last := leftLast(k, *l.Spare); len(last) > 0 {
+				l = last[0]
 			}
 		}
 		if len(l.Native) > 0 && !l.Broken {
@@ -120,19 +124,26 @@ func (d *Desk) helperAnswer(ctx context.Context, k programs.Kind, projects []str
 	for _, h := range given.workers {
 		last := leftLast(k, h)
 		switch {
-		case last.Why == "":
+		case len(last) == 0:
 		case !inPlace(h):
-			a.Left[h.File] = leftOut(h, last.Why)
+			a.Left[h.File] = leftOut(h, last[0].Why)
 			continue
 		default:
-			a.Kept = append(slices.DeleteFunc(a.Kept, func(l workspace.HelperLeft) bool { return l.Print == last.Print }), last)
-			h = h.Under(slices.DeleteFunc(slices.Clone(h.Native), func(n string) bool { return slices.Contains(last.Native, n) }))
+			a.Kept = slices.DeleteFunc(a.Kept, func(l workspace.HelperLeft) bool { return l.Print == last[0].Print })
+			for _, l := range last {
+				h = h.Under(slices.DeleteFunc(slices.Clone(h.Native), func(n string) bool { return slices.Contains(l.Native, n) }))
+			}
 			if !inPlace(h) {
+				a.Kept = append(a.Kept, last...)
 				continue
 			}
 		}
 		if inPlace(h) {
-			a.Kept = append(a.Kept, d.keptInProjects(k, h, projects)...)
+			here := d.keptInProjects(k, h, given.workers, path, projects)
+			a.Kept = append(a.Kept, slices.DeleteFunc(last, func(l workspace.HelperLeft) bool {
+				return slices.ContainsFunc(here, func(p workspace.HelperLeft) bool { return sameLeft(p, l) })
+			})...)
+			a.Kept = append(a.Kept, here...)
 			a.Kept = append(a.Kept, d.keptByFlags(k, h)...)
 		}
 		a.Calls[h.File] = h.Name

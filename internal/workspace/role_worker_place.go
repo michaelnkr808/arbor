@@ -202,14 +202,32 @@ func placeParts(a HelperAnswers, r Role, program, who string, show func(path str
 	var parts []string
 	handed := on.Calls[r.File] != ""
 	if handed {
-		parts = append(parts, who+r.WorkerOn(program).setWords())
+		runs, def := r.WorkerOn(program), k.HelperDefaults()
+		for _, l := range on.Kept {
+			if l.File != r.File || l.In != "" || l.Own != "" || l.InFiles || !def.Set() || slices.Contains(l.Native, def.Prompt) {
+				continue
+			}
+			if slices.Contains(l.Native, def.Model) {
+				runs.Model = ""
+			}
+			if slices.Contains(l.Native, def.Effort) {
+				runs.Effort = ""
+			}
+		}
+		parts = append(parts, who+runs.setWords())
 	}
 	for _, l := range on.Kept {
 		if l.File != r.File {
 			continue
 		}
-		part := ownHelper + ", as " + l.Why
+		part, setting := ownHelper+", as "+l.Why, l.settingWords(program)
 		switch {
+		case setting != "" && l.Own != "":
+			part = setting + ": " + show(l.Own)
+		case setting != "" && setting != l.Why:
+			part = setting + ", as " + l.Why
+		case setting != "":
+			part = setting
 		case l.Own != "":
 			part, theirs = "you have your own, and yours is kept: "+show(l.Own), true
 		case l.Other != "":
@@ -218,7 +236,7 @@ func placeParts(a HelperAnswers, r Role, program, who string, show func(path str
 		switch {
 		case l.In != "":
 			part = "in " + show(l.In) + " " + part
-		case handed:
+		case handed && setting == "":
 			part = "as " + nativeNames(l.Native) + " " + part
 		}
 		if !slices.Contains(parts, part) {

@@ -215,10 +215,26 @@ func FieldKeysOf(kind RoleKind) []string {
 
 type HelperLeft struct {
 	File, Worker, Why, Print string
-	Broken, Filled           bool
+	Broken, Filled, InFiles  bool
 	Native                   []string
 	Own, In, Other           string
 	Spare                    *HelperWorker
+}
+
+func (l HelperLeft) settingWords(program string) string {
+	def := programs.ByID(program).HelperDefaults()
+	parts := def.Plain(l.Native)
+	switch {
+	case len(parts) == 0:
+		return ""
+	case l.Own != "":
+		return def.Beyond + " get your own " + nativeNames(parts)
+	case slices.Contains(l.Native, def.Prompt):
+		return l.Why
+	case l.InFiles:
+		return "some helpers go without its " + nativeNames(parts)
+	}
+	return "without its " + nativeNames(parts)
 }
 
 func (l HelperLeft) Line(program string) string {
@@ -231,11 +247,30 @@ func (l HelperLeft) Line(program string) string {
 		return name + " has no subagent for the worker " + l.Worker + ": " + l.Why
 	case l.Other != "":
 		return "On " + name + ", " + l.Other + " takes the place of its own " + native + " instead, as it is made for " + name
+	case l.settingWords(program) != "":
+		return l.settingLine(program, "On "+name+in+", ")
 	case l.Own != "":
 		return "On " + name + in + ", Arbor hands over nothing as " + native + ": you have your own (" + l.Own + "), and yours is kept"
 	default:
 		return name + in + " keeps its own " + native + ", not your worker " + l.Worker + ": " + l.Why
 	}
+}
+
+func (l HelperLeft) settingLine(program, on string) string {
+	words, def := l.settingWords(program), programs.ByID(program).HelperDefaults()
+	switch {
+	case l.Own != "":
+		rest := " and the rest of your worker " + l.Worker
+		if len(l.Native) == len(def.Keys()) {
+			return on + words + ", not your worker " + l.Worker + "'s: " + l.Own
+		}
+		return on + words + rest + ": " + nativeNames(l.Native) + " in " + l.Own
+	case slices.Contains(l.Native, def.Prompt):
+		return on + words
+	case l.InFiles:
+		return on + "some helpers get your worker " + l.Worker + " without its " + nativeNames(def.Plain(l.Native)) + ": " + l.Why + ". They are " + def.Beyond
+	}
+	return on + "helpers get your worker " + l.Worker + " " + words + ": " + l.Why
 }
 
 type HelperAnswer struct {

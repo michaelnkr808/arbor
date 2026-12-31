@@ -8,8 +8,17 @@ import (
 )
 
 type format struct {
-	guarded bool
-	read    func(kind programs.Kind, out string) (names []string, models []Model, refused int, err error)
+	guarded  bool
+	read     func(kind programs.Kind, out string) (names []string, models []Model, refused int, err error)
+	unlisted func(out string) []Model
+}
+
+func codexModels(from []codexcli.Model) []Model {
+	models := make([]Model, len(from))
+	for i, m := range from {
+		models[i] = Model{Name: m.Slug, Display: m.Display, Efforts: m.Efforts, DefaultEffort: m.DefaultEffort}
+	}
+	return models
 }
 
 func namesOnly(f programs.CatalogFormat) format {
@@ -51,12 +60,11 @@ var formats = map[programs.CatalogFormat]format{
 				return nil, nil, 0, err
 			}
 			names := make([]string, len(listed))
-			models := make([]Model, len(listed))
 			for i, m := range listed {
 				names[i] = m.Slug
-				models[i] = Model{Name: m.Slug, Display: m.Display, Efforts: m.Efforts, DefaultEffort: m.DefaultEffort}
 			}
-			return names, models, 0, nil
+			return names, codexModels(listed), 0, nil
 		},
+		unlisted: func(out string) []Model { return codexModels(codexcli.ParseUnlisted([]byte(out))) },
 	},
 }

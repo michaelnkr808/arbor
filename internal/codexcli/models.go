@@ -122,15 +122,26 @@ type Model struct {
 // (visibility "list"), in its picker's order (by priority, ties in the
 // catalog's order), at most fifty.
 func ParseCatalog(data []byte) ([]Model, error) {
+	listed, _, err := readCatalog(data)
+	return listed, err
+}
+
+func ParseUnlisted(data []byte) []Model {
+	_, others, _ := readCatalog(data)
+	return others
+}
+
+func readCatalog(data []byte) (listed, others []Model, err error) {
 	var catalog struct {
 		Models []json.RawMessage `json:"models"`
 	}
 	if err := json.Unmarshal(data, &catalog); err != nil {
-		return nil, &Error{Op: "debug models", Cause: err}
+		return nil, nil, &Error{Op: "debug models", Cause: err}
 	}
 	type ranked struct {
 		Model
 		priority int
+		hidden   bool
 	}
 	var found []ranked
 	seen := map[string]bool{}
@@ -139,26 +150,26 @@ func ParseCatalog(data []byte) ([]Model, error) {
 			Slug       string `json:"slug"`
 			Visibility string `json:"visibility"`
 		}
-		if json.Unmarshal(raw, &entry) != nil || entry.Visibility != "list" || !cleanModelName(entry.Slug) || seen[entry.Slug] {
+		if json.Unmarshal(raw, &entry) != nil || !cleanModelName(entry.Slug) || seen[entry.Slug] {
 			continue
 		}
 		seen[entry.Slug] = true
 		m, priority := readEntry(raw)
 		m.Slug = entry.Slug
-		found = append(found, ranked{m, priority})
+		found = append(found, ranked{m, priority, entry.Visibility != "list"})
 	}
 	slices.SortStableFunc(found, func(a, b ranked) int { return a.priority - b.priority })
-	var models []Model
 	for _, r := range found {
-		models = append(models, r.Model)
-		if len(models) == maxModelNames {
-			break
+		if r.hidden || len(listed) == maxModelNames {
+			others = append(others, r.Model)
+			continue
 		}
+		listed = append(listed, r.Model)
 	}
-	if len(models) == 0 {
-		return nil, &Error{Op: "debug models", Cause: ErrNoModels}
+	if len(listed) == 0 {
+		return nil, others, &Error{Op: "debug models", Cause: ErrNoModels}
 	}
-	return models, nil
+	return listed, others, nil
 }
 
 func readEntry(raw json.RawMessage) (Model, int) {
