@@ -61,8 +61,8 @@ func (r *frontRig) begin(not int) (FoundAgent, string) {
 	r.typed(script)
 	var found FoundAgent
 	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(100 * time.Millisecond) {
-		found, _, _ = r.d.FindAgent(context.Background(), "keen", r.pane, r.k)
 		screen := r.run("capture-pane", "-p", "-t", r.pane)
+		found, _, _ = r.d.FindAgent(context.Background(), "keen", r.pane, r.k)
 		if ready, _ := ReplyReadiness(screen, r.k.Program); ready == Ready && found.PID > 1 && found.PID != not {
 			time.Sleep(300 * time.Millisecond)
 			return found, dir

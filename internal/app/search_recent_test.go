@@ -51,7 +51,7 @@ func TestSearchEnterOnAnEndedAgentGoesToTheRecentLineOfItsConversation(t *testin
 	s := newSearchScene(t, 120, 34)
 	m := s.m
 	now := time.Now()
-	ours := workspace.HistoryRecord{Name: "needy", Conversation: searchConvNeedy, ProjectID: s.a.ID, Project: s.a.Name, Ended: now.Add(-time.Minute), HowItEnded: workspace.EndedFinished}
+	ours := workspace.HistoryRecord{Name: "needy", Conversation: searchConvNeedy, ProjectID: s.a.ID, Project: s.a.Name, Ended: now.Add(-time.Nanosecond), HowItEnded: workspace.EndedFinished}
 	reused := workspace.HistoryRecord{Name: "needy", Conversation: "another-conversation", ProjectID: s.a.ID, Project: s.a.Name, Ended: now, HowItEnded: workspace.EndedVanished}
 	searchEndedLine(t, m, ours)
 	searchEndedLine(t, m, reused)
