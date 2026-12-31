@@ -28,18 +28,18 @@ func TestTheRowOfOpenCodesBoxIsComparedToItsEndBesideASidebar(t *testing.T) {
 	look := realOpenCode(t, "exit-typed-picked-120")
 	q := openCodeQuit
 	r := quitReaderOf(q)
-	alone, ok := quitRow(r, quitSeen{look: look}, q)
-	if !ok || !strings.Contains(alone, "/exit$") {
-		t.Fatalf("alone: %q %v", alone, ok)
+	alone, ok := findQuitRow(r, quitSeen{look: look}, q)
+	if !ok || !strings.Contains(alone.same, "/exit$") {
+		t.Fatalf("alone: %+v %v", alone, ok)
 	}
 	line, at, _, _ := look.lastRow(q.Typed)
 	box, _ := look.box()
 	wide := look
 	wide.rows = append([]string(nil), look.rows...)
 	wide.rows[at] = line + strings.Repeat(" ", box.col+1+box.width-len([]rune(line))) + " sidebar"
-	beside, ok := quitRow(r, quitSeen{look: wide}, q)
-	if !ok || strings.Contains(beside, "sidebar") || !strings.Contains(beside, "/exit"+strings.Repeat(" ", 60)) {
-		t.Errorf("beside a sidebar: %q %v", beside, ok)
+	beside, ok := findQuitRow(r, quitSeen{look: wide}, q)
+	if !ok || strings.Contains(beside.same, "sidebar") || !strings.Contains(beside.same, "/exit"+strings.Repeat(" ", 60)) {
+		t.Errorf("beside a sidebar: %+v %v", beside, ok)
 	}
 }
 
@@ -56,7 +56,7 @@ func TestTheRowOfOpenCodesBoxIsReadByWhatIsTypedInIt(t *testing.T) {
 	if typed, read := look.notHint(); !read || typed != openCodeQuit.Typed {
 		t.Fatalf("typed %q %v", typed, read)
 	}
-	if got, ok := quitRow(quitReaderOf(openCodeQuit), quitSeen{look: look}, openCodeQuit); !ok {
-		t.Errorf("/exit drawn over the hint has no row: %q", got)
+	if got, ok := findQuitRow(quitReaderOf(openCodeQuit), quitSeen{look: look}, openCodeQuit); !ok {
+		t.Errorf("/exit drawn over the hint has no row: %+v", got)
 	}
 }

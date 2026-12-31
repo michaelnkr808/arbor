@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -207,14 +208,14 @@ func (d *Desk) quitOnce(ctx context.Context, aim quitAim, q programs.Quit) (Quit
 		if keeps && typed != "" && typed != q.Typed && why != quitInMode && why != quitEnded {
 			return around(typed)
 		}
-		try := QuitTry{Why: said + ": " + why, notAtRest: why == quitInMode}
-		if try.notAtRest && quitOnlyAtRest(ctx) {
+		try := QuitTry{Why: said + ": " + why, notAtRest: why == quitInMode || why == quitTwice, around: why == quitTwice}
+		if try.notAtRest && (quitOnlyAtRest(ctx) || keeps && try.around) {
 			try.Why += clearQuit(q, typed)
 		}
 		return try, true
 	}
-	pressed, why, err := d.pressSeen(ctx, aim, g, q, "Enter", "Enter", func(r quitReader, s quitSeen) (string, bool) {
-		row, _ := quitRow(r, s, q)
+	pressed, why, err := d.pressSeen(ctx, aim, g, q, "Enter", "Enter", func(r quitReader, s quitSeen) (quitRow, bool) {
+		row, _ := findQuitRow(r, s, q)
 		return row, quitShowsPicked(r, s, q)
 	})
 	switch {
@@ -236,7 +237,7 @@ func (d *Desk) quitOnce(ctx context.Context, aim quitAim, q programs.Quit) (Quit
 	}
 	back := strings.TrimSpace(strings.Repeat("BSpace ", len([]rune(q.Typed))))
 	if keeps {
-		pressed, why, err = d.pressSeen(ctx, aim, g, q, back, "BSpace", func(r quitReader, s quitSeen) (string, bool) { return quitRow(r, s, q) })
+		pressed, why, err = d.pressSeen(ctx, aim, g, q, back, "BSpace", func(r quitReader, s quitSeen) (quitRow, bool) { return findQuitRow(r, s, q) })
 	} else {
 		why, err = d.pressQuit(ctx, aim, g, back, "BSpace", "")
 		pressed = err == nil && why == ""
@@ -259,7 +260,7 @@ func (d *Desk) quitOnce(ctx context.Context, aim quitAim, q programs.Quit) (Quit
 	return QuitTry{Why: "Arbor typed " + q.Typed + " and can't read its box now; " + q.Typed + " may still be in it", notAtRest: true}, true
 }
 
-func (d *Desk) pressSeen(ctx context.Context, aim quitAim, g agentGuard, q programs.Quit, keys, what string, fits func(quitReader, quitSeen) (row string, ok bool)) (pressed bool, why string, err error) {
+func (d *Desk) pressSeen(ctx context.Context, aim quitAim, g agentGuard, q programs.Quit, keys, what string, fits func(quitReader, quitSeen) (row quitRow, ok bool)) (pressed bool, why string, err error) {
 	r := quitReaderOf(q)
 	deadline := time.Now().Add(d.quitShowFor())
 	for sleepCtx(ctx, d.quitEvery()) {
@@ -268,9 +269,15 @@ func (d *Desk) pressSeen(ctx context.Context, aim quitAim, g agentGuard, q progr
 		late := time.Now().After(deadline)
 		if ok {
 			row, fit := fits(r, seen)
+			if fit && late && row.same == "" {
+				if row.twice {
+					return false, quitTwice, nil
+				}
+				break
+			}
 			if fit {
 				g.still = !late
-				why, err = d.pressQuit(ctx, aim, g, keys, what, row)
+				why, err = d.pressQuit(ctx, aim, g, keys, what, row.same)
 				if err != nil || why != quitMoved {
 					return err == nil && why == "", why, err
 				}
@@ -310,12 +317,21 @@ func (d *Desk) pressQuit(ctx context.Context, aim quitAim, g agentGuard, keys, w
 	return quitNotInFront, nil
 }
 
-func quitRow(r quitReader, s quitSeen, q programs.Quit) (string, bool) {
+type quitRow struct {
+	same  string
+	twice bool
+}
+
+func findQuitRow(r quitReader, s quitSeen, q programs.Quit) (quitRow, bool) {
+	if typed, read := r.typed(s); !read || !strings.HasSuffix(typed, q.Typed) {
+		return quitRow{}, false
+	}
 	line, at, open, ok := r.last(s, q)
 	if !ok {
-		return "", false
+		return quitRow{}, false
 	}
 	var b strings.Builder
+	b.WriteByte('^')
 	for _, c := range line {
 		if c != ' ' && c != '/' && (c < '0' || c > '9') && (c < 'A' || c > 'Z') && (c < 'a' || c > 'z') {
 			c = '.'
@@ -323,19 +339,39 @@ func quitRow(r quitReader, s quitSeen, q programs.Quit) (string, bool) {
 		b.WriteRune(c)
 	}
 	if !open {
-		b.WriteRune('$')
+		b.WriteByte('$')
 	}
-	return fmt.Sprintf("#{==:#{C/r:^%s},%d}", b.String(), at+1), true
-}
-
-func lastQuitRow(s quitSeen, q programs.Quit) (line string, at int, open, ok bool) {
-	lines := strings.Split(s.screen, "\n")
-	for i := len(lines) - 1; i >= 0; i-- {
-		if line := strings.TrimRight(lines[i], " "); strings.HasSuffix(strings.TrimRight(line, quitRowEnd), q.Typed) {
-			return line, i, false, true
+	looks := regexp.MustCompile(b.String())
+	for _, above := range s.rows()[:at] {
+		if looks.MatchString(strings.TrimRight(above, " \t")) {
+			return quitRow{twice: true}, true
 		}
 	}
-	return "", 0, false, false
+	return quitRow{same: fmt.Sprintf("#{==:#{C/r:%s},%d}", b.String(), at+1)}, true
+}
+
+func (s quitSeen) rows() []string {
+	if s.look.rows != nil {
+		return s.look.rows
+	}
+	return strings.Split(s.screen, "\n")
+}
+
+func lastQuitRow(boxEnd func(lines []string) int) func(quitSeen, programs.Quit) (string, int, bool, bool) {
+	return func(s quitSeen, q programs.Quit) (line string, at int, open, ok bool) {
+		left := boxEnd(cleanLines(s.screen))
+		for i, row := range s.rows() {
+			if len(cleanLines(row)) == 0 {
+				continue
+			}
+			if left == 0 {
+				line = strings.TrimRight(row, " ")
+				return line, i, false, strings.HasSuffix(strings.TrimRight(line, quitRowEnd), q.Typed)
+			}
+			left--
+		}
+		return "", 0, false, false
+	}
 }
 
 func (d *Desk) quitPane(ctx context.Context, name, pane string, pid int) string {
@@ -395,19 +431,19 @@ func quitReaderOf(q programs.Quit) quitReader {
 			ready:  func(s quitSeen) string { return museQuitReady(s.screen) },
 			picked: func(s quitSeen, q programs.Quit) bool { return museQuitPicked(s.screen, q.Typed, q.Shows) },
 			typed:  func(s quitSeen) (string, bool) { return museTypedOverList(s.screen) },
-			last:   lastQuitRow,
+			last:   lastQuitRow(museBoxEnd),
 		}
 	case k.IsGrok():
-		return quitReader{ready: ready, picked: picked, typed: func(s quitSeen) (string, bool) { return GrokInputText(s.screen) }, last: lastQuitRow}
+		return quitReader{ready: ready, picked: picked, typed: func(s quitSeen) (string, bool) { return GrokInputText(s.screen) }, last: lastQuitRow(grokBoxEnd)}
 	case k.IsAntigravity():
-		return quitReader{ready: ready, picked: picked, last: lastQuitRow, typed: func(s quitSeen) (string, bool) {
+		return quitReader{ready: ready, picked: picked, last: lastQuitRow(antigravityBoxEnd), typed: func(s quitSeen) (string, bool) {
 			if typed, ok := antigravityCommand(cleanLines(s.screen)); ok {
 				return typed, true
 			}
 			return AntigravityInputText(s.screen)
 		}}
 	}
-	return quitReader{ready: ready, picked: picked, last: lastQuitRow, typed: func(quitSeen) (string, bool) { return "", false }}
+	return quitReader{ready: ready, picked: picked, typed: func(quitSeen) (string, bool) { return "", false }}
 }
 
 func (d *Desk) quitSee(ctx context.Context, pane string, r quitReader, mark ...string) (quitSeen, bool) {
@@ -477,10 +513,11 @@ func quitPicked(screen string, q programs.Quit) bool {
 	if q.Picked == "" {
 		return false
 	}
-	for _, line := range cleanLines(screen) {
-		rest, ok := strings.CutPrefix(strings.TrimSpace(line), q.Picked+q.Typed)
-		if ok && strings.HasPrefix(rest, " ") && strings.HasPrefix(strings.TrimSpace(rest), q.Shows) {
-			return true
+	lines := cleanLines(screen)
+	for i := len(lines) - 1; i >= 0; i-- {
+		if line := strings.TrimSpace(lines[i]); strings.HasPrefix(line, q.Picked+"/") {
+			rest, ok := strings.CutPrefix(line, q.Picked+q.Typed)
+			return ok && strings.HasPrefix(rest, " ") && strings.HasPrefix(strings.TrimSpace(rest), q.Shows)
 		}
 	}
 	return false
@@ -492,6 +529,7 @@ const (
 	quitInMode     = "its pane is in copy mode"
 	quitUnread     = "it could not read its screen"
 	quitMoved      = "its screen changed at that moment"
+	quitTwice      = "its screen keeps changing, and another line on it looks like its box"
 	quitRowEnd     = " │"
 )
 

@@ -611,7 +611,9 @@ kept." The agent is also marked ended by you, so a restart never offers it back
   back is refused "Arbor typed /exit and could not take it back: " and the
   reason. When you typed into the box meanwhile, your text is not sent, and it
   says "Arbor typed /exit, but its box holds other text too" or "Arbor typed
-  /exit, but its box holds something else now". When `/exit` ran but the agent is still there, the notice says "It
+  /exit, but its box holds something else now". A screen that never stands still
+  while a line above the box looks like the box's own is refused with "its
+  screen keeps changing, and another line on it looks like its box". When `/exit` ran but the agent is still there, the notice says "It
   did not quit with its own /exit, so Arbor ended its pane." The question says
   so first: "Delete <name>? y/n (types /exit, its own quit, and ends its pane
   only if it does not quit)".
@@ -1567,7 +1569,8 @@ conversation started inside the same process is not seen. A held message older t
 dim, until `r`, `Enter` holds it again. Drafts and messages are removed 7 days
 after they were written (a first message that made way for other messages is no
 longer in `held.json` and stays until you send it or throw it away, the agent is
-deleted or a later start replaces it), and at most 100 are kept; when any go so, the status
+deleted or a later start replaces it; a text you changed stays then too, and so
+does a worker's task when the new start brings none), and at most 100 are kept; when any go so, the status
 line says how many ("2 old held messages were dropped") and the log says it too.
 
 Held messages live in `held.json` in Arbor's home (see

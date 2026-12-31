@@ -323,6 +323,14 @@ func grokSeenIdle(screen string, box grokBox) bool {
 	return true
 }
 
+func grokBoxEnd(lines []string) int {
+	b, ok := readGrokBox(lines)
+	if !ok {
+		return -1
+	}
+	return b.bottom - 1
+}
+
 func GrokInputText(styled string) (string, bool) {
 	b, ok := readGrokBox(cleanLines(ansi.Strip(styled)))
 	if !ok {
