@@ -26,6 +26,8 @@ const (
 	openCodeCursorMark  = "arbor-cursor"
 	OpenCodeAskingWhy   = "It's asking you something; answer it in its pane"
 	openCodeNoBox       = "OpenCode is not showing its input box"
+	openCodeNotIdleBox  = "OpenCode is not idle at its input box"
+	openCodeUnreadBox   = "OpenCode is not showing its input box as Arbor reads it"
 	OpenCodeTooNarrow   = "narrower than 44 columns"
 	openCodeNarrow      = "its pane is " + OpenCodeTooNarrow
 	openCodeHalfKey     = "it is waiting for the rest of a key"
@@ -348,9 +350,9 @@ func openCodeAtBox(rows []string) (openCodeBox, NotReady, string) {
 	case openCodeDrawnWidth(rows, box) < openCodeMinWidth:
 		return box, NotReadyNoInput, OpenCodeNarrowWhy
 	case !idle:
-		return box, NotReadyNoInput, "OpenCode is not idle at its input box"
+		return box, NotReadyNoInput, openCodeNotIdleBox
 	}
-	return box, NotReadyNoInput, "OpenCode is not showing its input box as Arbor reads it"
+	return box, NotReadyNoInput, openCodeUnreadBox
 }
 
 func openCodeDrawnWidth(rows []string, box openCodeBox) int {
