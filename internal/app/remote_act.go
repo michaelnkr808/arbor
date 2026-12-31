@@ -503,14 +503,14 @@ func remoteLostWords(msg remoteActDoneMsg, where, what, again string) string {
 }
 
 // remoteMayHaveArrived reports whether a reply or an answer that did not go
-// through may still be with the agent: the connection gave no answer, or the
-// other side says so. An older Arbor there doesn't say, and then only a refusal
+// through may still be with the agent: a connection that was made, or may have
+// been, gave no answer, or the other side says so. An older Arbor there doesn't say, and then only a refusal
 // known to come before anything is typed counts as not sent.
 func remoteMayHaveArrived(msg remoteActDoneMsg) bool {
 	var ae *machines.ActError
 	switch {
 	case errors.As(msg.err, &ae):
-		return ae.Phase == machines.Unreachable
+		return ae.Phase == machines.Unreachable && !ae.NeverConnected
 	case msg.err != nil:
 		return false
 	case msg.res.Arrived != "":

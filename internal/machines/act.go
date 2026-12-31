@@ -404,9 +404,10 @@ func ActArgs(m Machine) []string {
 }
 
 type ActError struct {
-	Phase  Phase
-	Dest   string
-	Reason string
+	Phase          Phase
+	Dest           string
+	Reason         string
+	NeverConnected bool
 }
 
 func (e *ActError) Error() string {
@@ -461,8 +462,9 @@ func Act(ctx context.Context, m Machine, req ActRequest, cfg Config) (ActResult,
 	if a, ok := lastResult(out.Bytes()); ok {
 		return a, nil
 	}
+	never := cmd.Process == nil
 	fail := func(p Phase, why string) (ActResult, error) {
-		return ActResult{}, &ActError{Phase: p, Dest: m.Dest, Reason: why}
+		return ActResult{}, &ActError{Phase: p, Dest: m.Dest, Reason: why, NeverConnected: never}
 	}
 	if ctx.Err() != nil {
 		return fail(Unreachable, "no answer within "+Ago(ActTimeout))
@@ -484,6 +486,7 @@ func Act(ctx context.Context, m Machine, req ActRequest, cfg Config) (ActResult,
 		return fail(NeedsLogin, "")
 	}
 	why := tail.last()
+	never = code == 255 && len(out.Bytes()) == 0 && !out.over && sshNeverConnected(why)
 	switch {
 	case why != "":
 	case code > 0:
@@ -494,6 +497,10 @@ func Act(ctx context.Context, m Machine, req ActRequest, cfg Config) (ActResult,
 		why = "the other side gave no answer"
 	}
 	return fail(Unreachable, why)
+}
+
+func sshNeverConnected(last string) bool {
+	return strings.HasPrefix(last, "ssh: connect to host ") || strings.HasPrefix(last, "ssh: Could not resolve hostname ")
 }
 
 type wordWatch struct {

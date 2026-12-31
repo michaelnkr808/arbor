@@ -229,29 +229,34 @@ func openCodeFindBox(rows []string) (openCodeBox, bool) {
 }
 
 func openCodeHoldsCommand(rows []string) bool {
+	box, ok := openCodeBoxUnderList(rows)
+	return ok && strings.HasPrefix(box.text[0], "/")
+}
+
+func openCodeBoxUnderList(rows []string) (openCodeBox, bool) {
 	rule, width := openCodeLastRule(rows)
 	if rule < 4 || rule+1 >= len(rows) {
-		return false
+		return openCodeBox{}, false
 	}
-	col := openCodeIndent(rows[rule])
-	if meta, ok := openCodeBordered(rows[rule-1], col, width); !ok || !strings.Contains(meta, openCodeMetaDot) {
-		return false
+	box := openCodeBox{col: openCodeIndent(rows[rule]), width: width, meta: rule - 1}
+	if meta, ok := openCodeBordered(rows[rule-1], box.col, width); !ok || !strings.Contains(meta, openCodeMetaDot) {
+		return openCodeBox{}, false
 	}
-	if pad, ok := openCodeBordered(rows[rule-2], col, width); !ok || pad != "" {
-		return false
+	if pad, ok := openCodeBordered(rows[rule-2], box.col, width); !ok || pad != "" {
+		return openCodeBox{}, false
 	}
-	first := ""
 	for i := rule - 3; i > 0; i-- {
-		text, ok := openCodeBordered(rows[i], col, width)
+		text, ok := openCodeBordered(rows[i], box.col, width)
 		if !ok {
-			return false
+			return openCodeBox{}, false
 		}
 		if strings.TrimSpace(text) == "" {
-			return strings.HasPrefix(first, "/")
+			box.top = i + 1
+			return box, len(box.text) > 0
 		}
-		first = strings.TrimSpace(text)
+		box.text = append([]string{strings.TrimSpace(text)}, box.text...)
 	}
-	return false
+	return openCodeBox{}, false
 }
 
 func (b openCodeBox) typed() string { return strings.TrimSpace(strings.Join(b.text, " ")) }
@@ -503,8 +508,8 @@ func openCodeReady(l openCodeLook) (NotReady, string) {
 	} else if typed != "" {
 		return NotReadyNoInput, openCodeTyped
 	}
-	if l.cursorRow() != box.top || l.x != box.col+openCodeTextIndent {
-		return NotReadyMenu, openCodeNotAtTop
+	if why := l.atTop(); why != "" {
+		return NotReadyMenu, why
 	}
 	return Ready, ""
 }
@@ -525,10 +530,44 @@ func openCodeQuitReady(l openCodeLook) string {
 		}
 		return "its input box is not on screen"
 	}
-	if _, why := openCodeReady(l); why != "" {
-		return why
+	_, why = openCodeReady(l)
+	if why == openCodeTyped {
+		if typed, read := l.notHint(); read && typed == "" {
+			return l.atTop()
+		}
+	}
+	return why
+}
+
+func (l openCodeLook) atTop() string {
+	if box, ok := openCodeFindBox(l.rows); !ok || l.cursorRow() != box.top || l.x != box.col+openCodeTextIndent {
+		return openCodeNotAtTop
 	}
 	return ""
+}
+
+func (l openCodeLook) notHint() (string, bool) {
+	box, ok := openCodeFindBox(l.rows)
+	if !ok {
+		box, ok = openCodeBoxUnderList(l.rows)
+	}
+	if !ok {
+		return "", false
+	}
+	muted, base, ok := l.metaColours(box)
+	if !ok || muted == base || box.top+len(box.text) > len(l.cells) {
+		return "", false
+	}
+	var b strings.Builder
+	for _, row := range l.cells[box.top : box.top+len(box.text)] {
+		for _, c := range row[min(len(row), box.col+1):min(len(row), box.col+1+box.width)] {
+			if c.fg != muted {
+				b.WriteRune(c.r)
+			}
+		}
+		b.WriteRune(' ')
+	}
+	return strings.TrimSpace(b.String()), true
 }
 
 func openCodeSpace(r rune) bool {

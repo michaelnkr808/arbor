@@ -80,15 +80,21 @@ func antigravityAsks(lines []string) bool {
 }
 
 func antigravityHoldsCommand(lines []string) bool {
+	_, ok := antigravityCommand(lines)
+	return ok
+}
+
+func antigravityCommand(lines []string) (string, bool) {
 	if !antigravityAsks(lines) {
-		return false
+		return "", false
 	}
 	for i := len(lines) - 3; i > 1; i-- {
 		if plainRule(lines[i]) {
-			return strings.HasPrefix(strings.TrimSpace(lines[i-1]), antigravityPrompt+" /") && plainRule(lines[i-2])
+			typed, ok := strings.CutPrefix(strings.TrimSpace(lines[i-1]), antigravityPrompt+" ")
+			return typed, ok && strings.HasPrefix(typed, "/") && plainRule(lines[i-2])
 		}
 	}
-	return false
+	return "", false
 }
 
 // antigravityAtBox reports whether Antigravity sits at its box with text in

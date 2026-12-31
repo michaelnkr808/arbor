@@ -23,7 +23,8 @@ type QuitTry struct {
 	Why       string
 	notAtRest bool
 	tookBack  bool
-	before    string
+	untyped   bool
+	around    bool
 }
 
 type quitAtRestKey struct{}
@@ -37,24 +38,41 @@ func quitOnlyAtRest(ctx context.Context) bool {
 	return only
 }
 
+type quitKeepsTextKey struct{}
+
+func WithQuitKeepingText(ctx context.Context) context.Context {
+	return context.WithValue(ctx, quitKeepsTextKey{}, true)
+}
+
+func quitKeepsText(ctx context.Context) bool {
+	keeps, _ := ctx.Value(quitKeepsTextKey{}).(bool)
+	return keeps || quitOnlyAtRest(ctx)
+}
+
 func (d *Desk) QuitStarted(ctx context.Context, name, pane string, pid int, q programs.Quit) (StopOutcome, QuitTry, error) {
 	aim := quitAim{name: name, pane: pane, pid: pid}
 	try := d.tryQuitAt(ctx, aim, q)
 	if quitOnlyAtRest(ctx) && !try.Entered {
 		if try.tookBack {
-			if why := d.takenBackInto(ctx, aim, q, try.before); why != "" {
+			if why := d.takenBackInto(ctx, aim, q); why != "" {
 				try.Why, try.notAtRest = "Arbor took back the "+q.Typed+" it typed: "+why, true
+				if typed, _ := d.quitTyped(ctx, pane, q); strings.Contains(typed, q.Typed) {
+					try.Why = typedAround(q) + clearQuit(q)
+				}
 			}
 		}
 		if try.notAtRest {
 			return 0, try, errors.New(try.Why)
 		}
 	}
+	if try.around && quitKeepsText(ctx) {
+		return 0, try, errors.New(try.Why)
+	}
 	out, err := d.StopStarted(ctx, name, pane, pid)
 	return out, try, err
 }
 
-func (d *Desk) takenBackInto(ctx context.Context, aim quitAim, q programs.Quit, before string) string {
+func (d *Desk) takenBackInto(ctx context.Context, aim quitAim, q programs.Quit) string {
 	for deadline := time.Now().Add(d.quitShowFor()); ; {
 		why := d.quitPane(ctx, aim.name, aim.pane, aim.pid)
 		if why != "" && why != quitInMode {
@@ -64,8 +82,6 @@ func (d *Desk) takenBackInto(ctx context.Context, aim quitAim, q programs.Quit, 
 			var ok bool
 			if why, ok = d.quitCheck(ctx, aim.pane, q); !ok {
 				why = quitUnread
-			} else if screen, read := d.quitScreen(ctx, aim.pane); read && nothingNewOn(screen, before) {
-				return ""
 			}
 		}
 		if why == "" || time.Now().After(deadline) || !sleepCtx(ctx, d.quitEvery()) {
@@ -82,20 +98,10 @@ type quitAim struct {
 	kind  programs.Kind
 }
 
-func nothingNewOn(screen, before string) bool {
-	was := strings.Split(before, "\n")
-	for i, line := range strings.Split(screen, "\n") {
-		var old []rune
-		if i < len(was) {
-			old = []rune(was[i])
-		}
-		for j, r := range []rune(line) {
-			if r != ' ' && (j >= len(old) || old[j] != r) {
-				return false
-			}
-		}
-	}
-	return true
+func clearQuit(q programs.Quit) string { return "; clear the " + q.Typed + " in its box" }
+
+func typedAround(q programs.Quit) string {
+	return "Arbor typed " + q.Typed + ", but its box holds other text too"
 }
 
 func (d *Desk) tryQuit(ctx context.Context, name, pane string, pid int, q programs.Quit) QuitTry {
@@ -124,8 +130,11 @@ func (d *Desk) tryQuitAt(ctx context.Context, aim quitAim, q programs.Quit) Quit
 		if n > 0 && !sleepCtx(ctx, d.quitRetryWait()) {
 			break
 		}
-		var done bool
-		if try, done = d.quitOnce(ctx, aim, q); done {
+		next, done := d.quitOnce(ctx, aim, q)
+		if n > 0 && next.untyped {
+			return try
+		}
+		if try = next; done {
 			return try
 		}
 	}
@@ -142,7 +151,7 @@ func (d *Desk) quitRetryWait() time.Duration {
 func (d *Desk) quitOnce(ctx context.Context, aim quitAim, q programs.Quit) (QuitTry, bool) {
 	name, pane, pid := aim.name, aim.pane, aim.pid
 	notTyped := func(why string) (QuitTry, bool) {
-		return QuitTry{Why: "Arbor did not type " + q.Typed + ": " + why, notAtRest: why == quitInMode}, true
+		return QuitTry{Why: "Arbor did not type " + q.Typed + ": " + why, notAtRest: why == quitInMode, untyped: true}, true
 	}
 	notAtRest := func(why string) (QuitTry, bool) {
 		try, done := notTyped(why)
@@ -158,42 +167,109 @@ func (d *Desk) quitOnce(ctx context.Context, aim quitAim, q programs.Quit) (Quit
 		}
 	}
 	g := d.quitGuard(ctx, aim, q)
-	before := ""
-	if quitOnlyAtRest(ctx) {
-		before, _ = d.quitScreen(ctx, pane)
-	}
 	why, ok := d.quitCheck(ctx, pane, q)
 	if !ok {
+		if why := d.quitPane(ctx, name, pane, pid); why != "" {
+			return notTyped(why)
+		}
 		return notAtRest(quitUnread)
 	}
 	if why != "" {
 		return notAtRest(why)
 	}
-	switch refused, err := d.press(ctx, g, "-l -- "+q.Typed, keyRefused+q.Typed); {
+	switch why, err := d.pressQuit(ctx, aim, g, "-l -- "+q.Typed, q.Typed); {
 	case err != nil:
 		return notTyped("tmux did not take the keys")
-	case refused:
-		return notTyped(d.whyQuitRefused(ctx, aim, g))
+	case why != "":
+		return notTyped(why)
 	}
-	if d.waitPicked(ctx, pane, q) {
-		switch refused, err := d.press(ctx, g, "Enter", keyRefused+"Enter"); {
-		case err != nil:
-			return QuitTry{Why: "Arbor typed " + q.Typed + " but tmux did not take its Enter"}, true
-		case refused:
-			why := d.whyQuitRefused(ctx, aim, g)
-			return QuitTry{Why: "Arbor typed " + q.Typed + " but pressed no Enter: " + why, notAtRest: why == quitInMode}, true
+	left := func(said, why string) (QuitTry, bool) {
+		try := QuitTry{Why: said + ": " + why, notAtRest: why == quitInMode}
+		if try.notAtRest && quitOnlyAtRest(ctx) {
+			try.Why += clearQuit(q)
 		}
+		return try, true
+	}
+	around := func() (QuitTry, bool) {
+		try := QuitTry{Why: typedAround(q), notAtRest: true, around: true}
+		if quitKeepsText(ctx) {
+			try.Why += clearQuit(q)
+		}
+		return try, true
+	}
+	pressed, why, err := d.pressSeen(ctx, aim, g, q, "Enter", "Enter", func(r quitReader, s quitSeen) bool { return quitShowsPicked(r, s, q) })
+	switch {
+	case err != nil:
+		return QuitTry{Why: "Arbor typed " + q.Typed + " but tmux did not take its Enter"}, true
+	case pressed:
 		return QuitTry{Entered: true, Quit: d.waitQuit(ctx, aim)}, true
 	}
+	if typed, _ := d.quitTyped(ctx, pane, q); strings.Contains(typed, q.Typed) && !strings.HasSuffix(typed, q.Typed) {
+		return around()
+	}
+	if why != "" {
+		return left("Arbor typed "+q.Typed+" but pressed no Enter", why)
+	}
 	back := strings.TrimSpace(strings.Repeat("BSpace ", len([]rune(q.Typed))))
-	switch refused, err := d.press(ctx, g, back, keyRefused+"BSpace"); {
+	if quitKeepsText(ctx) {
+		pressed, why, err = d.pressSeen(ctx, aim, g, q, back, "BSpace", func(r quitReader, s quitSeen) bool {
+			typed, read := r.typed(s)
+			return read && (noSpace(typed) == "" || strings.HasSuffix(noSpace(typed), q.Typed))
+		})
+	} else {
+		why, err = d.pressQuit(ctx, aim, g, back, "BSpace")
+		pressed = err == nil && why == ""
+	}
+	if err == nil && !pressed && why == "" {
+		if why = d.quitPane(ctx, name, pane, pid); why == "" {
+			if _, read := d.quitTyped(ctx, pane, q); read {
+				return around()
+			}
+			return QuitTry{Why: "Arbor typed " + q.Typed + " and can't read its box now" + clearQuit(q), notAtRest: true}, true
+		}
+	}
+	switch {
 	case err != nil:
 		return QuitTry{Why: "Arbor typed " + q.Typed + " and could not take it back: tmux did not take the keys"}, true
-	case refused:
-		why := d.whyQuitRefused(ctx, aim, g)
-		return QuitTry{Why: "Arbor typed " + q.Typed + " and could not take it back: " + why, notAtRest: why == quitInMode}, true
+	case !pressed:
+		return left("Arbor typed "+q.Typed+" and could not take it back", why)
 	}
-	return QuitTry{Why: "Arbor took back the " + q.Typed + " it typed, as its list of commands did not have it picked", tookBack: true, before: before}, false
+	return QuitTry{Why: "Arbor took back the " + q.Typed + " it typed, as its list of commands did not have it picked", tookBack: true}, false
+}
+
+func (d *Desk) pressSeen(ctx context.Context, aim quitAim, g agentGuard, q programs.Quit, keys, what string, fits func(quitReader, quitSeen) bool) (pressed bool, why string, err error) {
+	r := quitReaderOf(q)
+	deadline := time.Now().Add(d.quitShowFor())
+	for sleepCtx(ctx, d.quitEvery()) {
+		g.token = replyToken()
+		seen, ok := d.quitSee(ctx, aim.pane, r, markState(aim.pane, g.token)...)
+		late := time.Now().After(deadline)
+		g.still = !late || why == ""
+		if ok && fits(r, seen) {
+			why, err = d.pressQuit(ctx, aim, g, keys, what)
+			if err != nil || why == "" {
+				return err == nil, "", err
+			}
+			if why != quitNotInFront || !g.still {
+				return false, why, nil
+			}
+		} else if late {
+			return false, why, nil
+		}
+	}
+	return false, why, nil
+}
+
+func (d *Desk) pressQuit(ctx context.Context, aim quitAim, g agentGuard, keys, what string) (why string, err error) {
+	refusal := keyRefused + what
+	out, err := d.pressSaying(ctx, g, keys, "-t "+aim.pane+` "`+refusal+`#{pane_in_mode}"`)
+	if err != nil || !strings.Contains(out, refusal) {
+		return "", err
+	}
+	if why = d.whyQuitRefused(ctx, aim, g); why == quitNotInFront && !strings.Contains(out, refusal+"0") {
+		return quitInMode, nil
+	}
+	return why, nil
 }
 
 func (d *Desk) quitPane(ctx context.Context, name, pane string, pid int) string {
@@ -221,42 +297,89 @@ func (d *Desk) quitPane(ctx context.Context, name, pane string, pid int) string 
 	return "its pane is gone"
 }
 
-func (d *Desk) quitCheck(ctx context.Context, pane string, q programs.Quit) (string, bool) {
-	if programs.ByID(q.ID).IsOpenCode() {
-		look, ok := d.quitLook(ctx, pane)
-		if !ok {
-			return "", false
+type quitSeen struct {
+	screen string
+	look   openCodeLook
+}
+
+type quitReader struct {
+	styled bool
+	ready  func(quitSeen) string
+	picked func(quitSeen, programs.Quit) bool
+	typed  func(quitSeen) (string, bool)
+}
+
+func quitReaderOf(q programs.Quit) quitReader {
+	ready := func(s quitSeen) string { return quitReady(s.screen, q) }
+	picked := func(s quitSeen, q programs.Quit) bool { return quitPicked(s.screen, q) }
+	switch k := programs.ByID(q.ID); {
+	case k.IsOpenCode():
+		return quitReader{
+			styled: true,
+			ready:  func(s quitSeen) string { return openCodeQuitReady(s.look) },
+			picked: func(s quitSeen, q programs.Quit) bool {
+				return q.PickedByColour && openCodeQuitPicked(s.look, q.Typed, q.Shows)
+			},
+			typed: func(s quitSeen) (string, bool) { return s.look.notHint() },
 		}
-		return openCodeQuitReady(look), true
+	case k.IsMuse():
+		return quitReader{
+			ready:  func(s quitSeen) string { return museQuitReady(s.screen) },
+			picked: func(s quitSeen, q programs.Quit) bool { return museQuitPicked(s.screen, q.Typed, q.Shows) },
+			typed:  func(s quitSeen) (string, bool) { return museTypedOverList(s.screen) },
+		}
+	case k.IsGrok():
+		return quitReader{ready: ready, picked: picked, typed: func(s quitSeen) (string, bool) { return GrokInputText(s.screen) }}
+	case k.IsAntigravity():
+		return quitReader{ready: ready, picked: picked, typed: func(s quitSeen) (string, bool) {
+			if typed, ok := antigravityCommand(cleanLines(s.screen)); ok {
+				return typed, true
+			}
+			return AntigravityInputText(s.screen)
+		}}
 	}
-	screen, ok := d.quitScreen(ctx, pane)
+	return quitReader{ready: ready, picked: picked, typed: func(quitSeen) (string, bool) { return "", false }}
+}
+
+func (d *Desk) quitSee(ctx context.Context, pane string, r quitReader, mark ...string) (quitSeen, bool) {
+	if r.styled {
+		look, ok := d.quitLook(ctx, pane, mark...)
+		return quitSeen{look: look}, ok
+	}
+	screen, ok := d.quitScreen(ctx, pane, mark...)
+	return quitSeen{screen: screen}, ok
+}
+
+func (d *Desk) quitCheck(ctx context.Context, pane string, q programs.Quit) (string, bool) {
+	r := quitReaderOf(q)
+	seen, ok := d.quitSee(ctx, pane, r)
 	if !ok {
 		return "", false
 	}
-	if programs.ByID(q.ID).IsMuse() {
-		return museQuitReady(screen), true
-	}
-	return quitReady(screen, q), true
+	return r.ready(seen), true
 }
 
-func (d *Desk) quitLook(ctx context.Context, pane string) (openCodeLook, bool) {
-	out, err := d.tmux(ctx, d.Timeout, "capture-pane", "-p", "-e", "-t", pane, ";", "display-message", "-p", "-t", pane, openCodeCursorFormat())
+func (d *Desk) quitTyped(ctx context.Context, pane string, q programs.Quit) (string, bool) {
+	r := quitReaderOf(q)
+	seen, ok := d.quitSee(ctx, pane, r)
+	if !ok {
+		return "", false
+	}
+	typed, found := r.typed(seen)
+	return noSpace(typed), found
+}
+
+func (d *Desk) quitLook(ctx context.Context, pane string, mark ...string) (openCodeLook, bool) {
+	out, err := d.tmux(ctx, d.Timeout, append([]string{"capture-pane", "-p", "-e", "-t", pane, ";", "display-message", "-p", "-t", pane, openCodeCursorFormat()}, mark...)...)
 	if err != nil {
 		return openCodeLook{}, false
 	}
 	return readOpenCodeLook(out), true
 }
 
-func (d *Desk) quitShowsPicked(ctx context.Context, pane string, q programs.Quit) bool {
-	if q.PickedByColour && programs.ByID(q.ID).IsOpenCode() {
-		look, ok := d.quitLook(ctx, pane)
-		return ok && openCodeQuitPicked(look, q.Typed, q.Shows)
-	}
-	screen, ok := d.quitScreen(ctx, pane)
-	if ok && programs.ByID(q.ID).IsMuse() {
-		return museQuitPicked(screen, q.Typed, q.Shows)
-	}
-	return ok && quitPicked(screen, q)
+func quitShowsPicked(r quitReader, s quitSeen, q programs.Quit) bool {
+	typed, read := r.typed(s)
+	return read && (typed == "" || typed == q.Typed) && r.picked(s, q)
 }
 
 func quitReady(screen string, q programs.Quit) string {
@@ -334,22 +457,9 @@ func (d *Desk) quitGuard(ctx context.Context, aim quitAim, q programs.Quit) agen
 	return g
 }
 
-func (d *Desk) quitScreen(ctx context.Context, pane string) (string, bool) {
-	out, err := d.tmux(ctx, d.Timeout, "capture-pane", "-p", "-t", pane)
+func (d *Desk) quitScreen(ctx context.Context, pane string, mark ...string) (string, bool) {
+	out, err := d.tmux(ctx, d.Timeout, append([]string{"capture-pane", "-p", "-t", pane}, mark...)...)
 	return out, err == nil
-}
-
-func (d *Desk) waitPicked(ctx context.Context, pane string, q programs.Quit) bool {
-	deadline := time.Now().Add(d.quitShowFor())
-	for sleepCtx(ctx, d.quitEvery()) {
-		if d.quitShowsPicked(ctx, pane, q) {
-			return true
-		}
-		if time.Now().After(deadline) {
-			return false
-		}
-	}
-	return false
 }
 
 func (d *Desk) quitShowFor() time.Duration {
