@@ -274,7 +274,7 @@ Each program comes with a general helper of its own, which its agents use when t
 | Program | The names it takes | How |
 | --- | --- | --- |
 | Claude Code | `general-purpose` | `--agents`, on its command line; your other workers stay in the plugin folder |
-| Codex | `default` and `worker` | one file for each, as for other workers |
+| Codex | `default` and `worker`, and from Codex 0.175.0 on also each helper that is started under no name of your own | one file for each, as for other workers, and settings on the command line: `features.multi_agent_v2.subagent_developer_instructions` for the prompt, `agents.default_subagent_model` and `agents.default_subagent_reasoning_effort` for the model and the effort, when the worker has them for Codex |
 | OpenCode | `general` | the settings file Arbor hands it |
 | Muse Code | `general-purpose` and `workflow-subagent` | `--agents`, on its command line |
 | Grok Build | none: it keeps its own. It reads agents only from `~/.grok/agents` and a project's `.grok/agents`, which are not Arbor's to write in, and takes none on the command line of a start you can type in. | |
@@ -301,7 +301,14 @@ If Arbor can't tell whether you have your own, it hands over nothing and says wh
 
 **When Claude Code keeps its own.** That happens when your own start flags already have `--agents`, when this Claude Code has no such flag, when your organization turned it off, or when the prompt does not fit on the command line, which holds about 8000 characters in all. The start says which, and so does the page. The page knows your own start flags only from the last Claude Code start since Arbor was opened. Your other workers are still handed over where they can be.
 
-**What it doesn't catch.** A full copy of an agent stays a copy. On Codex a lead often gives a helper the whole conversation (`fork_turns "all"`), and that helper is the lead again, not your worker. Arbor's description of the worker asks Codex to leave `fork_turns` at `"none"`, but Codex decides. A fork in Claude Code is a copy in the same way.
+**Every helper on Codex.** A Codex lead often starts a helper without naming one, or gives it the whole conversation (`fork_turns "all"`). From Codex 0.175.0 on, that helper gets your worker's prompt, model and effort too, and so does Codex's own `explorer`. A helper of your own keeps what its file sets; a model or an effort its file leaves out comes from the worker. A model or effort the lead names for one helper goes before the worker's.
+
+- **Yours wins here too, one setting at a time.** When one of the three settings is in your Codex settings files, a project's, or what your organization sends, Arbor leaves that one out, hands over the others, and says so at the start and on the worker's page, with the file. When both `default` and `worker` are yours, none of the three is handed over. `features.multi_agent_v2 = true` or `false` stays as you set it.
+- **A model or an effort that would not work is left out.** Codex refuses to start a helper on a model it doesn't list, or with an effort the model does not take. When Arbor has Codex's model list, it checks both and says what it left out. With an effort but no model for the worker, a helper runs on its lead's model, so the effort goes along only when that model takes it, or, when Arbor was given no model for the lead, when every listed model does.
+- **A long prompt** that does not fit on the command line, which holds about 8000 characters in all, is left out there and stays in the two files. The start and the page say so.
+- **An older Codex** gets only the two files, and the start and the page say so. So does one whose version Arbor can't read, without a notice.
+
+**What it doesn't catch.** On Codex, a model that uses Codex's first helper system (`gpt-5.6-luna` today) gives a full copy the lead's prompt, and only the model and effort are your worker's. On a Codex before 0.175.0 a full copy is the lead again. A fork in Claude Code stays a full copy of the agent that starts it.
 
 With `replaces: off` the worker is not in the team file and no agent is handed it (the lead's first lines still name [the Worker](#the-worker), with its file), so every program uses its own. You can still ask Arbor for it by name, except [the Worker](#the-worker). A variant of a worker that is off is off too; `replaces: own` is not copied, and running agents keep the worker they started with until they are started again.
 

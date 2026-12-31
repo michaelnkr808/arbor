@@ -449,6 +449,16 @@ func ownAgents(k programs.Kind, settings []ownFile, folders []string) (map[strin
 	return own, nil
 }
 
+func (d *Desk) settingsAtHome(k programs.Kind, set, dir string) (homes []string, settings []ownFile) {
+	homes, settings = d.settingsPlaces(k, set, dir)
+	overlays, more := overlaysIn(k, homes)
+	homes, settings = append(homes, overlays...), append(settings, more...)
+	if len(k.Launch().Helpers.Own.Keys) > 0 {
+		settings = slices.Concat(settings, d.envSettings(k, dir), deliveredSettings(k, homes))
+	}
+	return homes, settings
+}
+
 func (d *Desk) ownAtHome(k programs.Kind, o StartOptions) (map[string]string, error) {
 	own, name, set := k.Launch().Helpers.Own, k.Launch().ConfigDirEnv, settingsSet(k, o)
 	home, _ := os.UserHomeDir()
@@ -465,12 +475,7 @@ func (d *Desk) ownAtHome(k programs.Kind, o StartOptions) (map[string]string, er
 	if len(settingsHomes(k, set)) == 0 {
 		return nil, cantTell(k.Name+"'s settings folder", errors.New("your home folder is not known"))
 	}
-	homes, settings := d.settingsPlaces(k, set, o.Dir)
-	overlays, more := overlaysIn(k, homes)
-	homes, settings = append(homes, overlays...), append(settings, more...)
-	if len(own.Keys) > 0 {
-		settings = slices.Concat(settings, d.envSettings(k, o.Dir), deliveredSettings(k, homes))
-	}
+	homes, settings := d.settingsAtHome(k, set, o.Dir)
 	folders := eachIn(homes, own.Folders)
 	if own.Managed != "" {
 		for _, p := range workspace.ManagedMCPPaths {
@@ -660,6 +665,16 @@ func (d *Desk) keptInProjects(k programs.Kind, h workspace.HelperWorker, dirs []
 			l := keptFor(h.Under([]string{n}), "")
 			l.Own, l.In = own[n], dir
 			left = append(left, l)
+		}
+		if def := k.HelperDefaults(); def.Set() {
+			set, err := ownDefaults(def, d.projectSettings(k, StartOptions{Program: k.Program, Dir: dir}))
+			if err != nil {
+				continue
+			}
+			for _, l := range keptDefaults(h, def, set) {
+				l.In = dir
+				left = append(left, l)
+			}
 		}
 	}
 	return left

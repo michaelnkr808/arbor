@@ -82,6 +82,7 @@ func (d *Desk) prepareHelpers(o *StartOptions, programPath string) {
 		return
 	}
 	rememberFlags(k, *o)
+	d.loadHelperModels(k, programPath)
 	given, left, err := d.helpersOf(*o, programPath, writeHelperFiles)
 	saidLeft(k, left)
 	if err == nil {
@@ -217,7 +218,12 @@ func (d *Desk) handOver(k programs.Kind, workers []workspace.HelperWorker, o Sta
 	case programs.HelpersPlugin:
 		given, err = d.pluginHelpers(give, workers, place)
 	case programs.HelpersFiles:
-		given, err = fileHelpers(give, workers, place)
+		if given, err = fileHelpers(give, withFittingEffort(k, programPath, workers), place); err != nil {
+			break
+		}
+		if i := slices.IndexFunc(workers, inPlace); i >= 0 {
+			given, more, err = d.helperDefaults(k, workers[i], o, programPath, given)
+		}
 	case programs.HelpersSettings:
 		given = settingsHelpers(give, workers)
 		err = nil

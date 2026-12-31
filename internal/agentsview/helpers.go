@@ -12,6 +12,8 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/michaelnkr808/arbor/internal/common"
+	"github.com/michaelnkr808/arbor/internal/modellist"
+	"github.com/michaelnkr808/arbor/internal/programs"
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
 	"github.com/michaelnkr808/arbor/internal/workspace"
 )
@@ -26,6 +28,7 @@ func EnableHelpers(ctx context.Context, ws *workspace.Workspace, userHome string
 	}
 	folder := filepath.Join(home, "helpers")
 	tmuxdesk.HelpersDir = folder
+	tmuxdesk.HelperFits, tmuxdesk.LoadHelperModels = helperFits, loadHelperModels
 	go func() {
 		if ctx.Err() != nil {
 			return
@@ -34,6 +37,44 @@ func EnableHelpers(ctx context.Context, ws *workspace.Workspace, userHome string
 			tmuxdesk.PruneHelpers(folder, commands, time.Now())
 		}
 	}()
+}
+
+const helperModelsWait = 5 * time.Second
+
+func loadHelperModels(program string) {
+	ctx, cancel := context.WithTimeout(context.Background(), helperModelsWait)
+	defer cancel()
+	_, _ = listModels(ctx, programs.ByID(program))
+}
+
+func helperFits(program, model, effort string) string {
+	k := programs.ByID(program)
+	res, known := knownModels(k)
+	if !known {
+		return ""
+	}
+	ms := listedFrom(k, res, nil)
+	if len(ms.models) == 0 {
+		return ""
+	}
+	if _, listed := catalogModel(ms, model); model != "" && !listed {
+		if ms.builtin {
+			return ""
+		}
+		return k.Name + " doesn't list the model " + common.CleanLine(model, 60)
+	}
+	levels, _, shown, _, ok := catalogLevels(k, ms, model)
+	if effort == "" || !ok {
+		return ""
+	}
+	level := common.CleanLine(effort, 20)
+	switch {
+	case shown != "" && !slices.Contains(levels, effort):
+		return common.CleanLine(shown, 40) + " doesn't take " + level
+	case shown == "" && slices.ContainsFunc(ms.models, func(lm modellist.Model) bool { return !slices.Contains(modellist.Efforts(k, lm), effort) }):
+		return "not every model " + k.Name + " lists takes " + level + ", and it has no model set for " + k.Name
+	}
+	return ""
 }
 
 func (m *State) checkHelpers(sent string) {

@@ -262,8 +262,17 @@ type Kind struct {
 	settingsAsSet  bool
 	settingsPlain  bool
 	settingsFiles  SettingsFiles
+	helperDefaults HelperDefaults
 	copyWorktree   CopyWorktree
 }
+
+type HelperDefaults struct{ Prompt, Model, Effort, Since string }
+
+func (h HelperDefaults) Set() bool { return h.Prompt != "" }
+
+func (h HelperDefaults) Keys() []string { return []string{h.Prompt, h.Model, h.Effort} }
+
+func (k Kind) HelperDefaults() HelperDefaults { return k.helperDefaults }
 
 // Known reports whether k is a program Arbor has a row for.
 func (k Kind) Known() bool { return k.ID != "" && k.rules != nil }
@@ -545,8 +554,8 @@ var codex = Kind{
 		Order: []Part{PartModel, PartEffort, PartSandbox, PartSkip},
 		Helpers: HelperGive{Way: HelpersFiles, Flag: "-c", Key: "agents", Prefix: "arbor-",
 			Native: []string{"default", "worker"},
-			Advice: "Give each one files of its own. Leave fork_turns at \"none\" for work you hand it: with \"all\" you get a full copy of yourself, not this worker.",
-			Copies: "a helper that is given the whole conversation (fork_turns \"all\") stays a full copy of the agent that starts it",
+			Advice: "Give each one files of its own. Leave fork_turns at \"none\" unless the work needs this whole conversation.",
+			Copies: "a helper that is given the whole conversation (fork_turns \"all\") gets this worker's prompt, model and effort too, from Codex 0.175.0 on; on an older one it stays a full copy of the agent that starts it, and on a model that uses Codex's first helper system (gpt-5.6-luna) it keeps that agent's prompt and takes only the model and effort",
 			Own:    OwnHelpers{Folders: []string{"agents"}, Projects: []string{".codex/agents"}, Above: AboveToRepo, Keys: []string{"agents"}, FileKey: "config_file"}},
 		SkipFlag:        "--dangerously-bypass-approvals-and-sandbox",
 		SandboxFlag:     "--sandbox",
@@ -569,6 +578,12 @@ var codex = Kind{
 	settingsFiles: SettingsFiles{Own: []string{"config.toml", "managed_config.toml"}, Managed: []string{"managed_config.toml"}, Project: []string{".codex/config.toml"}, Above: AboveToRepo, RootKey: "project_root_markers",
 		System: SystemFolder{Mac: "/etc/codex", Linux: "/etc/codex"}, Preferences: Preferences{Domain: "com.openai.codex", Base64Key: "config_toml_base64"},
 		Delivered: Delivered{Files: []string{"cloud-config-bundle-cache.json", "managed-config-*.json"}, At: []string{"signed_payload", "bundle", "config_toml", "enterprise_managed"}, Text: "contents"}},
+	helperDefaults: HelperDefaults{
+		Prompt: "features.multi_agent_v2.subagent_developer_instructions",
+		Model:  "agents.default_subagent_model",
+		Effort: "agents.default_subagent_reasoning_effort",
+		Since:  "0.175.0",
+	},
 }
 
 // openCode is the OpenCode CLI. It always runs with --standalone (a bare
