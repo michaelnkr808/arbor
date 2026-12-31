@@ -41,7 +41,7 @@ func (d *Desk) copyForFork(ctx context.Context, program string, o StartOptions) 
 }
 
 var notIdleReaders = map[string]func(screen string) string{
-	programs.IDOpenCode: OpenCodeNotIdle,
+	programs.IDOpenCode: openCodeRestWhy,
 	programs.IDMuse:     MuseNotIdle,
 	programs.IDGrok:     GrokNotIdle,
 }

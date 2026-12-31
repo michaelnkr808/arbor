@@ -969,7 +969,7 @@ func (m *State) sendHeld(key string, e workspace.HeldMessage, t answerTarget, ag
 			res.wait = "waiting: can't read " + name + "'s screen"
 			return res
 		}
-		switch r, _ := tmuxdesk.ReplyReadiness(screen, t.Program); r {
+		switch r, why := tmuxdesk.ReplyReadiness(screen, t.Program); r {
 		case tmuxdesk.Ready:
 		case tmuxdesk.NotReadyWorking:
 			res.wait = "sent when " + name + " is at rest"
@@ -979,6 +979,9 @@ func (m *State) sendHeld(key string, e workspace.HeldMessage, t answerTarget, ag
 			return res
 		default:
 			res.wait = "waiting: " + name + " is not at its input line"
+			if why != "" {
+				res.wait += " (" + common.CleanLine(why, 120) + ")"
+			}
 			return res
 		}
 		print := screenPrint(screen)
@@ -1173,7 +1176,10 @@ func heldCopyMode(name string) (wait, note string) {
 
 // heldRefusal is why a held message was not typed, in words.
 func heldRefusal(err error) string {
+	var box tmuxdesk.NotAtBoxError
 	switch {
+	case errors.As(err, &box):
+		return box.Why
 	case errors.Is(err, tmuxdesk.ErrBoxHoldsPaste):
 		return "the agent's input box holds a pasted text"
 	case errors.Is(err, tmuxdesk.ErrBoxNotEmpty):

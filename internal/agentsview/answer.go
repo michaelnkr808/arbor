@@ -1421,6 +1421,7 @@ func PaneGone(err error) bool {
 }
 
 func answerFailure(what string, err error) string {
+	var box tmuxdesk.NotAtBoxError
 	switch {
 	case parkedRefusal(err) != "":
 		return parkedRefusal(err)
@@ -1432,6 +1433,8 @@ func answerFailure(what string, err error) string {
 		return "The agent " + howItLeft(err) + " as the message was pasted, so the shell in its pane may have it; look at that pane and clear its prompt line before pressing Enter there"
 	case errors.Is(err, tmuxdesk.ErrLeftInBox): // before ErrScreenChanged, which it also is
 		return "The message " + leftInBoxSays("the agent", err)
+	case errors.As(err, &box):
+		return "Nothing was typed: " + box.Why
 	case errors.Is(err, tmuxdesk.ErrScreenChanged):
 		return "The screen changed; look again"
 	case errors.Is(err, tmuxdesk.ErrBoxHoldsPaste):

@@ -2182,6 +2182,9 @@ func (d *Desk) pasteReply(ctx context.Context, t Target, program, text string, m
 		return err
 	}
 	if ok, _ := ReplyReady(screen, program); !ok {
+		if k.IsOpenCode() {
+			return openCodeRefusal(look)
+		}
 		return ErrScreenChanged
 	}
 	// Claude's box before the paste must be empty: a paste would join text
@@ -2229,14 +2232,14 @@ func (d *Desk) pasteReply(ctx context.Context, t Target, program, text string, m
 	}
 	if k.IsOpenCode() {
 		if box, r, _ := look.atBox(); r != Ready {
-			return ErrScreenChanged
+			return openCodeRefusal(look)
 		} else if typed, found := look.typed(box); !found {
-			return ErrScreenChanged
+			return openCodeRefusal(look)
 		} else if typed != "" {
 			return ErrBoxNotEmpty
 		}
 		if r, _ := openCodeReady(look); r != Ready {
-			return ErrScreenChanged
+			return openCodeRefusal(look)
 		}
 	}
 	if k.IsGrok() {

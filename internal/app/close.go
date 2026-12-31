@@ -1234,7 +1234,8 @@ func (m *Model) closeUpdateOne(r *closeState, msg tea.Msg) (tea.Cmd, bool) {
 				m.notice = "Not closed: " + name + ": " + why
 				return release, true
 			}
-			m.notice = "Not closed: Arbor typed nothing into " + name + " (" + common.CleanLine(msg.err.Error(), 120) + "); try again when it is idle with an empty box"
+			why := common.CleanLine(msg.err.Error(), 120)
+			m.notice = closeNothingTyped(name, why)
 			return release, true
 		}
 		m.keeper().hold(r.claimKey, workspace.CloseClaim{Token: r.token, Session: r.target.Session, Pane: r.target.Pane, Until: r.claimUntil})

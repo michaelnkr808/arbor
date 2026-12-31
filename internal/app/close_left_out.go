@@ -9,6 +9,7 @@ import (
 
 	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/programs"
+	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
 	"github.com/michaelnkr808/arbor/internal/tracking"
 	"github.com/michaelnkr808/arbor/internal/ui"
 )
@@ -18,6 +19,7 @@ const closeLeftReadOnHome = "Home (" + homeOpenKey + ") keeps this until you hav
 const (
 	closeOnceSettled = "once that is settled, :close NAME"
 	closeStartsNew   = "c starts a new agent"
+	closeFinishKey   = "finish or cancel that key, then :close NAME again; if it says the same again, d ends it"
 )
 
 type closeLeft struct {
@@ -30,6 +32,8 @@ func closeLeftOf(name, why string, unsent bool) closeLeft {
 	switch {
 	case unsent:
 		l.why, l.todo = "its box has unsent text", "send or clear it, then :close NAME"
+	case strings.Contains(why, tmuxdesk.OpenCodeHalfKeyWhy):
+		l.why, l.todo = tmuxdesk.OpenCodeHalfKeyWhy, closeFinishKey
 	case strings.Contains(closeOutsideQuotes(why), ":close"):
 		if l.why, l.todo, _ = strings.Cut(why, "; "); l.todo == "" || strings.HasPrefix(l.todo, "nothing was ") {
 			l.why, l.todo = closeRemedy(why)
@@ -48,6 +52,19 @@ func closeLeftOf(name, why string, unsent bool) closeLeft {
 		l.todo = closeOnceSettled
 	}
 	return l
+}
+
+func closeNothingTyped(name, why string) string {
+	todo := "try again when it is idle with an empty box"
+	switch {
+	case strings.Contains(why, tmuxdesk.OpenCodeHintWhy):
+		return "Not closed: " + name + ": " + why + " " + tmuxdesk.OnlyDEnds
+	case strings.Contains(why, tmuxdesk.OpenCodeHalfKeyWhy):
+		todo = strings.ReplaceAll(closeFinishKey, "NAME", name)
+	case strings.Contains(why, tmuxdesk.OpenCodeTooNarrow):
+		todo += " in a wider pane"
+	}
+	return "Not closed: Arbor typed nothing into " + name + " (" + why + "); " + todo
 }
 
 var closeRemedies = strings.Fields("quit look continue send clear open answer rename give pick start try wait run end press show Enter if w :autopilot")
@@ -139,7 +156,7 @@ func closeNeverSettles(why string) bool {
 	}
 	return slices.ContainsFunc([]string{
 		"Arbor did not start", "not on the list any more", "Arbor has no record", "can't read how it was started",
-		"can't carry over", "can't give a new conversation", "path is so long",
+		"can't carry over", "can't give a new conversation", "path is so long", tmuxdesk.OpenCodeHintWhy,
 	}, func(no string) bool { return strings.Contains(why, no) })
 }
 
