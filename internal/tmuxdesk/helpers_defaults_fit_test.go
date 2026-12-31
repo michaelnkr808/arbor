@@ -152,7 +152,7 @@ func TestTheWorkersSettingsNeverSpoilAHelperOfTheirOwn(t *testing.T) {
 					}
 				}
 				for place, text := range map[string]string{"notes": strings.Join(TakeHelperNotes(), "\n"), "page": pageOf(d)} {
-					if (text == "") != (c.left == "") || c.left != "" && (!strings.Contains(text, "leaves out "+c.left) || !strings.Contains(text, path)) {
+					if (text == "") != (c.left == "") || c.left != "" && (!strings.Contains(text, "without its "+settingWord[c.left]) || !strings.Contains(text, path)) {
 						t.Errorf("%s %q", place, text)
 					}
 				}
@@ -200,7 +200,7 @@ func TestAProjectsOwnHelperIsOnThePageWithItsProject(t *testing.T) {
 		t.Errorf("without the project: %q", page)
 	}
 	before := pageOf(d, dir)
-	if !strings.HasPrefix(before, "Codex in "+dir+" leaves out "+effortKey) || strings.Count(before, "leaves out") != 1 {
+	if !strings.HasPrefix(before, "On Codex in "+dir+", helpers get your worker Mine without its effort") || strings.Count(before, "without its") != 1 {
 		t.Errorf("the page says %q", before)
 	}
 	codexStart(t, d, StartOptions{Dir: dir})

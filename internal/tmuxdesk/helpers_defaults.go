@@ -186,7 +186,7 @@ func (d *Desk) helperDefaults(k programs.Kind, workers []workspace.HelperWorker,
 	h := workers[at]
 	takes, older := takesDefaults(k, programPath)
 	if older {
-		return workers, set, []workspace.HelperLeft{keptFor(h.Under(def.Keys()), "this "+k.Name+" is older than "+def.Since+", so a helper that is given the whole conversation stays a full copy of the agent that starts it")}, nil
+		return workers, set, []workspace.HelperLeft{keptFor(h.Under(def.Keys()), "a helper given the whole conversation gets nothing of your worker "+h.Worker+", as this "+k.Name+" is older than "+def.Since)}, nil
 	}
 	if !takes {
 		return workers, set, nil, nil
@@ -377,7 +377,7 @@ func giveDefaults(k programs.Kind, set defaultsGiven, o StartOptions, programPat
 	}
 	next := put(def.Prompt, set.prompt)
 	if o.giveHelpers(&next); !lineFits(o, programPath) {
-		l := leftOut(set.worker, noRoomForIt+", so a helper that is given the whole conversation keeps the prompt of the agent that starts it")
+		l := leftOut(set.worker, "a helper given the whole conversation gets your worker "+set.worker.Worker+" without its prompt, as "+noRoomForIt)
 		l.Native = []string{def.Prompt}
 		return given, []workspace.HelperLeft{l}
 	}

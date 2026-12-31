@@ -275,6 +275,21 @@ func (h HelperDefaults) Set() bool { return h.Prompt != "" }
 
 func (h HelperDefaults) Keys() []string { return []string{h.Prompt, h.Model, h.Effort} }
 
+func (h HelperDefaults) Plain(keys []string) (words []string) {
+	for _, key := range keys {
+		switch key {
+		case "":
+		case h.Prompt:
+			words = append(words, "prompt")
+		case h.Model:
+			words = append(words, "model")
+		case h.Effort:
+			words = append(words, "effort")
+		}
+	}
+	return words
+}
+
 func (k Kind) HelperDefaults() HelperDefaults { return k.helperDefaults }
 
 // Known reports whether k is a program Arbor has a row for.

@@ -23,6 +23,8 @@ const (
 	onCodex   = "model.codex: gpt-5\neffort.codex: low\n"
 )
 
+var settingWord = map[string]string{promptKey: "prompt", modelKey: "model", effortKey: "effort"}
+
 func codexRig(t *testing.T, version string, workers ...string) (*Desk, string) {
 	t.Helper()
 	d, log := placeRig(t, workers...)
@@ -178,7 +180,7 @@ func TestAPersonsOwnCodexSettingWinsOneAtATime(t *testing.T) {
 					}
 				}
 				wantSettings(t, codexStart(t, d, StartOptions{Dir: dir}), want)
-				said := "On Codex, Arbor hands over nothing as " + key + ": you have your own (" + path + "), and yours is kept"
+				said := "On Codex, helpers get your own " + settingWord[key] + " and the rest of your worker Mine: " + key + " in " + path
 				if notes := TakeHelperNotes(); !slices.Equal(notes, []string{said}) {
 					t.Errorf("notes %q, want %q", notes, said)
 				}
@@ -279,15 +281,15 @@ func TestAModelOrEffortCodexWouldRefuseIsLeftOutAndSaid(t *testing.T) {
 		left               string
 	}{
 		"both fit":                        {onCodex, "", "", []string{"gpt-5", "gpt-5 low"}, map[string]string{modelKey: "gpt-5", effortKey: "low"}, ""},
-		"the effort does not":             {onCodex, "", "", []string{"gpt-5"}, map[string]string{modelKey: "gpt-5"}, effortKey},
-		"the model is not listed":         {onCodex, "", "", nil, nil, modelKey + " and " + effortKey},
+		"the effort does not":             {onCodex, "", "", []string{"gpt-5"}, map[string]string{modelKey: "gpt-5"}, "effort"},
+		"the model is not listed":         {onCodex, "", "", nil, nil, "model and effort"},
 		"an effort for the lead's model":  {"effort.codex: low\n", "", "gpt-lead", []string{"gpt-lead low"}, map[string]string{effortKey: "low"}, ""},
-		"an effort the lead's lacks":      {"effort.codex: low\n", "", "gpt-lead", []string{"low"}, nil, effortKey},
+		"an effort the lead's lacks":      {"effort.codex: low\n", "", "gpt-lead", []string{"low"}, nil, "effort"},
 		"an effort, no model known":       {"effort.codex: low\n", "", "", []string{"low"}, map[string]string{effortKey: "low"}, ""},
-		"an effort not every model takes": {"effort.codex: low\n", "", "", nil, nil, effortKey},
-		"beside a model of the person's":  {onCodex, theirs("default_subagent_model = \"mine\""), "", []string{"gpt-5", "gpt-5 low"}, nil, effortKey},
+		"an effort not every model takes": {"effort.codex: low\n", "", "", nil, nil, "effort"},
+		"beside a model of the person's":  {onCodex, theirs("default_subagent_model = \"mine\""), "", []string{"gpt-5", "gpt-5 low"}, nil, "effort"},
 		"that model takes it":             {onCodex, theirs("default_subagent_model = \"mine\""), "", []string{"mine low"}, map[string]string{effortKey: "low"}, ""},
-		"beside an effort of theirs":      {onCodex, theirs("default_subagent_reasoning_effort = \"max\""), "", []string{"gpt-5", "gpt-5 low"}, nil, modelKey},
+		"beside an effort of theirs":      {onCodex, theirs("default_subagent_reasoning_effort = \"max\""), "", []string{"gpt-5", "gpt-5 low"}, nil, "model"},
 	} {
 		t.Run(what, func(t *testing.T) {
 			d, _ := codexRig(t, "0.180.0", ownFileOf("Mine", c.more))
@@ -301,7 +303,7 @@ func TestAModelOrEffortCodexWouldRefuseIsLeftOutAndSaid(t *testing.T) {
 			}
 			wantSettings(t, codexStart(t, d, StartOptions{Model: c.lead}), want)
 			notes := strings.Join(TakeHelperNotes(), "\n")
-			if said := strings.Contains(notes, "Codex leaves out "+c.left+" of your worker Mine: no fit"); said != (c.left != "") || strings.Contains(notes, "no fit") != said {
+			if said := strings.Contains(notes, "On Codex, helpers get your worker Mine without its "+c.left+": no fit"); said != (c.left != "") || strings.Contains(notes, "no fit") != said {
 				t.Errorf("notes %q", notes)
 			}
 			if page := pageOf(d); c.lead == "" && strings.Contains(page, "no fit") != (c.left != "") {
@@ -361,7 +363,7 @@ func TestAPromptWithNoRoomStaysInTheFilesAndIsSaid(t *testing.T) {
 		}
 	}
 	for what, text := range map[string]string{"notes": strings.Join(TakeHelperNotes(), "\n"), "page": pageOf(d)} {
-		if strings.Count(text, "does not fit") != 1 || !strings.Contains(text, promptKey) {
+		if strings.Count(text, "does not fit") != 1 || !strings.Contains(text, "without its prompt") {
 			t.Errorf("%s %q", what, text)
 		}
 	}

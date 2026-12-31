@@ -221,6 +221,20 @@ type HelperLeft struct {
 	Spare                    *HelperWorker
 }
 
+func (l HelperLeft) settingWords(program string) string {
+	def := programs.ByID(program).HelperDefaults()
+	parts := def.Plain(l.Native)
+	switch {
+	case len(parts) == 0:
+		return ""
+	case l.Own != "":
+		return "helpers get your own " + nativeNames(parts)
+	case slices.Contains(l.Native, def.Prompt):
+		return l.Why
+	}
+	return "without its " + nativeNames(parts)
+}
+
 func (l HelperLeft) Line(program string) string {
 	name, in := programs.ByID(program).Name, ""
 	if l.In != "" {
@@ -231,13 +245,28 @@ func (l HelperLeft) Line(program string) string {
 		return name + " has no subagent for the worker " + l.Worker + ": " + l.Why
 	case l.Other != "":
 		return "On " + name + ", " + l.Other + " takes the place of its own " + native + " instead, as it is made for " + name
+	case l.settingWords(program) != "":
+		return l.settingLine(program, "On "+name+in+", ")
 	case l.Own != "":
 		return "On " + name + in + ", Arbor hands over nothing as " + native + ": you have your own (" + l.Own + "), and yours is kept"
-	case slices.Contains(programs.ByID(program).HelperDefaults().Keys(), l.Native[0]):
-		return name + in + " leaves out " + native + " of your worker " + l.Worker + ": " + l.Why
 	default:
 		return name + in + " keeps its own " + native + ", not your worker " + l.Worker + ": " + l.Why
 	}
+}
+
+func (l HelperLeft) settingLine(program, on string) string {
+	words, def := l.settingWords(program), programs.ByID(program).HelperDefaults()
+	switch {
+	case l.Own != "":
+		rest := " and the rest of your worker " + l.Worker
+		if len(l.Native) == len(def.Keys()) {
+			rest = ", not those of your worker " + l.Worker
+		}
+		return on + words + rest + ": " + nativeNames(l.Native) + " in " + l.Own
+	case slices.Contains(l.Native, def.Prompt):
+		return on + words
+	}
+	return on + "helpers get your worker " + l.Worker + " " + words + ": " + l.Why
 }
 
 type HelperAnswer struct {
