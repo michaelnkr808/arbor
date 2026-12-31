@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -29,6 +30,7 @@ func EnableHelpers(ctx context.Context, ws *workspace.Workspace, userHome string
 	folder := filepath.Join(home, "helpers")
 	tmuxdesk.HelpersDir = folder
 	tmuxdesk.HelperFits, tmuxdesk.LoadHelperModels = helperFits, loadHelperModels
+	tmuxdesk.HelperUsualEffort, tmuxdesk.HelperListOld = helperUsualEffort, helperListOld
 	go func() {
 		if ctx.Err() != nil {
 			return
@@ -39,40 +41,100 @@ func EnableHelpers(ctx context.Context, ws *workspace.Workspace, userHome string
 	}()
 }
 
-const helperModelsWait = 5 * time.Second
+const (
+	helperModelsWait  = 8 * time.Second
+	helperModelsAgain = 10 * time.Minute
+)
+
+type helperList struct {
+	res modellist.Result
+	bad bool
+	at  time.Time
+}
+
+var helperLists struct {
+	sync.Mutex
+	by map[string]helperList
+}
+
+func lastHelperList(k programs.Kind) (helperList, bool) {
+	helperLists.Lock()
+	defer helperLists.Unlock()
+	l, ok := helperLists.by[k.ID]
+	return l, ok
+}
 
 func loadHelperModels(program string) {
-	ctx, cancel := context.WithTimeout(context.Background(), helperModelsWait)
-	defer cancel()
-	_, _ = listModels(ctx, programs.ByID(program))
+	k := programs.ByID(program)
+	res, known := knownModels(k)
+	if !known || res.Builtin {
+		if last, ok := lastHelperList(k); ok && (last.bad || last.res.Builtin) && time.Since(last.at) < helperModelsAgain {
+			return
+		}
+	}
+	var err error
+	if !known {
+		ctx, cancel := context.WithTimeout(context.Background(), helperModelsWait)
+		defer cancel()
+		res, err = listModels(ctx, k)
+	}
+	helperLists.Lock()
+	defer helperLists.Unlock()
+	if helperLists.by == nil {
+		helperLists.by = map[string]helperList{}
+	}
+	helperLists.by[k.ID] = helperList{res, err != nil || len(res.Models) == 0, time.Now()}
+}
+
+func helperModels(k programs.Kind) (l helperList, read bool) {
+	if res, known := knownModels(k); known {
+		return helperList{res: res}, true
+	}
+	return lastHelperList(k)
+}
+
+func helperModel(l helperList, name string) (modellist.Model, bool) {
+	return catalogModel(listedModels{state: fetchDone, models: slices.Concat(l.res.Models, l.res.Unlisted)}, name)
+}
+
+func helperUsualEffort(program, model string) string {
+	l, _ := helperModels(programs.ByID(program))
+	m, _ := helperModel(l, model)
+	return m.DefaultEffort
+}
+
+func helperListOld(program string) string {
+	k := programs.ByID(program)
+	if l, _ := helperModels(k); l.res.Builtin {
+		return "Arbor could read only the model list built into " + k.Name + ", so it can't tell what the lead's model takes"
+	}
+	return ""
 }
 
 func helperFits(program, model, effort string) string {
 	k := programs.ByID(program)
-	res, known := knownModels(k)
-	if !known {
-		return ""
-	}
-	ms := listedFrom(k, res, nil)
-	if len(ms.models) == 0 {
-		return ""
-	}
-	if _, listed := catalogModel(ms, model); model != "" && !listed {
-		if ms.builtin {
-			return ""
-		}
-		return k.Name + " doesn't list the model " + common.CleanLine(model, 60)
-	}
-	levels, _, shown, _, ok := catalogLevels(k, ms, model)
-	if effort == "" || !ok {
+	l, read := helperModels(k)
+	switch {
+	case l.bad:
+		return "Arbor could not read " + k.Name + "'s model list, so it can't tell whether it works"
+	case !read || len(l.res.Models) == 0:
 		return ""
 	}
 	level := common.CleanLine(effort, 20)
+	if model == "" {
+		if effort != "" && slices.ContainsFunc(l.res.Models, func(m modellist.Model) bool { return !slices.Contains(modellist.Efforts(k, m), effort) }) {
+			return "not every model " + k.Name + " lists takes " + level + ", and it has no model set for " + k.Name
+		}
+		return ""
+	}
+	m, found := helperModel(l, model)
 	switch {
-	case shown != "" && !slices.Contains(levels, effort):
-		return common.CleanLine(shown, 40) + " doesn't take " + level
-	case shown == "" && slices.ContainsFunc(ms.models, func(lm modellist.Model) bool { return !slices.Contains(modellist.Efforts(k, lm), effort) }):
-		return "not every model " + k.Name + " lists takes " + level + ", and it has no model set for " + k.Name
+	case !found && l.res.Builtin:
+		return "the model list built into " + k.Name + ", the only one Arbor could read, doesn't have the model " + common.CleanLine(model, 60)
+	case !found:
+		return k.Name + " doesn't list the model " + common.CleanLine(model, 60)
+	case effort != "" && !slices.Contains(modellist.Efforts(k, m), effort):
+		return common.CleanLine(m.Shown(), 40) + " doesn't take " + level
 	}
 	return ""
 }

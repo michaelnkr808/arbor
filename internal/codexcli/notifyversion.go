@@ -120,9 +120,10 @@ var versionLine = regexp.MustCompile(`^codex-cli (0|[1-9][0-9]{0,5})\.(0|[1-9][0
 var VersionTimeout = 5 * time.Second
 
 type versionRead struct {
-	size int64
-	mod  time.Time
-	way  NotifyWay
+	size    int64
+	mod     time.Time
+	version [3]int
+	known   bool
 }
 
 var (
@@ -135,15 +136,26 @@ var (
 // run). The answer is kept per path while the file's size and modification
 // time stay the same; a run that fails or times out is not kept.
 func NotifyWayOf(program string) NotifyWay {
+	v, known := versionOf(program)
+	return notifyWayAt(v, known)
+}
+
+func AtLeast(program, release string) (yes, known bool) {
+	v, known := versionOf(program)
+	since, ok := versionIn("codex-cli " + release)
+	return known && ok && !versionAfter(since, v), known && ok
+}
+
+func versionOf(program string) (v [3]int, known bool) {
 	info, err := os.Stat(program)
 	if err != nil || !info.Mode().IsRegular() || !filepath.IsAbs(program) {
-		return NotifyUnknown
+		return v, false
 	}
 	versionsMu.Lock()
 	r, ok := versionsSeen[program]
 	versionsMu.Unlock()
 	if ok && r.size == info.Size() && r.mod.Equal(info.ModTime()) {
-		return r.way
+		return r.version, r.known
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), VersionTimeout)
 	defer cancel()
@@ -154,31 +166,36 @@ func NotifyWayOf(program string) NotifyWay {
 	cmd.WaitDelay = time.Second
 	ownGroup(cmd)
 	if cmd.Run() != nil {
-		return NotifyUnknown
+		return v, false
 	}
-	way := notifyWayOfVersion(out.String())
+	v, known = versionIn(out.String())
 	versionsMu.Lock()
-	versionsSeen[program] = versionRead{size: info.Size(), mod: info.ModTime(), way: way}
+	versionsSeen[program] = versionRead{size: info.Size(), mod: info.ModTime(), version: v, known: known}
 	versionsMu.Unlock()
-	return way
+	return v, known
 }
 
 // notifyWayOfVersion is NotifyWayOf for the text a --version printed.
-func notifyWayOfVersion(text string) NotifyWay {
+func notifyWayOfVersion(text string) NotifyWay { return notifyWayAt(versionIn(text)) }
+
+func versionIn(text string) (v [3]int, known bool) {
 	m := versionLine.FindStringSubmatch(text)
 	if m == nil {
-		return NotifyUnknown
+		return v, false
 	}
-	var v [3]int
 	for i := range v {
 		n, err := strconv.Atoi(m[i+1])
 		if err != nil {
-			return NotifyUnknown
+			return [3]int{}, false
 		}
 		v[i] = n
 	}
+	return v, v != [3]int{}
+}
+
+func notifyWayAt(v [3]int, known bool) NotifyWay {
 	switch {
-	case v == [3]int{}:
+	case !known:
 		return NotifyUnknown
 	case !versionAfter(v, lastPlainNotify):
 		return NotifyPlain

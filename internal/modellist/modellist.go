@@ -60,7 +60,8 @@ type Result struct {
 	At      time.Time
 	// Models are the listed models with what the program's catalog says of
 	// each, in Names' order; nil for a program whose list is names only.
-	Models []Model
+	Models   []Model
+	Unlisted []Model
 	// Builtin says the answer is the list built into the program (its row's
 	// Fallback), read because the program's own refreshed list failed: it
 	// may be out of date.
@@ -334,16 +335,21 @@ func (l *lister) waiting(id string) int {
 
 func copyResult(r Result) Result {
 	r.Names = slices.Clone(r.Names)
-	if r.Models != nil {
-		models := make([]Model, len(r.Models))
-		for i, m := range r.Models {
-			m.Efforts = slices.Clone(m.Efforts)
-			m.Variants = maps.Clone(m.Variants)
-			models[i] = m
-		}
-		r.Models = models
-	}
+	r.Models, r.Unlisted = copyModels(r.Models), copyModels(r.Unlisted)
 	return r
+}
+
+func copyModels(from []Model) []Model {
+	if from == nil {
+		return nil
+	}
+	models := make([]Model, len(from))
+	for i, m := range from {
+		m.Efforts = slices.Clone(m.Efforts)
+		m.Variants = maps.Clone(m.Variants)
+		models[i] = m
+	}
+	return models
 }
 
 func ctxError(ctx context.Context) error {
@@ -448,7 +454,11 @@ func (l *lister) read(ctx context.Context, timeout time.Duration, kind programs.
 	if len(names) == 0 {
 		return Result{Refused: refused}, ErrNoModels
 	}
-	return Result{Names: names, Models: models, Refused: refused, At: l.now()}, nil
+	res := Result{Names: names, Models: models, Refused: refused, At: l.now()}
+	if form.unlisted != nil {
+		res.Unlisted = form.unlisted(out)
+	}
+	return res, nil
 }
 
 var passedEnv = []string{

@@ -218,12 +218,16 @@ func (d *Desk) handOver(k programs.Kind, workers []workspace.HelperWorker, o Sta
 	case programs.HelpersPlugin:
 		given, err = d.pluginHelpers(give, workers, place)
 	case programs.HelpersFiles:
-		if given, err = fileHelpers(give, withFittingEffort(k, programPath, workers), place); err != nil {
+		files, set, left, why := d.helperDefaults(k, workers, o, programPath)
+		if why != nil {
+			return given, nil, why
+		}
+		if given, err = fileHelpers(give, files, place); err != nil {
 			break
 		}
-		if i := slices.IndexFunc(workers, inPlace); i >= 0 {
-			given, more, err = d.helperDefaults(k, workers[i], o, programPath, given)
-		}
+		given.workers = workers
+		given, more = giveDefaults(k, set, o, programPath, given)
+		more = append(left, more...)
 	case programs.HelpersSettings:
 		given = settingsHelpers(give, workers)
 		err = nil

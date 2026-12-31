@@ -27,7 +27,7 @@ func TestAWorkersModelAndEffortAreCheckedAgainstTheProgramsList(t *testing.T) {
 		"it does not":              {list, true, "gpt-b", "max", "GPT B doesn't take max"},
 		"no effort":                {list, true, "gpt-b", "", ""},
 		"not listed":               {list, true, "gpt-c", "", "doesn't list the model gpt-c"},
-		"not in the built-in list": {builtin, true, "gpt-c", "low", ""},
+		"not in the built-in list": {builtin, true, "gpt-c", "low", "doesn't have the model gpt-c"},
 		"no model, all take it":    {list, true, "", "high", ""},
 		"no model, one does not":   {list, true, "", "max", "not every model Codex lists takes max"},
 		"no list":                  {modellist.Result{}, false, "gpt-c", "max", ""},

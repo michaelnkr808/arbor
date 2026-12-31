@@ -233,6 +233,8 @@ func (l HelperLeft) Line(program string) string {
 		return "On " + name + ", " + l.Other + " takes the place of its own " + native + " instead, as it is made for " + name
 	case l.Own != "":
 		return "On " + name + in + ", Arbor hands over nothing as " + native + ": you have your own (" + l.Own + "), and yours is kept"
+	case slices.Contains(programs.ByID(program).HelperDefaults().Keys(), l.Native[0]):
+		return name + in + " leaves out " + native + " of your worker " + l.Worker + ": " + l.Why
 	default:
 		return name + in + " keeps its own " + native + ", not your worker " + l.Worker + ": " + l.Why
 	}

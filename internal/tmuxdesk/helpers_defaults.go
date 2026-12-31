@@ -1,6 +1,8 @@
 package tmuxdesk
 
 import (
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -9,29 +11,34 @@ import (
 	"github.com/michaelnkr808/arbor/internal/workspace"
 )
 
-var HelperFits func(program, model, effort string) (why string)
-
-var LoadHelperModels func(program string)
+var (
+	HelperFits        func(program, model, effort string) (why string)
+	HelperUsualEffort func(program, model string) (effort string)
+	HelperListOld     func(program string) (why string)
+	LoadHelperModels  func(program string)
+)
 
 type ownDefault struct{ path, value string }
 
 func takesDefaults(k programs.Kind, programPath string) (takes, older bool) {
-	if !k.HelperDefaults().Set() {
+	def := k.HelperDefaults()
+	if !def.Set() {
 		return false, false
 	}
-	way := notifyWayOf(programPath)
-	return way == codexcli.NotifyChain, way == codexcli.NotifyPlain
+	yes, known := codexcli.AtLeast(programPath, def.Since)
+	return yes, known && !yes
 }
 
 func (d *Desk) loadHelperModels(k programs.Kind, programPath string) {
 	if LoadHelperModels == nil {
 		return
 	}
-	if takes, _ := takesDefaults(k, programPath); !takes {
+	workers, left := HelpersFor(k.ID)
+	needs := func(h workspace.HelperWorker) bool { return inPlace(h) && h.Model+h.Effort != "" }
+	if !slices.ContainsFunc(workers, needs) && !slices.ContainsFunc(left, func(l workspace.HelperLeft) bool { return l.Spare != nil && needs(*l.Spare) }) {
 		return
 	}
-	workers, _ := HelpersFor(k.ID)
-	if slices.ContainsFunc(workers, func(h workspace.HelperWorker) bool { return inPlace(h) && h.Model+h.Effort != "" }) {
+	if takes, _ := takesDefaults(k, programPath); takes {
 		LoadHelperModels(k.ID)
 	}
 }
@@ -48,20 +55,14 @@ func helperMisfit(k programs.Kind, model string, efforts ...string) string {
 	return ""
 }
 
-func withFittingEffort(k programs.Kind, programPath string, workers []workspace.HelperWorker) []workspace.HelperWorker {
-	if takes, _ := takesDefaults(k, programPath); !takes {
-		return workers
+func usualEffort(k programs.Kind, model string) string {
+	if HelperUsualEffort == nil {
+		return ""
 	}
-	workers = slices.Clone(workers)
-	for i, h := range workers {
-		if inPlace(h) && h.Model != "" && h.Effort != "" && helperMisfit(k, h.Model, "") == "" && helperMisfit(k, h.Model, h.Effort) != "" {
-			workers[i].Effort = ""
-		}
-	}
-	return workers
+	return HelperUsualEffort(k.ID, model)
 }
 
-func ownDefaults(def programs.HelperDefaults, settings []ownFile) (map[string][]ownDefault, error) {
+func ownDefaults(settings []ownFile, keys ...string) (map[string][]ownDefault, error) {
 	own := map[string][]ownDefault{}
 	for _, f := range settings {
 		data, err := f.text()
@@ -72,7 +73,7 @@ func ownDefaults(def programs.HelperDefaults, settings []ownFile) (map[string][]
 		if err != nil {
 			return nil, cantTell(f.path, err)
 		}
-		for _, key := range def.Keys() {
+		for _, key := range keys {
 			if v := valueAt(doc, strings.Split(key, ".")); v != nil {
 				text, _ := v.(string)
 				own[key] = append(own[key], ownDefault{f.path, text})
@@ -112,78 +113,273 @@ func valuesOwn(own []ownDefault) []string {
 	return out
 }
 
-func (d *Desk) helperDefaults(k programs.Kind, h workspace.HelperWorker, o StartOptions, programPath string, given helpersGiven) (helpersGiven, []workspace.HelperLeft, error) {
-	def := k.HelperDefaults()
+func (d *Desk) leadModels(k programs.Kind, o StartOptions, settings []ownFile) ([]string, error) {
+	switch {
+	case o.Model != "":
+		return []string{o.Model}, nil
+	case o.Resume != "" || o.Fork != nil:
+		return nil, nil
+	}
+	s, key := k.SettingsFiles(), k.HelperDefaults().RunsModel
+	system, preferences := filepath.Join(systemRoot, s.System.On(runtime.GOOS)), preferencePaths(s.Preferences.Domain)
+	delivered := func(name string) bool {
+		return slices.ContainsFunc(s.Delivered.Files, func(form string) bool { ok, _ := filepath.Match(form, name); return ok })
+	}
+	var ranks [5][]ownFile
+	for _, f := range settings {
+		rank, dir, name := 2, filepath.Dir(f.path), filepath.Base(f.path)
+		switch {
+		case slices.Contains(preferences, f.path):
+			rank = 0
+		case slices.Contains(s.Managed, name):
+			rank = 1
+		case delivered(name):
+			rank = 3
+		case dir == system:
+			rank = 4
+		}
+		ranks[rank] = append(ranks[rank], f)
+	}
+	inOrder := slices.Concat(ranks[0], ranks[1], d.projectSettings(k, o), ranks[2], ranks[3], ranks[4])
+	usual := settingsHome(k, settingsSet(k, o))
+	var models []string
+	for _, f := range inOrder {
+		found, err := ownDefaults([]ownFile{f}, key)
+		if err != nil {
+			return nil, err
+		}
+		dir, name := filepath.Dir(f.path), filepath.Base(f.path)
+		for _, m := range found[key] {
+			if m.value != "" && !slices.Contains(models, m.value) {
+				models = append(models, m.value)
+			}
+			if slices.Contains(preferences, f.path) || dir == system || dir == usual && !slices.Contains(s.Managed, name) && !delivered(name) {
+				return models, nil
+			}
+		}
+	}
+	return append(models, ""), nil
+}
+
+type fileRole struct {
+	ownRole
+	worker int
+}
+
+func (r fileRole) said() string {
+	if r.path != "" {
+		return "your own helper in " + r.path
+	}
+	return "another worker of yours"
+}
+
+type defaultsGiven struct {
+	model, effort, prompt string
+	worker                workspace.HelperWorker
+}
+
+func (d *Desk) helperDefaults(k programs.Kind, workers []workspace.HelperWorker, o StartOptions, programPath string) (files []workspace.HelperWorker, set defaultsGiven, left []workspace.HelperLeft, err error) {
+	def, at := k.HelperDefaults(), slices.IndexFunc(workers, inPlace)
+	if at < 0 {
+		return workers, set, nil, nil
+	}
+	h := workers[at]
 	takes, older := takesDefaults(k, programPath)
 	if older {
-		return given, []workspace.HelperLeft{keptFor(h.Under(def.Keys()), "this "+k.Name+" is older than "+def.Since+", so a helper that is given the whole conversation stays a full copy of the agent that starts it")}, nil
+		return workers, set, []workspace.HelperLeft{keptFor(h.Under(def.Keys()), "this "+k.Name+" is older than "+def.Since+", so a helper that is given the whole conversation stays a full copy of the agent that starts it")}, nil
 	}
 	if !takes {
-		return given, nil, nil
+		return workers, set, nil, nil
 	}
 	_, settings := d.settingsAtHome(k, settingsSet(k, o), o.Dir)
-	own, err := ownDefaults(def, append(settings, d.projectSettings(k, o)...))
+	own, err := ownDefaults(append(slices.Clone(settings), d.projectSettings(k, o)...), def.Keys()...)
 	if err != nil {
-		return given, nil, err
+		return nil, set, nil, err
 	}
-	left := keptDefaults(h, def, own)
-	model, effort := h.Model, h.Effort
+	leads, err := d.leadModels(k, o, settings)
+	if err != nil {
+		return nil, set, nil, err
+	}
+	roles, err := d.fileRoles(k, o, workers)
+	if err != nil {
+		return nil, set, nil, err
+	}
+	left = keptDefaults(h, def, own)
+	set = defaultsGiven{h.Model, h.Effort, h.Prompt, h}
 	if len(own[def.Model]) > 0 {
-		model = ""
+		set.model = ""
 	}
 	if len(own[def.Effort]) > 0 {
-		effort = ""
+		set.effort = ""
+	}
+	if len(own[def.Prompt]) > 0 {
+		set.prompt = ""
 	}
 	leave := func(why string, keys ...string) {
 		l := leftOut(h, why)
 		l.Native = keys
 		left = append(left, l)
 	}
-	if model != "" {
-		if why := helperMisfit(k, model, append([]string{""}, valuesOwn(own[def.Effort])...)...); why != "" {
+	if set.model != "" {
+		if why := helperMisfit(k, set.model, append([]string{""}, valuesOwn(own[def.Effort])...)...); why != "" {
 			keys := []string{def.Model}
-			if effort != "" {
+			if set.effort != "" {
 				keys = append(keys, def.Effort)
 			}
 			leave(why, keys...)
-			model, effort = "", ""
+			set.model, set.effort = "", ""
 		}
 	}
-	if effort != "" {
-		runs := valuesOwn(own[def.Model])
-		switch {
-		case model != "":
-			runs = []string{model}
-		case len(runs) == 0:
-			runs = []string{o.Model}
+	for {
+		key, why := def.Effort, effortMisfit(k, set, valuesOwn(own[def.Model]), leads)
+		if why == "" {
+			key, why = rolesMisfit(k, set, roles, leads, len(own[def.Effort]) > 0)
 		}
-		for _, m := range runs {
-			if why := helperMisfit(k, m, effort); why != "" {
-				leave(why, def.Effort)
-				effort = ""
-				break
+		if why == "" {
+			break
+		}
+		leave(why, key)
+		if key == def.Model {
+			set.model = ""
+		} else {
+			set.effort = ""
+		}
+	}
+	files = slices.Clone(workers)
+	files[at].Model, files[at].Effort = set.model, set.effort
+	for _, r := range roles {
+		if _, why := roleMisfit(k, set, r, len(own[def.Effort]) > 0); why != "" {
+			files[r.worker].Model, files[r.worker].Effort, _ = wholeRole(k, r, leads)
+		}
+	}
+	return files, set, left, nil
+}
+
+func (d *Desk) fileRoles(k programs.Kind, o StartOptions, workers []workspace.HelperWorker) ([]fileRole, error) {
+	home, err := d.ownAtHome(k, o)
+	if err != nil {
+		return nil, err
+	}
+	here, err := d.ownInProject(k, o)
+	if err != nil {
+		return nil, err
+	}
+	var roles []fileRole
+	for _, r := range append(home.roles, here.roles...) {
+		roles = append(roles, fileRole{r, -1})
+	}
+	for i, h := range workers {
+		if !inPlace(h) {
+			roles = append(roles, fileRole{ownRole{model: h.Model, effort: h.Effort}, i})
+		}
+	}
+	return slices.DeleteFunc(roles, func(r fileRole) bool { return (r.model == "") == (r.effort == "") }), nil
+}
+
+func effortMisfit(k programs.Kind, set defaultsGiven, ownModels, leads []string) string {
+	runs, lead := leads, false
+	switch {
+	case set.effort == "":
+		return ""
+	case set.model != "":
+		runs = []string{set.model}
+	case len(ownModels) > 0:
+		runs = ownModels
+	case len(leads) == 0:
+		return "it has no model set for " + k.Name + ", and Arbor doesn't know which model this conversation runs on"
+	default:
+		lead = true
+		if HelperListOld != nil {
+			if why := HelperListOld(k.ID); why != "" {
+				return why
 			}
 		}
 	}
-	flag := k.Launch().Helpers.Flag
+	for _, m := range runs {
+		if why := helperMisfit(k, m, set.effort); why != "" {
+			if lead && m != "" {
+				why += ", and a helper runs on its lead's model here"
+			}
+			return why
+		}
+	}
+	return ""
+}
+
+func roleMisfit(k programs.Kind, set defaultsGiven, r fileRole, ownEffort bool) (key, why string) {
+	def := k.HelperDefaults()
+	if r.model == "" {
+		if set.model == "" {
+			return "", ""
+		}
+		if why = helperMisfit(k, set.model, r.effort); why != "" {
+			why += ", and " + r.said() + " sets that effort and no model"
+		}
+		return def.Model, why
+	}
+	key, effort := def.Effort, set.effort
+	if effort == "" {
+		if set.model == "" || ownEffort {
+			return "", ""
+		}
+		key, effort = def.Model, usualEffort(k, set.model)
+	}
+	if effort == "" {
+		return "", ""
+	}
+	if why = helperMisfit(k, r.model, effort); why != "" {
+		why += ", and " + r.said() + " sets that model and no effort"
+	}
+	return key, why
+}
+
+func rolesMisfit(k programs.Kind, set defaultsGiven, roles []fileRole, leads []string, ownEffort bool) (key, why string) {
+	for _, r := range roles {
+		if key, why = roleMisfit(k, set, r, ownEffort); why == "" {
+			continue
+		}
+		if _, _, ok := wholeRole(k, r, leads); !ok {
+			return key, why
+		}
+	}
+	return "", ""
+}
+
+func wholeRole(k programs.Kind, r fileRole, leads []string) (model, effort string, ok bool) {
+	model, effort = r.model, r.effort
+	if r.worker < 0 {
+		return model, effort, false
+	}
+	if model == "" && len(leads) == 1 {
+		model = leads[0]
+	}
+	if effort == "" {
+		effort = usualEffort(k, model)
+	}
+	return model, effort, model != "" && effort != "" && helperMisfit(k, model, effort) == ""
+}
+
+func giveDefaults(k programs.Kind, set defaultsGiven, o StartOptions, programPath string, given helpersGiven) (helpersGiven, []workspace.HelperLeft) {
+	def, flag := k.HelperDefaults(), k.Launch().Helpers.Flag
 	put := func(key, value string) helpersGiven {
 		next := given
 		next.args = append(slices.Clone(given.args), flag, key+"="+tomlText(value))
 		return next
 	}
-	if model != "" {
-		given = put(def.Model, model)
+	if set.model != "" {
+		given = put(def.Model, set.model)
 	}
-	if effort != "" {
-		given = put(def.Effort, effort)
+	if set.effort != "" {
+		given = put(def.Effort, set.effort)
 	}
-	if len(own[def.Prompt]) > 0 {
-		return given, left, nil
+	if set.prompt == "" {
+		return given, nil
 	}
-	next := put(def.Prompt, h.Prompt)
+	next := put(def.Prompt, set.prompt)
 	if o.giveHelpers(&next); !lineFits(o, programPath) {
-		leave(noRoomForIt+", so a helper that is given the whole conversation keeps the prompt of the agent that starts it", def.Prompt)
-		return given, left, nil
+		l := leftOut(set.worker, noRoomForIt+", so a helper that is given the whole conversation keeps the prompt of the agent that starts it")
+		l.Native = []string{def.Prompt}
+		return given, []workspace.HelperLeft{l}
 	}
-	return next, left, nil
+	return next, nil
 }

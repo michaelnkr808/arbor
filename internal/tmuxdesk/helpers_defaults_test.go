@@ -301,7 +301,7 @@ func TestAModelOrEffortCodexWouldRefuseIsLeftOutAndSaid(t *testing.T) {
 			}
 			wantSettings(t, codexStart(t, d, StartOptions{Model: c.lead}), want)
 			notes := strings.Join(TakeHelperNotes(), "\n")
-			if said := strings.Contains(notes, "Codex keeps its own "+c.left+", not your worker Mine: no fit"); said != (c.left != "") || strings.Contains(notes, "no fit") != said {
+			if said := strings.Contains(notes, "Codex leaves out "+c.left+" of your worker Mine: no fit"); said != (c.left != "") || strings.Contains(notes, "no fit") != said {
 				t.Errorf("notes %q", notes)
 			}
 			if page := pageOf(d); c.lead == "" && strings.Contains(page, "no fit") != (c.left != "") {

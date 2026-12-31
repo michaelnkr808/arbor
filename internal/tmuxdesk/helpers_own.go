@@ -385,24 +385,51 @@ func agentName(path string) (string, error) {
 	return claudeagents.DeclaredName(string(data))
 }
 
-func ownAgents(k programs.Kind, settings []ownFile, folders []string) (map[string]string, error) {
-	from, seen := k.Launch().Helpers, map[string]bool{}
-	own := map[string]string{}
+type ownHelpers struct {
+	names map[string]string
+	roles []ownRole
+}
+
+type ownRole struct{ path, model, effort string }
+
+func roleAt(def programs.HelperDefaults, path string) (ownRole, error) {
+	r := ownRole{path: path}
+	data, err := ownFile{path: path}.text()
+	if err != nil {
+		return r, err
+	}
+	doc, err := settingsDoc(data)
+	r.model, _ = doc[def.RunsModel].(string)
+	r.effort, _ = doc[def.RunsEffort].(string)
+	return r, err
+}
+
+func ownAgents(k programs.Kind, settings []ownFile, folders []string) (ownHelpers, error) {
+	from, seen, def := k.Launch().Helpers, map[string]bool{}, k.HelperDefaults()
+	own := ownHelpers{names: map[string]string{}}
 	take := func(path string, names ...string) {
 		for _, n := range names {
-			if slices.Contains(from.Native, n) && own[n] == "" {
-				own[n] = path
+			if slices.Contains(from.Native, n) && own.names[n] == "" {
+				own.names[n] = path
 			}
 		}
+	}
+	takeRole := func(path string) error {
+		if !def.Set() || filepath.Ext(path) == ".md" {
+			return nil
+		}
+		r, err := roleAt(def, path)
+		own.roles = append(own.roles, r)
+		return err
 	}
 	for _, f := range settings {
 		data, err := f.text()
 		if err != nil {
-			return nil, cantTell(f.path, err)
+			return own, cantTell(f.path, err)
 		}
 		agents, err := agentsUnder(data, from.Own.Keys)
 		if err != nil {
-			return nil, cantTell(f.path, err)
+			return own, cantTell(f.path, err)
 		}
 		names := sortedKeys(agents)
 		take(f.path, names...)
@@ -419,8 +446,11 @@ func ownAgents(k programs.Kind, settings []ownFile, folders []string) (map[strin
 			if err == nil {
 				name, err = agentName(path)
 			}
+			if err == nil {
+				err = takeRole(path)
+			}
 			if err != nil {
-				return nil, cantTell(path, err)
+				return own, cantTell(path, err)
 			}
 			take(path, name)
 		}
@@ -432,13 +462,16 @@ func ownAgents(k programs.Kind, settings []ownFile, folders []string) (map[strin
 		seen[dir] = true
 		files, err := agentFiles(dir)
 		if err != nil {
-			return nil, err
+			return own, err
 		}
 		for _, f := range files {
 			path := filepath.Join(dir, f)
 			name, err := agentName(path)
+			if err == nil {
+				err = takeRole(path)
+			}
 			if err != nil {
-				return nil, cantTell(path, err)
+				return own, cantTell(path, err)
 			}
 			if name == "" && from.Own.FileNames {
 				name = filepath.ToSlash(strings.TrimSuffix(f, filepath.Ext(f)))
@@ -459,7 +492,7 @@ func (d *Desk) settingsAtHome(k programs.Kind, set, dir string) (homes []string,
 	return homes, settings
 }
 
-func (d *Desk) ownAtHome(k programs.Kind, o StartOptions) (map[string]string, error) {
+func (d *Desk) ownAtHome(k programs.Kind, o StartOptions) (ownHelpers, error) {
 	own, name, set := k.Launch().Helpers.Own, k.Launch().ConfigDirEnv, settingsSet(k, o)
 	home, _ := os.UserHomeDir()
 	at := k.SettingsFolderNamed(home, set)
@@ -470,10 +503,10 @@ func (d *Desk) ownAtHome(k programs.Kind, o StartOptions) (map[string]string, er
 		}
 	}
 	if set != "" && !filepath.IsAbs(at) {
-		return nil, cantTell(name+"="+set, errNotFull)
+		return ownHelpers{}, cantTell(name+"="+set, errNotFull)
 	}
 	if len(settingsHomes(k, set)) == 0 {
-		return nil, cantTell(k.Name+"'s settings folder", errors.New("your home folder is not known"))
+		return ownHelpers{}, cantTell(k.Name+"'s settings folder", errors.New("your home folder is not known"))
 	}
 	homes, settings := d.settingsAtHome(k, set, o.Dir)
 	folders := eachIn(homes, own.Folders)
@@ -496,7 +529,7 @@ func fullPaths(from string, paths []string) []string {
 	return out
 }
 
-func (d *Desk) ownInProject(k programs.Kind, o StartOptions) (map[string]string, error) {
+func (d *Desk) ownInProject(k programs.Kind, o StartOptions) (ownHelpers, error) {
 	own := k.Launch().Helpers.Own
 	var settings []ownFile
 	if len(own.Keys) > 0 {
@@ -508,7 +541,7 @@ func (d *Desk) ownInProject(k programs.Kind, o StartOptions) (map[string]string,
 		root := up[len(up)-1]
 		main, err := mainCheckout(root)
 		if err != nil {
-			return nil, err
+			return ownHelpers{}, err
 		}
 		if main != "" {
 			lists = append(lists, eachIn([]string{main}, own.DirFiles)...)
@@ -522,7 +555,7 @@ func (d *Desk) ownInProject(k programs.Kind, o StartOptions) (map[string]string,
 	for _, list := range lists {
 		added, err := foldersListed(list, own.DirKeys)
 		if err != nil {
-			return nil, cantTell(list, err)
+			return ownHelpers{}, cantTell(list, err)
 		}
 		folders = append(folders, eachIn(fullPaths(o.Dir, added), own.Projects)...)
 	}
@@ -605,7 +638,7 @@ func (d *Desk) withoutOwn(k programs.Kind, o StartOptions, workers []workspace.H
 			continue
 		}
 		own, err := d.ownAtHome(k, o)
-		var here map[string]string
+		var here ownHelpers
 		if err == nil {
 			here, err = d.ownInProject(k, o)
 		}
@@ -617,9 +650,9 @@ func (d *Desk) withoutOwn(k programs.Kind, o StartOptions, workers []workspace.H
 		by := map[string][]string{}
 		var paths []string
 		for _, n := range h.Native {
-			path := own[n]
+			path := own.names[n]
 			if path == "" {
-				path = here[n]
+				path = here.names[n]
 			}
 			if path == "" {
 				free = append(free, n)
@@ -646,7 +679,11 @@ func keptFor(h workspace.HelperWorker, why string) workspace.HelperLeft {
 	return workspace.HelperLeft{File: h.File, Worker: h.Worker, Why: why, Native: h.Native}
 }
 
-func (d *Desk) keptInProjects(k programs.Kind, h workspace.HelperWorker, dirs []string) []workspace.HelperLeft {
+func (d *Desk) keptInProjects(k programs.Kind, h workspace.HelperWorker, workers []workspace.HelperWorker, programPath string, dirs []string) []workspace.HelperLeft {
+	if len(dirs) == 0 {
+		return nil
+	}
+	_, _, everywhere, _ := d.helperDefaults(k, workers, StartOptions{Program: k.Program}, programPath)
 	var left []workspace.HelperLeft
 	said := map[string]bool{}
 	for _, dir := range dirs {
@@ -658,20 +695,18 @@ func (d *Desk) keptInProjects(k programs.Kind, h workspace.HelperWorker, dirs []
 			continue
 		}
 		for _, n := range h.Native {
-			if own[n] == "" || said[n+"\n"+own[n]] {
+			path := own.names[n]
+			if path == "" || said[n+"\n"+path] {
 				continue
 			}
-			said[n+"\n"+own[n]] = true
+			said[n+"\n"+path] = true
 			l := keptFor(h.Under([]string{n}), "")
-			l.Own, l.In = own[n], dir
+			l.Own, l.In = path, dir
 			left = append(left, l)
 		}
-		if def := k.HelperDefaults(); def.Set() {
-			set, err := ownDefaults(def, d.projectSettings(k, StartOptions{Program: k.Program, Dir: dir}))
-			if err != nil {
-				continue
-			}
-			for _, l := range keptDefaults(h, def, set) {
+		_, _, here, _ := d.helperDefaults(k, workers, StartOptions{Program: k.Program, Dir: dir}, programPath)
+		for _, l := range here {
+			if !slices.ContainsFunc(everywhere, func(e workspace.HelperLeft) bool { return sameLeft(e, l) }) {
 				l.In = dir
 				left = append(left, l)
 			}

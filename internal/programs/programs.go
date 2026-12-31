@@ -266,7 +266,10 @@ type Kind struct {
 	copyWorktree   CopyWorktree
 }
 
-type HelperDefaults struct{ Prompt, Model, Effort, Since string }
+type HelperDefaults struct {
+	Prompt, Model, Effort, Since string
+	RunsModel, RunsEffort        string
+}
 
 func (h HelperDefaults) Set() bool { return h.Prompt != "" }
 
@@ -555,7 +558,7 @@ var codex = Kind{
 		Helpers: HelperGive{Way: HelpersFiles, Flag: "-c", Key: "agents", Prefix: "arbor-",
 			Native: []string{"default", "worker"},
 			Advice: "Give each one files of its own. Leave fork_turns at \"none\" unless the work needs this whole conversation.",
-			Copies: "a helper that is given the whole conversation (fork_turns \"all\") gets this worker's prompt, model and effort too, from Codex 0.175.0 on; on an older one it stays a full copy of the agent that starts it, and on a model that uses Codex's first helper system (gpt-5.6-luna) it keeps that agent's prompt and takes only the model and effort",
+			Copies: "a helper that is given the whole conversation (fork_turns \"all\") gets what Arbor hands over of this worker's prompt, model and effort, from Codex 0.175.0 on; on an older one it stays a full copy of the agent that starts it. On a model that uses Codex's first helper system it keeps that agent's prompt: that is every model that does not ask for the second one (gpt-5.5 and gpt-5.6-luna, for example, and those of a provider of your own), unless multi_agent_v2 is on in your Codex settings",
 			Own:    OwnHelpers{Folders: []string{"agents"}, Projects: []string{".codex/agents"}, Above: AboveToRepo, Keys: []string{"agents"}, FileKey: "config_file"}},
 		SkipFlag:        "--dangerously-bypass-approvals-and-sandbox",
 		SandboxFlag:     "--sandbox",
@@ -583,6 +586,9 @@ var codex = Kind{
 		Model:  "agents.default_subagent_model",
 		Effort: "agents.default_subagent_reasoning_effort",
 		Since:  "0.175.0",
+
+		RunsModel:  "model",
+		RunsEffort: "model_reasoning_effort",
 	},
 }
 
