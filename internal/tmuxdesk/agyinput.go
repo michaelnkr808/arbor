@@ -16,6 +16,7 @@ const (
 	// AntigravityAskingWhy is why a reply to an Antigravity agent that asks
 	// something is refused: Arbor never answers its questions by typing.
 	AntigravityAskingWhy = "It's asking a question; answer it in its pane"
+	antigravityNoBoxWhy  = "Antigravity is not showing its input box"
 )
 
 // antigravityPlaceholder is the hint Antigravity shows in its empty box: the
@@ -141,10 +142,10 @@ func AntigravityReadiness(screen string) (NotReady, string) {
 	case len(lines) > 0 && strings.HasPrefix(lines[len(lines)-1], antigravityBusyMark):
 		return NotReadyWorking, WorkingWhy + WorkingAdvice
 	case !antigravityAtBox(lines):
-		return NotReadyNoInput, "Antigravity is not showing its input box"
+		return NotReadyNoInput, antigravityNoBoxWhy
 	}
 	if _, top, found := antigravityBox(lines); !found || !top {
-		return NotReadyNoInput, "Antigravity is not showing its input box"
+		return NotReadyNoInput, antigravityNoBoxWhy
 	}
 	return Ready, ""
 }

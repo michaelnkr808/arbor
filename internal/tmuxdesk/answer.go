@@ -856,7 +856,18 @@ const (
 	AskingAdvice  = "; press a number, or show it with Enter and answer there"
 	WorkingWhy    = "It's working"
 	WorkingAdvice = "; wait until it is idle, or show it with Enter"
+
+	claudeNoInputWhy = "Claude is not showing its input line"
+	codexNoInputWhy  = "Codex is not showing its input line"
 )
+
+func ReadinessDetail(why string) string {
+	switch why {
+	case claudeNoInputWhy, codexNoInputWhy, openCodeNoBox, openCodeNotIdleBox, openCodeUnreadBox, GrokUnreadWhy, antigravityNoBoxWhy, MuseNoBoxWhy:
+		return ""
+	}
+	return why
+}
 
 // ReplyReadiness is ReplyReady with the reason as a value: Ready when the
 // agent is at rest at its input line, else why not, and the words.
@@ -1024,7 +1035,7 @@ func replyReadinessIn(screen, program string, window, codexWindow int) (NotReady
 		if composerVisibleIn(screen, codexWindow) {
 			return Ready, ""
 		}
-		return NotReadyNoInput, "Codex is not showing its input line"
+		return NotReadyNoInput, codexNoInputWhy
 	}
 	composer := false
 	for i, line := range tail {
@@ -1038,7 +1049,7 @@ func replyReadinessIn(screen, program string, window, codexWindow int) (NotReady
 		}
 	}
 	if !composer {
-		return NotReadyNoInput, "Claude is not showing its input line"
+		return NotReadyNoInput, claudeNoInputWhy
 	}
 	return Ready, ""
 }

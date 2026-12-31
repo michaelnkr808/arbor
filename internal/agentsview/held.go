@@ -979,8 +979,8 @@ func (m *State) sendHeld(key string, e workspace.HeldMessage, t answerTarget, ag
 			return res
 		default:
 			res.wait = "waiting: " + name + " is not at its input line"
-			if why != "" {
-				res.wait += " (" + common.CleanLine(why, 120) + ")"
+			if detail := tmuxdesk.ReadinessDetail(why); detail != "" {
+				res.wait += " (" + common.CleanLine(detail, 120) + ")"
 			}
 			return res
 		}
