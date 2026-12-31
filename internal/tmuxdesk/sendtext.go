@@ -244,18 +244,10 @@ func (d *Desk) SendFirstMessage(ctx context.Context, session, text string, wait 
 			if err != nil {
 				return err
 			}
-			at, err := d.readerNow(ctx, target, k, pid)
-			if err != nil {
+			if pid, err = d.firstReader(ctx, target, k, pid, name); err != nil {
 				return err
-			} else if at.pid <= 1 && at.unread {
-				return ErrProcessUnread
 			}
-			if own, err := d.mayBePanesOwn(ctx, pane, at.pid); err != nil {
-				return err
-			} else if own {
-				return d.typeUnguarded(ctx, pane, text)
-			}
-			return d.typeGuarded(ctx, target, k, at.pid, name, text)
+			return d.typeGuarded(ctx, target, k, pid, name, text)
 		}
 		if !time.Now().Before(deadline) {
 			return refused
@@ -266,23 +258,25 @@ func (d *Desk) SendFirstMessage(ctx context.Context, session, text string, wait 
 	}
 }
 
-func (d *Desk) mayBePanesOwn(ctx context.Context, pane string, pid int) (bool, error) {
-	if pid <= 1 {
-		return true, nil
+func (d *Desk) firstReader(ctx context.Context, t Target, k programs.Kind, pid int, name string) (int, error) {
+	at, err := d.readerNow(ctx, t, k, pid)
+	if err != nil || at.pid > 1 {
+		return at.pid, err
 	}
-	own, err := d.PanePID(ctx, pane)
-	return own == pid, err
+	if at.unread {
+		return 0, ErrProcessUnread
+	}
+	own, err := d.PanePID(ctx, t.PaneID)
+	switch {
+	case err != nil && !errors.Is(err, errNoPaneProcess):
+		return 0, err
+	case name != k.Process():
+		return 0, ErrAgentNotTold
+	}
+	return own, nil
 }
 
-func (d *Desk) typeUnguarded(ctx context.Context, pane, text string) error {
-	if err := beforePaste(ctx); err != nil {
-		return err
-	}
-	if err := d.SendText(ctx, pane, text); err != nil {
-		return pasteTried{err}
-	}
-	return nil
-}
+var ErrAgentNotTold error = closerCause{"Arbor can't tell which process in the pane is the agent; nothing was typed", ErrProcessUnread}
 
 var ErrNotAtRest = errors.New("the agent is not idle at an empty input box; nothing was typed")
 
@@ -369,6 +363,9 @@ func (d *Desk) TypeFirstMessage(ctx context.Context, t Target, text string) erro
 }
 
 func (d *Desk) typeGuarded(ctx context.Context, t Target, k programs.Kind, pid int, name, text string) error {
+	if pid <= 1 && !safeName.MatchString(name) {
+		return ErrAgentNotTold
+	}
 	if err := beforePaste(ctx); err != nil {
 		return err
 	}

@@ -95,8 +95,8 @@ func TestSendFirstMessageDropsHiddenCharsKeepsNewlinesAsSpaces(t *testing.T) {
 		t.Fatal(err)
 	}
 	cs := calls(t, log)
-	want := []string{"send-keys", "-t", "%7", "-l", "--", "Be the lead. Next line two three"}
-	if got := cs[len(cs)-2]; !reflect.DeepEqual(got, want) {
+	want := "Be the lead. Next line two three"
+	if got := cs[len(cs)-3]; !pastedInto(got, "%7", want) {
 		t.Errorf("typed call = %q, want %q", got, want)
 	}
 }
@@ -159,7 +159,7 @@ func TestSendFirstMessageSentWhenComposerShows(t *testing.T) {
 	if len(cs) < 4 {
 		t.Fatalf("calls = %q", cs)
 	}
-	if got, want := cs[len(cs)-2], []string{"send-keys", "-t", "%7", "-l", "--", "Be the lead."}; !reflect.DeepEqual(got, want) {
+	if got, want := cs[len(cs)-3], "Be the lead."; !pastedInto(got, "%7", want) {
 		t.Errorf("typed call = %q, want %q", got, want)
 	}
 	if got, want := cs[len(cs)-1], []string{"send-keys", "-t", "%7", "Enter"}; !reflect.DeepEqual(got, want) {
