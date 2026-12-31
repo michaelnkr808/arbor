@@ -8,9 +8,9 @@ import (
 func TestAppendHistoryOnceSkipsALineAnotherWindowWrote(t *testing.T) {
 	home := t.TempDir()
 	a, b := Open(home), Open(home)
-	started := time.Now().Add(-time.Hour).Round(0)
+	started := time.Date(2026, 3, 11, 11, 0, 0, 0, time.Local)
 	seen := started.Add(time.Minute)
-	end := HistoryRecord{Name: "duo", Conversation: "c1", Started: started, Ended: time.Now().Round(0), HowItEnded: EndedFinished}
+	end := HistoryRecord{Name: "duo", Conversation: "c1", Started: started, Ended: started.Add(time.Hour), HowItEnded: EndedFinished}
 	if ok, err := a.AppendHistoryOnce(end, seen); err != nil || !ok {
 		t.Fatalf("first window: written %v, %v", ok, err)
 	}
