@@ -426,14 +426,19 @@ func (m *State) addCodexRows(byGroup map[string][]Row, names map[string]string, 
 func (m *State) basicDetail(row Row) ui.ClaudeDetail {
 	k := programs.ByRuntime(row.Runtime)
 	d := ui.ClaudeDetail{Name: row.Name, Project: m.codexProjectName(row.TmuxName), State: row.State}
-	switch limit := m.LimitWords(row); {
-	case limit != "":
-		d.Reason = limit
-	case row.NeedsYou() && row.Asks != "":
-		d.Reason = "It asks \"" + row.Asks + "\"; answer it in its pane"
-	}
+	d.Reason = m.AskingWords(row)
 	d.Hint = k.Article() + " " + k.Name + " agent" + m.identityWords(row) + ". " + k.SupportNote() + ". " + k.StartNote + m.tmuxHint()
 	return d
+}
+
+func (m *State) AskingWords(row Row) string {
+	if limit := m.LimitWords(row); limit != "" {
+		return limit
+	}
+	if !row.NeedsYou() || row.Asks == "" {
+		return ""
+	}
+	return "It asks \"" + row.Asks + "\"; answer it in its pane"
 }
 
 func (m *State) LimitWords(row Row) string {

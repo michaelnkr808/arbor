@@ -86,8 +86,8 @@ func (m *Model) oneDetailRaw() *ui.OneDetail {
 	}
 	if ok && row.Remote == nil && oneIsAgent(row) && row.NodeID == "" && programs.ByRuntime(row.Runtime).Limited() {
 		note := limitedNote(programs.ByRuntime(row.Runtime), m.agents.IdentityOf(row))
-		if row.NeedsYou() && row.Asks != "" {
-			note += " It asks \"" + row.Asks + "\". Answer it in its pane."
+		if words := m.agents.AskingWords(row); words != "" {
+			note += " " + words + "."
 		}
 		return &ui.OneDetail{Name: row.Name, Model: row.ShownModel, Usage: m.agents.UsageOf(row.Key), Note: note}
 	}

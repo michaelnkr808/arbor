@@ -169,6 +169,9 @@ func (m *State) AskOf(row Row) (words string, q tmuxdesk.Question) {
 	case row.Asks != "" && screenAsks[programs.ByRuntime(row.Runtime).ID] == nil:
 		return row.Asks, q
 	}
+	if limit := m.LimitWords(row); limit != "" {
+		return limit, q
+	}
 	return WaitsInPane, q
 }
 
