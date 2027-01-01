@@ -137,42 +137,34 @@ func orderName(name string) string { return "name:" + pipeline.NameKey(common.Cl
 
 func (m *State) orderNames(rows []Row) map[string][]string {
 	out := map[string][]string{}
-	first := map[string]bool{}
+	shown, held := map[string]bool{}, map[string]int{}
 	for _, r := range rows {
 		if r.Key == "" {
 			continue
 		}
-		if r.Worker {
-			out[r.Key] = []string{orderName(r.Name)}
-			continue
-		}
-		id := m.rowAgent(r)
-		names := []string{r.Name, r.TmuxName, id.name}
-		if r.NodeID != "" {
+		names := []string{r.Name}
+		if !r.Worker {
+			id := m.rowAgent(r)
 			names = []string{id.name, r.Name}
-		}
-		if t := m.treeOf(id.project); t != nil && id.node != "" {
-			if n := t.Get(id.node); n != nil {
-				names = append(names, n.Title)
+			if t := m.treeOf(id.project); t != nil && id.node != "" {
+				if n := t.Get(id.node); n != nil {
+					names = append(names, n.Title)
+				}
 			}
 		}
 		for _, n := range names {
 			if k := orderName(n); strings.TrimSpace(n) != "" && !slices.Contains(out[r.Key], k) {
 				out[r.Key] = append(out[r.Key], k)
+				held[k]++
 			}
 		}
-		if len(out[r.Key]) > 0 {
-			first[out[r.Key][0]] = true
-		}
+		shown[orderName(r.Name)] = true
 	}
-	for key, names := range out {
-		kept := names[:1]
-		for _, n := range names[1:] {
-			if !first[n] {
-				kept = append(kept, n)
-			}
-		}
-		out[key] = kept
+	for _, r := range rows {
+		own := orderName(r.Name)
+		out[r.Key] = slices.DeleteFunc(out[r.Key], func(k string) bool {
+			return k != own && (shown[k] || held[k] > 1)
+		})
 	}
 	return out
 }

@@ -351,11 +351,9 @@ func (m *Model) pipelineRows(t pipeline.Team) []agentsview.OrderRow {
 		if !pipeline.Swappable(n) {
 			continue
 		}
-		names := []string{pipelineLayoutKey(n)}
-		for _, k := range known[n.ID] {
-			if k != names[0] {
-				names = append(names, k)
-			}
+		names := slices.Clone(known[n.ID])
+		if k := pipelineLayoutKey(n); !slices.Contains(names, k) {
+			names = append(names, k)
 		}
 		out = append(out, agentsview.OrderRow{Key: n.ID, Name: n.Name, Names: names})
 	}

@@ -98,3 +98,29 @@ func TestADamagedOrderFileIsSaidOnceAndReadsAsTheAutomaticOrder(t *testing.T) {
 		t.Errorf("said again: %q", h.notice)
 	}
 }
+
+func TestARenamedAgentKeepsItsPlaceWhenARestartTakesTheNameBack(t *testing.T) {
+	s, _, a, _ := newState(t)
+	row := func(name, tmux string) Row {
+		r := Row{Key: "row:" + tmux, TmuxName: tmux, ProjectID: a.ID}
+		r.Name = name
+		return r
+	}
+	rows := []Row{row("first", "first"), row("owner's word", "planner")}
+	names := s.orderNames(rows)
+	s.AgentOrderSaved(a.ID, []string{names["row:planner"][0], names["row:first"][0]})
+	for _, name := range []string{"owner's word", "planner"} {
+		rows = []Row{row("first", "first"), row(name, "planner")}
+		s.sortDesk(rows)
+		if got := namesOf(rows); !slices.Equal(got, []string{name, "first"}) {
+			t.Errorf("called %q: %v", name, got)
+		}
+	}
+	shared := []Row{row("one", "same"), row("two", "same")}
+	shared[1].Key = "row:other"
+	for key, got := range s.orderNames(shared) {
+		if slices.Contains(got, "name:same") || len(got) != 1 {
+			t.Errorf("two agents in one tmux session: %s is kept as %v", key, got)
+		}
+	}
+}
