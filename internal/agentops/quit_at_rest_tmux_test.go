@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/michaelnkr808/arbor/internal/programs"
+	"github.com/michaelnkr808/arbor/internal/testkit"
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
 )
 
@@ -141,9 +142,7 @@ esac
 exec '%[4]s' "$@"
 `, dir, nth, do, h.tmuxBin)
 	wrapper := filepath.Join(dir, "tmux")
-	if err := os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
-		h.t.Fatal(err)
-	}
+	testkit.WriteScript(h.t, wrapper, script)
 	h.d.TmuxBin = wrapper
 	h.t.Cleanup(func() {
 		if data, _ := os.ReadFile(filepath.Join(dir, "keys")); strings.Count(string(data), "key") < nth {
