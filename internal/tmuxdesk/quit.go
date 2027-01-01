@@ -479,6 +479,10 @@ func (d *Desk) quitCheck(ctx context.Context, pane string, q programs.Quit) (str
 	return r.ready(seen), true
 }
 
+func StopClears(k programs.Kind, notIdle string) bool {
+	return notIdle != "" && notIdle == quitReaderOf(k.Quit()).card.why
+}
+
 func (d *Desk) quitPastCard(ctx context.Context, aim quitAim, g agentGuard, q programs.Quit) (string, bool) {
 	card := quitReaderOf(q).card
 	why, ok := d.quitCheck(ctx, aim.pane, q)

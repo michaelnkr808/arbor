@@ -233,6 +233,7 @@ func (m *State) planRestart(rows []RestartRow, withoutCommands ...bool) *restart
 		if k := programs.ByRuntime(r.Runtime); !r.Worker && !r.NodeRow && k.Allows(programs.Restart) && !k.Learns(programs.ConversationListed) {
 			r, convWhy = m.restartConversation(r)
 		}
+		clears := tmuxdesk.StopClears(programs.ByRuntime(r.Runtime), r.NotIdle)
 		switch k := programs.ByRuntime(r.Runtime); {
 		case r.Worker:
 			run.Workers++
@@ -260,13 +261,15 @@ func (m *State) planRestart(rows []RestartRow, withoutCommands ...bool) *restart
 			skip(r, "has not finished starting; Enter opens it to see why")
 		case r.State == "working":
 			skip(r, RestartWorking)
-		case r.NotIdle != "":
+		case clears && r.Ends:
+			skip(r, r.NotIdle+"; if you changed your login or plan, :restart "+common.CleanLine(r.Name, 30)+" first, or wait until the limit resets")
+		case r.NotIdle != "" && !clears:
 			skip(r, r.NotIdle)
-		case r.State == "needs-you":
+		case r.State == "needs-you" && !clears:
 			skip(r, "waiting for you")
 		case r.State == "" && !k.Learns(programs.ConversationNamed):
 			skip(r, "not idle as far as Arbor can tell: it has not read its screen as idle yet")
-		case r.State != "idle" && r.State != "":
+		case r.State != "idle" && r.State != "" && !clears:
 			skip(r, "not idle ("+common.CleanLine(r.State, 30)+")")
 		case restartCrewWhy(r) != "":
 			skip(r, restartCrewWhy(r))
@@ -812,6 +815,9 @@ func (m *State) restartView() string {
 			mark = " [not started by Arbor]"
 		}
 		status, wayOut := "", it.Left.WayOut(common.CleanLine(it.Row.Name, 40))
+		if tmuxdesk.StopClears(programs.ByRuntime(it.Row.Runtime), it.Row.NotIdle) {
+			status = "; its usage limit notice will be dismissed"
+		}
 		if working {
 			status, wayOut = "  "+run.status(i), ""
 		}
