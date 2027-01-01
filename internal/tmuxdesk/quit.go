@@ -179,7 +179,7 @@ func (d *Desk) quitOnce(ctx context.Context, aim quitAim, q programs.Quit) (Quit
 		}
 	}
 	g := d.quitGuard(ctx, aim, q)
-	why, ok := d.quitCheck(ctx, pane, q)
+	why, ok := d.quitPastCard(ctx, aim, g, q)
 	if !ok {
 		if why := d.quitPane(ctx, name, pane, pid); why != "" {
 			return notTyped(why)
@@ -330,6 +330,16 @@ func findQuitRow(r quitReader, s quitSeen, q programs.Quit) (quitRow, bool) {
 	if !ok {
 		return quitRow{}, false
 	}
+	looks := regexp.MustCompile(rowPattern(line, open))
+	for _, above := range s.rows()[:at] {
+		if looks.MatchString(strings.TrimRight(above, " \t")) {
+			return quitRow{twice: true}, true
+		}
+	}
+	return quitRow{same: sameRow(line, at, open)}, true
+}
+
+func rowPattern(line string, open bool) string {
 	var b strings.Builder
 	b.WriteByte('^')
 	for _, c := range line {
@@ -341,13 +351,11 @@ func findQuitRow(r quitReader, s quitSeen, q programs.Quit) (quitRow, bool) {
 	if !open {
 		b.WriteByte('$')
 	}
-	looks := regexp.MustCompile(b.String())
-	for _, above := range s.rows()[:at] {
-		if looks.MatchString(strings.TrimRight(above, " \t")) {
-			return quitRow{twice: true}, true
-		}
-	}
-	return quitRow{same: fmt.Sprintf("#{==:#{C/r:%s},%d}", b.String(), at+1)}, true
+	return b.String()
+}
+
+func sameRow(line string, at int, open bool) string {
+	return fmt.Sprintf("#{==:#{C/r:%s},%d}", rowPattern(line, open), at+1)
 }
 
 func (s quitSeen) rows() []string {
@@ -410,6 +418,12 @@ type quitReader struct {
 	picked func(quitSeen, programs.Quit) bool
 	typed  func(quitSeen) (string, bool)
 	last   func(quitSeen, programs.Quit) (line string, at int, open, ok bool)
+	card   quitCard
+}
+
+type quitCard struct {
+	why, inWay, key string
+	row             func(quitSeen) (quitRow, bool)
 }
 
 func quitReaderOf(q programs.Quit) quitReader {
@@ -434,7 +448,8 @@ func quitReaderOf(q programs.Quit) quitReader {
 			last:   lastQuitRow(museBoxEnd),
 		}
 	case k.IsGrok():
-		return quitReader{ready: ready, picked: picked, typed: func(s quitSeen) (string, bool) { return GrokInputText(s.screen) }, last: lastQuitRow(grokBoxEnd)}
+		return quitReader{ready: ready, picked: picked, typed: func(s quitSeen) (string, bool) { return GrokInputText(s.screen) }, last: lastQuitRow(grokBoxEnd),
+			card: quitCard{why: GrokLimitWhy, inWay: grokLimitInWay, key: grokLimitKey, row: grokLimitRow}}
 	case k.IsAntigravity():
 		return quitReader{ready: ready, picked: picked, last: lastQuitRow(antigravityBoxEnd), typed: func(s quitSeen) (string, bool) {
 			if typed, ok := antigravityCommand(cleanLines(s.screen)); ok {
@@ -462,6 +477,39 @@ func (d *Desk) quitCheck(ctx context.Context, pane string, q programs.Quit) (str
 		return "", false
 	}
 	return r.ready(seen), true
+}
+
+func (d *Desk) quitPastCard(ctx context.Context, aim quitAim, g agentGuard, q programs.Quit) (string, bool) {
+	card := quitReaderOf(q).card
+	why, ok := d.quitCheck(ctx, aim.pane, q)
+	if !ok || card.why == "" || why != card.why {
+		return why, ok
+	}
+	pressed, why, err := d.pressSeen(ctx, aim, g, q, "-l -- "+card.key, card.key, func(_ quitReader, s quitSeen) (quitRow, bool) { return card.row(s) })
+	switch {
+	case err != nil:
+		return "tmux did not take the keys", true
+	case why != "":
+		return why, true
+	case !pressed:
+		if why, ok = d.quitCheck(ctx, aim.pane, q); why == card.why {
+			why = card.inWay
+		}
+		return why, ok
+	}
+	for deadline := time.Now().Add(d.quitShowFor()); ; {
+		why, ok = d.quitCheck(ctx, aim.pane, q)
+		if ok && (why == "" || why == HeldByDraft || why == HeldByQuestion || why == quitWorking) {
+			return why, ok
+		}
+		if time.Now().After(deadline) || !sleepCtx(ctx, d.quitEvery()) {
+			break
+		}
+	}
+	if why == card.why {
+		why = card.inWay
+	}
+	return why, ok
 }
 
 func (d *Desk) quitTyped(ctx context.Context, pane string, q programs.Quit) (string, bool) {
@@ -531,6 +579,7 @@ const (
 	quitMoved      = "its screen changed at that moment"
 	quitTwice      = "its screen keeps changing, and another line on it looks like its box"
 	quitRowEnd     = " │"
+	quitWorking    = "it is working"
 )
 
 func (d *Desk) whyQuitRefused(ctx context.Context, aim quitAim, g agentGuard) string {

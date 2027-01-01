@@ -10,7 +10,7 @@ const grokReasonRunes = 200
 func GrokScreen(screen string) (CodexState, string) {
 	model := tmuxdesk.GrokModel(screen)
 	switch tmuxdesk.GrokNotIdle(screen) {
-	case tmuxdesk.GrokAsksWhy:
+	case tmuxdesk.GrokAsksWhy, tmuxdesk.GrokLimitWhy:
 		return CodexNeedsYou, model
 	case tmuxdesk.GrokWorkingWhy:
 		return CodexWorking, model
@@ -21,6 +21,9 @@ func GrokScreen(screen string) (CodexState, string) {
 }
 
 func GrokAsks(screen string) string {
+	if limit := tmuxdesk.GrokLimit(screen); limit != "" {
+		return common.CleanLine(limit, grokReasonRunes)
+	}
 	if tmuxdesk.GrokNotIdle(screen) != tmuxdesk.GrokAsksWhy {
 		return ""
 	}

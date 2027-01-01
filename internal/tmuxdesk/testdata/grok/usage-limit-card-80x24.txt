@@ -1,0 +1,22 @@
+  main ~/work/projects                                  0 / 256k │ [Dashboard]
+
+
+     ❯ read the notes and list the three open tasks                  9:00 AM
+
+
+
+
+
+
+  ┃
+  ┃  Weekly usage limit reached. It resets in 6 days.
+  ┃
+  ┃  Upgrade your plan for more weekly usage.
+  ┃
+  ┃  1 (○) Upgrade Plan
+  ┃  2 (○) Try Again     Resubmit the last prompt once you have usage again
+  ┃
+  ┃  ↑/↓ navigate · y copy                                    Enter:submit
+  ┃
+
+  Tab:next answer  │  Esc:scrollback  │  Shift+x:dismiss             [unified]

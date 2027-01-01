@@ -42,6 +42,11 @@ const (
 	GrokMenuWhy      = "a list is open over Grok Build's box, which already holds text; open the agent and send or clear it"
 	GrokUnfocusedWhy = "Grok Build's box is not focused"
 	GrokNotIdleWhy   = "it can't read Grok Build's screen as idle"
+	GrokLimitWhy     = "Grok Build has reached its usage limit"
+	grokLimitInWay   = GrokLimitWhy + ", and its usage limit card is in the way"
+	grokLimitDismiss = "Shift+x:dismiss"
+	grokLimitSubmit  = "Enter:submit"
+	grokLimitKey     = "X"
 	grokWorkedFor    = "Worked for "
 	grokPlanWaits    = "Waiting for plan approval"
 	HeldByQuestion   = "it is asking a question"
@@ -53,6 +58,10 @@ var grokEmptyIdleHints = []string{grokModeHint, grokArchiveHint, "Ctrl+x:shortcu
 var grokIdleHints = []string{grokModeHint, grokArchiveHint, "Ctrl+x:shortcuts", grokSendHint}
 
 var grokClock = regexp.MustCompile(`\s{2,}\d{1,2}:\d{2}( [AP]M)?$`)
+
+var grokLimitTitle = regexp.MustCompile(`^Weekly usage limit reached\.(?: It resets in [^.]+\.)?$`)
+
+var grokLimitChoices = regexp.MustCompile(`^1 \([○●]\) Upgrade Plan\n2 \([○●]\) Try Again(?: {2,}\S.*)?$`)
 
 var grokHint = regexp.MustCompile(`^[A-Za-z][A-Za-z+]*:[a-z]`)
 
@@ -150,12 +159,70 @@ func grokRule(line string) bool {
 	return t == "" && strings.Contains(line, "────────")
 }
 
+func readGrokLimitCard(lines []string) (title string, ok bool) {
+	if len(lines) == 0 || !slices.Contains(grokFooterHints(lines[len(lines)-1]), grokLimitDismiss) {
+		return "", false
+	}
+	rows := grokCardRows(lines)
+	if len(rows) < 2 || rows[0] != "" || !strings.HasSuffix(rows[len(rows)-1], grokLimitSubmit) {
+		return "", false
+	}
+	rows = rows[1 : len(rows)-1]
+	for len(rows) > 0 && rows[len(rows)-1] == "" {
+		rows = rows[:len(rows)-1]
+	}
+	first, options := grokOptionRows(rows)
+	if !grokLimitChoices.MatchString(strings.Join(options, "\n")) {
+		return "", false
+	}
+	var words []string
+	for _, row := range rows[:first] {
+		if row == "" {
+			break
+		}
+		words = append(words, strings.TrimSpace(row))
+	}
+	title = strings.Join(words, " ")
+	return title, grokLimitTitle.MatchString(title)
+}
+
+func GrokLimit(screen string) string {
+	if GrokNotIdle(screen) != GrokLimitWhy {
+		return ""
+	}
+	title, _ := readGrokLimitCard(cleanLines(screen))
+	return title
+}
+
+func grokLimitRow(s quitSeen) (quitRow, bool) {
+	lines := cleanLines(s.screen)
+	if _, r, why := grokAtBox(lines); r == Ready || why != GrokLimitWhy {
+		return quitRow{}, false
+	}
+	rows := s.rows()
+	last := func(from int, has string) int {
+		for from--; from >= 0 && !strings.Contains(rows[from], has); from-- {
+			continue
+		}
+		return from
+	}
+	footer := last(len(rows), grokLimitDismiss)
+	title := last(max(footer, 0), "Weekly usage")
+	if title < 0 {
+		return quitRow{}, false
+	}
+	return quitRow{same: "#{&&:" + sameRow(rows[title], title, false) + "," + sameRow(rows[footer], footer, false) + "}"}, true
+}
+
 func grokAtBox(lines []string) (grokBox, NotReady, string) {
 	switch {
 	case grokAsks(lines):
 		return grokBox{}, NotReadyAsking, GrokAsksWhy
 	case grokWorking(lines):
 		return grokBox{}, NotReadyWorking, GrokWorkingWhy
+	}
+	if _, ok := readGrokLimitCard(lines); ok {
+		return grokBox{}, NotReadyNoInput, GrokLimitWhy
 	}
 	box, ok := readGrokBox(lines)
 	if !ok {
@@ -207,7 +274,7 @@ func GrokNotIdle(screen string) string {
 	switch {
 	case r == Ready && box.typed() != "":
 		return GrokDraftWhy
-	case r == NotReadyAsking, r == NotReadyWorking, r == NotReadyMenu, why == GrokUnfocusedWhy:
+	case r == NotReadyAsking, r == NotReadyWorking, r == NotReadyMenu, why == GrokUnfocusedWhy, why == GrokLimitWhy:
 		return why
 	case r != Ready:
 		return GrokUnreadWhy
@@ -271,7 +338,7 @@ func grokQuitReady(screen string) string {
 	case r == NotReadyAsking:
 		return HeldByQuestion
 	case r == NotReadyWorking:
-		return "it is working"
+		return quitWorking
 	case r == NotReadyNoInput && why == GrokUnreadWhy:
 		return "its input box is not on screen"
 	case r != Ready:
@@ -300,6 +367,9 @@ func (d *Desk) grokQuitBlocked(ctx context.Context, name, pane string, pid int) 
 	}
 	screen, ok := d.quitScreen(ctx, pane)
 	why := grokQuitReady(screen)
+	if ok && why == GrokLimitWhy {
+		return ""
+	}
 	if !ok || why == GrokNotIdleWhy {
 		return "Arbor can't read Grok Build's screen as idle"
 	}
