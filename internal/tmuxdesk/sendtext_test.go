@@ -83,6 +83,7 @@ func codexDesk(t *testing.T, screen string) (*Desk, string) {
 	t.Helper()
 	d, log := fakeDesk(t, false)
 	d.SettleDelay, d.PollEvery, d.EnterDelay = 0, 5*time.Millisecond, 0
+	t.Setenv("FAKE_TMUX_SHOWS_PASTE", "1")
 	t.Setenv("FAKE_TMUX_PANES", writeFile(t, pane("cx", "%7", "codex", "/w", "1", "codex")))
 	t.Setenv("FAKE_TMUX_CAPTURE", writeFile(t, screen))
 	t.Setenv("FAKE_TMUX_PANEINFO", "cx\tcodex\t100\tcodex")
@@ -95,8 +96,8 @@ func TestSendFirstMessageDropsHiddenCharsKeepsNewlinesAsSpaces(t *testing.T) {
 		t.Fatal(err)
 	}
 	cs := calls(t, log)
-	want := []string{"send-keys", "-t", "%7", "-l", "--", "Be the lead. Next line two three"}
-	if got := cs[len(cs)-2]; !reflect.DeepEqual(got, want) {
+	want := "Be the lead. Next line two three"
+	if got := cs[len(cs)-4]; !pastedInto(got, "%7", want) {
 		t.Errorf("typed call = %q, want %q", got, want)
 	}
 }
@@ -159,7 +160,7 @@ func TestSendFirstMessageSentWhenComposerShows(t *testing.T) {
 	if len(cs) < 4 {
 		t.Fatalf("calls = %q", cs)
 	}
-	if got, want := cs[len(cs)-2], []string{"send-keys", "-t", "%7", "-l", "--", "Be the lead."}; !reflect.DeepEqual(got, want) {
+	if got, want := cs[len(cs)-4], "Be the lead."; !pastedInto(got, "%7", want) {
 		t.Errorf("typed call = %q, want %q", got, want)
 	}
 	if got, want := cs[len(cs)-1], []string{"send-keys", "-t", "%7", "Enter"}; !reflect.DeepEqual(got, want) {

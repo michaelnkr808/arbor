@@ -19,6 +19,7 @@ const codexIdleBox = "  gpt\n\n› \x1b[2mAsk Codex to do anything\x1b[0m\n\n  ?
 func slowCodex(t *testing.T, why error) (*answerRig, string) {
 	t.Helper()
 	r, _ := heldRig(t)
+	t.Setenv("FAKE_TMUX_SHOWS_PASTE", "1")
 	project := r.cursor(t).ProjectID
 	codexRun(t, r, 777)
 	a := &r.s.agents

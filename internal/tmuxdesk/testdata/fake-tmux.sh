@@ -34,6 +34,10 @@
 #   FAKE_TMUX_FAIL      if set, new-session and switch-client print it to
 #                       stderr and exit 1
 #   FAKE_TMUX_FAIL_PASTE if set, set-buffer and load-buffer fail (exit 1)
+#   FAKE_TMUX_SHOWS_PASTE if set, capture-pane shows a pasted text
+#                       on Codex's input line ("›") until an
+#                       Enter, one of over 1000 characters as Codex's own
+#                       "[Pasted Content N chars]"
 #   FAKE_TMUX_STDIN     load-buffer reads its standard input ("-") and writes
 #                       it to this file (each call replaces it)
 #   FAKE_TMUX_SLOW_LOAD load-buffer then sleeps that many seconds (a send
@@ -73,6 +77,13 @@ if [ -n "$FAKE_TMUX_SLEEP" ]; then
   # itself and leaves nothing holding the output pipes open.
   exec sleep "$FAKE_TMUX_SLEEP"
 fi
+
+show_screen() {
+  if [ -z "$FAKE_TMUX_SHOWS_PASTE" ] || [ ! -f "$FAKE_TMUX_LOG.box" ]; then cat "$1"; return; fi
+  n=$(LC_ALL=en_US.UTF-8 wc -m < "$FAKE_TMUX_LOG.box" | tr -d ' ')
+  if [ "$n" -gt 1000 ]; then shown="[Pasted Content $n chars]"; else shown=$(cat "$FAKE_TMUX_LOG.box"); fi
+  FAKE_SHOWN="$shown" awk '/^›/ && !/^› *[0-9]+\./ { print "› " ENVIRON["FAKE_SHOWN"]; next } { print }' "$1"
+}
 
 case "$1" in
   has-session)
@@ -116,9 +127,9 @@ case "$1" in
       echo "$n" > "$name.count"
       m=$n
       while [ "$m" -gt 0 ] && [ ! -f "$name.$m" ]; do m=$((m - 1)); done
-      if [ "$m" -gt 0 ]; then cat "$name.$m"; elif [ -f "$name" ]; then cat "$name"; fi
+      if [ "$m" -gt 0 ]; then show_screen "$name.$m"; elif [ -f "$name" ]; then show_screen "$name"; fi
     elif [ -n "$FAKE_TMUX_CAPTURE" ]; then
-      cat "$FAKE_TMUX_CAPTURE"
+      show_screen "$FAKE_TMUX_CAPTURE"
     fi
     ;;
   set-buffer)
@@ -126,9 +137,12 @@ case "$1" in
       echo "no such pane" >&2
       exit 1
     fi
+    case "$*" in
+      *"paste-buffer "*) if [ -n "$FAKE_TMUX_SHOWS_PASTE" ]; then printf '%s' "$5" > "$FAKE_TMUX_LOG.box"; fi ;;
+    esac
     ;;
   load-buffer)
-    if [ -n "$FAKE_TMUX_STDIN" ]; then cat > "$FAKE_TMUX_STDIN"; else cat > /dev/null; fi
+    if [ -n "$FAKE_TMUX_STDIN" ]; then cat > "$FAKE_TMUX_STDIN"; elif [ -n "$FAKE_TMUX_SHOWS_PASTE" ]; then cat > "$FAKE_TMUX_LOG.box"; else cat > /dev/null; fi
     if [ -n "$FAKE_TMUX_SLOW_LOAD" ]; then exec sleep "$FAKE_TMUX_SLOW_LOAD"; fi
     if [ -n "$FAKE_TMUX_FAIL_PASTE" ]; then
       echo "no such pane" >&2
@@ -161,6 +175,7 @@ case "$1" in
         done
         if [ -n "$FAKE_TMUX_LOG" ]; then
           printf 'send-keys\037-t\037%s\037Enter\n' "$target" >> "$FAKE_TMUX_LOG"
+          rm -f "$FAKE_TMUX_LOG.box"
         fi
         if [ -n "$FAKE_TMUX_SLOW_ENTER" ]; then exec sleep "$FAKE_TMUX_SLOW_ENTER"; fi
         if [ -n "$FAKE_TMUX_FAIL_ENTER" ]; then

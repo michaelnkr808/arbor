@@ -108,6 +108,7 @@ func TestPickerStartsACodexRoleWithItsFlagsAndTypesThePromptAfterStart(t *testin
 	e.setSessions("cx-one")
 	e.setPanes(codexPaneLine("cx-one", e.a.Path))
 	setCapture(t, idleScreen)
+	t.Setenv("FAKE_TMUX_SHOWS_PASTE", "1")
 
 	started := startCodexRole(t, e, "Start Cx", "cx-one")
 	if started.FirstMessage != "You are Cx. Be brief." {
@@ -138,15 +139,15 @@ func TestPickerStartsACodexRoleWithItsFlagsAndTypesThePromptAfterStart(t *testin
 	if done.Err != nil {
 		t.Fatalf("prompt message = %+v", done)
 	}
-	sent := e.tmuxCallsNamed(t, "send-keys")
-	if len(sent) != 2 {
-		t.Fatalf("send-keys calls = %v", sent)
+	pasted, sent := e.tmuxCallsNamed(t, "set-buffer"), e.tmuxCallsNamed(t, "send-keys")
+	if len(pasted) != 1 || len(sent) != 1 {
+		t.Fatalf("set-buffer calls = %v, send-keys calls = %v", pasted, sent)
 	}
-	if want := []string{"send-keys", "-t", "%1", "-l", "--", "You are Cx. Be brief."}; !reflect.DeepEqual(sent[0], want) {
-		t.Errorf("typed call = %q, want %q", sent[0], want)
+	if want := []string{"set-buffer", "-b", pasted[0][2], "--", "You are Cx. Be brief.", ";", "if-shell"}; !reflect.DeepEqual(pasted[0][:7], want) || !strings.Contains(strings.Join(pasted[0], " "), "paste-buffer -p -d -b "+pasted[0][2]+" -t %1") {
+		t.Errorf("typed call = %q, want %q and a paste into %%1", pasted[0], want)
 	}
-	if want := []string{"send-keys", "-t", "%1", "Enter"}; !reflect.DeepEqual(sent[1], want) {
-		t.Errorf("enter call = %q, want %q", sent[1], want)
+	if want := []string{"send-keys", "-t", "%1", "Enter"}; !reflect.DeepEqual(sent[0], want) {
+		t.Errorf("enter call = %q, want %q", sent[0], want)
 	}
 	e.m.agents.HandlePromptSent(done)
 	if !strings.Contains(e.m.notice, "Sent the identity prompt to cx-one") {
