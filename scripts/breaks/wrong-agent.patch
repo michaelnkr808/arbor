@@ -1,13 +1,13 @@
 Promise: Arbor never types into the wrong agent
 Tests: ./internal/app TestAReplyNeverGoesIntoAPaneThatRunsSomethingElse/claudecode/a_shell TestAReplyNeverGoesIntoAPaneThatRunsSomethingElse/codex/a_shell TestAReplyNeverGoesIntoAPaneThatRunsSomethingElse/opencode/a_shell TestAReplyNeverGoesIntoAPaneThatRunsSomethingElse/grok/a_shell TestAReplyNeverGoesIntoAPaneThatRunsSomethingElse/antigravity/a_shell TestAReplyNeverGoesIntoAPaneThatRunsSomethingElse/muse/a_shell TestAReplyNeverGoesIntoAPaneThatRunsSomethingElse/claudecode/other_program TestAReplyNeverGoesIntoAPaneThatRunsSomethingElse/codex/other_program TestAReplyNeverGoesIntoAPaneThatRunsSomethingElse/opencode/other_program TestAReplyNeverGoesIntoAPaneThatRunsSomethingElse/grok/other_program TestAReplyNeverGoesIntoAPaneThatRunsSomethingElse/antigravity/other_program TestAReplyNeverGoesIntoAPaneThatRunsSomethingElse/muse/other_program
-Tests: ./internal/tmuxdesk TestNeverTypesIntoAShellOrAReusedPane TestAShellPaneIsRefusedUnlessTheAgentIsItsForegroundJob
+Tests: ./internal/tmuxdesk TestNeverTypesIntoAShellOrAReusedPane TestAShellPaneIsRefusedUnlessTheAgentIsItsForegroundJob TestNoFirstMessageGoesToTheShellWhenTheAgentEndsOrStops TestNoFirstMessageGoesToWhatFollowsACodexThatWasThePanesOwnProcess TestNoFirstMessageGoesToAProcessNothingNamesAsCodex TestAFirstMessageNeverReachesTheWrapperWhenTheAgentEndsAsArborTypes
 Tests: ./internal/agentsview TestAShellInTheAgentsPaneIsNeverTypedInto
 
 diff --git a/internal/tmuxdesk/answer.go b/internal/tmuxdesk/answer.go
-index 348ffe4..b769bda 100644
+index 5124904..e7e55aa 100644
 --- a/internal/tmuxdesk/answer.go
 +++ b/internal/tmuxdesk/answer.go
-@@ -1526,7 +1526,7 @@ func (d *Desk) checkedAgent(ctx context.Context, t Target, k programs.Kind) (pid
+@@ -1722,7 +1722,7 @@ func (d *Desk) agentIn(ctx context.Context, t Target, k programs.Kind) (pid int,
  		return 0, "", err
  	}
  	id, rest, _ := strings.Cut(strings.TrimRight(out, "\n"), "\t")
@@ -16,23 +16,25 @@ index 348ffe4..b769bda 100644
  		return 0, "", ErrNotAgent
  	}
  	f := strings.SplitN(rest, "\t", 4)
-@@ -1544,13 +1544,13 @@ func (d *Desk) checkedAgent(ctx context.Context, t Target, k programs.Kind) (pid
+@@ -1740,7 +1740,7 @@ func (d *Desk) agentIn(ctx context.Context, t Target, k programs.Kind) (pid int,
  	isShell := shells[filepath.Base(strings.TrimPrefix(strings.TrimSpace(current), "-"))]
  	panePID, _ := strconv.Atoi(f[2])
- 	if k.IsCodex() {
--		if isShell || !IsCodexCommand(current, start) {
-+		if false && (isShell || !IsCodexCommand(current, start)) {
- 			return 0, "", ErrNotAgent
- 		}
- 		return 0, current, nil
- 	}
  	if !k.IsClaudeCode() {
--		if isShell || !IsProgramCommand(k.Program, current, start) {
-+		if false && (isShell || !IsProgramCommand(k.Program, current, start)) {
+-		if isShell {
++		if false && isShell {
+ 			switch at := d.readerIn(ctx, t.PaneID, k); {
+ 			case at.stopped:
+ 				return 0, "", ErrStoppedInFront
+@@ -1751,7 +1751,7 @@ func (d *Desk) agentIn(ctx context.Context, t Target, k programs.Kind) (pid int,
+ 			}
+ 			return 0, "", ErrNotAgent
+ 		}
+-		if !IsProgramCommand(k.Program, current, start) {
++		if false && !IsProgramCommand(k.Program, current, start) {
  			return 0, "", ErrNotAgent
  		}
  		return 0, current, nil
-@@ -1577,7 +1577,7 @@ func (d *Desk) checkedAgent(ctx context.Context, t Target, k programs.Kind) (pid
+@@ -1778,11 +1778,11 @@ func (d *Desk) agentIn(ctx context.Context, t Target, k programs.Kind) (pid int,
  			return 0, "", ErrNotAgent
  		}
  	}
@@ -41,12 +43,38 @@ index 348ffe4..b769bda 100644
  		return 0, "", ErrNotAgent
  	}
  	pid = t.PID
-@@ -1596,7 +1596,7 @@ func (d *Desk) checkedAgent(ctx context.Context, t Target, k programs.Kind) (pid
+-	if isShell && pid == panePID {
++	if false && isShell && pid == panePID {
+ 		if pid, err = d.onlyClaudeBelow(ctx, parents, panePID, t); err != nil {
+ 			return 0, "", err
+ 		}
+@@ -1797,7 +1797,7 @@ func (d *Desk) agentIn(ctx context.Context, t Target, k programs.Kind) (pid int,
  	// Below a shell, the agent (the one claude below it, when the target is
  	// the shell) is never the shell itself, its command line is still
  	// claude's, and it is in the terminal's foreground process group.
--	if isShell && (pid == panePID || !d.runsClaude(ctx, pid) || !d.foregroundIn(ctx, pid, t.PaneID)) {
-+	if false && isShell && (pid == panePID || !d.runsClaude(ctx, pid) || !d.foregroundIn(ctx, pid, t.PaneID)) {
- 		return 0, "", ErrNotAgent
+-	if isShell {
++	if false && isShell {
+ 		if pid == panePID || !d.runsClaude(ctx, pid) {
+ 			return 0, "", ErrNotAgent
+ 		}
+diff --git a/internal/tmuxdesk/sendtext.go b/internal/tmuxdesk/sendtext.go
+index dbd8e9a..1121757 100644
+--- a/internal/tmuxdesk/sendtext.go
++++ b/internal/tmuxdesk/sendtext.go
+@@ -263,14 +263,14 @@ func (d *Desk) firstReader(ctx context.Context, t Target, k programs.Kind, pid i
+ 	if err != nil || at.pid > 1 {
+ 		return at.pid, err
  	}
- 	if err := d.showsParked(ctx, t.PaneID, pid); err != nil {
+-	if at.unread {
++	if false && at.unread {
+ 		return 0, ErrProcessUnread
+ 	}
+ 	own, err := d.PanePID(ctx, t.PaneID)
+ 	switch {
+ 	case err != nil && !errors.Is(err, errNoPaneProcess):
+ 		return 0, err
+-	case name != k.Process():
++	case false && name != k.Process():
+ 		return 0, ErrAgentNotTold
+ 	}
+ 	return own, nil
