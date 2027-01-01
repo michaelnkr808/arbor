@@ -22,7 +22,7 @@ func askingDetail(t *testing.T, id, screen string) (asks, reason string) {
 
 func TestTheDetailsOfAnAgentAtItsUsageLimitCardSayTheWayOn(t *testing.T) {
 	_, got := askingDetail(t, programs.IDGrok, grokRealScreen(t, "usage-limit-card-80x24"))
-	if want := "Weekly usage limit reached. It resets in 6 days; if you changed your login or plan, :restart keen first, or wait until the limit resets"; got != want {
+	if want := "Weekly usage limit reached. It resets in 6 days; if you changed your login or plan, :restart keen, or wait until the limit resets"; got != want {
 		t.Errorf("reason %q, want %q", got, want)
 	}
 }

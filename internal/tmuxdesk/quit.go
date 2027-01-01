@@ -484,8 +484,12 @@ func StopClears(k programs.Kind, notIdle string) bool {
 	return notIdle != "" && notIdle == quitReaderOf(k.Quit()).card.why
 }
 
-func StopClearsWayOn(name string) string {
-	return "if you changed your login or plan, :restart " + common.CleanLine(name, 30) + " first, or wait until the limit resets"
+func StopClearsWayOn(name string, toClose bool) string {
+	restart := ":restart " + common.CleanLine(name, 30)
+	if toClose {
+		restart += " first"
+	}
+	return "if you changed your login or plan, " + restart + ", or wait until the limit resets"
 }
 
 func (d *Desk) quitPastCard(ctx context.Context, aim quitAim, g agentGuard, q programs.Quit) (string, bool) {

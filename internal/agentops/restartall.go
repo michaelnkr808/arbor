@@ -262,7 +262,7 @@ func (m *State) planRestart(rows []RestartRow, withoutCommands ...bool) *restart
 		case r.State == "working":
 			skip(r, RestartWorking)
 		case clears && r.Ends:
-			skip(r, r.NotIdle+"; "+tmuxdesk.StopClearsWayOn(r.Name))
+			skip(r, r.NotIdle+"; "+tmuxdesk.StopClearsWayOn(r.Name, true))
 		case r.NotIdle != "" && !clears:
 			skip(r, r.NotIdle)
 		case r.State == "needs-you" && !clears:

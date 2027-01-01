@@ -10,7 +10,7 @@ import (
 func TestAnAgentAtItsUsageLimitCardSaysTheWayOnInTheDetailsAndThePipeline(t *testing.T) {
 	e, name := askScene(t, programs.ByID(programs.IDGrok), gkScreen(t, "usage-limit-card-80x24"))
 	e.pollAndSettle(t)
-	want := "Weekly usage limit reached. It resets in 6 days; if you changed your login or plan, :restart " + name + " first, or wait until the limit resets"
+	want := "Weekly usage limit reached. It resets in 6 days; if you changed your login or plan, :restart " + name + ", or wait until the limit resets"
 	if panel := strings.Join(strings.Fields(pagePanel(e.m)), " "); !strings.Contains(panel, want) || strings.Contains(panel, "in its pane") {
 		t.Errorf("the panel says %q", panel)
 	}
