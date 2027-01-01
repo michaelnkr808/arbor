@@ -544,6 +544,7 @@ func (m *State) pollNow() tea.Cmd {
 		takeOwnEvents(callCtx, desk, ws, msg.Basic.Panes, agyConvOf, time.Now)
 		programFigs, later := readProgramsInTurn(tokenCache, targetsOf)
 		mergePrograms(programFigs, msg.Tokens, msg.Models)
+		mergeScreenSizes(slices.Concat(msg.OpenCode.Panes, msg.Basic.Panes), msg.Tokens)
 		markAskedInFiles(msg.Basic.Panes, programFigs)
 		msg.AnswerIn = answerFiles(targetsOf)
 		mergeProgramTimes(programFigs, msg.ModelsAt)

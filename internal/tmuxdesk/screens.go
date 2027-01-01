@@ -25,6 +25,7 @@ type ScreenNote struct {
 	Failed     bool
 	Asked      bool
 	Said       string
+	Context    string
 	Rests      bool
 	Unread     bool
 	Unsettled  bool
@@ -32,7 +33,7 @@ type ScreenNote struct {
 }
 
 func (n ScreenNote) apart() ScreenNote {
-	for _, s := range []*string{&n.State, &n.Model, &n.Level, &n.Asks, &n.NotIdle, &n.Said} {
+	for _, s := range []*string{&n.State, &n.Model, &n.Level, &n.Asks, &n.NotIdle, &n.Said, &n.Context} {
 		*s = strings.Clone(*s)
 	}
 	return n

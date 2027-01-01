@@ -180,6 +180,17 @@ func mergePrograms(figs, into map[string]tokens.Figure, models map[string]string
 	}
 }
 
+func mergeScreenSizes(panes []CodexPane, into map[string]tokens.Figure) {
+	for _, p := range panes {
+		if used, ok := tokens.ParseCount(p.size); ok {
+			key := programs.ByRuntime(p.Runtime).RowKey(p.Name)
+			fig := into[key]
+			fig.Tokens = used
+			into[key] = fig
+		}
+	}
+}
+
 func mergeProgramTimes(figs map[string]tokens.Figure, into map[string]time.Time) {
 	for key, fig := range figs {
 		if fig.Model != "" && !fig.LastActive.IsZero() {

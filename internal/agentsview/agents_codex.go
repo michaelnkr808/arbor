@@ -209,6 +209,7 @@ type CodexPane struct {
 	NotIdle     string
 	Asked       bool
 	said        string
+	size        string
 	Unread      bool
 	PanePID     int
 	PaneStart   string
@@ -313,6 +314,7 @@ func (p *CodexPane) takeNote(program string, note tmuxdesk.ScreenNote) {
 	p.State, p.Model, p.Asks, p.NotIdle, p.Failed, p.Unread = CodexState(note.State), note.Model, note.Asks, note.NotIdle, note.Failed, note.Unread
 	p.Question = note.Question
 	p.Asked, p.said, p.level, p.unreported = note.Asked, note.Said, note.Level, note.Unreported
+	p.size = note.Context
 	switch {
 	case note.State == "":
 		p.State, p.NotIdle = CodexStarting, unreadNotIdle(program)
@@ -345,6 +347,9 @@ func screenLook(program string) func(text string) tmuxdesk.ScreenNote {
 			model = own(text)
 		}
 		note := tmuxdesk.ScreenNote{State: string(state), Model: model, Level: screenLevel(program, model, text), Rests: state == CodexIdle, NotIdle: screenNotIdle(program, text), Failed: screenFailed(program, state, text), Unreported: unreportedOnScreen(program, text)}
+		if k := programs.ByProgram(program); k.ScreenSize {
+			note.Context = screenSizes[k.ID](text)
+		}
 		if asks := screenAsksOf(program); asks != nil && state == CodexNeedsYou {
 			note.Asks = asks(text)
 		}
