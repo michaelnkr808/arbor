@@ -16,7 +16,7 @@ import (
 // or it would act on whatever local pane has the same id. Rather than teach
 // every action about remote rows, the keys and the palette words are stopped
 // here, before any of them runs: on a remote row (or a machine's heading) only
-// the keys that move the cursor, fold, hide the dim lines (s), resize the
+// the keys that move the cursor, fold, say why the row stays put (s), resize the
 // list, put a shown agent back (Esc), open Settings (,), show an agent by its
 // label, and open (Enter, which goes to agentsview's openRemote) get through,
 // and only the palette words that do not act on the row under the cursor.
@@ -49,7 +49,7 @@ var remoteKeys = map[string]string{
 	"`":     "shows this computer's agent that was shown before; reads no row",
 	" ":     "folds a machine's heading, or opens and closes a remote lead's workers or finished line (only this computer's memory); on a remote agent row it only says what it folds",
 	"z":     "starts the fold chord za zo zc (a machine's heading, or a remote lead's workers or finished line, from the line, the lead or a worker; only this computer's memory)",
-	"s":     "hides or shows the dim lines under every agent",
+	"s":     "says that this computer keeps the order of its own rows only; picks up nothing (agentsview's StaysPut)",
 	"enter": "opens, through openRemote; on a remote lead's workers or finished line it only opens and closes that line (agentsview's foldRemoteLine, no pane)",
 	"esc":   "puts back the agent shown beside Arbor (whichever it is), closes a panel (back to Home when Home opened it), or with nothing else to do opens Home; acts on no row",
 	"<":     "makes the list narrower (Arbor's own pane); acts on no row",

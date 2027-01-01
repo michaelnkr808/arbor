@@ -118,7 +118,8 @@ type ClaudePollMsg struct {
 	ModelsOf   map[string]modelOf
 	ModelsSaid map[string]string
 
-	asks map[string]askRead
+	asks   map[string]askRead
+	orders *readOrders
 
 	Quiet QuietResult // the fingerprints of the working tmux agents, every other poll (agents_quiet.go)
 
@@ -334,6 +335,8 @@ type agentsState struct {
 	// openAll lays every project and every lead's workers out open while the
 	// Tree looks up a row (see treeRows). It is set only for that call.
 	openAll bool
+
+	order savedOrders
 }
 
 // EnableClaude turns on Claude Code support with this client. Without it
@@ -446,6 +449,7 @@ func (m *State) pollNow() tea.Cmd {
 	mcpOn, mcpGen := mcpHanded(), m.mcpOld.gen // Arbor hands its MCP servers to its agents (mcp_old.go)
 	showWorktrees, knownWorkers := a.ShowWorktrees, workersOf(a.Crews)
 	ours, convs := m.parkedSetup()
+	orderChanges := a.order.changes
 	return func() tea.Msg {
 		callCtx, cancel := context.WithTimeout(ctx, callTimeout)
 		defer cancel()
@@ -498,6 +502,7 @@ func (m *State) pollNow() tea.Cmd {
 		msg.Groups = groupSessions(ws, msg.Sessions)
 		msg.Projects = projectsByID(ws)
 		msg.Parents = projectParents(msg.Projects) // which project sits inside which (agents_groups.go)
+		msg.orders = readSavedOrders(ws, msg.Projects, orderChanges)
 		msg.Tmux = askTmux(callCtx, desk, msg.Sessions, knownOwn, started)
 		msg.ShellOnly = onlyShells(callCtx, desk, msg.Tmux, shellCands, psStart)
 		msg.PaneStarts = paneStarts(psStart, msg.Sessions, msg.Tmux.PanePIDs)
@@ -692,6 +697,7 @@ func (m *State) handlePoll(msg ClaudePollMsg) tea.Cmd {
 		a.BasicPanes = m.filedCodex(msg.Basic.Panes)
 	}
 	m.followRecorded()
+	m.takeOrders(msg.orders)
 	a.ClaudeUnknown = msg.ClaudeUnknown
 	a.ClaudeListFailed = msg.Err != nil
 	a.PanesUnread = !msg.Codex.Ok || !msg.OpenCode.Ok || !msg.Basic.Ok

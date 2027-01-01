@@ -64,7 +64,7 @@ func (m *Model) mouseCalm() bool { return !m.anyHolds(stopsMouse) }
 
 func (m *Model) listClickable() bool {
 	return m.view == common.ViewAgents && !m.oneOverlayOpen() && !m.helpOpen && !m.switcherOpen() &&
-		!m.inbox.Open && m.listPanelKind() == panelNone
+		!m.inbox.Open && m.listPanelKind() == panelNone && !m.holds(holdPipelineSwap)
 }
 
 func (m *Model) frameLine(y int) string {
@@ -101,7 +101,7 @@ func (m *Model) clickedHint(line string, x int) (tea.KeyMsg, bool) {
 			}
 		}
 	}
-	if k.Type == tea.KeyEnter && m.oneOverlayOpen() {
+	if k.Type == tea.KeyEnter && (m.oneOverlayOpen() || m.listPicked()) {
 		return tea.KeyMsg{}, false
 	}
 	return k, ok

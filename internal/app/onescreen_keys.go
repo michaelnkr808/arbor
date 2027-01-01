@@ -46,7 +46,7 @@ func (m *Model) oneScreenKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 		row, _ := m.agents.CursorRow()
 		return m.editBrief(row.ProjectID), true
 	case "s":
-		m.oneToggleSummaries()
+		m.listPickStart()
 	case "<":
 		m.oneResize(-2)
 	case ">":
@@ -171,19 +171,6 @@ func (m *Model) oneLabelsReach() bool { return m.oneShowing() && !m.anyHolds(sto
 func (m *Model) oneCursorToLetter(label string) {
 	if m.agents.PointAtAgent(m.agents.KeyOfLabel(label)) {
 		m.one.record, m.one.onPinned = false, false
-	}
-}
-
-// oneToggleSummaries (s) hides or shows every dim line under the agents, so the
-// list can be one line per agent. The choice is saved as hide_summaries.
-func (m *Model) oneToggleSummaries() {
-	hide := !m.keys.Settings.HideSummaries
-	if !m.saveSetting("Agent summaries", func(s *keys.Settings) { s.HideSummaries = hide }) {
-		return
-	}
-	m.notice = "Summaries shown"
-	if hide {
-		m.notice = "Summaries hidden (s shows them)"
 	}
 }
 

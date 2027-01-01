@@ -363,13 +363,15 @@ func (m *State) crewOpen(leadKey, leadID string) bool {
 	return m.agents.CrewOpen[leadKey]
 }
 
-// workerRows are a lead's workers as rows, in the order the lead's crew lists
-// them: a worker keeps its place whatever it is doing.
+// workerRows are a lead's workers as rows, in the saved order (order.go), else
+// in the order the lead's crew lists them: a worker keeps its place whatever
+// it is doing.
 func (m *State) workerRows(leadRow Row, lead crew.Lead) []Row {
 	var rows []Row
 	for _, w := range lead.Workers {
 		rows = append(rows, m.workerRow(leadRow, w))
 	}
+	m.placeWorkers(leadRow.ProjectID, rows, func(r Row) bool { return m.workerIsFinished(lead, r.WorkerID) })
 	return rows
 }
 

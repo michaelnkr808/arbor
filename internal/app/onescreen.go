@@ -97,6 +97,7 @@ type oneState struct {
 	widenFor string
 	// overlay is the panel opened from : (onescreen_overlay.go).
 	overlay oneOverlayKind
+	pick    listPick
 	// briefProject is the project whose brief the :brief panel shows (and
 	// whose team file the :team panel shows).
 	briefProject string
@@ -561,6 +562,7 @@ func (m *Model) oneLines() []oneLine {
 			lines[at].row.Selected = true
 		}
 	}
+	m.listPickMarks(lines)
 	for i := range lines { // the summary shows only under the selected row
 		if !lines[i].row.Selected {
 			lines[i].row.Under = ""
@@ -945,6 +947,9 @@ func (m *Model) oneBottom(needs int) string {
 		m.floatRows = strings.Count(out, "\n")
 		return out
 	}
+	if line := m.swapLine(); line != "" && m.notice == "" {
+		return ui.RenderOneNote(line, m.width)
+	}
 	if line := m.closeLine(); line != "" && m.notice == "" && !m.oneOverlayOpen() {
 		out := m.amberLines(line, 3) // a :close waits (close.go); a fresh notice still comes first
 		m.floatRows = strings.Count(out, "\n")
@@ -965,13 +970,6 @@ func (m *Model) oneBottom(needs int) string {
 	}
 	if note := m.agents.StatusNote(); note != "" && !m.oneOverlayOpen() {
 		return m.withCloseLeft(ui.RenderOneAmber(note, m.width)) // claude missing, or the last poll failed (agentsview)
-	}
-	if m.one.overlay == ovPipeline && m.pipe.pick != "" {
-		var keys []string
-		for _, h := range m.oneOverlayParts() {
-			keys = append(keys, h.Text())
-		}
-		return ui.RenderOneNote(strings.Join(keys, "   "), m.width)
 	}
 	return m.withCloseLeft(ui.RenderOneBar(m.oneBar(needs)))
 }

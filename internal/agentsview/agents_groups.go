@@ -11,7 +11,7 @@ import (
 // Project groups, in plain words: a project whose folder is inside another
 // project's folder is drawn under that project, after the parent's own agents,
 // one step in. A parent's heading counts everything inside it, and folding a
-// parent hides its whole group. Nothing is saved: the parents are worked out
+// parent hides its whole group. The parents are not saved: they are worked out
 // from the folders in every poll (workspace.ProjectParents).
 
 // projectParents is the parent of each project that has one, worked out in
@@ -74,7 +74,7 @@ func (m *State) projectWithin(id, ancestor string) bool {
 	return false
 }
 
-// childrenOf lists the projects directly inside a project, by name.
+// childrenOf lists the projects directly inside a project, in ProjectOrder.
 func (m *State) childrenOf(id string) []string {
 	var out []string
 	for child, parent := range m.agents.Parents {
@@ -83,14 +83,14 @@ func (m *State) childrenOf(id string) []string {
 		}
 	}
 	sort.Slice(out, func(i, j int) bool {
-		return ProjectOrder(m.projectNameOf(out[i]), out[i], m.projectNameOf(out[j]), out[j])
+		return m.ProjectOrder(m.projectNameOf(out[i]), out[i], m.projectNameOf(out[j]), out[j])
 	})
 	return out
 }
 
-// projectTree orders the given projects as the list draws them: by name
-// (ProjectOrder), each parent followed by the projects inside it, also by
-// name. No project comes first because it is "open": the order is the same in
+// projectTree orders the given projects as the list draws them: in
+// ProjectOrder, each parent followed by the projects inside it, in the same
+// order. No project comes first because it is "open": the order is the same in
 // every window and after every restart. The result pairs each id with its
 // level (0 for a top-most project). Every ancestor of a listed project is
 // listed too, so a child is never drawn without the parent it sits in.
@@ -112,7 +112,7 @@ func (m *State) projectTree(ids []string, name func(string) string) []projectLev
 		}
 	}
 	order := func(list []string) {
-		sort.Slice(list, func(i, j int) bool { return ProjectOrder(name(list[i]), list[i], name(list[j]), list[j]) })
+		sort.Slice(list, func(i, j int) bool { return m.ProjectOrder(name(list[i]), list[i], name(list[j]), list[j]) })
 	}
 	var out []projectLevel
 	var walk func(id string, level int)
@@ -131,9 +131,13 @@ func (m *State) projectTree(ids []string, name func(string) string) []projectLev
 }
 
 // ProjectOrder is the one order projects are listed in, on the list and on
-// the Projects page: by name, letter case aside, then by id so two projects
-// of one name keep their places.
-func ProjectOrder(nameA, idA, nameB, idB string) bool {
+// the Projects page: the saved order (order.go), then the projects that are
+// not in it by name, letter case aside, then by id so two projects of one
+// name keep their places.
+func (m *State) ProjectOrder(nameA, idA, nameB, idB string) bool {
+	if before, decided := m.savedProjects().Before([]string{idA}, []string{idB}); decided {
+		return before
+	}
 	if a, b := strings.ToLower(nameA), strings.ToLower(nameB); a != b {
 		return a < b
 	}

@@ -416,15 +416,15 @@ func (m *Model) inboxKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 }
 
 // inboxAsOnList are the list's keys that act on no row (Settings, Home, the
-// dim lines, the list's width): in the inbox they do what they do on the list.
-var inboxAsOnList = map[string]bool{",": true, homeOpenKey: true, "s": true, "<": true, ">": true}
+// list's width): in the inbox they do what they do on the list.
+var inboxAsOnList = map[string]bool{",": true, homeOpenKey: true, "<": true, ">": true}
 
 // inboxListRowKeys are the list's keys that need a row of the list (start
 // here, branch, fold, ship, pause, delete, move, diff, adopt, the brief, the
-// folds, restore): the inbox has no such row, so they only say so.
+// folds, restore, swapping places): the inbox has no such row, so they only say so.
 var inboxListRowKeys = map[string]bool{
 	"c": true, "b": true, "u": true, "P": true, "w": true, "d": true, "m": true,
-	"D": true, "a": true, "e": true, " ": true, "z": true, "R": true,
+	"D": true, "a": true, "e": true, " ": true, "z": true, "R": true, "s": true,
 }
 
 // inboxPoint puts the Agents cursor on an agent's row for a key the list then

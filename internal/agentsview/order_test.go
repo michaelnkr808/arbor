@@ -1,0 +1,100 @@
+package agentsview
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/michaelnkr808/arbor/internal/programs"
+	"github.com/michaelnkr808/arbor/internal/workspace"
+)
+
+func programRows(project string) []Row {
+	var rows []Row
+	for _, k := range programs.All() {
+		r := Row{Key: "row:" + k.Runtime, TmuxName: "agent-" + k.Runtime, ProjectID: project}
+		r.Name, r.Runtime = "agent-"+k.Runtime, k.Runtime
+		rows = append(rows, r)
+	}
+	return rows
+}
+
+func namesOf(rows []Row) []string {
+	out := make([]string, len(rows))
+	for i, r := range rows {
+		out[i] = r.Name
+	}
+	return out
+}
+
+func TestTheSavedOrderHoldsForAgentsOfEveryProgram(t *testing.T) {
+	s, h, a, _ := newState(t)
+	rows := programRows(a.ID)
+	s.sortDesk(rows)
+	want := namesOf(rows)
+	slices.Reverse(want)
+	var keys []string
+	for _, n := range want {
+		keys = append(keys, orderName(n))
+	}
+	saved, err := h.ws.UpdatePipelineOrder(a.ID, func([]string) []string { return keys })
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.AgentOrderSaved(a.ID, saved)
+	fresh := Row{Key: "new", TmuxName: "a-new-one", ProjectID: a.ID}
+	fresh.Name = "a-new-one"
+	rows = append([]Row{fresh}, programRows(a.ID)...)
+	s.sortDesk(rows)
+	if got := namesOf(rows); !slices.Equal(got, append(want, "a-new-one")) {
+		t.Errorf("sorted %v, want %v and the new agent last", got, want)
+	}
+}
+
+func TestAPollStartedBeforeASaveDoesNotBringTheOldOrderBack(t *testing.T) {
+	s, h, a, _ := newState(t)
+	projects := map[string]workspace.Project{a.ID: a}
+	old := readSavedOrders(h.ws, projects, s.agents.order.changes)
+	saved, err := h.ws.UpdatePipelineOrder(a.ID, func([]string) []string { return []string{"name:b", "name:a"} })
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.AgentOrderSaved(a.ID, saved)
+	s.takeOrders(old)
+	if got := s.AgentOrder(a.ID); !slices.Equal(got, saved) {
+		t.Errorf("the late poll left %v, want %v", got, saved)
+	}
+	if _, err := h.ws.UpdatePipelineOrder(a.ID, func([]string) []string { return []string{"name:c"} }); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.AgentOrder(a.ID); !slices.Equal(got, saved) {
+		t.Errorf("the order was read again outside a poll: %v", got)
+	}
+	s.takeOrders(readSavedOrders(h.ws, projects, s.agents.order.changes))
+	if got := s.AgentOrder(a.ID); !slices.Equal(got, []string{"name:c"}) {
+		t.Errorf("the next poll read %v", got)
+	}
+}
+
+func TestADamagedOrderFileIsSaidOnceAndReadsAsTheAutomaticOrder(t *testing.T) {
+	s, h, a, _ := newState(t)
+	path := h.ws.PipelineLayoutPath(a.ID)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	projects := map[string]workspace.Project{a.ID: a}
+	s.takeOrders(readSavedOrders(h.ws, projects, 0))
+	if !strings.Contains(h.notice, "damaged") || len(s.AgentOrder(a.ID)) != 0 {
+		t.Errorf("notice %q, order %v", h.notice, s.AgentOrder(a.ID))
+	}
+	h.notice = ""
+	s.takeOrders(readSavedOrders(h.ws, projects, 0))
+	if h.notice != "" {
+		t.Errorf("said again: %q", h.notice)
+	}
+}

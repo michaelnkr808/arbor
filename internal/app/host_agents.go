@@ -265,6 +265,7 @@ func (m *Model) agentsUpdate(msg tea.Msg) (tea.Cmd, bool) {
 	cmd, ok := m.agents.Update(msg)
 	if _, isPoll := msg.(agentsview.ClaudePollMsg); isPoll {
 		m.pollAnswered = true
+		m.switcherFollowOrder()
 	}
 	if _, marked := msg.(agentsview.SpecialistMarkedMsg); marked {
 		cmd = tea.Batch(cmd, m.inboxRequestsCmd()) // the answered request leaves the inbox now (inbox_requests.go)

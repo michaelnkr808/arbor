@@ -2,8 +2,6 @@ package ui
 
 import (
 	"strconv"
-
-	"github.com/michaelnkr808/arbor/internal/programs"
 )
 
 // This file is the one table of keys.
@@ -67,7 +65,7 @@ const (
 	HintAgentsDefault = "agents/default"
 
 	// HintRemoteHead and HintRemote are another machine's heading and rows
-	// (internal/machines): only moving, folding, s, W, Esc (while something
+	// (internal/machines): only moving, folding, W, Esc (while something
 	// is shown) and Enter work on them.
 	HintRemoteHead = "remote/head"
 	HintRemote     = "remote/row"
@@ -271,7 +269,7 @@ var KeyTable = []KeyDef{
 	{View: KeyOne, Keys: []string{","}, Label: ",", Does: "open Settings"},
 	{View: KeyOne, Keys: []string{"~"}, Label: "~", Does: "open Home: what Arbor is, the keys to start with, and every place (Settings, the Guide, the inbox, the projects ...); ~ again or Esc closes it", Bar: map[string]string{"*": "~ home"}},
 	{View: KeyOne, Keys: []string{"<", ">"}, Label: "< >", Does: "make the list narrower or wider (while no agent is shown beside Arbor)"},
-	{View: KeyOne, Keys: []string{"s"}, Label: "s", Does: "hide or show the dim lines under the agents (recap and handoff on " + programs.With(programs.Recap) + "; last said on " + programs.With(programs.LastMessage) + "), so each agent is one line", Bar: map[string]string{HintRemote: "s dim lines", HintRemoteHead: "s dim lines", HintRemoteFold: "s dim lines"}},
+	{View: KeyOne, Keys: []string{"s"}, Label: "s", Does: "pick up the agent or the project's heading under the cursor to swap it with another one beside it (an agent with the agents of its project at the same level, a worker with the workers of the same agent, a project with the projects beside it): j k choose the other row, ↵ or s swaps the two and saves the order, Esc puts it back, 0 puts the group back in its automatic order; while a row is picked up no other key acts", Hints: map[string]string{HintAgentsHead: "s swap places", HintAgentsSession: "s swap places", HintAgentsTalk: "s swap places", HintAgentsBranch: "s swap places", HintAgentsWorker: "s swap places"}},
 	{View: KeyOne, Keys: []string{"b"}, Label: "b", Does: "branch the agent into a new worktree (type what it does first, then Enter)", Bar: map[string]string{HintAgentsSession: "b branch", HintAgentsBranch: "b branch"}},
 	{View: KeyOne, Keys: []string{"u"}, Label: "u", Does: "fold the agent's branch into its parent", Bar: map[string]string{HintAgentsSession: "u fold"}},
 	{View: KeyOne, Keys: []string{"P"}, Label: "P", Does: "ship the agent's branch (commit, push, pull request)"},
@@ -295,7 +293,7 @@ var KeyTable = []KeyDef{
 	{View: KeyInbox, Keys: []string{"x"}, Label: "x", Does: "dismiss a flag or a pull request (it comes back on a new failure or a new comment, an idle specialist's flag once it works and goes idle again, a lead's stale-brief flag once its brief changes and goes stale again, a full-context flag with its next conversation; an agent that needs you leaves by itself once answered)", Bar: map[string]string{HintInboxPR: "x dismiss", HintInboxPRNoLead: "x dismiss", HintInboxFlag: "x dismiss", HintInboxRetire: "x dismiss"}},
 	{View: KeyInbox, Keys: []string{"esc"}, Label: "Esc", Does: "put the agent shown beside Arbor back (while one is shown); otherwise, when the inbox was opened from Home, back to Home"},
 	{View: KeyInbox, Label: "F J ... OF", Does: "show the agent with that letter beside Arbor (as on the list)"},
-	{View: KeyInbox, Label: ", ~ s < >", Does: "as on the list: Settings, Home, the dim lines, the list's width (the keys that act on a row of the list only say so)"},
+	{View: KeyInbox, Label: ", ~ < >", Does: "as on the list: Settings, Home, the list's width (the keys that act on a row of the list only say so)"},
 
 	// ---- notes on a diff: Tab in the diff pane (D) gives the diff every key ----
 	{View: KeyDiffNotes, Keys: []string{"tab"}, Label: "Tab", Does: "in a diff (D): move the keys into the diff to write notes on its lines; Tab again gives them back to the list"},

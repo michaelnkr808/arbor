@@ -749,7 +749,8 @@ func (a startPlace) before(b startPlace) bool {
 
 // sortDesk orders one project's rows: the project's lead first, then its
 // specialists, then everyone else, each group in the order its agents were
-// started in.
+// started in. Agents with a saved place (order.go) come right after the lead,
+// in the saved order.
 func (m *State) sortDesk(rows []Row) {
 	tier := func(r Row) int {
 		switch {
@@ -764,12 +765,26 @@ func (m *State) sortDesk(rows []Row) {
 		row   Row
 		tier  int
 		place startPlace
+		names []string
+	}
+	var places workspace.OrderPlaces
+	var names map[string][]string
+	if len(rows) > 0 && rows[0].ProjectID != "" && rows[0].ProjectID != workspace.PersonalID {
+		places = workspace.PlacesOf(m.AgentOrder(rows[0].ProjectID))
+	}
+	if len(places) > 0 {
+		names = m.orderNames(rows)
 	}
 	all := make([]placed, len(rows))
 	for i, r := range rows {
-		all[i] = placed{r, tier(r), m.startPlaceOf(r)}
+		all[i] = placed{r, tier(r), m.startPlaceOf(r), names[r.Key]}
 	}
 	sort.SliceStable(all, func(i, j int) bool {
+		if all[i].tier != 0 && all[j].tier != 0 {
+			if before, decided := places.Before(all[i].names, all[j].names); decided {
+				return before
+			}
+		}
 		if all[i].tier != all[j].tier {
 			return all[i].tier < all[j].tier
 		}
