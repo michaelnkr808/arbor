@@ -34,6 +34,8 @@ var screenAnswers = map[string]func(string) string{programs.IDAntigravity: tmuxd
 
 var fileAnswers = map[string]func(string) (tokens.Figure, bool){programs.IDAntigravity: tokens.ReadAntigravity, programs.IDGrok: tokens.ReadGrokSession}
 
+var screenSizes = map[string]func(string) string{programs.IDGrok: tokens.GrokContextShown}
+
 var changesSession = map[string]bool{programs.IDGrok: true}
 
 const endLetters = 40

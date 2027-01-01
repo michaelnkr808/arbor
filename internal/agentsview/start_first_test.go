@@ -281,6 +281,7 @@ func TestAnOwedFirstMessageIsTypedWholeAndOnlyAfterEnter(t *testing.T) {
 			screens := []string{idleClaudeScreen, idleClaudeScreen, idleClaudeScreen, typedClaude(text)}
 			if codex {
 				codexRun(t, r, 555)
+				t.Setenv("FAKE_TMUX_SHOWS_PASTE", "1")
 				a := &r.s.agents
 				a.Sessions, a.TmuxNames, a.TmuxPanes = nil, map[string]string{}, map[string]string{}
 				a.CodexPanes = []CodexPane{{Name: "ag", State: CodexIdle, PaneID: "%7", Path: "/w", ProjectID: project, Found: true}}

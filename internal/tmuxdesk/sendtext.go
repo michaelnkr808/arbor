@@ -244,18 +244,10 @@ func (d *Desk) SendFirstMessage(ctx context.Context, session, text string, wait 
 			if err != nil {
 				return err
 			}
-			at, err := d.readerNow(ctx, target, k, pid)
-			if err != nil {
+			if pid, err = d.firstReader(ctx, target, k, pid, name); err != nil {
 				return err
-			} else if at.pid <= 1 && at.unread {
-				return ErrProcessUnread
 			}
-			if own, err := d.mayBePanesOwn(ctx, pane, at.pid); err != nil {
-				return err
-			} else if own {
-				return d.typeUnguarded(ctx, pane, text)
-			}
-			return d.typeGuarded(ctx, target, k, at.pid, name, text)
+			return d.typeGuarded(ctx, target, k, pid, name, text)
 		}
 		if !time.Now().Before(deadline) {
 			return refused
@@ -266,23 +258,25 @@ func (d *Desk) SendFirstMessage(ctx context.Context, session, text string, wait 
 	}
 }
 
-func (d *Desk) mayBePanesOwn(ctx context.Context, pane string, pid int) (bool, error) {
-	if pid <= 1 {
-		return true, nil
+func (d *Desk) firstReader(ctx context.Context, t Target, k programs.Kind, pid int, name string) (int, error) {
+	at, err := d.readerNow(ctx, t, k, pid)
+	if err != nil || at.pid > 1 {
+		return at.pid, err
 	}
-	own, err := d.PanePID(ctx, pane)
-	return own == pid, err
+	if at.unread {
+		return 0, ErrProcessUnread
+	}
+	own, err := d.PanePID(ctx, t.PaneID)
+	switch {
+	case err != nil && !errors.Is(err, errNoPaneProcess):
+		return 0, err
+	case name != k.Process():
+		return 0, ErrAgentNotTold
+	}
+	return own, nil
 }
 
-func (d *Desk) typeUnguarded(ctx context.Context, pane, text string) error {
-	if err := beforePaste(ctx); err != nil {
-		return err
-	}
-	if err := d.SendText(ctx, pane, text); err != nil {
-		return pasteTried{err}
-	}
-	return nil
-}
+var ErrAgentNotTold error = closerCause{"Arbor can't tell which process in the pane is the agent; nothing was typed", ErrProcessUnread}
 
 var ErrNotAtRest = errors.New("the agent is not idle at an empty input box; nothing was typed")
 
@@ -369,10 +363,13 @@ func (d *Desk) TypeFirstMessage(ctx context.Context, t Target, text string) erro
 }
 
 func (d *Desk) typeGuarded(ctx context.Context, t Target, k programs.Kind, pid int, name, text string) error {
+	if pid <= 1 && !safeName.MatchString(name) {
+		return ErrAgentNotTold
+	}
 	if err := beforePaste(ctx); err != nil {
 		return err
 	}
-	g := agentGuard{pane: t.PaneID, token: replyToken(), pid: pid, name: name, front: true, typed: true}
+	g := agentGuard{pane: t.PaneID, token: replyToken(), pid: pid, name: name, front: true}
 	return d.paneEndedOr(ctx, t.PaneID, d.typeChecked(ctx, t, k, g, CleanSendText(text)))
 }
 
@@ -385,18 +382,10 @@ func (d *Desk) typeChecked(ctx context.Context, t Target, k programs.Kind, g age
 	} else if err != nil {
 		return pasteTried{err}
 	}
-	if !sleepCtx(ctx, d.EnterDelay) {
-		return pasteTried{ctx.Err()}
-	}
-	if err := d.enter(ctx, g); errors.Is(err, errEnterRefused) {
-		styled, _ := d.CapturePaneStyled(ctx, t.PaneID, answerLines)
-		typed, _ := CodexInputText(styled)
-		return d.notTaken(ctx, t, g, lastRow(plainOf(styled)), text, typed != "", ErrScreenChanged)
-	} else if err != nil {
-		return pasteTried{err}
-	}
-	return nil
+	return d.enterOnceShown(ctx, t, k, g, text, func(after string) bool { return codexPasted(after, text) }, pasteTried{ErrTextNotShown})
 }
+
+var ErrTextNotShown = errors.New("Codex did not show the text in its input box in time, so Arbor did not press Enter; the text may be in the box")
 
 // codexPaneOf finds the id of the codex pane of a session.
 func (d *Desk) codexPaneOf(ctx context.Context, session string) (string, error) {

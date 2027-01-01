@@ -681,6 +681,7 @@ type grokCounts struct {
 	CacheCreationTokens int `json:"cacheCreationTokens"`
 	ReasoningTokens     int `json:"reasoningTokens"`
 	TotalTokens         int `json:"totalTokens"`
+	ModelCalls          int `json:"modelCalls"`
 }
 
 func ReadGrok(path string) (Figure, bool) {
@@ -701,7 +702,7 @@ func ReadGrok(path string) (Figure, bool) {
 		return Figure{}, false
 	}
 	s := u.Session
-	return Figure{Tokens: last.TotalTokens, LastActive: u.UpdatedAt,
+	return Figure{Tokens: last.TotalTokens / max(last.ModelCalls, 1), LastActive: u.UpdatedAt,
 		Spent: Spent{In: s.InputTokens, Out: s.OutputTokens, Reasoning: s.ReasoningTokens, CacheRead: s.CachedReadTokens, CacheWrite: s.CacheCreationTokens}}, true
 }
 

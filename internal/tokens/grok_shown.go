@@ -3,6 +3,7 @@ package tokens
 import (
 	"encoding/json"
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -41,6 +42,7 @@ var (
 	grokPlace    = regexp.MustCompile(`^(\S+ )?(~|/|…|\.\.\./)\S*(\s|$)`)
 	grokPosition = regexp.MustCompile(`^‹\s*\d+/\d+\s*›$`)
 	grokContext  = regexp.MustCompile(`(?:^|\s)(\S+) / \d\S*$`)
+	writtenCount = regexp.MustCompile(`^(\d+(?:\.\d+)?)([kM]?)$`)
 )
 
 func grokFolder(home string) string { return programs.ByID(programs.IDGrok).SettingsFolder(home) }
@@ -132,10 +134,7 @@ func grokTitle(home, id string) (string, bool) {
 func grokWords(s string) string { return strings.Join(strings.Fields(s), " ") }
 
 func grokOnScreen(open []grokTitled, seen GrokLook) (id, why string) {
-	cells := strings.Split(grokTopLine(seen.Screen), grokCellSep)
-	for i := range cells {
-		cells[i] = strings.TrimSpace(cells[i])
-	}
+	cells := grokCells(seen.Screen)
 	name, used := grokCounted(cells)
 	placed := slices.ContainsFunc(cells, grokPosition.MatchString)
 	switch {
@@ -180,6 +179,41 @@ func grokOnScreen(open []grokTitled, seen GrokLook) (id, why string) {
 	default:
 		return ids[0], ""
 	}
+}
+
+func grokCells(screen string) []string {
+	cells := strings.Split(grokTopLine(screen), grokCellSep)
+	for i := range cells {
+		cells[i] = strings.TrimSpace(cells[i])
+	}
+	return cells
+}
+
+func GrokContextShown(screen string) string {
+	cells := grokCells(screen)
+	_, used := grokCounted(cells)
+	if _, ok := ParseCount(used); !ok || !slices.Contains(cells, grokDashboard) {
+		return ""
+	}
+	return used
+}
+
+func ParseCount(s string) (int, bool) {
+	m := writtenCount.FindStringSubmatch(s)
+	if m == nil {
+		return 0, false
+	}
+	n, err := strconv.ParseFloat(m[1], 64)
+	if err != nil {
+		return 0, false
+	}
+	switch m[2] {
+	case "k":
+		n *= 1e3
+	case "M":
+		n *= 1e6
+	}
+	return int(math.Round(n)), n <= math.MaxInt32
 }
 
 func grokCounted(cells []string) (name, used string) {

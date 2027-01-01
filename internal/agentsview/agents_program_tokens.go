@@ -1,9 +1,11 @@
 package agentsview
 
 import (
+	"cmp"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/michaelnkr808/arbor/internal/agycli"
@@ -176,6 +178,62 @@ func mergePrograms(figs, into map[string]tokens.Figure, models map[string]string
 		into[key] = fig
 		if fig.Model != "" {
 			models[key] = fig.Model
+		}
+	}
+}
+
+type seenSize struct {
+	who, session, shown, size string
+	turn                      time.Time
+}
+
+type sizeMemo struct {
+	mu   sync.Mutex
+	seen map[string]seenSize
+}
+
+func (m *sizeMemo) keep(panes []CodexPane, conversationOf func(string) string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	next := map[string]seenSize{}
+	for i, p := range panes {
+		k := programs.ByRuntime(p.Runtime)
+		if !k.ScreenSize {
+			continue
+		}
+		key := k.RowKey(p.Name)
+		now := seenSize{who: p.who(), session: conversationOf(p.Name), shown: p.shown, size: p.size, turn: p.turn}
+		was := m.seen[key]
+		same := was.who == now.who && was.session == now.session && (was.shown == "" || now.shown == "" || was.shown == now.shown)
+		if same && now.size == "" && !now.turn.After(was.turn) {
+			now.size, panes[i].size = was.size, was.size
+		}
+		if same {
+			now.shown = cmp.Or(now.shown, was.shown)
+			if was.turn.After(now.turn) {
+				now.turn = was.turn
+			}
+		}
+		if now.size != "" {
+			next[key] = now
+		}
+	}
+	m.seen = next
+}
+
+func markTurns(panes []CodexPane, figs map[string]tokens.Figure) {
+	for i, p := range panes {
+		panes[i].turn = figs[programs.ByRuntime(p.Runtime).RowKey(p.Name)].LastActive
+	}
+}
+
+func mergeScreenSizes(panes []CodexPane, into map[string]tokens.Figure) {
+	for _, p := range panes {
+		if used, ok := tokens.ParseCount(p.size); ok {
+			key := programs.ByRuntime(p.Runtime).RowKey(p.Name)
+			fig := into[key]
+			fig.Tokens = used
+			into[key] = fig
 		}
 	}
 }

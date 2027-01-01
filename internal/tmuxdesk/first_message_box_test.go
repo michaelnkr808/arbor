@@ -46,7 +46,7 @@ func TestSendFirstMessageGoesInOnceTheBoxIsEmptyAgain(t *testing.T) {
 	}
 	typed := 0
 	for _, c := range calls(t, log) {
-		if c[0] == "send-keys" {
+		if c[0] == "send-keys" || c[0] == "set-buffer" {
 			typed++
 		}
 	}

@@ -68,6 +68,7 @@ type StartFirst struct {
 	Text   string `json:"text"`
 	Going  bool   `json:"going,omitempty"`
 	Edited bool   `json:"edited,omitempty"`
+	Unsure bool   `json:"unsure,omitempty"`
 }
 
 func SparesFirst(older string, edited bool, newer string) bool {
@@ -78,6 +79,11 @@ func AsideToken(id string) string {
 	back := []byte(id)
 	slices.Reverse(back)
 	return string(back) + id
+}
+
+func FirstSetAside(token string) bool {
+	half := len(token) / 2
+	return half > 0 && token == AsideToken(token[half:])
 }
 
 func FirstKeptAs(token, id string) bool {
@@ -259,6 +265,10 @@ func (w *Workspace) TakeStartNote(token, session string) (n StartNote, took bool
 
 func (w *Workspace) MarkStartFirst(token string) error {
 	return w.changeStartFirst(token, func(n *StartNote) { n.First.Going = true })
+}
+
+func (w *Workspace) UnsureStartFirst(token string) error {
+	return w.changeStartFirst(token, func(n *StartNote) { n.First.Unsure = true })
 }
 
 func (w *Workspace) KeepStartFirst(token string) error {

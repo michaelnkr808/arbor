@@ -38,6 +38,7 @@ func newSlowRig(t *testing.T) *slowRig {
 	t.Setenv("FAKE_TMUX_CAPTURE", r.screen)
 	t.Setenv("FAKE_TMUX_PANES", filepath.Join(dir, "panes"))
 	t.Setenv("FAKE_TMUX_OWN", "100")
+	t.Setenv("FAKE_TMUX_SHOWS_PASTE", "1")
 	d := r.s.desk
 	d.TmuxBin, d.SettleDelay, d.PollEvery, d.EnterDelay, d.Timeout = bin, 0, 5*time.Millisecond, 0, 5*time.Second
 	d.Getenv = func(string) string { return "" }
@@ -203,6 +204,7 @@ func TestANewStartsFirstMessageTakesTheOlderKeptOneAway(t *testing.T) {
 			if r.name != "" {
 				name = r.name
 			}
+			t.Setenv("FAKE_TMUX_SHOWS_PASTE", "")
 			r.report(t, name)
 			r.polls(t, name, tree.RuntimeCodex)
 			if held := r.heldNow(t); len(held) != 1 || held[0].From != "w1" || held[0].Stopped != "" {
