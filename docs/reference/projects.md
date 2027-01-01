@@ -14,8 +14,9 @@ you start Arbor in your home folder. Agents cannot be started in Personal,
 since there is no folder to start them in.
 
 **The list.** Every listed project has a heading on the list, with agents or
-without, in one order: by name (capitals aside), a project inside another
-one's folder right under it. An empty project is just its heading. Personal
+without, in one order: by name (capitals aside), or the order you gave them
+with `s` on a heading (see [The order of the list](agents.md#the-agents-list-and-claude-code-sessions)),
+a project inside another one's folder right under it. An empty project is just its heading. Personal
 shows only while it has agents, since nothing can be started in it. Before you
 move, the cursor starts on the first agent that needs you, in any project;
 with none, on the first agent; with no agents at all, on the first project's
