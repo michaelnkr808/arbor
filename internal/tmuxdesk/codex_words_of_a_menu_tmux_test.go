@@ -50,6 +50,30 @@ func TestATextWithTheWordsOfACodexMenuIsSent(t *testing.T) {
 	})
 }
 
+func TestAShortTextThatIsAWholeLineOfACodexMenuIsSent(t *testing.T) {
+	ways := codexWays()
+	ways["a reply as r sends it"] = func(r *frontRig, text string) error {
+		_, err := r.d.ReplyMessage(context.Background(), Target{PaneID: r.pane, Session: "keen"}, ProgramCodex, text)
+		return err
+	}
+	eachOwnCodex(t, func(t *testing.T, begin func(*testing.T, string, ...string) (*frontRig, string), bin string) {
+		for way, send := range ways {
+			for _, text := range []string{"1. Fix the login", "Update now", "2. Skip\n3. Skip until next version", "Press enter to confirm or esc to cancel", "Do you trust", "esc to interrupt"} {
+				t.Run(way+", "+strings.ReplaceAll(text, "\n", " "), func(t *testing.T) {
+					r, dir := begin(t, bin)
+					if err := send(r, text); err != nil {
+						t.Fatal(err)
+					}
+					r.waits("took the message", func() bool {
+						got, _ := os.ReadFile(filepath.Join(dir, "codex-got"))
+						return strings.HasSuffix(string(got), "\n") && noSpace(string(got)) == noSpace(text)
+					})
+				})
+			}
+		}
+	})
+}
+
 func TestACodexDialogThatComesAfterThePasteStopsEnter(t *testing.T) {
 	rule := strings.Repeat("─", 60) + "\n"
 	box := func(text string) string { return rule + "› " + text + "\n" + rule }
