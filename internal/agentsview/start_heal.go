@@ -56,7 +56,7 @@ func (m *State) settleFirsts(look startsLook) (notes, owed []workspace.StartNote
 		ids = append(ids, e.ID)
 	}
 	settled := func(n workspace.StartNote) bool {
-		if !owes(n) || m.starts.isFirstDone(n.Token) || m.firstWorkedOn(n) {
+		if !owes(n) || m.starts.isFirstDone(n.Token) || firstWorkedOn(n, m.lastTurn) {
 			return owes(n) && ws.SettleStartFirst(n.Token) == nil
 		}
 		at := slices.IndexFunc(ids, func(id string) bool { return workspace.FirstKeptAs(n.Token, id) })

@@ -327,8 +327,8 @@ func (m *State) lastTurn(project, agent string) time.Time {
 	return m.lastTurnOf(row)
 }
 
-func (m *State) firstWorkedOn(n workspace.StartNote) bool {
-	return n.Taken && n.First.Going && !workspace.FirstSetAside(n.Token) && m.lastTurn(n.Project, n.Session).After(n.At)
+func firstWorkedOn(n workspace.StartNote, lastTurn func(project, agent string) time.Time) bool {
+	return n.Taken && n.First.Going && !workspace.FirstSetAside(n.Token) && lastTurn(n.Project, n.Session).After(n.At)
 }
 
 func onlyByHand(e workspace.HeldMessage, now time.Time) bool {
