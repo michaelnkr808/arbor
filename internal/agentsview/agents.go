@@ -550,6 +550,7 @@ func (m *State) pollNow() tea.Cmd {
 		programFigs, later := readProgramsInTurn(tokenCache, targetsOf)
 		mergePrograms(programFigs, msg.Tokens, msg.Models)
 		if msg.Basic.Ok {
+			markTurns(msg.Basic.Panes, programFigs)
 			sizesSeen.keep(msg.Basic.Panes, agyConvOf)
 		}
 		mergeScreenSizes(slices.Concat(msg.OpenCode.Panes, msg.Basic.Panes), msg.Tokens)

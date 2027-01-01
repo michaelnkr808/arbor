@@ -210,6 +210,7 @@ type CodexPane struct {
 	Asked       bool
 	said        string
 	size        string
+	turn        time.Time
 	Unread      bool
 	PanePID     int
 	PaneStart   string
