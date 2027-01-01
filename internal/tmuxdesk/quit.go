@@ -551,7 +551,7 @@ func quitReady(screen string, q programs.Quit) string {
 	case NotReadyAsking:
 		return "it is asking a question"
 	case NotReadyWorking:
-		return "it is working"
+		return quitWorking
 	default:
 		return "its input box is not on screen"
 	}
