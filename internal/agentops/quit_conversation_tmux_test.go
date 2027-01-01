@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/michaelnkr808/arbor/internal/programs"
+	"github.com/michaelnkr808/arbor/internal/testkit"
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
 )
 
@@ -175,9 +176,7 @@ esac
 exec '%[4]s' "$@"
 `, dir, h.types("-l 'my draft'"), h.types("-l ' and more'"), h.tmuxBin)
 			h.d.TmuxBin = filepath.Join(dir, "tmux")
-			if err := os.WriteFile(h.d.TmuxBin, []byte(script), 0o755); err != nil {
-				t.Fatal(err)
-			}
+			testkit.WriteScript(t, h.d.TmuxBin, script)
 			stop, err := h.stopTalk(runtime, true)
 			if err == nil || !h.runs() {
 				t.Fatalf("stop %q err %v runs %v", stop, err, h.runs())

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/michaelnkr808/arbor/internal/programs"
+	"github.com/michaelnkr808/arbor/internal/testkit"
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
 )
 
@@ -85,9 +86,7 @@ func TestAScreenThatNeverStandsStillStillTakesItsExit(t *testing.T) {
 			wrapper := filepath.Join(t.TempDir(), "tmux")
 			script := fmt.Sprintf("#!/bin/sh\ncase \"$*\" in\n*send-keys*Enter*)\n\techo moved >> '%s'\n\t'%s' -L '%s' set-option -p -t '%s' @arbor-paste-check moved ;;\nesac\nexec '%s' \"$@\"\n",
 				filepath.Join(h.state, "moved"), h.tmuxBin, h.d.Socket, h.pane, h.tmuxBin)
-			if err := os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
-				t.Fatal(err)
-			}
+			testkit.WriteScript(t, wrapper, script)
 			h.d.TmuxBin = wrapper
 			stop, err := stopOwnAgent(context.Background(), h, runtime, deskName, h.pane, h.pid, true)
 			if err != nil || stop != WasStopped+" with its own /exit" {
