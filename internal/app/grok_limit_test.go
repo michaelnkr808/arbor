@@ -148,6 +148,14 @@ func TestAGrokUsageLimitCardThatStaysLeavesTheAgentAlone(t *testing.T) {
 	}
 }
 
+func TestRestartSaysTheWholeReasonWhenTheUsageLimitCardStays(t *testing.T) {
+	r := newLimitRig(t, "stays")
+	r.settles(r.asks("restart keen"))
+	if want := "Restarted 0 of 1 agents. Failed: keen (not stopped: Arbor did not type /exit: " + tmuxdesk.GrokLimitWhy + ", and its limit card is in the way)"; r.m.notice != want {
+		t.Errorf("notice %q, want %q", r.m.notice, want)
+	}
+}
+
 func TestCloseLeavesAGrokAgentAtItsUsageLimitCardAndSaysTheWayOn(t *testing.T) {
 	r := newLimitRig(t, "card")
 	r.pointed()

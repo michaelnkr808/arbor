@@ -426,11 +426,24 @@ func (m *State) addCodexRows(byGroup map[string][]Row, names map[string]string, 
 func (m *State) basicDetail(row Row) ui.ClaudeDetail {
 	k := programs.ByRuntime(row.Runtime)
 	d := ui.ClaudeDetail{Name: row.Name, Project: m.codexProjectName(row.TmuxName), State: row.State}
-	if row.NeedsYou() && row.Asks != "" {
+	switch limit := m.LimitWords(row); {
+	case limit != "":
+		d.Reason = limit
+	case row.NeedsYou() && row.Asks != "":
 		d.Reason = "It asks \"" + row.Asks + "\"; answer it in its pane"
 	}
 	d.Hint = k.Article() + " " + k.Name + " agent" + m.identityWords(row) + ". " + k.SupportNote() + ". " + k.StartNote + m.tmuxHint()
 	return d
+}
+
+func (m *State) LimitWords(row Row) string {
+	k := programs.ByRuntime(row.Runtime)
+	if !row.NeedsYou() || row.Asks == "" || !slices.ContainsFunc(m.panesOf(k), func(p CodexPane) bool {
+		return p.Name == row.TmuxName && tmuxdesk.StopClears(k, p.NotIdle)
+	}) {
+		return ""
+	}
+	return strings.TrimSuffix(row.Asks, ".") + "; " + tmuxdesk.StopClearsWayOn(row.Name)
 }
 
 func (m *State) IdentityOf(row Row) string {

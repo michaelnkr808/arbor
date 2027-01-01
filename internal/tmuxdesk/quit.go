@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/programs"
 )
 
@@ -481,6 +482,10 @@ func (d *Desk) quitCheck(ctx context.Context, pane string, q programs.Quit) (str
 
 func StopClears(k programs.Kind, notIdle string) bool {
 	return notIdle != "" && notIdle == quitReaderOf(k.Quit()).card.why
+}
+
+func StopClearsWayOn(name string) string {
+	return "if you changed your login or plan, :restart " + common.CleanLine(name, 30) + " first, or wait until the limit resets"
 }
 
 func (d *Desk) quitPastCard(ctx context.Context, aim quitAim, g agentGuard, q programs.Quit) (string, bool) {

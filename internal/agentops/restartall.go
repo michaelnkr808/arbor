@@ -262,7 +262,7 @@ func (m *State) planRestart(rows []RestartRow, withoutCommands ...bool) *restart
 		case r.State == "working":
 			skip(r, RestartWorking)
 		case clears && r.Ends:
-			skip(r, r.NotIdle+"; if you changed your login or plan, :restart "+common.CleanLine(r.Name, 30)+" first, or wait until the limit resets")
+			skip(r, r.NotIdle+"; "+tmuxdesk.StopClearsWayOn(r.Name))
 		case r.NotIdle != "" && !clears:
 			skip(r, r.NotIdle)
 		case r.State == "needs-you" && !clears:

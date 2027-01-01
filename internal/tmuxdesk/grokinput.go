@@ -43,7 +43,7 @@ const (
 	GrokUnfocusedWhy = "Grok Build's box is not focused"
 	GrokNotIdleWhy   = "it can't read Grok Build's screen as idle"
 	GrokLimitWhy     = "Grok Build has reached its usage limit"
-	grokLimitInWay   = GrokLimitWhy + ", and its usage limit card is in the way"
+	grokLimitInWay   = GrokLimitWhy + ", and its limit card is in the way"
 	grokLimitDismiss = "Shift+x:dismiss"
 	grokLimitSubmit  = "Enter:submit"
 	grokLimitKey     = "X"
