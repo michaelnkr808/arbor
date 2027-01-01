@@ -80,6 +80,11 @@ func AsideToken(id string) string {
 	return string(back) + id
 }
 
+func FirstSetAside(token string) bool {
+	half := len(token) / 2
+	return half > 0 && token == AsideToken(token[half:])
+}
+
 func FirstKeptAs(token, id string) bool {
 	return id != "" && (strings.HasPrefix(token, id) || token == AsideToken(id))
 }

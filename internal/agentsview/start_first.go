@@ -281,6 +281,9 @@ func (m *State) firstEnded(ctx context.Context, f *FirstMessage, text string, er
 		return err
 	}
 	err = m.holdFirst(f, text, err)
+	if FirstMayBeIn(err) {
+		f.leave(false)
+	}
 	f.Settle()
 	if err == nil {
 		f.wentIn()
@@ -322,6 +325,10 @@ func (m *State) lastTurnOf(row Row) time.Time {
 func (m *State) lastTurn(project, agent string) time.Time {
 	_, row, _, _, _ := m.heldAgent(workspace.HeldMessage{Project: project, Agent: agent})
 	return m.lastTurnOf(row)
+}
+
+func (m *State) firstWorkedOn(n workspace.StartNote) bool {
+	return n.Taken && n.First.Going && !workspace.FirstSetAside(n.Token) && m.lastTurn(n.Project, n.Session).After(n.At)
 }
 
 func onlyByHand(e workspace.HeldMessage, now time.Time) bool {

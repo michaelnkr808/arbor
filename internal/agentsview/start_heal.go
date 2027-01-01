@@ -56,7 +56,7 @@ func (m *State) settleFirsts(look startsLook) (notes, owed []workspace.StartNote
 		ids = append(ids, e.ID)
 	}
 	settled := func(n workspace.StartNote) bool {
-		if !owes(n) || m.starts.isFirstDone(n.Token) {
+		if !owes(n) || m.starts.isFirstDone(n.Token) || m.firstWorkedOn(n) {
 			return owes(n) && ws.SettleStartFirst(n.Token) == nil
 		}
 		at := slices.IndexFunc(ids, func(id string) bool { return workspace.FirstKeptAs(n.Token, id) })
@@ -117,7 +117,9 @@ func (m *State) settleStart(n workspace.StartNote, look startsLook) bool {
 			m.dropStart(n)
 		case left && untyped && n.First.Going && m.host.Workspace().KeepStartFirst(n.Token) != nil:
 		case left:
-			m.takeNote(n, p.Session)
+			if says, _ := m.takeNote(n, p.Session); says != "" && !untyped {
+				m.host.LogEventIn(n.Project, "Agent "+common.Quoted(p.Session)+": "+strings.TrimPrefix(says, "; "))
+			}
 		case !own, answer.may && !waits:
 			m.tookStart(n, tracking.Pane{Session: p.Session, ID: p.Pane, First: tracking.Proc{PID: p.PID}}, own)
 		}
