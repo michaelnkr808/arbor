@@ -83,7 +83,7 @@ func (m *State) childrenOf(id string) []string {
 		}
 	}
 	sort.Slice(out, func(i, j int) bool {
-		return m.ProjectOrder(m.projectNameOf(out[i]), out[i], m.projectNameOf(out[j]), out[j])
+		return OrdersOf(m).ProjectOrder(m.projectNameOf(out[i]), out[i], m.projectNameOf(out[j]), out[j])
 	})
 	return out
 }
@@ -112,7 +112,7 @@ func (m *State) projectTree(ids []string, name func(string) string) []projectLev
 		}
 	}
 	order := func(list []string) {
-		sort.Slice(list, func(i, j int) bool { return m.ProjectOrder(name(list[i]), list[i], name(list[j]), list[j]) })
+		sort.Slice(list, func(i, j int) bool { return OrdersOf(m).ProjectOrder(name(list[i]), list[i], name(list[j]), list[j]) })
 	}
 	var out []projectLevel
 	var walk func(id string, level int)
@@ -134,8 +134,8 @@ func (m *State) projectTree(ids []string, name func(string) string) []projectLev
 // the Projects page: the saved order (order.go), then the projects that are
 // not in it by name, letter case aside, then by id so two projects of one
 // name keep their places.
-func (m *State) ProjectOrder(nameA, idA, nameB, idB string) bool {
-	if before, decided := m.savedProjects().Before([]string{idA}, []string{idB}); decided {
+func (s Orders) ProjectOrder(nameA, idA, nameB, idB string) bool {
+	if before, decided := s.savedProjects().Before([]string{idA}, []string{idB}); decided {
 		return before
 	}
 	if a, b := strings.ToLower(nameA), strings.ToLower(nameB); a != b {

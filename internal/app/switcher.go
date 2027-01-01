@@ -9,6 +9,7 @@ import (
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/michaelnkr808/arbor/internal/agentsview"
 	"github.com/michaelnkr808/arbor/internal/common"
 	"github.com/michaelnkr808/arbor/internal/ui"
 	"github.com/michaelnkr808/arbor/internal/workspace"
@@ -72,8 +73,8 @@ func (s *switcher) place(all []workspace.Project, selectID string) {
 	s.cursor = min(s.cursor, len(s.projects)-1)
 }
 
-func (m *Model) switcherFollowOrder() {
-	if s := m.switcher; s != nil && len(s.projects) > 0 {
+func (s *switcher) followOrder() {
+	if s != nil && len(s.projects) > 0 {
 		s.place(s.projects, s.selected().ID)
 	}
 }
@@ -83,7 +84,7 @@ func (m *Model) switcherFollowOrder() {
 func (m *Model) sortProjects(all []workspace.Project) []workspace.Project {
 	out := append([]workspace.Project(nil), all...)
 	sort.Slice(out, func(i, j int) bool {
-		return m.agents.ProjectOrder(out[i].Name, out[i].ID, out[j].Name, out[j].ID)
+		return agentsview.OrdersOf(&m.agents).ProjectOrder(out[i].Name, out[i].ID, out[j].Name, out[j].ID)
 	})
 	return out
 }

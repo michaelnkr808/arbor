@@ -974,6 +974,9 @@ func (m *Model) pipelineKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 	key := msg.String()
 	m.pipe.over = false
 	if m.pipe.pick != "" {
+		if key == "enter" {
+			key = "s"
+		}
 		m.pipelinePickKey(key)
 		return nil, true
 	}
@@ -1796,13 +1799,13 @@ func pipelineLayoutable(projectID string) bool {
 	return projectID != "" && !strings.HasPrefix(projectID, "\x00")
 }
 
-func (m *Model) pipelineOrderIDs(t pipeline.Team, keys []string) []string {
+func (s swapper) pipelineOrderIDs(t pipeline.Team, keys []string) []string {
 	if len(keys) == 0 {
 		return nil
 	}
 	places := workspace.PlacesOf(keys)
 	var saved []agentsview.OrderRow
-	for _, r := range m.pipelineRows(t) {
+	for _, r := range s.pipelineRows(t) {
 		if _, ok := places.At(r.Names...); ok {
 			saved = append(saved, r)
 		}
@@ -1811,7 +1814,7 @@ func (m *Model) pipelineOrderIDs(t pipeline.Team, keys []string) []string {
 }
 
 func (m *Model) pipelineOrdered(t pipeline.Team) pipeline.Team {
-	return t.Ordered(m.pipelineOrderIDs(t, m.pipelineOrder(t.Project.ID)))
+	return t.Ordered(m.swaps().pipelineOrderIDs(t, m.pipelineOrder(t.Project.ID)))
 }
 
 func (m *Model) pipelineCanSwap(t pipeline.Team, n pipeline.TeamNode) bool {
@@ -1823,7 +1826,7 @@ func (m *Model) pipelineOrder(projectID string) []string {
 		return nil
 	}
 	if !m.pipe.order[projectID] {
-		if err := m.agents.ReadAgentOrder(projectID); err != nil {
+		if err := agentsview.OrdersOf(&m.agents).ReadAgentOrder(projectID); err != nil {
 			m.notice = "Could not read the saved box order: " + common.CleanLine(err.Error(), 120)
 		}
 		if m.pipe.order == nil {
@@ -1831,7 +1834,7 @@ func (m *Model) pipelineOrder(projectID string) []string {
 		}
 		m.pipe.order[projectID] = true
 	}
-	return m.agents.AgentOrder(projectID)
+	return agentsview.OrdersOf(&m.agents).AgentOrder(projectID)
 }
 
 func (m *Model) pipelinePickStart(t pipeline.Team) {
@@ -1844,7 +1847,7 @@ func (m *Model) pipelinePickStart(t pipeline.Team) {
 		m.notice = "Only an agent under the lead or under a specialist swaps places; you, the lead and the steps stay put"
 		return
 	case len(t.Group(n.ID)) < 2:
-		m.swapAlone(n.Name, "box")
+		m.swaps().alone(n.Name, "box")
 		return
 	case !m.pipelineCanSwap(t, n):
 		m.notice = "These boxes cannot swap: the board has no project folder to keep the order in"
@@ -1871,7 +1874,7 @@ func (m *Model) pipelinePickKey(key string) {
 		return
 	}
 	p := swapPlace{picked: n.ID, aim: m.pipe.box, what: "box", after: "0 puts every box back"}
-	for _, g := range m.pipelineGroups(t) {
+	for _, g := range m.swaps().pipelineGroups(t) {
 		if slices.Contains(swapIDs(g), n.ID) {
 			p.group = g
 		}
@@ -1882,12 +1885,12 @@ func (m *Model) pipelinePickKey(key string) {
 	}
 	p.drop = func() { m.pipe.pick = "" }
 	p.save = func(change func([]string) []string) error { return m.pipelineSaveOrder(t, n.ID, change) }
-	m.swapKey(p, key)
+	m.swaps().key(p, key)
 }
 
 func (m *Model) pipelineSaveOrder(t pipeline.Team, member string, change func([]string) []string) error {
-	here, there := m.pipelineGroups(t), m.listAgentGroups(t.Project.ID)
-	return m.saveAgentOrder(t.Project.ID, func(old []string) []string { return orderAfterSwap(old, here, there, member, change) })
+	here, there := m.swaps().pipelineGroups(t), m.swaps().listAgentGroups(t.Project.ID)
+	return m.swaps().saveAgentOrder(t.Project.ID, func(old []string) []string { return orderAfterSwap(old, here, there, member, change) })
 }
 
 func (m *Model) pipelineResetLayout(t pipeline.Team) {
@@ -1896,11 +1899,11 @@ func (m *Model) pipelineResetLayout(t pipeline.Team) {
 		return
 	}
 	if keys, err := m.ws.ReadPipelineOrder(t.Project.ID); err == nil && len(keys) == 0 {
-		m.agents.AgentOrderSaved(t.Project.ID, nil)
+		agentsview.OrdersOf(&m.agents).AgentOrderSaved(t.Project.ID, nil)
 		m.notice = "No box was swapped here: every box is in its automatic order"
 		return
 	}
-	if err := m.saveAgentOrder(t.Project.ID, func([]string) []string { return nil }); err != nil {
+	if err := m.swaps().saveAgentOrder(t.Project.ID, func([]string) []string { return nil }); err != nil {
 		m.notice = "Could not put the boxes back: " + common.CleanLine(err.Error(), 120)
 		return
 	}

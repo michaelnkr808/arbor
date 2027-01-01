@@ -770,10 +770,10 @@ func (m *State) sortDesk(rows []Row) {
 	var places workspace.OrderPlaces
 	var names map[string][]string
 	if len(rows) > 0 && rows[0].ProjectID != "" && rows[0].ProjectID != workspace.PersonalID {
-		places = workspace.PlacesOf(m.AgentOrder(rows[0].ProjectID))
+		places = workspace.PlacesOf(OrdersOf(m).AgentOrder(rows[0].ProjectID))
 	}
 	if len(places) > 0 {
-		names = m.orderNames(rows)
+		names = OrdersOf(m).orderNames(rows)
 	}
 	all := make([]placed, len(rows))
 	for i, r := range rows {

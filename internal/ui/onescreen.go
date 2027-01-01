@@ -395,7 +395,9 @@ func renderOneRow(r OneRow, width int) string {
 		if r.Fold != "" {
 			fold = on(ThemeDim).Render(r.Fold + " ")
 		}
-		fold = on(ThemeAccent).Render(r.Swap) + fold
+		if r.Swap != "" {
+			fold = on(ThemeAccent).Render(r.Swap) + fold
+		}
 		right := ""
 		if r.Summary != "" {
 			right = OneLine(r.Summary)
@@ -591,7 +593,11 @@ func renderOneRow(r OneRow, width int) string {
 		mark = space + on(tone).Render(tag) + mark
 	}
 	name := SegmentCut(r.Name, max(1, nameRoom))
-	text := lead + on(letterColor).Render(letter) + space + on(dotColor).Render(dot) + space + on(ThemeAccent).Render(r.Swap) + on(ThemeDim).Render(fold) + on(nameColor).Render(name) + mark
+	swap := ""
+	if r.Swap != "" {
+		swap = on(ThemeAccent).Render(r.Swap)
+	}
+	text := lead + on(letterColor).Render(letter) + space + on(dotColor).Render(dot) + space + swap + on(ThemeDim).Render(fold) + on(nameColor).Render(name) + mark
 	if right != "" {
 		tail := on(rightColor).Render(right)
 		tailW := ansi.StringWidth(right)

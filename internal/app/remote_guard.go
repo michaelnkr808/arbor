@@ -49,7 +49,7 @@ var remoteKeys = map[string]string{
 	"`":     "shows this computer's agent that was shown before; reads no row",
 	" ":     "folds a machine's heading, or opens and closes a remote lead's workers or finished line (only this computer's memory); on a remote agent row it only says what it folds",
 	"z":     "starts the fold chord za zo zc (a machine's heading, or a remote lead's workers or finished line, from the line, the lead or a worker; only this computer's memory)",
-	"s":     "says that this computer keeps the order of its own rows only; picks up nothing (agentsview's StaysPut)",
+	"s":     "says that this computer keeps the order of its own rows only; picks up nothing (agentsview's Orders.StaysPut)",
 	"enter": "opens, through openRemote; on a remote lead's workers or finished line it only opens and closes that line (agentsview's foldRemoteLine, no pane)",
 	"esc":   "puts back the agent shown beside Arbor (whichever it is), closes a panel (back to Home when Home opened it), or with nothing else to do opens Home; acts on no row",
 	"<":     "makes the list narrower (Arbor's own pane); acts on no row",

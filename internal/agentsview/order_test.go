@@ -43,7 +43,7 @@ func TestTheSavedOrderHoldsForAgentsOfEveryProgram(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.AgentOrderSaved(a.ID, saved)
+	OrdersOf(s).AgentOrderSaved(a.ID, saved)
 	fresh := Row{Key: "new", TmuxName: "a-new-one", ProjectID: a.ID}
 	fresh.Name = "a-new-one"
 	rows = append([]Row{fresh}, programRows(a.ID)...)
@@ -61,19 +61,19 @@ func TestAPollStartedBeforeASaveDoesNotBringTheOldOrderBack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.AgentOrderSaved(a.ID, saved)
-	s.takeOrders(old)
-	if got := s.AgentOrder(a.ID); !slices.Equal(got, saved) {
+	OrdersOf(s).AgentOrderSaved(a.ID, saved)
+	OrdersOf(s).takeOrders(old)
+	if got := OrdersOf(s).AgentOrder(a.ID); !slices.Equal(got, saved) {
 		t.Errorf("the late poll left %v, want %v", got, saved)
 	}
 	if _, err := h.ws.UpdatePipelineOrder(a.ID, func([]string) []string { return []string{"name:c"} }); err != nil {
 		t.Fatal(err)
 	}
-	if got := s.AgentOrder(a.ID); !slices.Equal(got, saved) {
+	if got := OrdersOf(s).AgentOrder(a.ID); !slices.Equal(got, saved) {
 		t.Errorf("the order was read again outside a poll: %v", got)
 	}
-	s.takeOrders(readSavedOrders(h.ws, projects, s.agents.order.changes))
-	if got := s.AgentOrder(a.ID); !slices.Equal(got, []string{"name:c"}) {
+	OrdersOf(s).takeOrders(readSavedOrders(h.ws, projects, s.agents.order.changes))
+	if got := OrdersOf(s).AgentOrder(a.ID); !slices.Equal(got, []string{"name:c"}) {
 		t.Errorf("the next poll read %v", got)
 	}
 }
@@ -88,12 +88,12 @@ func TestADamagedOrderFileIsSaidOnceAndReadsAsTheAutomaticOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	projects := map[string]workspace.Project{a.ID: a}
-	s.takeOrders(readSavedOrders(h.ws, projects, 0))
-	if !strings.Contains(h.notice, "damaged") || len(s.AgentOrder(a.ID)) != 0 {
-		t.Errorf("notice %q, order %v", h.notice, s.AgentOrder(a.ID))
+	OrdersOf(s).takeOrders(readSavedOrders(h.ws, projects, 0))
+	if !strings.Contains(h.notice, "damaged") || len(OrdersOf(s).AgentOrder(a.ID)) != 0 {
+		t.Errorf("notice %q, order %v", h.notice, OrdersOf(s).AgentOrder(a.ID))
 	}
 	h.notice = ""
-	s.takeOrders(readSavedOrders(h.ws, projects, 0))
+	OrdersOf(s).takeOrders(readSavedOrders(h.ws, projects, 0))
 	if h.notice != "" {
 		t.Errorf("said again: %q", h.notice)
 	}
@@ -107,8 +107,8 @@ func TestARenamedAgentKeepsItsPlaceWhenARestartTakesTheNameBack(t *testing.T) {
 		return r
 	}
 	rows := []Row{row("first", "first"), row("owner's word", "planner")}
-	names := s.orderNames(rows)
-	s.AgentOrderSaved(a.ID, []string{names["row:planner"][0], names["row:first"][0]})
+	names := OrdersOf(s).orderNames(rows)
+	OrdersOf(s).AgentOrderSaved(a.ID, []string{names["row:planner"][0], names["row:first"][0]})
 	for _, name := range []string{"owner's word", "planner"} {
 		rows = []Row{row("first", "first"), row(name, "planner")}
 		s.sortDesk(rows)
@@ -118,7 +118,7 @@ func TestARenamedAgentKeepsItsPlaceWhenARestartTakesTheNameBack(t *testing.T) {
 	}
 	shared := []Row{row("one", "same"), row("two", "same")}
 	shared[1].Key = "row:other"
-	for key, got := range s.orderNames(shared) {
+	for key, got := range OrdersOf(s).orderNames(shared) {
 		if slices.Contains(got, "name:same") || len(got) != 1 {
 			t.Errorf("two agents in one tmux session: %s is kept as %v", key, got)
 		}

@@ -407,9 +407,9 @@ func TestAKeyRightBehindAnotherOneSavesNoOrder(t *testing.T) {
 		t.Fatalf("s did not pick up needy: %q", m.notice)
 	}
 	m.letterHold, m.gate.quiet = true, false
-	m.listPickKey(keyOf("enter"))
-	m.listPickKey(keyOf("s"))
-	m.listPickKey(keyOf("0"))
+	for _, k := range []string{"enter", "s", "0"} {
+		m.oneScreenKey(keyOf(k))
+	}
 	if !m.listPicked() || m.notice != swapAloneNote {
 		t.Errorf("a key right behind another one: picked %v, notice %q", m.listPicked(), m.notice)
 	}

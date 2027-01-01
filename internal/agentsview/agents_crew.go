@@ -371,7 +371,7 @@ func (m *State) workerRows(leadRow Row, lead crew.Lead) []Row {
 	for _, w := range lead.Workers {
 		rows = append(rows, m.workerRow(leadRow, w))
 	}
-	m.placeWorkers(leadRow.ProjectID, rows, func(r Row) bool { return m.workerIsFinished(lead, r.WorkerID) })
+	OrdersOf(m).placeWorkers(leadRow.ProjectID, rows, func(r Row) bool { return m.workerIsFinished(lead, r.WorkerID) })
 	return rows
 }
 

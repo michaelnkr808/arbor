@@ -697,7 +697,7 @@ func (m *State) handlePoll(msg ClaudePollMsg) tea.Cmd {
 		a.BasicPanes = m.filedCodex(msg.Basic.Panes)
 	}
 	m.followRecorded()
-	m.takeOrders(msg.orders)
+	OrdersOf(m).takeOrders(msg.orders)
 	a.ClaudeUnknown = msg.ClaudeUnknown
 	a.ClaudeListFailed = msg.Err != nil
 	a.PanesUnread = !msg.Codex.Ok || !msg.OpenCode.Ok || !msg.Basic.Ok

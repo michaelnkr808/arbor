@@ -562,7 +562,7 @@ func (m *Model) oneLines() []oneLine {
 			lines[at].row.Selected = true
 		}
 	}
-	m.listPickMarks(lines)
+	m.swaps().listPickMarks(lines)
 	for i := range lines { // the summary shows only under the selected row
 		if !lines[i].row.Selected {
 			lines[i].row.Under = ""
@@ -947,7 +947,7 @@ func (m *Model) oneBottom(needs int) string {
 		m.floatRows = strings.Count(out, "\n")
 		return out
 	}
-	if line := m.swapLine(); line != "" && m.notice == "" {
+	if line := m.swaps().line(); line != "" && m.notice == "" {
 		return ui.RenderOneNote(line, m.width)
 	}
 	if line := m.closeLine(); line != "" && m.notice == "" && !m.oneOverlayOpen() {

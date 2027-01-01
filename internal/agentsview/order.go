@@ -26,6 +26,10 @@ type readOrders struct {
 	why      string
 }
 
+type Orders struct{ m *State }
+
+func OrdersOf(m *State) Orders { return Orders{m} }
+
 type OrderRow struct {
 	Key   string
 	Name  string
@@ -58,7 +62,8 @@ func readSavedOrders(ws *workspace.Workspace, projects map[string]workspace.Proj
 	return out
 }
 
-func (m *State) takeOrders(got *readOrders) {
+func (s Orders) takeOrders(got *readOrders) {
+	m := s.m
 	o := &m.agents.order
 	if got == nil || got.changes != o.changes {
 		return
@@ -70,17 +75,19 @@ func (m *State) takeOrders(got *readOrders) {
 	o.said = got.why
 }
 
-func (m *State) ReadAgentOrder(projectID string) error {
+func (s Orders) ReadAgentOrder(projectID string) error {
+	m := s.m
 	var keys []string
 	var err error
 	if ws := m.host.Workspace(); ws != nil {
 		keys, err = ws.ReadPipelineOrder(projectID)
 	}
-	m.keepAgentOrder(projectID, keys)
+	s.keepAgentOrder(projectID, keys)
 	return err
 }
 
-func (m *State) keepAgentOrder(projectID string, keys []string) {
+func (s Orders) keepAgentOrder(projectID string, keys []string) {
+	m := s.m
 	o := &m.agents.order
 	if o.agents == nil {
 		o.agents = map[string][]string{}
@@ -88,23 +95,26 @@ func (m *State) keepAgentOrder(projectID string, keys []string) {
 	o.agents[projectID] = keys
 }
 
-func (m *State) AgentOrder(projectID string) []string {
+func (s Orders) AgentOrder(projectID string) []string {
+	m := s.m
 	o := &m.agents.order
 	if o.off {
 		return nil
 	}
 	if _, read := o.agents[projectID]; !read {
-		_ = m.ReadAgentOrder(projectID)
+		_ = s.ReadAgentOrder(projectID)
 	}
 	return o.agents[projectID]
 }
 
-func (m *State) AgentOrderSaved(projectID string, keys []string) {
+func (s Orders) AgentOrderSaved(projectID string, keys []string) {
+	m := s.m
 	m.agents.order.changes++
-	m.keepAgentOrder(projectID, keys)
+	s.keepAgentOrder(projectID, keys)
 }
 
-func (m *State) savedProjects() workspace.OrderPlaces {
+func (s Orders) savedProjects() workspace.OrderPlaces {
+	m := s.m
 	o := &m.agents.order
 	if o.off {
 		return nil
@@ -119,13 +129,15 @@ func (m *State) savedProjects() workspace.OrderPlaces {
 	return o.projects
 }
 
-func (m *State) ProjectOrderSaved(ids []string) {
+func (s Orders) ProjectOrderSaved(ids []string) {
+	m := s.m
 	o := &m.agents.order
 	o.changes++
 	o.projects, o.projectsRead = workspace.PlacesOf(ids), true
 }
 
-func (m *State) InAutomaticOrder(read func()) {
+func (s Orders) InAutomaticOrder(read func()) {
+	m := s.m
 	o := &m.agents.order
 	was := o.off
 	o.off = true
@@ -135,7 +147,8 @@ func (m *State) InAutomaticOrder(read func()) {
 
 func orderName(name string) string { return "name:" + pipeline.NameKey(common.CleanLine(name, 60)) }
 
-func (m *State) orderNames(rows []Row) map[string][]string {
+func (s Orders) orderNames(rows []Row) map[string][]string {
+	m := s.m
 	out := map[string][]string{}
 	shown, held := map[string]bool{}, map[string]int{}
 	for _, r := range rows {
@@ -169,8 +182,8 @@ func (m *State) orderNames(rows []Row) map[string][]string {
 	return out
 }
 
-func (m *State) placeWorkers(projectID string, rows []Row, over func(Row) bool) {
-	places := workspace.PlacesOf(m.AgentOrder(projectID))
+func (s Orders) placeWorkers(projectID string, rows []Row, over func(Row) bool) {
+	places := workspace.PlacesOf(s.AgentOrder(projectID))
 	if len(places) == 0 {
 		return
 	}
@@ -195,14 +208,15 @@ func (m *State) placeWorkers(projectID string, rows []Row, over func(Row) bool) 
 	}
 }
 
-func (m *State) ListOrderGroups(projectID string, branched map[string]string) [][]OrderRow {
+func (s Orders) ListOrderGroups(projectID string, branched map[string]string) [][]OrderRow {
+	m := s.m
 	var block []Row
 	for _, r := range m.treeRows() {
 		if r.ProjectID == projectID && isAgentRow(r) && r.Worktree == "" || r.ProjectID == projectID && r.Worker {
 			block = append(block, r)
 		}
 	}
-	names := m.orderNames(block)
+	names := s.orderNames(block)
 	under := m.UnderLead(block, branched)
 	here := map[string]bool{}
 	for _, r := range block {
@@ -234,7 +248,8 @@ func (m *State) ListOrderGroups(projectID string, branched map[string]string) []
 	return out
 }
 
-func (m *State) ProjectOrderGroups() [][]OrderRow {
+func (s Orders) ProjectOrderGroups() [][]OrderRow {
+	m := s.m
 	var order []string
 	groups := map[string][]OrderRow{}
 	for _, r := range m.agentRowsWith(false) {
@@ -254,7 +269,8 @@ func (m *State) ProjectOrderGroups() [][]OrderRow {
 	return out
 }
 
-func (m *State) StaysPut(r Row) string {
+func (s Orders) StaysPut(r Row) string {
+	m := s.m
 	name := common.CleanLine(r.Name, 40)
 	switch {
 	case r.Remote != nil:

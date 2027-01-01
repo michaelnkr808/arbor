@@ -218,8 +218,7 @@ func (m *Model) closeOverlay() {
 // palette and the key list. The bool is true when it used the key.
 func (m *Model) oneOverlayKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 	if m.listPicked() {
-		m.listPickKey(msg)
-		return nil, true
+		return m.oneScreenKey(msg)
 	}
 	if !m.oneOverlayOpen() || m.line.open() {
 		return nil, false

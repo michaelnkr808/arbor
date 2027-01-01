@@ -23,6 +23,14 @@ import (
 // oneScreenKey gives a key to the one screen before the Agents view's handler.
 // The bool is true when it used the key.
 func (m *Model) oneScreenKey(msg tea.KeyMsg) (tea.Cmd, bool) {
+	if m.listPicked() {
+		key := msg.String()
+		if key == "enter" {
+			key = "s"
+		}
+		m.swaps().listPickKey(key)
+		return nil, true
+	}
 	if msg.String() == "S" {
 		if cmd, ok := m.mcpSignInKey(); ok {
 			return cmd, true
@@ -46,7 +54,7 @@ func (m *Model) oneScreenKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 		row, _ := m.agents.CursorRow()
 		return m.editBrief(row.ProjectID), true
 	case "s":
-		m.listPickStart()
+		m.swaps().listPickStart()
 	case "<":
 		m.oneResize(-2)
 	case ">":

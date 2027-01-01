@@ -16,6 +16,10 @@ const swapOrderKeep = 400
 
 const swapAloneNote = "That key was not taken: it came right behind another key, and an order is saved only by a key pressed by itself. Press it again"
 
+type swapper struct{ m *Model }
+
+func (m *Model) swaps() swapper { return swapper{m} }
+
 type swapPlace struct {
 	picked, aim string
 	group       []agentsview.OrderRow
@@ -47,27 +51,29 @@ func (p swapPlace) movable() int {
 	return n
 }
 
-func (m *Model) swapAlone(name, what string) {
+func (s swapper) alone(name, what string) {
+	m := s.m
 	m.notice = common.CleanLine(name, 60) + " has no other " + what + " beside it to swap with"
 }
 
-func (m *Model) swapKey(p swapPlace, key string) {
+func (s swapper) key(p swapPlace, key string) {
+	m := s.m
 	m.notice = ""
 	switch key {
 	case "esc":
-		m.swapDrop(p, "Put "+p.name(p.picked)+" back where it was")
-	case "enter", "s":
-		m.swapEnd(p)
+		s.drop(p, "Put "+p.name(p.picked)+" back where it was")
+	case "s":
+		s.end(p)
 	case "j", "down":
-		m.swapAim(p, 1)
+		s.aim(p, 1)
 	case "k", "up":
-		m.swapAim(p, -1)
+		s.aim(p, -1)
 	case "0":
-		m.swapReset(p)
+		s.reset(p)
 	}
 }
 
-func (m *Model) swapAim(p swapPlace, by int) {
+func (s swapper) aim(p swapPlace, by int) {
 	at := p.at(p.aim)
 	if at < 0 {
 		at = p.at(p.picked)
@@ -81,13 +87,15 @@ func (m *Model) swapAim(p swapPlace, by int) {
 	p.point(p.group[at].Key)
 }
 
-func (m *Model) swapDrop(p swapPlace, words string) {
+func (s swapper) drop(p swapPlace, words string) {
+	m := s.m
 	p.drop()
 	p.point(p.picked)
 	m.notice = words
 }
 
-func (m *Model) swapSaveRefused() bool {
+func (s swapper) saveRefused() bool {
+	m := s.m
 	if m.keyPasted || m.letterHold && !m.gate.quiet {
 		m.notice = swapAloneNote
 		return true
@@ -95,18 +103,19 @@ func (m *Model) swapSaveRefused() bool {
 	return false
 }
 
-func (m *Model) swapEnd(p swapPlace) {
+func (s swapper) end(p swapPlace) {
+	m := s.m
 	name, toName := p.name(p.picked), p.name(p.aim)
 	a, b := p.at(p.picked), p.at(p.aim)
 	if b < 0 || a == b {
-		m.swapDrop(p, name+" stays where it was")
+		s.drop(p, name+" stays where it was")
 		return
 	}
 	if slices.ContainsFunc(p.group[a].Names, func(n string) bool { return slices.Contains(p.group[b].Names, n) }) {
 		m.notice = "Both are called " + name + ", and the order is kept by name: these two cannot swap"
 		return
 	}
-	if m.swapSaveRefused() {
+	if s.saveRefused() {
 		return
 	}
 	if err := p.save(func(ids []string) []string {
@@ -119,11 +128,12 @@ func (m *Model) swapEnd(p swapPlace) {
 		m.notice = "Could not save the swap: " + common.CleanLine(err.Error(), 120)
 		return
 	}
-	m.swapDrop(p, "Swapped "+name+" and "+toName+" · order saved · "+p.after)
+	s.drop(p, "Swapped "+name+" and "+toName+" · order saved · "+p.after)
 }
 
-func (m *Model) swapReset(p swapPlace) {
-	if p.reset == nil || m.swapSaveRefused() {
+func (s swapper) reset(p swapPlace) {
+	m := s.m
+	if p.reset == nil || s.saveRefused() {
 		return
 	}
 	name := p.name(p.picked)
@@ -132,9 +142,9 @@ func (m *Model) swapReset(p swapPlace) {
 	case err != nil:
 		m.notice = "Could not put the order back: " + common.CleanLine(err.Error(), 120)
 	case !saved:
-		m.swapDrop(p, name+" and the "+p.what+"s beside it are in their automatic order already")
+		s.drop(p, name+" and the "+p.what+"s beside it are in their automatic order already")
 	default:
-		m.swapDrop(p, name+" and the "+p.what+"s beside it are back in their automatic order · order saved")
+		s.drop(p, name+" and the "+p.what+"s beside it are back in their automatic order · order saved")
 	}
 }
 
@@ -323,25 +333,27 @@ func byNames(old []string) []string {
 	return slices.DeleteFunc(slices.Clone(old), func(k string) bool { return !strings.HasPrefix(k, "name:") })
 }
 
-func (m *Model) saveAgentOrder(projectID string, change func(old []string) []string) error {
+func (s swapper) saveAgentOrder(projectID string, change func(old []string) []string) error {
+	m := s.m
 	keys, err := m.ws.UpdatePipelineOrder(projectID, func(old []string) []string { return change(byNames(old)) })
 	if err == nil {
-		m.agents.AgentOrderSaved(projectID, keys)
+		agentsview.OrdersOf(&m.agents).AgentOrderSaved(projectID, keys)
 	}
 	return err
 }
 
-func (m *Model) saveProjectOrder(change func(old []string) []string) error {
+func (s swapper) saveProjectOrder(change func(old []string) []string) error {
+	m := s.m
 	ids, err := m.ws.UpdateProjectOrder(change)
 	if err == nil {
-		m.agents.ProjectOrderSaved(ids)
+		agentsview.OrdersOf(&m.agents).ProjectOrderSaved(ids)
 	}
 	return err
 }
 
-func (m *Model) pipelineRows(t pipeline.Team) []agentsview.OrderRow {
+func (s swapper) pipelineRows(t pipeline.Team) []agentsview.OrderRow {
 	known := map[string][]string{}
-	for _, g := range m.listAgentGroups(t.Project.ID) {
+	for _, g := range s.listAgentGroups(t.Project.ID) {
 		for _, r := range g {
 			known[r.Key] = r.Names
 		}
@@ -360,9 +372,9 @@ func (m *Model) pipelineRows(t pipeline.Team) []agentsview.OrderRow {
 	return out
 }
 
-func (m *Model) pipelineGroups(t pipeline.Team) [][]agentsview.OrderRow {
+func (s swapper) pipelineGroups(t pipeline.Team) [][]agentsview.OrderRow {
 	rows := map[string]agentsview.OrderRow{}
-	for _, r := range m.pipelineRows(t) {
+	for _, r := range s.pipelineRows(t) {
 		rows[r.Key] = r
 	}
 	var out [][]agentsview.OrderRow
@@ -381,16 +393,18 @@ func (m *Model) pipelineGroups(t pipeline.Team) [][]agentsview.OrderRow {
 	return out
 }
 
-func (m *Model) pipelineGroupsOf(projectID string) [][]agentsview.OrderRow {
+func (s swapper) pipelineGroupsOf(projectID string) [][]agentsview.OrderRow {
+	m := s.m
 	boards, facts := m.pipelineBoards()
 	for _, b := range boards {
 		if b.Project.ID == projectID {
-			return m.pipelineGroups(m.pipelineOrdered(pipeline.BuildTeam(m.pipelineTeamFacts(b, facts))))
+			return s.pipelineGroups(m.pipelineOrdered(pipeline.BuildTeam(m.pipelineTeamFacts(b, facts))))
 		}
 	}
 	return nil
 }
 
-func (m *Model) listAgentGroups(projectID string) [][]agentsview.OrderRow {
-	return m.agents.ListOrderGroups(projectID, m.oneNesting())
+func (s swapper) listAgentGroups(projectID string) [][]agentsview.OrderRow {
+	m := s.m
+	return agentsview.OrdersOf(&m.agents).ListOrderGroups(projectID, m.oneNesting())
 }
