@@ -1074,30 +1074,64 @@ func pastedStartCodex(screen, text string) bool {
 }
 
 func codexPasted(screen, text string) bool {
+	if above, below, found := aroundCodexPaste(screen, text); found {
+		ready, _ := ReplyReady(strings.Join(slices.Concat(above, []string{composerMark}, below), "\n"), ProgramCodex)
+		return ready && !slices.ContainsFunc(below, func(line string) bool { return menuChoice.MatchString(strings.TrimSpace(codexRow(line))) })
+	}
 	return pastedReady(screen, ProgramCodex, text) && pastedStartCodex(screen, text)
+}
+
+func aroundCodexPaste(screen, text string) (above, below []string, found bool) {
+	want := noSpace(text)
+	if n := utf8.RuneCountInString(text); n > codexLargePaste {
+		want = codexStandInOf(n)
+	}
+	lines := strings.Split(screen, "\n")
+	for at := len(lines) - 1; at >= 0; at-- {
+		if !strings.HasPrefix(strings.TrimSpace(codexRow(lines[at])), composerMark) {
+			continue
+		}
+		box, end := codexBoxAt(lines, at)
+		if box != want {
+			continue
+		}
+		newer := slices.ContainsFunc(lines[end:], func(line string) bool {
+			t := strings.TrimSpace(codexRow(line))
+			return strings.HasPrefix(t, composerMark) && !menuChoice.MatchString(t)
+		})
+		return lines[:at], lines[end:], !newer
+	}
+	return nil, nil, false
+}
+
+func codexRow(line string) string { return strings.Join(cleanLines(line), "") }
+
+func codexBoxAt(lines []string, at int) (box string, end int) {
+	b := strings.TrimPrefix(strings.TrimSpace(codexRow(lines[at])), composerMark)
+	for end = at + 1; end < len(lines); end++ {
+		line := codexRow(lines[end])
+		if line == "" || plainRule(line) {
+			break
+		}
+		b += line
+	}
+	return noSpace(b), end
 }
 
 // codexBoxRows is codexInput without the footer: the input line and the rows
 // under it up to the first empty one or rule, which Codex draws below its box.
 func codexBoxRows(screen string) string {
 	lines, at := strings.Split(screen, "\n"), -1
-	clean := func(line string) string { return strings.Join(cleanLines(line), "") }
 	for i, line := range lines {
-		if t := strings.TrimSpace(clean(line)); strings.HasPrefix(t, composerMark) && !menuChoice.MatchString(t) {
+		if t := strings.TrimSpace(codexRow(line)); strings.HasPrefix(t, composerMark) && !menuChoice.MatchString(t) {
 			at = i
 		}
 	}
 	if at < 0 {
 		return ""
 	}
-	b := strings.TrimPrefix(strings.TrimSpace(clean(lines[at])), composerMark)
-	for _, line := range lines[at+1:] {
-		if line = clean(line); line == "" || plainRule(line) {
-			break
-		}
-		b += line
-	}
-	return noSpace(b)
+	box, _ := codexBoxAt(lines, at)
+	return box
 }
 
 // codexLargePaste is LARGE_PASTE_CHAR_THRESHOLD of Codex's
