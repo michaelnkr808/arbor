@@ -815,6 +815,7 @@ type Row struct {
 	PaneDir       string              // set on a Codex agent: the folder its tmux pane is in
 	ShownModel    string
 	Asks          string
+	AtLimit       bool
 	Rank          agentRank       // sort position of the state (see stateRank)
 	Outside       *OutsideSession // set on a session Arbor did not start (agents_outside.go)
 
