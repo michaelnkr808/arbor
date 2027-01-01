@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/michaelnkr808/arbor/internal/agycli"
@@ -178,6 +179,34 @@ func mergePrograms(figs, into map[string]tokens.Figure, models map[string]string
 			models[key] = fig.Model
 		}
 	}
+}
+
+type seenSize struct{ who, session, size string }
+
+type sizeMemo struct {
+	mu   sync.Mutex
+	seen map[string]seenSize
+}
+
+func (m *sizeMemo) keep(panes []CodexPane, conversationOf func(string) string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	next := map[string]seenSize{}
+	for i, p := range panes {
+		k := programs.ByRuntime(p.Runtime)
+		if !k.ScreenSize {
+			continue
+		}
+		key := k.RowKey(p.Name)
+		now := seenSize{who: p.who(), session: conversationOf(p.Name), size: p.size}
+		if was := m.seen[key]; now.size == "" && was.who == now.who && was.session == now.session {
+			now.size, panes[i].size = was.size, was.size
+		}
+		if now.size != "" {
+			next[key] = now
+		}
+	}
+	m.seen = next
 }
 
 func mergeScreenSizes(panes []CodexPane, into map[string]tokens.Figure) {

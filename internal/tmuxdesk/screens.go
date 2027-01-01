@@ -98,7 +98,11 @@ func (d *Desk) ReadScreens(ctx context.Context, panes []CodexPane, lines int, lo
 				m.reads++
 			}
 			if text, err := d.CapturePaneByID(ctx, panes[i].PaneID, lines); err == nil {
-				note := readers[i](text).apart()
+				note := readers[i](text)
+				if above := min(panes[i].History, lines); above > 0 {
+					note.Context = readers[i](belowLines(text, above)).Context
+				}
+				note = note.apart()
 				note.Unread, note.Unsettled = false, t.known && note.State != t.note.State
 				t.note, t.known, t.again = note, true, note.Unsettled && !t.again
 				t.seen, t.stir = at, t.moved && note.Rests
@@ -116,6 +120,13 @@ func (d *Desk) ReadScreens(ctx context.Context, panes []CodexPane, lines int, lo
 	}
 	m.panes = turns
 	return out
+}
+
+func belowLines(text string, n int) string {
+	for ; n > 0; n-- {
+		_, text, _ = strings.Cut(text, "\n")
+	}
+	return text
 }
 
 func (m *screenMemory) inTurn(order []int, turn func(i int) screenTurn) []int {

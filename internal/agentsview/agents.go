@@ -290,6 +290,7 @@ type agentsState struct {
 	TokenCache *tokens.Cache
 	FailCache  *tokens.Cache
 	ShownMemo  *shownMemo
+	SizeMemo   *sizeMemo
 	Models     map[string]string
 	ModelsAt   map[string]time.Time
 	ModelsSet  map[string]setModel
@@ -430,6 +431,10 @@ func (m *State) pollNow() tea.Cmd {
 		a.ShownMemo = &shownMemo{}
 	}
 	shownNow := a.ShownMemo
+	if a.SizeMemo == nil {
+		a.SizeMemo = &sizeMemo{}
+	}
+	sizesSeen := a.SizeMemo
 	reader, askVersion := m.crewReaderNow(), !a.VersionTried // agents_crew.go
 	shown := m.liveOrigins()                                 // the pane shown beside Arbor and its own session (live.go)
 	ownShown := shown                                        // what this Arbor itself shows, to see whether it is still there
@@ -544,6 +549,9 @@ func (m *State) pollNow() tea.Cmd {
 		takeOwnEvents(callCtx, desk, ws, msg.Basic.Panes, agyConvOf, time.Now)
 		programFigs, later := readProgramsInTurn(tokenCache, targetsOf)
 		mergePrograms(programFigs, msg.Tokens, msg.Models)
+		if msg.Basic.Ok {
+			sizesSeen.keep(msg.Basic.Panes, agyConvOf)
+		}
 		mergeScreenSizes(slices.Concat(msg.OpenCode.Panes, msg.Basic.Panes), msg.Tokens)
 		markAskedInFiles(msg.Basic.Panes, programFigs)
 		msg.AnswerIn = answerFiles(targetsOf)
