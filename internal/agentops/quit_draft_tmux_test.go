@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/michaelnkr808/arbor/internal/programs"
+	"github.com/michaelnkr808/arbor/internal/testkit"
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
 )
 
@@ -127,9 +128,7 @@ func TestAStopAtRestNamesACopyModeThatWasLeftAgain(t *testing.T) {
 			if script == string(wrapper) {
 				t.Fatal("the wrapper has another form")
 			}
-			if err := os.WriteFile(h.d.TmuxBin, []byte(script), 0o755); err != nil {
-				t.Fatal(err)
-			}
+			testkit.WriteScript(t, h.d.TmuxBin, script)
 			stop, err := stopOwnAgent(context.Background(), h, runtime, deskName, h.pane, h.pid, true)
 			if err == nil || !h.runs() || !strings.Contains(err.Error(), "Arbor did not type /exit: "+inCopyMode) {
 				t.Fatalf("stop %q err %v runs %v", stop, err, h.runs())
@@ -145,9 +144,7 @@ func TestAStopAtRestLooksAtThePaneAgainWhenItsScreenCannotBeRead(t *testing.T) {
 			h := newDeskHost(t, &fakeHost{}, runtime, drawnStandIn(t, runtime)...)
 			wrapper := filepath.Join(t.TempDir(), "tmux")
 			script := fmt.Sprintf("#!/bin/sh\ncase \"$*\" in\n*capture-pane*)\n%s\nexit 1 ;;\nesac\nexec '%s' \"$@\"\n", h.copyMode(), h.tmuxBin)
-			if err := os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
-				t.Fatal(err)
-			}
+			testkit.WriteScript(t, wrapper, script)
 			h.d.TmuxBin = wrapper
 			_, try, err := h.d.QuitStarted(tmuxdesk.WithQuitOnlyAtRest(context.Background()), deskName, h.pane, h.pid, programs.ByRuntime(runtime).Quit())
 			if err == nil || !h.runs() || try.Why != "Arbor did not type /exit: "+inCopyMode {

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/michaelnkr808/arbor/internal/programs"
+	"github.com/michaelnkr808/arbor/internal/testkit"
 	"github.com/michaelnkr808/arbor/internal/tmuxdesk"
 )
 
@@ -31,9 +32,7 @@ func (h *deskHost) beforeCommands(moving bool, do ...[2]string) {
 	}
 	fmt.Fprintf(&script, "exec '%s' \"$@\"\n", h.tmuxBin)
 	wrapper := filepath.Join(dir, "tmux")
-	if err := os.WriteFile(wrapper, []byte(script.String()), 0o755); err != nil {
-		h.t.Fatal(err)
-	}
+	testkit.WriteScript(h.t, wrapper, script.String())
 	h.d.TmuxBin = wrapper
 }
 
