@@ -103,7 +103,7 @@ type Settings struct {
 
 	// HideSummaries hides every dim line under an agent on the list (recap,
 	// handoff, the selected row's last-said line), so each agent is one line.
-	// The default is shown. The "s" key on the list and a Settings row change it.
+	// The default is shown. A Settings row (Theme, Summaries) changes it.
 	HideSummaries bool `json:"hide_summaries,omitempty"`
 
 	// NextAfterAnswer makes Arbor jump to the next agent that needs you (what

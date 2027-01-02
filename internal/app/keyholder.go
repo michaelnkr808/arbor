@@ -242,7 +242,7 @@ func (h keyHolder) String() string {
 	case holdPipelineDone:
 		return "the finished list of the pipeline"
 	case holdPipelineSwap:
-		return "a picked-up box of the pipeline"
+		return "a picked-up box of the pipeline or row of the list"
 	case holdSettings:
 		return "a list or form of Settings"
 	case holdIdentities:
@@ -371,7 +371,7 @@ func (m *Model) holds(h keyHolder) bool {
 	case holdPipelineDone:
 		return m.one.overlay == ovPipeline && m.oneOverlayOpen() && m.pipe.doneOpen
 	case holdPipelineSwap:
-		return m.one.overlay == ovPipeline && m.oneOverlayOpen() && m.pipe.pick != ""
+		return m.listPicked() || m.one.overlay == ovPipeline && m.oneOverlayOpen() && m.pipe.pick != ""
 	case holdSettings:
 		return m.settingsPageShowing() && m.one.overlay != ovIdentities
 	case holdIdentities:

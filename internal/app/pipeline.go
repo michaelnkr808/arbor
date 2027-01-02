@@ -124,7 +124,7 @@ type pipelineState struct {
 	over bool
 	look bool
 
-	order map[string][]string
+	order map[string]bool
 	pick  string
 }
 
@@ -974,14 +974,10 @@ func (m *Model) pipelineKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 	key := msg.String()
 	m.pipe.over = false
 	if m.pipe.pick != "" {
-		switch key {
-		case "esc":
-			m.pipelinePickEnd(false)
-		case "enter", "s":
-			m.pipelinePickEnd(true)
-		default:
-			m.pipelinePickAim(key)
+		if key == "enter" {
+			key = "s"
 		}
+		m.pipelinePickKey(key)
 		return nil, true
 	}
 	if m.pipe.whole.id != "" {
@@ -1712,7 +1708,10 @@ func (m *Model) pipelineReadHints() []ui.Hint {
 		return ui.Hints("j k scroll", "d Esc back to the diagram", ". mark all as seen now")
 	}
 	if m.pipe.pick != "" {
-		return ui.Hints("j k choose the box to swap with", "↵ swap", "s swap")
+		if m.swaps().gone() != "" {
+			return nil
+		}
+		return swapHints("box", false)[1:]
 	}
 	aim, ok := m.pipelineAim()
 	enter := "↵ open agent"
@@ -1803,23 +1802,22 @@ func pipelineLayoutable(projectID string) bool {
 	return projectID != "" && !strings.HasPrefix(projectID, "\x00")
 }
 
-func pipelineOrderIDs(t pipeline.Team, keys []string) []string {
-	ids := map[string][]string{}
-	for _, n := range t.Nodes {
-		if pipeline.Swappable(n) {
-			k := pipelineLayoutKey(n)
-			ids[k] = append(ids[k], n.ID)
+func (s swapper) pipelineOrderIDs(t pipeline.Team, keys []string) []string {
+	if len(keys) == 0 {
+		return nil
+	}
+	places := workspace.PlacesOf(keys)
+	var saved []agentsview.OrderRow
+	for _, r := range s.pipelineRows(t) {
+		if _, ok := places.At(r.Names...); ok {
+			saved = append(saved, r)
 		}
 	}
-	var out []string
-	for _, k := range keys {
-		out = append(out, ids[k]...)
-	}
-	return out
+	return swapIDs(sortSaved(saved, keys))
 }
 
 func (m *Model) pipelineOrdered(t pipeline.Team) pipeline.Team {
-	return t.Ordered(pipelineOrderIDs(t, m.pipelineOrder(t.Project.ID)))
+	return t.Ordered(m.swaps().pipelineOrderIDs(t, m.pipelineOrder(t.Project.ID)))
 }
 
 func (m *Model) pipelineCanSwap(t pipeline.Team, n pipeline.TeamNode) bool {
@@ -1827,26 +1825,19 @@ func (m *Model) pipelineCanSwap(t pipeline.Team, n pipeline.TeamNode) bool {
 }
 
 func (m *Model) pipelineOrder(projectID string) []string {
-	if got, ok := m.pipe.order[projectID]; ok {
-		return got
+	if m.ws == nil || !pipelineLayoutable(projectID) {
+		return nil
 	}
-	var out []string
-	if m.ws != nil && pipelineLayoutable(projectID) {
-		keys, err := m.ws.ReadPipelineOrder(projectID)
-		if err != nil {
+	if !m.pipe.order[projectID] {
+		if err := agentsview.OrdersOf(&m.agents).ReadAgentOrder(projectID); err != nil {
 			m.notice = "Could not read the saved box order: " + common.CleanLine(err.Error(), 120)
 		}
-		out = keys
+		if m.pipe.order == nil {
+			m.pipe.order = map[string]bool{}
+		}
+		m.pipe.order[projectID] = true
 	}
-	m.pipelineCacheOrder(projectID, out)
-	return out
-}
-
-func (m *Model) pipelineCacheOrder(projectID string, keys []string) {
-	if m.pipe.order == nil {
-		m.pipe.order = map[string][]string{}
-	}
-	m.pipe.order[projectID] = keys
+	return agentsview.OrdersOf(&m.agents).AgentOrder(projectID)
 }
 
 func (m *Model) pipelinePickStart(t pipeline.Team) {
@@ -1859,7 +1850,7 @@ func (m *Model) pipelinePickStart(t pipeline.Team) {
 		m.notice = "Only an agent under the lead or under a specialist swaps places; you, the lead and the steps stay put"
 		return
 	case len(t.Group(n.ID)) < 2:
-		m.notice = common.CleanLine(n.Name, 60) + " has no other box beside it to swap with"
+		m.swaps().alone(n.Name, "box")
 		return
 	case !m.pipelineCanSwap(t, n):
 		m.notice = "These boxes cannot swap: the board has no project folder to keep the order in"
@@ -1874,114 +1865,36 @@ func (m *Model) pipelinePicked() (pipeline.Team, pipeline.TeamNode, bool) {
 	n, found := t.Node(m.pipe.pick)
 	if !ok || !found {
 		m.pipe.pick = ""
-		m.notice = "The box you picked up is not on the diagram any more"
+		m.notice = boxPickGone
 		return t, n, false
 	}
 	return t, n, true
 }
 
-func (m *Model) pipelinePickAim(key string) {
+func (m *Model) pipelinePickKey(key string) {
 	t, n, ok := m.pipelinePicked()
 	if !ok {
 		return
 	}
-	group := t.Group(n.ID)
-	at := slices.Index(group, m.pipe.box)
-	if at < 0 {
-		at = slices.Index(group, n.ID)
-	}
-	switch key {
-	case "j", "down":
-		at = min(len(group)-1, at+1)
-	case "k", "up":
-		at = max(0, at-1)
-	default:
-		m.notice = ""
-		return
-	}
-	to, _ := t.Node(group[at])
-	m.pipe.box, m.pipe.boxName, m.pipe.boxAt = to.ID, to.Name, t.Index(to.ID)
-	m.notice = ""
-}
-
-func (m *Model) pipelinePickEnd(swap bool) {
-	t, n, ok := m.pipelinePicked()
-	if !ok {
-		return
-	}
-	name := common.CleanLine(n.Name, 60)
-	to := m.pipe.box
-	back := func(words string) {
-		m.pipe.pick = ""
-		m.pipe.box, m.pipe.boxName, m.pipe.boxAt = n.ID, n.Name, t.Index(n.ID)
-		m.notice = words
-	}
-	if !swap {
-		back("Put " + name + " back where it was")
-		return
-	}
-	if to == n.ID || !slices.Contains(t.Group(n.ID), to) {
-		back(name + " stays where it was")
-		return
-	}
-	toName := common.CleanLine(t.Name(to), 60)
-	if err := m.pipelineSaveOrder(t, n.ID, func(group []string) []string {
-		a, b := slices.Index(group, n.ID), slices.Index(group, to)
-		if a >= 0 && b >= 0 {
-			group[a], group[b] = group[b], group[a]
+	p := swapPlace{picked: n.ID, aim: m.pipe.box, what: "box", after: "0 puts every box back"}
+	for _, g := range m.swaps().pipelineGroups(t) {
+		if slices.Contains(swapIDs(g), n.ID) {
+			p.group = g
 		}
-		return group
-	}); err != nil {
-		m.notice = "Could not save the swap: " + common.CleanLine(err.Error(), 120)
-		return
 	}
-	back("Swapped " + name + " and " + toName + " · order saved · 0 puts every box back")
+	p.point = func(id string) {
+		to, _ := t.Node(id)
+		m.pipe.box, m.pipe.boxName, m.pipe.boxAt = to.ID, to.Name, t.Index(to.ID)
+	}
+	p.drop = func() { m.pipe.pick = "" }
+	p.save = func(change func([]string) []string) error { return m.pipelineSaveOrder(t, n.ID, change) }
+	m.swaps().key(p, key)
 }
 
 func (m *Model) pipelineSaveOrder(t pipeline.Team, member string, change func([]string) []string) error {
-	keys, err := m.ws.UpdatePipelineOrder(t.Project.ID, func(old []string) []string {
-		var moved []string
-		in := map[string]bool{}
-		for _, id := range change(t.Ordered(pipelineOrderIDs(t, old)).Group(member)) {
-			if n, ok := t.Node(id); ok {
-				k := pipelineLayoutKey(n)
-				if !in[k] {
-					in[k] = true
-					moved = append(moved, k)
-				}
-			}
-		}
-		on := map[string]bool{}
-		for _, n := range t.Nodes {
-			if pipeline.Swappable(n) {
-				on[pipelineLayoutKey(n)] = true
-			}
-		}
-		var kept []string
-		gone := 0
-		for _, k := range old {
-			if strings.HasPrefix(k, "name:") && !in[k] {
-				kept = append(kept, k)
-				if !on[k] {
-					gone++
-				}
-			}
-		}
-		for over := len(kept) + len(moved) - pipelineOrderKeep; over > 0 && gone > 0; over-- {
-			i := slices.IndexFunc(kept, func(k string) bool { return !on[k] })
-			kept = slices.Delete(kept, i, i+1)
-			gone--
-		}
-		return append(kept, moved...)
-	})
-	if err != nil {
-		return err
-	}
-	m.pipelineCacheOrder(t.Project.ID, keys)
-	return nil
+	here, there := m.swaps().pipelineGroups(t), m.swaps().listAgentGroups(t.Project.ID)
+	return saveSwap(func(next func([]string) []string) error { return m.swaps().saveAgentOrder(t.Project.ID, next) }, here, there, member, change)
 }
-
-const pipelineOrderKeep = 400
 
 func (m *Model) pipelineResetLayout(t pipeline.Team) {
 	if m.ws == nil || !pipelineLayoutable(t.Project.ID) {
@@ -1989,15 +1902,14 @@ func (m *Model) pipelineResetLayout(t pipeline.Team) {
 		return
 	}
 	if keys, err := m.ws.ReadPipelineOrder(t.Project.ID); err == nil && len(keys) == 0 {
-		m.pipelineCacheOrder(t.Project.ID, nil)
+		agentsview.OrdersOf(&m.agents).AgentOrderSaved(t.Project.ID, nil)
 		m.notice = "No box was swapped here: every box is in its automatic order"
 		return
 	}
-	if _, err := m.ws.UpdatePipelineOrder(t.Project.ID, func([]string) []string { return nil }); err != nil {
+	if err := m.swaps().saveAgentOrder(t.Project.ID, func([]string) []string { return nil }); err != nil {
 		m.notice = "Could not put the boxes back: " + common.CleanLine(err.Error(), 120)
 		return
 	}
-	m.pipelineCacheOrder(t.Project.ID, nil)
 	m.notice = "Every box is back in its automatic order · order saved"
 }
 

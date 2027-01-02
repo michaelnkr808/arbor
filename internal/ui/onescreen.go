@@ -92,6 +92,7 @@ type OneRow struct {
 	// Tree puts "└ " after the indent of a note (a note under its agent).
 	Tree    bool
 	Fold    string // "▸" or "▾" before a project, note or agent name; "" for none
+	Swap    string
 	Summary string // a folded project's summary ("3 agents · needs you"), drawn dim at the right
 	// ShortSummary is drawn instead of Summary when that does not fit ("3 · 1
 	// needs you"); "" leaves the right side empty then.
@@ -394,6 +395,9 @@ func renderOneRow(r OneRow, width int) string {
 		if r.Fold != "" {
 			fold = on(ThemeDim).Render(r.Fold + " ")
 		}
+		if r.Swap != "" {
+			fold = on(ThemeAccent).Render(r.Swap) + fold
+		}
 		right := ""
 		if r.Summary != "" {
 			right = OneLine(r.Summary)
@@ -478,6 +482,7 @@ func renderOneRow(r OneRow, width int) string {
 		fold = r.Fold + " "
 		foldW = ansi.StringWidth(fold)
 	}
+	foldW += ansi.StringWidth(r.Swap)
 	tag, tagW := OneLine(r.Tag), 0
 	if tag != "" {
 		tagW = 1 + ansi.StringWidth(tag)
@@ -588,7 +593,11 @@ func renderOneRow(r OneRow, width int) string {
 		mark = space + on(tone).Render(tag) + mark
 	}
 	name := SegmentCut(r.Name, max(1, nameRoom))
-	text := lead + on(letterColor).Render(letter) + space + on(dotColor).Render(dot) + space + on(ThemeDim).Render(fold) + on(nameColor).Render(name) + mark
+	swap := ""
+	if r.Swap != "" {
+		swap = on(ThemeAccent).Render(r.Swap)
+	}
+	text := lead + on(letterColor).Render(letter) + space + on(dotColor).Render(dot) + space + swap + on(ThemeDim).Render(fold) + on(nameColor).Render(name) + mark
 	if right != "" {
 		tail := on(rightColor).Render(right)
 		tailW := ansi.StringWidth(right)

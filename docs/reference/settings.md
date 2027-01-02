@@ -74,7 +74,7 @@ How Arbor looks and moves.
 
 | Setting | Keys | What it does |
 | --- | --- | --- |
-| Summaries | `Space` | Shown or hidden (default shown): whether the agents list draws the dim lines under an agent (recap and handoff on Claude Code; the selected row's last-said line on Claude Code, Codex, OpenCode, Grok Build and Antigravity). Hidden gives each agent one line; the right pane's catch-up is unchanged. The `s` key on the list changes it too. Saved as `hide_summaries`. |
+| Summaries | `Space` | Shown or hidden (default shown): whether the agents list draws the dim lines under an agent (recap and handoff on Claude Code; the selected row's last-said line on Claude Code, Codex, OpenCode, Grok Build and Antigravity). Hidden gives each agent one line; the right pane's catch-up is unchanged. Saved as `hide_summaries`. |
 | Context: wrap up | `Space` | The context size where an agent's figure on its row turns amber, a hint to wrap up (see [Agents](agents.md)): 100k, 150k, 200k, 250k, 300k or 400k tokens (default 150k). Below it the figure stays dim. It applies at once. Saved as `context_wrap`. |
 | Context: close | `Space` | The context size where the figure turns orange, a hint to close the agent and start a fresh one: the same choices (default 250k). Saved as `context_close`. |
 

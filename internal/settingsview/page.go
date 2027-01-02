@@ -430,7 +430,7 @@ func (r SettingRow) explanation() string {
 	case RowVim:
 		return "Adds vim's movement keys (gg, G, Ctrl-d and counts such as 9j) plus : for commands. The single keys work either way. On by default."
 	case RowSummaries:
-		return "Shown draws the dim lines under an agent (recap, handoff, last said); hidden keeps every agent to one line. s on the list does the same. " + programs.Without(programs.Recap) + " " + programs.Without(programs.LastMessage)
+		return "Shown draws the dim lines under an agent (recap, handoff, last said); hidden keeps every agent to one line. " + programs.Without(programs.Recap) + " " + programs.Without(programs.LastMessage)
 	case RowNextAfterAnswer:
 		return "After a reply or numbered answer is sent, the cursor jumps to the next agent that needs you, as W does. Off by default."
 	case RowPoll:

@@ -24,6 +24,7 @@ import (
 func (s *switcher) QuestionOpen() bool { return s != nil && s.mode == ui.SwitchConfirm }
 
 type switcher struct {
+	sort     func([]workspace.Project) []workspace.Project
 	projects []workspace.Project // in display order
 	cursor   int
 	mode     ui.SwitcherMode
@@ -38,7 +39,7 @@ func (m *Model) switcherOpen() bool { return m.switcher != nil }
 // openSwitcher shows the Projects page, with the cursor on the project the
 // list's cursor is in (the first project when it is in none).
 func (m *Model) openSwitcher() {
-	s := &switcher{input: ui.NewInput()}
+	s := &switcher{input: ui.NewInput(), sort: m.sortProjects}
 	at := ""
 	if row, ok := m.agents.CursorRow(); ok {
 		at = row.ProjectID
@@ -58,22 +59,32 @@ func (s *switcher) reload(ws *workspace.Workspace, selectID string) error {
 	if err != nil {
 		return err
 	}
-	s.projects = sortProjects(all)
+	s.place(all, selectID)
+	return nil
+}
+
+func (s *switcher) place(all []workspace.Project, selectID string) {
+	s.projects = s.sort(all)
 	for i, p := range s.projects {
 		if p.ID == selectID {
 			s.cursor = i
 		}
 	}
 	s.cursor = min(s.cursor, len(s.projects)-1)
-	return nil
 }
 
-// sortProjects puts the projects in the list's one order: by name
-// (agentsview.ProjectOrder), Personal among them like any other.
-func sortProjects(all []workspace.Project) []workspace.Project {
+func (s *switcher) followOrder() {
+	if s != nil && len(s.projects) > 0 {
+		s.place(s.projects, s.selected().ID)
+	}
+}
+
+// sortProjects puts the projects in the list's one order (agentsview
+// ProjectOrder), Personal among them like any other.
+func (m *Model) sortProjects(all []workspace.Project) []workspace.Project {
 	out := append([]workspace.Project(nil), all...)
 	sort.Slice(out, func(i, j int) bool {
-		return agentsview.ProjectOrder(out[i].Name, out[i].ID, out[j].Name, out[j].ID)
+		return agentsview.OrdersOf(&m.agents).ProjectOrder(out[i].Name, out[i].ID, out[j].Name, out[j].ID)
 	})
 	return out
 }

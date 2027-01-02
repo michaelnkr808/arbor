@@ -155,7 +155,7 @@ type Row struct {
 	// Label is the agent letter that computer's Arbor shows the agent under.
 	Label string `json:"label"`
 
-	// The dim lines the list draws under an agent (s hides them).
+	// The dim lines the list draws under an agent (the Summaries setting hides them).
 
 	// Catch is the agent's catch-up line: its recap, or its latest handoff
 	// ("← from planner: summary"); CatchAge is how long ago ("5m").
