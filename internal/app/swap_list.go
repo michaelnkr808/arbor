@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"slices"
 	"strings"
 
@@ -118,6 +119,9 @@ func (s swapper) listPickReset(pick listPick, member string) (bool, error) {
 	orders := agentsview.OrdersOf(&m.agents)
 	var here, there [][]agentsview.OrderRow
 	orders.InAutomaticOrder(func() { here, there = s.listPickGroups(pick), s.otherPlaceGroups(pick) })
+	if pick.heading && there == nil {
+		return false, errors.New("the projects could not be read")
+	}
 	change := func(old []string) []string { return orderAfterReset(old, here, there, member) }
 	read, keep := m.ws.ReadProjectOrder, orders.ProjectOrderSaved
 	if !pick.heading {

@@ -414,6 +414,8 @@ func groupAfterReset(automatic []agentsview.OrderRow, old []string, whole map[st
 func orderAfterReset(old []string, here, there [][]agentsview.OrderRow, member string) []string {
 	whole := wholeGroup(here, there, member)
 	automatic := append(slices.Clone(here), there...)
+	shown := namesOfRows(automatic...)
+	old = slices.DeleteFunc(slices.Clone(old), func(n string) bool { return !shown[n] })
 	wanted := make([][]agentsview.OrderRow, len(automatic))
 	for i, g := range automatic {
 		wanted[i] = groupAfterReset(g, old, whole)
@@ -436,6 +438,9 @@ func orderAfterReset(old []string, here, there [][]agentsview.OrderRow, member s
 	rest := without(whole)
 	if shows(rest) {
 		return rest
+	}
+	if shows(old) {
+		return old
 	}
 	order := slices.Clone(rest)
 	linked := hasName(namesOfRows(append(ours, others...)...))

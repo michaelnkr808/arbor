@@ -61,3 +61,24 @@ func TestADamagedOrTooBigProjectOrderReadsAsNoneAndIsWrittenWhole(t *testing.T) 
 		}
 	}
 }
+
+func TestAnOrderThatDidNotChangeIsNotWritten(t *testing.T) {
+	w := Open(t.TempDir())
+	same := func(old []string) []string { return old }
+	if _, err := w.UpdateProjectOrder(same); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(w.ProjectOrderPath()); !os.IsNotExist(err) {
+		t.Errorf("a file was written for no order: %v", err)
+	}
+	wrote := "{\"order\":[\"p2\",\"p1\"]}"
+	if err := os.WriteFile(w.ProjectOrderPath(), []byte(wrote), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := w.UpdateProjectOrder(same); err != nil || !slices.Equal(got, []string{"p2", "p1"}) {
+		t.Errorf("got %v, %v", got, err)
+	}
+	if left, err := os.ReadFile(w.ProjectOrderPath()); err != nil || string(left) != wrote {
+		t.Errorf("the file was written again: %q, %v", left, err)
+	}
+}

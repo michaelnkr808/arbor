@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -107,9 +108,12 @@ func (w *Workspace) updateOrderFile(path string, change func([]string) []string)
 	if err != nil {
 		old = nil
 	}
-	next := cleanOrder(change(old))
+	next := cleanOrder(change(slices.Clone(old)))
 	if next == nil {
 		next = []string{}
+	}
+	if err == nil && slices.Equal(next, old) {
+		return next, nil
 	}
 	if err := writeJSON(path, layoutFile{Order: next}); err != nil {
 		return nil, err
