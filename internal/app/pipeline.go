@@ -1890,7 +1890,7 @@ func (m *Model) pipelinePickKey(key string) {
 
 func (m *Model) pipelineSaveOrder(t pipeline.Team, member string, change func([]string) []string) error {
 	here, there := m.swaps().pipelineGroups(t), m.swaps().listAgentGroups(t.Project.ID)
-	return m.swaps().saveAgentOrder(t.Project.ID, func(old []string) []string { return orderAfterSwap(old, here, there, member, change) })
+	return saveSwap(func(next func([]string) []string) error { return m.swaps().saveAgentOrder(t.Project.ID, next) }, here, there, member, change)
 }
 
 func (m *Model) pipelineResetLayout(t pipeline.Team) {

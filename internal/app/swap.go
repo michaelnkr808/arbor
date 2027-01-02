@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"slices"
 	"sort"
 	"strings"
@@ -15,6 +16,8 @@ import (
 const swapOrderKeep = 400
 
 const swapAloneNote = "That key was not taken: it came right behind another key, and an order is saved only by a key pressed by itself. Press it again"
+
+var errSwapByName = errors.New("the order is kept by name, and another one beside them has the same name")
 
 type swapper struct{ m *Model }
 
@@ -270,26 +273,69 @@ func orderAfterSwap(old []string, here, there [][]agentsview.OrderRow, member st
 	for _, g := range others {
 		order = addMissing(order, sortSaved(g, old))
 	}
+	var picked []agentsview.OrderRow
 	for i, g := range ours {
 		ours[i] = sortSaved(g, old)
 		order = addMissing(order, ours[i])
 	}
 	for _, g := range ours {
-		if ids := swapIDs(g); slices.Contains(ids, member) {
-			byID := map[string]agentsview.OrderRow{}
-			for _, r := range g {
-				byID[r.Key] = r
-			}
-			g = nil
-			for _, id := range change(ids) {
-				if r, ok := byID[id]; ok {
-					g = append(g, r)
-				}
-			}
+		if slices.Contains(swapIDs(g), member) {
+			picked = changedGroup(g, change)
+			continue
 		}
 		order = placeGroup(order, g)
 	}
+	order = placeGroup(order, picked)
 	return trimOrder(order, append(slices.Clone(here), there...))
+}
+
+func changedGroup(g []agentsview.OrderRow, change func([]string) []string) []agentsview.OrderRow {
+	byID := map[string]agentsview.OrderRow{}
+	for _, r := range g {
+		byID[r.Key] = r
+	}
+	var out []agentsview.OrderRow
+	for _, id := range change(swapIDs(g)) {
+		if r, ok := byID[id]; ok {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+func groupOf(groups [][]agentsview.OrderRow, member string) []agentsview.OrderRow {
+	if i := slices.IndexFunc(groups, func(g []agentsview.OrderRow) bool { return slices.Contains(swapIDs(g), member) }); i >= 0 {
+		return groups[i]
+	}
+	return nil
+}
+
+func shownNames(rows []agentsview.OrderRow) []string {
+	out := make([]string, len(rows))
+	for i, r := range rows {
+		out[i] = r.Name
+	}
+	return out
+}
+
+func swapShows(old, next []string, here [][]agentsview.OrderRow, member string, change func([]string) []string) bool {
+	was := sortSaved(groupOf(here, member), old)
+	return slices.Equal(shownNames(sortSaved(was, next)), shownNames(changedGroup(was, change)))
+}
+
+func saveSwap(save func(func([]string) []string) error, here, there [][]agentsview.OrderRow, member string, change func([]string) []string) error {
+	shows := true
+	err := save(func(old []string) []string {
+		next := orderAfterSwap(old, here, there, member, change)
+		if shows = swapShows(old, next, here, member, change); !shows {
+			return old
+		}
+		return next
+	})
+	if err == nil && !shows {
+		return errSwapByName
+	}
+	return err
 }
 
 func trimOrder(order []string, shown [][]agentsview.OrderRow) []string {

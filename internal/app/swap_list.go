@@ -95,11 +95,9 @@ func (s swapper) listSwapPlace(pick listPick) (swapPlace, bool) {
 	p.drop = func() { m.one.pick = listPick{} }
 	p.save = func(change func([]string) []string) error {
 		if pick.heading {
-			there := s.projectPageGroups()
-			return s.saveProjectOrder(func(old []string) []string { return orderAfterSwap(old, groups, there, p.picked, change) })
+			return saveSwap(s.saveProjectOrder, groups, s.projectPageGroups(), p.picked, change)
 		}
-		there := s.pipelineGroupsOf(pick.project)
-		return s.saveAgentOrder(pick.project, func(old []string) []string { return orderAfterSwap(old, groups, there, p.picked, change) })
+		return saveSwap(func(next func([]string) []string) error { return s.saveAgentOrder(pick.project, next) }, groups, s.pipelineGroupsOf(pick.project), p.picked, change)
 	}
 	p.reset = func() (bool, error) { return s.listPickReset(pick, p, groups) }
 	return p, true
