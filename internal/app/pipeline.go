@@ -1708,6 +1708,9 @@ func (m *Model) pipelineReadHints() []ui.Hint {
 		return ui.Hints("j k scroll", "d Esc back to the diagram", ". mark all as seen now")
 	}
 	if m.pipe.pick != "" {
+		if m.swaps().gone() != "" {
+			return nil
+		}
 		return swapHints("box", false)[1:]
 	}
 	aim, ok := m.pipelineAim()
@@ -1862,7 +1865,7 @@ func (m *Model) pipelinePicked() (pipeline.Team, pipeline.TeamNode, bool) {
 	n, found := t.Node(m.pipe.pick)
 	if !ok || !found {
 		m.pipe.pick = ""
-		m.notice = "The box you picked up is not on the diagram any more"
+		m.notice = boxPickGone
 		return t, n, false
 	}
 	return t, n, true

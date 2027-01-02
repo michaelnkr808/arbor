@@ -11,6 +11,11 @@ import (
 	"github.com/michaelnkr808/arbor/internal/ui"
 )
 
+const (
+	listPickGone = "The row you picked up is not in the list any more"
+	boxPickGone  = "The box you picked up is not on the diagram any more"
+)
+
 type listPick struct {
 	key     string
 	project string
@@ -156,7 +161,7 @@ func (s swapper) listPickKey(key string) {
 	p, ok := s.listSwapPlace(m.one.pick)
 	if !ok {
 		m.one.pick = listPick{}
-		m.notice = "The row you picked up is not in the list any more"
+		m.notice = listPickGone
 		return
 	}
 	s.key(p, key)
@@ -189,13 +194,39 @@ func (s swapper) detail(d *ui.OneDetail) *ui.OneDetail {
 		d = &ui.OneDetail{Name: row.Name}
 	}
 	d.Held, d.Enter = "", "swap"
+	if s.gone() != "" {
+		d.Enter = "go on"
+	}
 	return d
+}
+
+func (s swapper) gone() string {
+	m := s.m
+	if m.listPicked() {
+		if _, ok := s.listSwapPlace(m.one.pick); !ok {
+			return listPickGone
+		}
+		return ""
+	}
+	if m.pipe.pick != "" {
+		t, _, _, ok := m.pipelineTeam()
+		if _, found := t.Node(m.pipe.pick); !ok || !found {
+			return boxPickGone
+		}
+	}
+	return ""
 }
 
 func (s swapper) line() string {
 	m := s.m
 	var hints []ui.Hint
+	gone := ""
+	if m.listPicked() || m.one.overlay == ovPipeline {
+		gone = s.gone()
+	}
 	switch {
+	case gone != "":
+		return gone + ": press any key to go on"
 	case m.one.overlay == ovPipeline && m.pipe.pick != "":
 		hints = m.oneOverlayParts()
 	case m.listPicked():
