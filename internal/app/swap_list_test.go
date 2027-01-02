@@ -2,6 +2,7 @@ package app
 
 import (
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -499,5 +500,51 @@ func TestTheProjectsOrderIsTheOrderOfThePipelinePages(t *testing.T) {
 	press(m, "enter")
 	if got := pages(); !slices.Equal(got, swapped(before, before[0], before[1])) {
 		t.Errorf("the Pipeline pages are %v, were %v (notice %q)", got, before, m.notice)
+	}
+}
+
+func TestAnOrderFileOf017IsFollowedInTheListAndOnThePipelinePage(t *testing.T) {
+	sc := listScene(t)
+	m := sc.m
+	agents := listNames(m, sc.a.ID)
+	rest := slices.Clone(agents[1:])
+	slices.Reverse(rest)
+	inFile := func() []string {
+		return slices.DeleteFunc(listNames(m, sc.a.ID), func(n string) bool { return n == agents[0] })
+	}
+	path := m.ws.PipelineLayoutPath(sc.a.ID)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	wrote := "{\n  \"order\": [\n    \"name:gone\",\n    \"name:" + strings.Join(rest, "\",\n    \"name:") + "\"\n  ]\n}\n"
+	if err := os.WriteFile(path, []byte(wrote), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sc.poll(t)
+	if got := inFile(); !slices.Equal(got, rest) {
+		t.Fatalf("the list shows %v, want %v (notice %q)", got, rest, m.notice)
+	}
+	openPipelinePage(t, m)
+	flowTeamBox(t, m, "needy")
+	both := slices.DeleteFunc(swapGroup(t, m), func(n string) bool { return !slices.Contains(rest, n) })
+	if shown := slices.DeleteFunc(slices.Clone(rest), func(n string) bool { return !slices.Contains(both, n) }); len(both) == 0 || !slices.Equal(both, shown) {
+		t.Errorf("the Pipeline page draws %v, the file says %v", both, rest)
+	}
+	press(m, "esc")
+	sc.onRow(t, rest[0])
+	for _, k := range []string{"s", "j", "enter"} {
+		press(m, k)
+	}
+	if got, want := inFile(), swapped(rest, rest[0], rest[1]); !slices.Equal(got, want) {
+		t.Errorf("after a swap %v, want %v (notice %q)", got, want, m.notice)
+	}
+	saved, err := m.ws.ReadPipelineOrder(sc.a.ID)
+	if err != nil || len(saved) == 0 || saved[0] != "name:gone" {
+		t.Errorf("the swap dropped a saved place: %v, %v", saved, err)
+	}
+	for _, n := range rest {
+		if !slices.Contains(saved, "name:"+n) {
+			t.Errorf("the swap dropped %s: %v", n, saved)
+		}
 	}
 }

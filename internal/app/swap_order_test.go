@@ -59,3 +59,13 @@ func TestAProjectSwapsOnlyWithTheProjectsInTheSameParent(t *testing.T) {
 		t.Errorf("a project alone in its parent: picked %v, notice %q", m.listPicked(), m.notice)
 	}
 }
+
+func TestASwapOnAnOrderFileOf017KeepsOneNameForEveryAgent(t *testing.T) {
+	here := [][]agentsview.OrderRow{orderGroup("a", "b", "c")}
+	here[0][1].Names = []string{"name:tmux-b", "name:b"}
+	old := []string{"name:gone", "name:c", "name:b", "name:a"}
+	got := orderAfterSwap(old, here, nil, "id:b", swapKeys("b", "a"))
+	if want := []string{"name:gone", "name:c", "name:a", "name:b"}; !slices.Equal(got, want) {
+		t.Errorf("saved %v, want %v", got, want)
+	}
+}

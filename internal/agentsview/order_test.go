@@ -124,3 +124,32 @@ func TestARenamedAgentKeepsItsPlaceWhenARestartTakesTheNameBack(t *testing.T) {
 		}
 	}
 }
+
+func TestAnOrderFileOf017KeepsARenamedAgentInItsPlace(t *testing.T) {
+	s, h, a, _ := newState(t)
+	path := h.ws.PipelineLayoutPath(a.ID)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	wrote := "{\n  \"order\": [\n    \"name:gone\",\n    \"name:owner's-word\",\n    \"name:first\"\n  ]\n}\n"
+	if err := os.WriteFile(path, []byte(wrote), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	OrdersOf(s).takeOrders(readSavedOrders(h.ws, map[string]workspace.Project{a.ID: a}, 0))
+	row := func(name, tmux string) Row {
+		r := Row{Key: "row:" + tmux, TmuxName: tmux, ProjectID: a.ID}
+		r.Name = name
+		return r
+	}
+	rows := []Row{row("first", "first"), row("owner's word", "planner")}
+	if got := OrdersOf(s).orderNames(rows)["row:planner"]; !slices.Equal(got, []string{"name:planner", "name:owner's-word"}) {
+		t.Fatalf("the renamed agent is known as %v", got)
+	}
+	s.sortDesk(rows)
+	if got := namesOf(rows); !slices.Equal(got, []string{"owner's word", "first"}) {
+		t.Errorf("the order of the 0.1.7 file is not followed: %v", got)
+	}
+	if left, err := os.ReadFile(path); err != nil || string(left) != wrote || h.notice != "" {
+		t.Errorf("reading changed the file or complained: %q, %v, notice %q", left, err, h.notice)
+	}
+}
