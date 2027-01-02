@@ -20,6 +20,7 @@ type OneDetail struct {
 	In, Out    []OneDetailLine
 	Note       string
 	Held       string
+	Enter      string
 	// MCP are the lines about the MCP servers the agent was handed
 	// (agentsview MCPLinesOf), empty for an agent with none to tell.
 	MCP []string
@@ -110,6 +111,10 @@ func RenderOneDetail(d OneDetail, width, height int) []string {
 	for len(lines) < height-1 {
 		blank()
 	}
-	put(dim.Render(" ") + accent.Render("↵") + dim.Render(" open it"))
+	enter := "open it"
+	if d.Enter != "" {
+		enter = d.Enter
+	}
+	put(dim.Render(" ") + accent.Render("↵") + dim.Render(" "+enter))
 	return lines[:min(len(lines), height)]
 }

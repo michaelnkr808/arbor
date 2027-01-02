@@ -883,6 +883,9 @@ func (m *Model) oneDraw() string {
 			waiting = nil
 		}
 	}
+	if m.listPicked() {
+		detail, brief, waiting = m.swaps().detail(detail), nil, nil
+	}
 	bottom := m.oneBottom(needs)
 	panel, panelTitle := m.oneDrawPanel()
 	usageForms, usageWarn := m.oneUsageFigure()

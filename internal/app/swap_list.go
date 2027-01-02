@@ -182,6 +182,16 @@ func (s swapper) listPickMarks(lines []oneLine) {
 	}
 }
 
+func (s swapper) detail(d *ui.OneDetail) *ui.OneDetail {
+	m := s.m
+	if d == nil {
+		row, _ := m.agents.CursorRow()
+		d = &ui.OneDetail{Name: row.Name}
+	}
+	d.Held, d.Enter = "", "swap"
+	return d
+}
+
 func (s swapper) line() string {
 	m := s.m
 	var hints []ui.Hint
