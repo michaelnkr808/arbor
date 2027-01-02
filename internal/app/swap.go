@@ -357,22 +357,99 @@ func trimOrder(order []string, shown [][]agentsview.OrderRow) []string {
 	})
 }
 
-func orderAfterReset(old []string, here, automatic, there [][]agentsview.OrderRow, member string) []string {
-	ours, _ := linkedGroups(here, there, member)
-	gone := map[string]bool{}
-	for _, g := range ours {
-		ids := swapIDs(sortSaved(g, old))
-		auto := slices.ContainsFunc(automatic, func(a []agentsview.OrderRow) bool { return slices.Equal(swapIDs(a), ids) })
-		if !auto && !slices.Contains(ids, member) {
-			continue
-		}
+func namesOfRows(groups ...[]agentsview.OrderRow) map[string]bool {
+	out := map[string]bool{}
+	for _, g := range groups {
 		for _, r := range g {
 			for _, n := range r.Names {
-				gone[n] = true
+				out[n] = true
 			}
 		}
 	}
-	return slices.DeleteFunc(slices.Clone(old), func(n string) bool { return gone[n] })
+	return out
+}
+
+func hasName(names map[string]bool) func(agentsview.OrderRow) bool {
+	return func(r agentsview.OrderRow) bool {
+		return slices.ContainsFunc(r.Names, func(n string) bool { return names[n] })
+	}
+}
+
+func wholeGroup(here, there [][]agentsview.OrderRow, member string) map[string]bool {
+	picked := namesOfRows(groupOf(here, member))
+	whole, inList := namesOfRows(groupOf(here, member)), hasName(namesOfRows(here...))
+	for _, g := range there {
+		kinds := map[string]bool{}
+		for _, r := range g {
+			if hasName(picked)(r) {
+				kinds[r.Kind] = true
+			}
+		}
+		for _, r := range g {
+			if kinds[r.Kind] && !inList(r) {
+				for _, n := range r.Names {
+					whole[n] = true
+				}
+			}
+		}
+	}
+	return whole
+}
+
+func groupAfterReset(automatic []agentsview.OrderRow, old []string, whole map[string]bool) []agentsview.OrderRow {
+	out := slices.Clone(automatic)
+	var kept []agentsview.OrderRow
+	var at []int
+	for i, r := range automatic {
+		if !hasName(whole)(r) {
+			kept, at = append(kept, r), append(at, i)
+		}
+	}
+	for i, r := range sortSaved(kept, old) {
+		out[at[i]] = r
+	}
+	return out
+}
+
+func orderAfterReset(old []string, here, there [][]agentsview.OrderRow, member string) []string {
+	whole := wholeGroup(here, there, member)
+	automatic := append(slices.Clone(here), there...)
+	wanted := make([][]agentsview.OrderRow, len(automatic))
+	for i, g := range automatic {
+		wanted[i] = groupAfterReset(g, old, whole)
+	}
+	shows := func(order []string) bool {
+		for i, g := range automatic {
+			if !slices.Equal(swapIDs(sortSaved(g, order)), swapIDs(wanted[i])) {
+				return false
+			}
+		}
+		return true
+	}
+	without := func(names map[string]bool) []string {
+		return slices.DeleteFunc(slices.Clone(old), func(n string) bool { return names[n] })
+	}
+	ours, others := linkedGroups(here, there, member)
+	if order := without(namesOfRows(append(ours, others...)...)); shows(order) {
+		return order
+	}
+	rest := without(whole)
+	if shows(rest) {
+		return rest
+	}
+	order := slices.Clone(rest)
+	linked := hasName(namesOfRows(append(ours, others...)...))
+	for range wanted {
+		for _, g := range wanted {
+			if slices.ContainsFunc(g, linked) {
+				order = placeGroup(addMissing(order, g), g)
+			}
+		}
+		if shows(order) {
+			return order
+		}
+	}
+	return rest
 }
 
 func byNames(old []string) []string {
@@ -413,7 +490,11 @@ func (s swapper) pipelineRows(t pipeline.Team) []agentsview.OrderRow {
 		if k := pipelineLayoutKey(n); !slices.Contains(names, k) {
 			names = append(names, k)
 		}
-		out = append(out, agentsview.OrderRow{Key: n.ID, Name: n.Name, Names: names})
+		row := agentsview.OrderRow{Key: n.ID, Name: n.Name, Names: names}
+		if n.Kind == pipeline.NodeWorker {
+			row.Kind = "worker"
+		}
+		out = append(out, row)
 	}
 	return out
 }

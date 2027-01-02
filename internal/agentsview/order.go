@@ -34,6 +34,7 @@ type OrderRow struct {
 	Key   string
 	Name  string
 	Names []string
+	Kind  string
 	Fixed bool
 }
 
@@ -247,6 +248,8 @@ func (s Orders) ListOrderGroups(projectID string, branched map[string]string) []
 	}
 	return out
 }
+
+func (s Orders) ParentOf(projectID string) string { return s.m.parentOf(projectID) }
 
 func (s Orders) ProjectOrderGroups() [][]OrderRow {
 	m := s.m

@@ -8,7 +8,6 @@ import (
 
 	"github.com/michaelnkr808/arbor/internal/agentsview"
 	"github.com/michaelnkr808/arbor/internal/ui"
-	"github.com/michaelnkr808/arbor/internal/workspace"
 )
 
 type listPick struct {
@@ -94,42 +93,45 @@ func (s swapper) listSwapPlace(pick listPick) (swapPlace, bool) {
 	p.point = func(key string) { m.oneGo(oneLine{key: key}) }
 	p.drop = func() { m.one.pick = listPick{} }
 	p.save = func(change func([]string) []string) error {
-		if pick.heading {
-			return saveSwap(s.saveProjectOrder, groups, s.projectPageGroups(), p.picked, change)
-		}
-		return saveSwap(func(next func([]string) []string) error { return s.saveAgentOrder(pick.project, next) }, groups, s.pipelineGroupsOf(pick.project), p.picked, change)
+		return saveSwap(s.listOrderSave(pick), groups, s.otherPlaceGroups(pick), p.picked, change)
 	}
-	p.reset = func() (bool, error) { return s.listPickReset(pick, p, groups) }
+	p.reset = func() (bool, error) { return s.listPickReset(pick, p.picked) }
 	return p, true
 }
 
-func (s swapper) listPickReset(pick listPick, p swapPlace, groups [][]agentsview.OrderRow) (bool, error) {
+func (s swapper) otherPlaceGroups(pick listPick) [][]agentsview.OrderRow {
+	if pick.heading {
+		return s.projectPageGroups()
+	}
+	return s.pipelineGroupsOf(pick.project)
+}
+
+func (s swapper) listOrderSave(pick listPick) func(func([]string) []string) error {
+	if pick.heading {
+		return s.saveProjectOrder
+	}
+	return func(change func([]string) []string) error { return s.saveAgentOrder(pick.project, change) }
+}
+
+func (s swapper) listPickReset(pick listPick, member string) (bool, error) {
 	m := s.m
-	var automatic [][]agentsview.OrderRow
-	agentsview.OrdersOf(&m.agents).InAutomaticOrder(func() { automatic = s.listPickGroups(pick) })
-	read := func() ([]string, error) { return m.ws.ReadPipelineOrder(pick.project) }
-	if pick.heading {
-		read = m.ws.ReadProjectOrder
-	}
-	if old, err := read(); err == nil {
-		places := workspace.PlacesOf(old)
-		if !slices.ContainsFunc(p.group, func(r agentsview.OrderRow) bool { _, ok := places.At(r.Names...); return ok }) {
-			if pick.heading {
-				agentsview.OrdersOf(&m.agents).ProjectOrderSaved(old)
-			} else {
-				agentsview.OrdersOf(&m.agents).AgentOrderSaved(pick.project, old)
-			}
-			return false, nil
+	orders := agentsview.OrdersOf(&m.agents)
+	var here, there [][]agentsview.OrderRow
+	orders.InAutomaticOrder(func() { here, there = s.listPickGroups(pick), s.otherPlaceGroups(pick) })
+	change := func(old []string) []string { return orderAfterReset(old, here, there, member) }
+	read, keep := m.ws.ReadProjectOrder, orders.ProjectOrderSaved
+	if !pick.heading {
+		read = func() ([]string, error) {
+			keys, err := m.ws.ReadPipelineOrder(pick.project)
+			return byNames(keys), err
 		}
+		keep = func(keys []string) { orders.AgentOrderSaved(pick.project, keys) }
 	}
-	if pick.heading {
-		there := s.projectPageGroups()
-		return true, s.saveProjectOrder(func(old []string) []string { return orderAfterReset(old, groups, automatic, there, p.picked) })
+	if old, err := read(); err == nil && slices.Equal(old, change(old)) {
+		keep(old)
+		return false, nil
 	}
-	there := s.pipelineGroupsOf(pick.project)
-	return true, s.saveAgentOrder(pick.project, func(old []string) []string {
-		return orderAfterReset(old, groups, automatic, there, p.picked)
-	})
+	return true, s.listOrderSave(pick)(change)
 }
 
 func (s swapper) projectPageGroups() [][]agentsview.OrderRow {
@@ -140,7 +142,7 @@ func (s swapper) projectPageGroups() [][]agentsview.OrderRow {
 	}
 	var g []agentsview.OrderRow
 	for _, p := range m.sortProjects(all) {
-		g = append(g, agentsview.OrderRow{Key: p.ID, Name: p.Name, Names: []string{p.ID}})
+		g = append(g, agentsview.OrderRow{Key: p.ID, Name: p.Name, Names: []string{p.ID}, Kind: agentsview.OrdersOf(&m.agents).ParentOf(p.ID)})
 	}
 	return [][]agentsview.OrderRow{g}
 }
